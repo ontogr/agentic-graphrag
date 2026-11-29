@@ -4,7 +4,12 @@ import asyncio
 
 import pytest
 
+from agrag.common.data_models.decision import EventSupportInput
 from agrag.common.data_models.task import EventKind, WriteErrorCode
+from agrag.common.data_models.write_result import (
+    WriteErrorCode as DecisionWriteErrorCode,
+)
+from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history import tasks as tasks_module
@@ -158,3 +163,47 @@ class TestScopeLeaks:
 
         assert replay.recorded is False
         assert replay.error is WriteErrorCode.TASK_NOT_FOUND
+
+    async def test_reject_replay_does_not_return_a_hidden_decision(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A saved rejection replays only for a scope that can read the decision."""
+        scope = frozenset({documents.keep, documents.harbor})
+        tasks = ConversationHistory(
+            store, project_id=project, agent_id="wide", scope=scope
+        )
+        wide = DecisionTraces(store, project_id=project, agent_id="wide", scope=scope)
+        narrow = DecisionTraces(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await tasks.create_task("source", "Private goal")
+        event = await tasks.record_event(
+            "source",
+            EventKind.NOTE,
+            payload="source text",
+            read_document_keys=[documents.harbor],
+        )
+        assert event.event is not None
+        recorded = await wide.record_decision(
+            "source",
+            "choice",
+            "secret conclusion",
+            "secret rationale",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert recorded.decision is not None
+        first = await wide.reject_decision(
+            recorded.decision.id, "withdrawn", request_id="reject-scope"
+        )
+        assert first.recorded is True
+
+        replay = await narrow.reject_decision(
+            recorded.decision.id, "withdrawn", request_id="reject-scope"
+        )
+
+        assert replay.recorded is False
+        assert replay.error is DecisionWriteErrorCode.DECISION_NOT_FOUND
+        assert (await narrow.get_decision(recorded.decision.id)).found is False
