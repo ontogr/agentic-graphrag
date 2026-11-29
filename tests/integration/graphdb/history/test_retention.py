@@ -90,7 +90,7 @@ class _FailingTransaction(GraphStoreTransaction):
 
 
 class _PausedTransaction(_FailingTransaction):
-    """A transaction handle that waits before its first write."""
+    """A transaction handle that waits before one chosen write."""
 
     def __init__(
         self,
@@ -98,16 +98,47 @@ class _PausedTransaction(_FailingTransaction):
         *,
         reached: asyncio.Event,
         release: asyncio.Event,
+        pause_on_write: int = 1,
     ) -> None:
         super().__init__(tx, fail_on_write=0)
         self._reached = reached
         self._release = release
+        self._pause_on_write = pause_on_write
+        self._writes = 0
         self._paused = False
 
     async def execute_write(
         self, query: str, parameters: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        if not self._paused:
+        self._writes += 1
+        if self._writes == self._pause_on_write and not self._paused:
+            self._paused = True
+            self._reached.set()
+            await self._release.wait()
+        return await self._tx.execute_write(query, parameters)
+
+
+class _PausedBeforeQueryTransaction(_FailingTransaction):
+    """A transaction handle that waits before a query fragment is executed."""
+
+    def __init__(
+        self,
+        tx: GraphStoreTransaction,
+        *,
+        reached: asyncio.Event,
+        release: asyncio.Event,
+        fragment: str,
+    ) -> None:
+        super().__init__(tx, fail_on_write=0)
+        self._reached = reached
+        self._release = release
+        self._fragment = fragment
+        self._paused = False
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        if not self._paused and self._fragment in query:
             self._paused = True
             self._reached.set()
             await self._release.wait()
@@ -429,7 +460,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=2):
+            async with _failing_writes(store, fail_on_write=3):
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
@@ -484,7 +515,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=2):
+            async with _failing_writes(store, fail_on_write=3):
                 await retention.redact_event(str(event.event.id))
 
         partial = await history.get_decision(decision.decision.id)
@@ -655,3 +686,181 @@ class TestHistoryRetention:
 
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
+
+    async def test_decision_recorded_during_redaction_loses_its_text(
+        self, store: GraphStore, project
+    ):
+        """A decision added while redaction starts is blanked with the others."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="LATE-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as redaction_store,
+            _wrapped_transactions(
+                redaction_store,
+                lambda tx: _PausedTransaction(tx, reached=reached, release=release),
+            ),
+        ):
+            redaction = asyncio.create_task(
+                HistoryRetention(redaction_store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            await reached.wait()
+            added = await history.record_decision(
+                "consumer",
+                "late",
+                "LATE-CONCLUSION",
+                "reason",
+                supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+                request_id="late-decision",
+            )
+            release.set()
+            result = await redaction
+
+        after = await history.get_decision(added.decision.id)
+        replayed = await history.record_decision(
+            "consumer",
+            "late",
+            "LATE-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            request_id="late-decision",
+        )
+        rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert str(added.decision.id) in result.affected_decision_ids
+        assert after.decision is not None
+        assert after.decision.conclusion == ""
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""
+        assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
+
+    async def test_decision_holding_an_event_lock_cannot_escape_redaction(
+        self, store: GraphStore, project
+    ):
+        """A decision paused after its event check still loses its text."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="HELD-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as decision_store,
+            _wrapped_transactions(
+                decision_store,
+                lambda tx: _PausedBeforeQueryTransaction(
+                    tx,
+                    reached=reached,
+                    release=release,
+                    fragment="CREATE (t)-[:MADE]->(d:",
+                ),
+            ),
+        ):
+            pending = asyncio.create_task(
+                DecisionTraces(
+                    decision_store, project_id=project, agent_id="agent"
+                ).record_decision(
+                    "consumer",
+                    "held",
+                    "HELD-CONCLUSION",
+                    "reason",
+                    supports=[
+                        EventSupportInput(task_name="source", seq=event.event.seq)
+                    ],
+                    request_id="held-decision",
+                )
+            )
+            await reached.wait()
+            redaction = asyncio.create_task(
+                HistoryRetention(store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            # Redaction waits for the event lock. Only release the decision
+            # once that wait is visible, so an unlocked writer stays behind.
+            await asyncio.wait({redaction}, timeout=2.0)
+            release.set()
+            added = await pending
+            result = await redaction
+
+        after = await history.get_decision(added.decision.id)
+        replayed = await history.record_decision(
+            "consumer",
+            "held",
+            "HELD-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            request_id="held-decision",
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert after.decision is not None
+        assert after.decision.conclusion == ""
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""
+
+    async def test_event_recorded_during_deletion_cannot_be_replayed(
+        self, store: GraphStore, project
+    ):
+        """An event written while a task is deleted replays without its text."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("doomed", "work to remove")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as deletion_store,
+            _wrapped_transactions(
+                deletion_store,
+                lambda tx: _PausedTransaction(
+                    tx, reached=reached, release=release, pause_on_write=2
+                ),
+            ),
+        ):
+            deletion = asyncio.create_task(
+                HistoryRetention(deletion_store, project, "agent").delete_task("doomed")
+            )
+            await reached.wait()
+            added = await tasks.record_event(
+                "doomed",
+                EventKind.NOTE,
+                payload="DOOMED-PAYLOAD",
+                request_id="doomed-ev",
+            )
+            release.set()
+            result = await deletion
+
+        replayed = await tasks.record_event(
+            "doomed", EventKind.NOTE, payload="DOOMED-PAYLOAD", request_id="doomed-ev"
+        )
+        rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert not replayed.recorded
+        assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+        assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)
