@@ -16,7 +16,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
-from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES
+from agrag.chunking import Chunker
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
     EvidenceSearchHit,
     EvidenceSearchLeg,
@@ -27,9 +28,12 @@ from agrag.common.data_models.evidence import (
     IndexState,
     LegFailure,
 )
+from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.index_record import INDEX_STATE_ONLINE, IndexInfo
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
+from agrag.ingestion.graph import Graph
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT_V2,
@@ -37,6 +41,7 @@ from tests.integration.retrieval.evidence._corpus import (
     KEEP_TEXT,
     VECTOR_DIMENSIONS,
     BagOfWordsEmbedder,
+    NoEntityExtractor,
     locate,
     make_document,
     make_headed_document,
@@ -620,6 +625,100 @@ class TestIndexReadiness:
         assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
         assert result.index_state is IndexState.NOT_READY
         assert result.hits == []
+
+
+class TestLegacyChunkIndex:
+    """Search needs the two-property chunk index before heading matches work."""
+
+    async def test_old_text_index_is_not_ready_until_graph_open_adds_heading_index(
+        self,
+        evidence_env: EvidenceEnv,
+        embedder: BagOfWordsEmbedder,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An index on text alone is not ready until a graph open adds heading_text."""
+        key = evidence_env.key("legacy")
+        await evidence_env.graph.add(
+            documents=[
+                make_table_document(
+                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                )
+            ]
+        )
+        store = evidence_env.store
+        original_list_indexes = store.list_indexes
+        legacy_index = IndexInfo(
+            name=fulltext_index_name(CHUNK_LABEL, ("text",)),
+            state=INDEX_STATE_ONLINE,
+            population_percent=100.0,
+            type="FULLTEXT",
+            labels=[CHUNK_LABEL],
+            properties=["text"],
+        )
+
+        async def list_only_legacy_index(
+            *, timeout: float | None = None
+        ) -> list[IndexInfo]:
+            rows = await original_list_indexes(timeout=timeout)
+            others = [
+                row
+                for row in rows
+                if not (row.type == "FULLTEXT" and row.labels == [CHUNK_LABEL])
+            ]
+            return [*others, legacy_index]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "list_indexes", list_only_legacy_index)
+            legacy_result = await search_evidence(
+                store,
+                embedder,
+                "bravo",
+                mode=EvidenceSearchMode.LEXICAL,
+                limit=5,
+                scope=frozenset({key}),
+            )
+
+        assert legacy_result.status is EvidenceSearchStatus.INDEX_NOT_READY
+        assert legacy_result.index_state is IndexState.NOT_READY
+        assert legacy_result.hits == []
+
+        await Graph.open(
+            schema=GraphSchema(name="evidence", version="1", entities=[], relations=[]),
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=NoEntityExtractor(),
+            chunker=Chunker(size=60),
+        )
+
+        body = await search_evidence(
+            store,
+            embedder,
+            "lamp",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+        heading = await search_evidence(
+            store,
+            embedder,
+            "bravo",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+
+        assert body.status is EvidenceSearchStatus.OK
+        assert heading.status is EvidenceSearchStatus.OK
+        body_hits = [hit for hit in body.hits if hit.document_key == key]
+        heading_hits = [hit for hit in heading.hits if hit.document_key == key]
+        assert body_hits
+        assert heading_hits
+        assert {hit.evidence_id for hit in body_hits} & {
+            hit.evidence_id for hit in heading_hits
+        }
+        assert all(
+            hit.heading_path == ["Bravo Pricing"] for hit in [*body_hits, *heading_hits]
+        )
 
 
 class TestHistory:

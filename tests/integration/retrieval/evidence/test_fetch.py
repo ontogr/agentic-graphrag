@@ -294,6 +294,50 @@ class TestHeadedChunkSpans:
         assert outcome.covered_range == (start, end)
         assert outcome.heading_path == [HEADED_HEADING]
 
+    async def test_span_crossing_a_chunk_with_an_inline_heading_is_exact(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A range crossing from a headed chunk to the next returns the source slice."""
+        alpha = " ".join(f"alpha{n}" for n in range(60))
+        golf = " ".join(f"golf{n}" for n in range(60))
+        key = evidence_env.key("headed-boundary")
+        document = make_sectioned_document(
+            key, [("Alpha Records", [alpha]), ("Golf Notes", [golf])]
+        )
+        text = document.text
+        await evidence_env.graph.add(documents=[document])
+        ranges = await _open_chunk_ranges(evidence_env, key)
+        golf_start = text.index(golf)
+        start, end = golf_start + 20, golf_start + 250
+        crossed = [r for r in ranges if r[0] < end and start < r[1]]
+        assert len(crossed) >= 2
+
+        headed_rows = await evidence_env.store.execute_read(
+            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
+            "WHERE r.invalid_at IS NULL AND c.text STARTS WITH $heading "
+            "RETURN c.body_text AS body",
+            {"key": key, "heading": "Golf Notes\n\n"},
+        )
+        assert headed_rows
+        assert all("Golf Notes" not in row["body"] for row in headed_rows)
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, text, start, end),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == text[start:end]
+        assert "Golf Notes" not in outcome.text
+        assert outcome.covered_range == (start, end)
+
+        narrower = span_evidence_id(key, text, start + 4, end - 4)
+        checks = await check_citations(
+            [narrower], [outcome.evidence_id], scope=frozenset({key})
+        )
+        assert checks.checks[0].verdict is CitationVerdict.VALID
+
     async def test_headed_chunk_span_navigates_and_cites_its_source_text(
         self, evidence_env: EvidenceEnv
     ) -> None:
