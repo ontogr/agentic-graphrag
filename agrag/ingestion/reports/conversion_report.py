@@ -23,3 +23,19 @@ class ConversionReport(BaseModel):
     set_properties: int = 0
     skipped: dict[str, str] = Field(default_factory=dict)
     failures: list[StageFailure] = Field(default_factory=list)
+
+
+class ApplyReport(BaseModel):
+    """Report schema publication, candidate conversion, and optional export.
+
+    Attributes:
+        schema_version: Schema version after applying the patch.
+        schema_published: Whether this call published a new schema version.
+        conversion: Outcome of converting the approved candidates.
+        exported_to: Destination of the YAML export, if requested.
+    """
+
+    schema_version: str
+    schema_published: bool
+    conversion: ConversionReport
+    exported_to: str | None = None

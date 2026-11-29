@@ -16,7 +16,7 @@ from agrag.candidates import (
     relabel_candidates,
 )
 from agrag.candidates.errors import PatchNotAppliedError
-from agrag.candidates.patch import read_patch
+from agrag.candidates.patch import candidate_patch, read_patch
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -586,6 +586,249 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_batch_relation_connects_to_entity_converted_in_same_run(
+        self,
+    ) -> None:
+        """A relation naming an entity approved with it links to that entity."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+            assert approval.outcome.skipped == {}
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": approval.patch.additions["entities"],
+                    "relations": approval.patch.additions["relations"],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+
+            converted = await graph.convert_candidates(approval.patch)
+
+            assert (
+                converted.converted_entities,
+                converted.created_relations,
+                converted.skipped,
+            ) == (1, 1, {})
+            edges = await store.execute_read(
+                "MATCH (a:_Node {id: $acme})-[r:SUPPLIES_PART]->"
+                "(c:_Node:Component) "
+                "RETURN c.id AS target, r.source_chunk_ids AS evidence",
+                {"acme": str(acme_id)},
+            )
+            assert edges == [{"target": str(rotor.id), "evidence": [str(chunk_id)]}]
+
+            repeated = await graph.convert_candidates(approval.patch)
+
+            assert (repeated.converted_entities, repeated.created_relations) == (0, 0)
+            edge_count = await store.execute_read(
+                "MATCH ()-[r:SUPPLIES_PART]->() RETURN count(r) AS count"
+            )
+            assert edge_count == [{"count": 1}]
+        finally:
+            await store.close()
+
+    async def test_relation_waits_for_its_entity_then_uses_the_stored_owner(
+        self,
+    ) -> None:
+        """A relation converted before its entity connects once the entity exists."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": approval.patch.additions["entities"],
+                    "relations": approval.patch.additions["relations"],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+            relation_only = approval.patch.model_copy(
+                update={"candidate_ids": [supplies.id]}
+            )
+            entity_only = approval.patch.model_copy(
+                update={"candidate_ids": [rotor.id]}
+            )
+
+            waiting = await graph.convert_candidates(relation_only)
+
+            assert waiting.skipped == {str(supplies.id): "endpoint_missing"}
+            states = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.state AS state",
+                {"id": str(supplies.id)},
+            )
+            assert states == [{"state": "approved"}]
+
+            entity = await graph.convert_candidates(entity_only)
+            assert entity.converted_entities == 1
+
+            connected = await graph.convert_candidates(relation_only)
+
+            assert (connected.created_relations, connected.skipped) == (1, {})
+            edges = await store.execute_read(
+                "MATCH (a:_Node {id: $acme})-[r:SUPPLIES_PART]->"
+                "(c:_Node:Component) RETURN c.id AS target",
+                {"acme": str(acme_id)},
+            )
+            assert edges == [{"target": str(rotor.id)}]
+        finally:
+            await store.close()
+
+    async def test_batch_property_sets_value_on_entity_converted_in_same_run(
+        self,
+    ) -> None:
+        """A property whose holder is approved with it lands on that entity."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        grace = CandidateRecord(
+            kind="entity",
+            label="Person",
+            text="Grace",
+            reason="entity_band",
+            confidence=0.4,
+            chunk_id=chunk_id,
+        )
+        score = CandidateRecord(
+            kind="property",
+            label="review_score",
+            text="42",
+            source_text="Grace",
+            source_label="Person",
+            reason="property",
+            confidence=0.7,
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([grace, score])
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[grace.id, score.id]
+            )
+            assert approval.outcome.skipped == {}
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": [
+                        {
+                            "label": "Person",
+                            "override": True,
+                            "properties": {"review_score": {"type": "integer"}},
+                        }
+                    ],
+                    "relations": [],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+
+            converted = await graph.convert_candidates(approval.patch)
+
+            assert (converted.converted_entities, converted.set_properties) == (1, 1)
+            values = await store.execute_read(
+                "MATCH (e:_Node:Person {id: $id}) RETURN e.review_score AS score",
+                {"id": str(grace.id)},
+            )
+            assert values == [{"score": 42}]
+
+            repeated = await graph.convert_candidates(approval.patch)
+
+            assert (repeated.converted_entities, repeated.set_properties) == (0, 0)
+        finally:
+            await store.close()
+
     async def test_batch_approval_keeps_properties_and_prefers_stored_entities(
         self,
     ) -> None:
@@ -765,6 +1008,307 @@ class TestCandidateReview:
                 {"id": str(pending.id)},
             )
             assert rows == [{"label": "Component", "state": "pending"}]
+        finally:
+            await store.close()
+
+    async def test_candidate_patch_caps_descriptions_like_approval(self) -> None:
+        """The patch builder limits type descriptions the same way approval does."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([rotor])
+            await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id],
+                type_descriptions={"entity": {"Component": "A part."}},
+            )
+
+            patch = await candidate_patch(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id],
+                type_descriptions={"entity": {"Component": "x" * 600}},
+            )
+
+            assert patch.additions["entities"] == [
+                {"label": "Component", "description": "x" * 500}
+            ]
+        finally:
+            await store.close()
+
+    async def test_rename_respects_a_reviewed_relation_stored_under_text_key(
+        self,
+    ) -> None:
+        """A rename onto an approved relation's stored key is refused."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, ada_id, beacon_id = uuid4(), uuid4(), uuid4()
+        reviewed = CandidateRecord(
+            kind="relation",
+            label="MENTORS",
+            source_text="Ada",
+            source_label="Person",
+            target_text="Beacon",
+            target_label="Organization",
+            reason="unresolved_endpoint",
+            chunk_id=chunk_id,
+        )
+        pending = reviewed.model_copy(update={"id": uuid4(), "label": "MENTOR"})
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(p:_Node:Person {id: $ada, name: 'Ada', "
+                "merge_key: 'Person:ada', merge_count: 1, source_chunk_ids: []}), "
+                "(o:_Node:Organization {id: $beacon, name: 'Beacon', "
+                "merge_key: 'Organization:beacon', merge_count: 1, "
+                "source_chunk_ids: []}), "
+                "(:_MergeAlias {merge_key: 'Person:ada', entity_id: $ada}), "
+                "(:_MergeAlias {merge_key: 'Organization:beacon', entity_id: $beacon})",
+                {
+                    "chunk": str(chunk_id),
+                    "ada": str(ada_id),
+                    "beacon": str(beacon_id),
+                },
+            )
+            await store.upsert_candidates([reviewed, pending])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[reviewed.id],
+                type_descriptions={"relation": {"MENTORS": "A person mentors."}},
+            )
+            assert approval.outcome.changed == [reviewed.key]
+
+            outcome = await relabel_candidates(
+                store, kind="relation", from_label="MENTOR", to_label="MENTORS"
+            )
+
+            assert outcome.changed == []
+            assert outcome.skipped == {
+                pending.key: "destination is approved or rejected"
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.label AS label, "
+                "c.state AS state",
+                {"id": str(pending.id)},
+            )
+            assert rows == [{"label": "MENTOR", "state": "pending"}]
+        finally:
+            await store.close()
+
+    async def test_proposal_merged_into_declared_type_group_stays_visible(
+        self,
+    ) -> None:
+        """A group with a proposal stays listed when a band record sorts first."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        band = CandidateRecord(
+            id=UUID(int=1),
+            kind="entity",
+            label="Organization",
+            text="Acme",
+            reason="entity_band",
+            confidence=0.4,
+            chunk_id=chunk_id,
+        )
+        proposal = CandidateRecord(
+            id=UUID(int=2),
+            kind="entity",
+            label="Company",
+            text="Acme",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([band, proposal])
+            await relabel_candidates(
+                store, kind="entity", from_label="Company", to_label="Organization"
+            )
+
+            listed = await list_candidates(
+                store,
+                CandidateQuery(kind="entity", label="Organization"),
+                schema=DEFAULT_SCHEMA,
+            )
+
+            assert [group.key for group in listed] == ["entity|organization|acme"]
+        finally:
+            await store.close()
+
+    async def test_group_with_an_unresolvable_member_is_not_approved(self) -> None:
+        """Approving a group checks every member, not only the selected records."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        sibling = supplies.model_copy(update={"id": uuid4(), "target_label": "Widget"})
+        assert sibling.key == supplies.key
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []}), "
+                "(:_MergeAlias {merge_key: 'Organization:acme', entity_id: $acme})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies, sibling])
+
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+
+            assert approval.outcome.changed == [rotor.key]
+            assert approval.outcome.skipped == {str(supplies.id): "endpoint_unresolved"}
+            assert approval.patch is not None
+            assert approval.patch.additions["relations"] == []
+            states = await store.execute_read(
+                "MATCH (c:Candidate) WHERE c.id IN $ids "
+                "RETURN c.id AS id, c.state AS state",
+                {"ids": [str(supplies.id), str(sibling.id)]},
+            )
+            assert sorted((row["id"], row["state"]) for row in states) == sorted(
+                [(str(supplies.id), "pending"), (str(sibling.id), "pending")]
+            )
+        finally:
+            await store.close()
+
+    async def test_approval_skips_a_candidate_reviewed_after_selection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent rejection does not abort approval of the rest of the batch."""
+        store = build_test_store()
+        async with store:
+            chunk_id = uuid4()
+            first = CandidateRecord(
+                kind="entity",
+                label="Organization",
+                text="Acme",
+                reason="entity_band",
+                chunk_id=chunk_id,
+            )
+            second = first.model_copy(update={"id": uuid4(), "text": "Globex"})
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([first, second])
+            original_read = store.execute_read
+            selected = False
+
+            async def reject_after_selection(query, parameters=None):
+                nonlocal selected
+                rows = await original_read(query, parameters)
+                if not selected:
+                    selected = True
+                    await reject_candidates(store, keys=[first.key])
+                return rows
+
+            monkeypatch.setattr(store, "execute_read", reject_after_selection)
+
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[first.id, second.id]
+            )
+
+            assert approval.outcome.changed == [second.key]
+            assert approval.outcome.skipped == {str(first.id): "no longer pending"}
+            assert approval.patch is not None
+            assert approval.patch.candidate_ids == [second.id]
+
+    async def test_rename_refuses_destination_rejected_after_it_was_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A destination rejected by another reviewer mid-rename is not written onto."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        source = CandidateRecord(
+            kind="entity",
+            label="Gadget",
+            text="Lamp",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        destination = source.model_copy(update={"id": uuid4(), "label": "Item"})
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([source, destination])
+            run_in_transaction = store.run_in_transaction
+
+            async def reject_after_read(work):
+                async def work_with_concurrent_reject(transaction):
+                    read = transaction.execute_read
+
+                    async def read_then_reject(query, params):
+                        rows = await read(query, params)
+                        await reject_candidates(store, keys=[destination.key])
+                        return rows
+
+                    monkeypatch.setattr(transaction, "execute_read", read_then_reject)
+                    return await work(transaction)
+
+                return await run_in_transaction(work_with_concurrent_reject)
+
+            monkeypatch.setattr(store, "run_in_transaction", reject_after_read)
+
+            outcome = await relabel_candidates(
+                store, kind="entity", from_label="Gadget", to_label="Item"
+            )
+
+            assert outcome.changed == []
+            assert outcome.skipped == {
+                source.key: "destination is approved or rejected"
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.label AS label, "
+                "c.state AS state",
+                {"id": str(source.id)},
+            )
+            assert rows == [{"label": "Gadget", "state": "pending"}]
         finally:
             await store.close()
 

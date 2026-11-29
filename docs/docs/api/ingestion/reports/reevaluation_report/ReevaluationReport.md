@@ -27,6 +27,7 @@ Report from Graph.reevaluate().
   because no LLM settings were found.
 - [**unchanged_count**](#agrag-ingestion-reports-reevaluation_report-ReevaluationReport-unchanged_count) (<code>int</code>) – Input entities with no incident added or removed
   edge.
+- [**refused_matches**](#agrag-ingestion-reports-reevaluation_report-ReevaluationReport-refused_matches) (<code>int</code>) – Confirmed matches the admission check refused.
 
 ## `cap_truncated_pairs` \{#agrag-ingestion-reports-reevaluation_report-ReevaluationReport-cap_truncated_pairs}
 
@@ -68,6 +69,12 @@ matches_removed: list[UUID] = Field(default_factory=list)
 
 ```python
 matches_unverified: list[UUID] = Field(default_factory=list)
+```
+
+## `refused_matches` \{#agrag-ingestion-reports-reevaluation_report-ReevaluationReport-refused_matches}
+
+```python
+refused_matches: int = 0
 ```
 
 ## `unchanged_count` \{#agrag-ingestion-reports-reevaluation_report-ReevaluationReport-unchanged_count}
