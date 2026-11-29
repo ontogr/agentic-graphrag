@@ -171,8 +171,18 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         assert "untrusted data" in batch.instructions
         properties = batch.output_schema["properties"]
+        assert isinstance(properties, dict)
         assert "entities" in properties
-        labels = properties["entities"]["items"]["properties"]["label"]["enum"]
+        entity_schema = properties["entities"]
+        assert isinstance(entity_schema, dict)
+        items_schema = entity_schema["items"]
+        assert isinstance(items_schema, dict)
+        entity_properties = items_schema["properties"]
+        assert isinstance(entity_properties, dict)
+        label_schema = entity_properties["label"]
+        assert isinstance(label_schema, dict)
+        labels = label_schema["enum"]
+        assert isinstance(labels, list)
         assert env.person in labels
         assert any(entry.get("label") == env.person for entry in batch.schema_types)
         assert all(item.content_version for item in batch.items)
@@ -231,7 +241,9 @@ class TestClientModelWork:
         )
         assert record["accepted"] == 1
         assert record["repeated_accepted"] == 0
-        assert record["entity_count"] >= 1
+        entity_count = record["entity_count"]
+        assert isinstance(entity_count, int)
+        assert entity_count >= 1
 
     async def test_unknown_label_and_text_outside_chunk_are_refused(
         self, env: _Env
