@@ -72,7 +72,7 @@ test:
 # Dist needs still keep the groups in separate invocations, mirroring the suite
 # matrix in .github/workflows/integration.yml. Each case has its own store, so a
 # group marker only controls where a case runs, not what data it sees. The worker
-# count bounds the number of Neo4j containers a run keeps at once.
+# count bounds the number of graph containers a run keeps at once.
 test-integration: test-isolation
 	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks -v -n 4 --dist loadscope \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \

@@ -172,14 +172,24 @@ class TestParallelStoreIsolation:
         await vector_store.initialize()
         try:
             await _write_case_data(case, store, vector_store)
-            written.write_text(case)
+            environment = _subprocess_environment()
+            endpoint = (
+                environment["FALKORDB_URL"]
+                if environment["MCP_GRAPH_STORE"] == "falkordb"
+                else environment["NEO4J_URI"]
+            )
+            pending = written.with_suffix(".pending")
+            pending.write_text(endpoint)
+            pending.replace(written)
 
-            await _wait_for(directory / f"{other}.written", other, "its writes")
+            peer = directory / f"{other}.written"
+            await _wait_for(peer, other, "its writes")
+            assert peer.read_text() != endpoint
             await _assert_case_data(case, store, vector_store)
 
             completed = subprocess.run(
                 [sys.executable, "-c", _SUBPROCESS_SCRIPT],
-                env=_subprocess_environment(),
+                env=environment,
                 cwd=coordination_dir,
                 capture_output=True,
                 text=True,

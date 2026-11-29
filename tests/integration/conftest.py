@@ -85,8 +85,9 @@ def pytest_runtest_makereport() -> Generator[
     """Attach failed case diagnostics before per-case cleanup removes its store."""
     report = yield
     isolation = current_isolation()
-    if report.failed and isolation is not None and isolation.container is not None:
-        report.sections.append(("isolated Neo4j logs", isolation.container.logs()))
+    if report.failed and isolation is not None:
+        for container in isolation.containers:
+            report.sections.append((f"{container.name} logs", container.logs()))
     return report
 
 

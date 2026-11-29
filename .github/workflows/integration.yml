@@ -50,12 +50,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each entry runs as its own job on its own runner. Every Neo4j case
-        # gets a throwaway Community container with fresh data, started on first
-        # use and removed at case teardown. Cases that do not use a graph start
-        # no container. FalkorDB cases get a fresh graph and external vector
-        # cases a fresh collection namespace. Worker counts bound the number of
-        # containers a job runs at once.
+        # Each entry runs as its own job on its own runner. A case starts its
+        # graph container on first use and removes it at teardown. Cases that
+        # use external vector stores get their own collection namespace.
+        # Worker counts bound how many containers a job runs at once.
         # backend sets AGRAG_TEST_BACKENDS for the run. Tests that depend on
         # Neo4j-only behavior carry the neo4j_only marker and skip elsewhere.
         # dist picks the xdist scheduler per entry. loadgroup is needed where a
@@ -137,7 +135,7 @@ jobs:
             paths: "tests/integration/test_store_isolation.py"
             workers: 2
             dist: loadgroup
-            services: falkordb qdrant
+            services: qdrant
             vector_store: qdrant
             timeout: 60
           - name: cutover-concurrency
@@ -152,14 +150,14 @@ jobs:
             paths: "tests/integration/ingestion/test_cutover_job_concurrency.py"
             workers: 0
             dist: loadscope
-            services: falkordb
+            services: ""
             timeout: 60
           - name: graph-store
             backend: falkordb
             paths: "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
             workers: 4
             dist: loadgroup
-            services: falkordb
+            services: ""
             timeout: 60
           - name: vector-seam
             backend: neo4j
@@ -173,35 +171,35 @@ jobs:
             paths: "tests/integration/vectordb"
             workers: 0
             dist: loadgroup
-            services: falkordb
+            services: ""
             timeout: 60
           - name: evidence-search
             backend: falkordb
             paths: "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py"
             workers: 4
             dist: loadgroup
-            services: falkordb
+            services: ""
             timeout: 60
           - name: evidence-graph
             backend: falkordb
             paths: "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py"
             workers: 4
             dist: loadgroup
-            services: falkordb
+            services: ""
             timeout: 60
           - name: agents
             backend: falkordb
             paths: "tests/integration/agents"
             workers: 0
             dist: loadscope
-            services: falkordb
+            services: ""
             timeout: 60
           - name: ingestion
             backend: falkordb
             paths: "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
             workers: 4
             dist: loadscope
-            services: falkordb
+            services: ""
             timeout: 60
           - name: vector-qdrant
             backend: neo4j
@@ -223,7 +221,7 @@ jobs:
       UV_PYTHON: "3.12"
       AGRAG_TEST_BACKENDS: ${{ matrix.suite.backend }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
-      ISOLATION_CONTAINER_PREFIX: agrag-it-neo4j-${{ github.run_id }}-${{ github.run_attempt }}-
+      ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
       AGRAG_TEST_VECTOR_STORES: ${{ matrix.suite.vector_store || 'fake' }}
       QDRANT_URL: http://localhost:7961
       QDRANT_COLLECTION_PREFIX: ci_qdrant
@@ -235,7 +233,6 @@ jobs:
       NEO4J_USERNAME: neo4j
       NEO4J_PASSWORD: ci-test-password
       NEO4J_DATABASE: neo4j
-      FALKORDB_URL: redis://localhost:6379
       WEAVIATE_MODE: custom
       WEAVIATE_URL: http://localhost:8080
       WEAVIATE_GRPC_PORT: "50051"
@@ -253,6 +250,10 @@ jobs:
       - name: Pull Neo4j image
         if: ${{ matrix.suite.backend == 'neo4j' }}
         run: docker pull neo4j:5.26.0-community
+
+      - name: Pull FalkorDB image
+        if: ${{ matrix.suite.backend == 'falkordb' }}
+        run: docker pull falkordb/falkordb:v4.22.2
 
       # Started without --wait so service boot overlaps with the uv and Python
       # setup and `make sync` steps below, instead of running after them.
@@ -431,7 +432,7 @@ jobs:
     env:
       UV_PYTHON: "3.12"
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
-      ISOLATION_CONTAINER_PREFIX: agrag-it-neo4j-${{ github.run_id }}-${{ github.run_attempt }}-
+      ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
       # Backend credentials below are fixed, throwaway values scoped to this
       # ephemeral job's own Docker network, not secrets.
       NEO4J_URI: bolt://localhost:7687

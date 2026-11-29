@@ -26,8 +26,7 @@ def selected_backend() -> str:
 def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
     """Build a store bound to the endpoints of the running test case.
 
-    A Neo4j store uses a Community container started for this case. A FalkorDB
-    store uses a graph name unique to this case and dropped at teardown.
+    The selected graph backend runs in a container assigned to this case.
 
     Args:
         tracer: Opens the spans the store produces.
