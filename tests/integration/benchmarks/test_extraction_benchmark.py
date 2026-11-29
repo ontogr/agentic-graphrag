@@ -126,6 +126,49 @@ class TestExtractionBenchmark:
         assert written.dataset_sha256 == sha256_file(FIXTURE)
         assert written.code.git_dirty is False
 
+    async def test_a_changed_schema_leaves_a_different_record_identity(
+        self, tmp_path: Path
+    ) -> None:
+        """The record distinguishes runs whose schema would change extraction."""
+        item = ExtractionGold(
+            id="1",
+            text="Ada Lovelace",
+            gold=ExtractionResult(
+                entities=[_entity(0, 3), _entity(4, 12)],
+                relations=[],
+                extractor_name="gold",
+            ),
+        )
+        labels = {"model_id": "stub-model", "provider": "stub"}
+        options = {
+            "dataset_sha256": sha256_file(FIXTURE),
+            "code": make_code(),
+            "extractor_settings": {},
+            "results_dir": tmp_path / "results",
+            "reports_dir": tmp_path / "reports",
+        }
+        original, _ = await run_extraction(
+            "kpi_edgar", _StubExtractor(item), labels, [item], SCHEMA, **options
+        )
+        changed_schema = SCHEMA.model_copy(
+            update={
+                "entities": [
+                    EntityType(label="Person", description="A different person.")
+                ]
+            }
+        )
+        changed, _ = await run_extraction(
+            "kpi_edgar",
+            _StubExtractor(item),
+            labels,
+            [item],
+            changed_schema,
+            **options,
+        )
+
+        assert original.schema_sha256 != changed.schema_sha256
+        assert original.dataset_sha256 == changed.dataset_sha256
+
     async def test_reversed_endpoints_count_for_an_undirected_relation(
         self, tmp_path: Path
     ) -> None:
