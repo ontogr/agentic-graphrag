@@ -16,6 +16,7 @@ from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
+from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
 from agrag.mcp_server.settings import McpServerSettings
@@ -54,6 +55,33 @@ def register_graph_write_tools(
             raise ToolError("the document key is outside the configured scope")
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
+
+    async def start_add(kind: str, document_key: str, text: str) -> CallToolResult:
+        options = ReadOptions()
+        normalized, normalization = normalize_inline_text(text, options)
+        document = build_prose_document(
+            source=SourceRef(uri=document_key, extension=".txt"),
+            text=normalized,
+            encoding="utf-8",
+            source_format=SourceFormat.TXT,
+            loader_name="inline",
+            opts=options,
+            title=document_key,
+            sections=text_sections(normalized),
+        ).model_copy(
+            update={
+                "normalization": normalization,
+                "document_key": document_key,
+            }
+        )
+
+        async def add(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("adding document")
+            await slot.write(lambda graph: graph.add(documents=[document]))
+            return {"document_key": document_key}
+
+        job = await jobs.start(kind, add)
+        return bounded_value(settings.max_response_chars, job)
 
     @server.tool(
         annotations=_WRITE,
@@ -99,31 +127,26 @@ def register_graph_write_tools(
     ) -> Annotated[CallToolResult, Any]:
         """Start a job that adds or changes one text document."""
         await check_document_write(document_key)
-        options = ReadOptions()
-        normalized, normalization = normalize_inline_text(text, options)
-        document = build_prose_document(
-            source=SourceRef(uri=document_key, extension=".txt"),
-            text=normalized,
-            encoding="utf-8",
-            source_format=SourceFormat.TXT,
-            loader_name="inline",
-            opts=options,
-            title=document_key,
-            sections=text_sections(normalized),
-        ).model_copy(
-            update={
-                "normalization": normalization,
-                "document_key": document_key,
-            }
-        )
+        return await start_add("add_document", document_key, text)
 
-        async def add(handle: JobHandle) -> dict[str, Any]:
-            await handle.progress("adding document")
-            await slot.write(lambda graph: graph.add(documents=[document]))
-            return {"document_key": document_key}
-
-        job = await jobs.start("add_document", add)
-        return bounded_value(settings.max_response_chars, job)
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Add one UTF-8 text file from the working directory or from a directory "
+            "in MCP_INGEST_ROOTS, as a background job. Read the job with get_job. "
+            "The document key is the file's resolved path."
+        ),
+    )
+    async def add_file(
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+    ) -> Annotated[CallToolResult, Any]:
+        """Start a job that adds the text of one file under a configured root."""
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        document_key, text = read_ingest_file(settings, path)
+        if not await slot.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
+        return await start_add("add_file", document_key, text)
 
     @server.tool(
         annotations=_WRITE,

@@ -303,6 +303,7 @@ class TestToolListing:
         names = sorted(tool.name for tool in listing.tools)
         assert names == [
             "add_document",
+            "add_file",
             "cancel_job",
             "check_citations",
             "continue_decision_review",

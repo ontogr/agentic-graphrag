@@ -79,6 +79,7 @@ class TestStdioSession:
 
         assert sorted(tool.name for tool in listing.tools) == [
             "add_document",
+            "add_file",
             "cancel_job",
             "check_citations",
             "continue_decision_review",
