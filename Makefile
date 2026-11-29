@@ -1,4 +1,4 @@
-.PHONY: bench-lite bench bench-dry bench-clean test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: bench-lite bench bench-dry bench-clean test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -57,9 +57,9 @@ sync-docs-pins:
 
 COV_ARGS ?=
 COV_MAP_DIR ?= reports
-# Each database-backed case gets a fresh store. The worker count bounds the
-# number of containers a run starts, and the run token lets parallel cases
-# coordinate in the isolation proof.
+# Each graph case starts its own store on first use. The worker count bounds the
+# number of containers a run has at once, and the run token names those
+# containers and lets parallel cases coordinate in the isolation proof.
 AGRAG_TEST_BACKENDS ?= neo4j
 AGRAG_TEST_ISOLATION_RUN ?= $(shell python3 -c "import uuid; print(uuid.uuid4().hex)")
 export AGRAG_TEST_BACKENDS AGRAG_TEST_ISOLATION_RUN
@@ -71,17 +71,24 @@ test:
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# Dist needs still keep the two groups in separate invocations, mirroring the
-# suite matrix in .github/workflows/integration.yml. Each case has its own store,
-# so a group marker only controls where a case runs, not what data it sees. The
-# worker count bounds the number of Neo4j containers started in one run.
-test-integration:
-	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks tests/integration/test_store_isolation.py -v -n 4 --dist loadscope \
+# Dist needs still keep the groups in separate invocations, mirroring the suite
+# matrix in .github/workflows/integration.yml. Each case has its own store, so a
+# group marker only controls where a case runs, not what data it sees. The worker
+# count bounds the number of Neo4j containers a run keeps at once.
+test-integration: test-isolation
+	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks -v -n 4 --dist loadscope \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-integration-results-ingestion.xml
 	uv run pytest tests/integration/retrieval tests/integration/graphdb tests/integration/cypher -v -n 4 --dist loadgroup \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-integration-results-graph.xml
+
+# The probe's two barrier cases must land on different workers, so this module
+# uses load rather than the loadscope the other suites use.
+test-isolation:
+	uv run pytest tests/integration/test_store_isolation.py -v -n 2 --dist load \
+		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
+		$(COV_ARGS) --junitxml=pytest-isolation-results.xml
 
 # Every E2E case gets its own store, so the shards can use parallel workers.
 # CI runs the same tests as parallel shards, one runner per shard.
@@ -161,7 +168,7 @@ test-cov-map-suites:
 	uv run pytest tests/unit -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra -n auto --dist loadscope" $(COV_ARGS) --junitxml=$(COV_MAP_DIR)/junit-unit.xml
 	$(MAKE) test-integration COV_ARGS="$(COV_ARGS)"
 	$(MAKE) test-e2e COV_ARGS="$(COV_ARGS)"
-	mv -f pytest-integration-results-ingestion.xml pytest-integration-results-graph.xml pytest-e2e-results.xml $(COV_MAP_DIR)/
+	mv -f pytest-integration-results-ingestion.xml pytest-integration-results-graph.xml pytest-isolation-results.xml pytest-e2e-results.xml $(COV_MAP_DIR)/
 
 test-all: test test-integration test-e2e
 

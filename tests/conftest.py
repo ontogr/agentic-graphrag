@@ -13,14 +13,10 @@ FAKE_EMBEDDING_DIMENSIONS = 4
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Register the backend and store-isolation markers."""
+    """Register the graph-backend marker."""
     config.addinivalue_line(
         "markers",
         "neo4j_only: Depends on Neo4j-only behavior; skipped on other graph backends",
-    )
-    config.addinivalue_line(
-        "markers",
-        "isolate_server: Needs a service instance that no other test case uses",
     )
 
 

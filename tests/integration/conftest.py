@@ -18,7 +18,6 @@ import pytest_asyncio
 from tests.integration._backend import selected_backend
 from tests.integration._isolation import (  # noqa: F401
     TestIsolation,
-    isolated_store_pool,
     reset_isolation,
     set_isolation,
 )
@@ -53,21 +52,15 @@ _EVAL_TREE = "/tests/integration/eval/"
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def isolated_backends(
-    request: pytest.FixtureRequest,
-) -> AsyncGenerator[TestIsolation, None]:
+async def isolated_backends() -> AsyncGenerator[TestIsolation, None]:
     """Reserve fresh store endpoints and namespaces for one test case.
 
     The environment is patched before the case builds a store or starts a
-    server subprocess, and restored after teardown. Reruns get a new context
-    and therefore a fresh store.
+    server subprocess, and restored after teardown. A graph service starts only
+    when the case asks for one, and reruns get a new context with a new store.
     """
     run_id = f"it_{uuid4().hex[:12]}"
-    isolation = TestIsolation(
-        run_id=run_id,
-        backend=selected_backend(),
-        server_wide=request.node.get_closest_marker("isolated_server") is not None,
-    )
+    isolation = TestIsolation(run_id=run_id, backend=selected_backend())
     isolation.patch.setenv("AGRAG_TEST_RUN_ID", run_id)
     isolation.patch.setenv("FALKORDB_GRAPH", isolation.falkor_graph)
     for name in ("qdrant", "milvus", "weaviate"):
@@ -76,7 +69,6 @@ async def isolated_backends(
         )
     token = set_isolation(isolation)
     try:
-        isolation.ensure_provisioned()
         yield isolation
     finally:
         try:

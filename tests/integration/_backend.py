@@ -2,8 +2,8 @@
 
 ``AGRAG_TEST_BACKENDS`` names the backend for the whole run: ``neo4j`` (the
 default) or ``falkordb``. Tests that depend on Neo4j-only behavior carry the
-``neo4j_only`` marker and are skipped on any other backend. Store construction
-uses the endpoints of the running test case, set up before any client connects.
+``neo4j_only`` marker and are skipped on any other backend. Every store is
+bound to the endpoints of the running test case.
 """
 
 import asyncio
@@ -14,9 +14,8 @@ from contextlib import asynccontextmanager
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
-from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStore
-from tests.integration._isolation import current_isolation
+from tests.integration._isolation import IsolationSetupError, current_isolation
 
 
 def selected_backend() -> str:
@@ -27,24 +26,25 @@ def selected_backend() -> str:
 def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
     """Build a store bound to the endpoints of the running test case.
 
-    A Neo4j store uses a Community container cleared for this case. A FalkorDB
-    store uses a graph name unique to this case and dropped at teardown. Without
-    an isolation context, the store uses the configured endpoints.
+    A Neo4j store uses a Community container started for this case. A FalkorDB
+    store uses a graph name unique to this case and dropped at teardown.
 
     Args:
         tracer: Opens the spans the store produces.
 
     Returns:
         A store that is not connected yet.
+
+    Raises:
+        IsolationSetupError: No test case is active, so a store would fall back
+            to the configured database and share data with another case.
     """
     isolation = current_isolation()
-    if isolation is not None:
-        if selected_backend() == "falkordb":
-            return isolation.build_falkor_store(tracer=tracer)
-        return isolation.build_neo4j_store(tracer=tracer)
+    if isolation is None:
+        raise IsolationSetupError("no active test isolation context")
     if selected_backend() == "falkordb":
-        return build_graph_store("falkordb", tracer=tracer)
-    return build_graph_store("neo4j", tracer=tracer)
+        return isolation.build_falkor_store(tracer=tracer)
+    return isolation.build_neo4j_store(tracer=tracer)
 
 
 @asynccontextmanager
@@ -52,15 +52,17 @@ async def isolated_test_store() -> AsyncIterator[tuple[GraphStore, dict[str, str
     """Yield an unconnected store whose data no other test shares.
 
     The store and the variables that point a server subprocess at it come from
-    the same isolation context. Teardown of that context clears the data.
+    the same isolation context. Teardown of that context removes the graph.
 
     Yields:
         The store, and the variables that point a server subprocess at the same
         data.
     """
-    store = build_test_store()
     isolation = current_isolation()
-    environment = isolation.subprocess_environment() if isolation else {}
+    if isolation is None:
+        raise IsolationSetupError("no active test isolation context")
+    store = build_test_store()
+    environment = isolation.subprocess_environment()
     try:
         yield store, environment
     finally:

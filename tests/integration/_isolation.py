@@ -1,21 +1,20 @@
-"""Give every collected integration test case its own store state.
+"""Give every integration test case its own isolated store state.
 
-Neo4j Community serves one database per process, so each xdist worker owns a
-throwaway Community container whose data is cleared before a case starts. A
-case that changes server-wide settings gets a container of its own that is
-removed when the case ends. FalkorDB cases use a graph name that no other case
-uses, and external vector adapters register their collection names so teardown
-can delete them. All endpoints are set through the test's environment before a
-store or a server subprocess initializes, so a subprocess sees the same store
-as the test that started it.
+Neo4j Community serves one database per process, so a graph-backed case starts
+a throwaway Community container that no other case uses. FalkorDB cases use a
+graph name unique to the case, and external vector adapters register their
+collection names so teardown can delete them. Every endpoint is set through the
+test's environment before a store or a server subprocess initializes, so a
+subprocess sees the same store as the test that started it. The container name
+carries the run token, which lets CI remove only the containers its job owns.
 """
 
 from __future__ import annotations
 
+import os
 import secrets
 import subprocess
 import time
-from collections.abc import Iterator
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from uuid import uuid4
@@ -24,7 +23,6 @@ import pytest
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.vector_record import VectorKind
-from agrag.cypher.entities import is_safe_identifier
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.graphdb.neo4j import Neo4jGraphStore
@@ -41,6 +39,17 @@ _READY_TIMEOUT = 120.0
 _VECTOR_STORE_NAMES = ("qdrant", "milvus", "weaviate")
 
 
+class IsolationSetupError(RuntimeError):
+    """An isolated store could not be started or cleaned up for a test case."""
+
+
+def _container_name_prefix() -> str:
+    """Return the Docker name prefix for containers owned by this run."""
+    token = os.environ.get("AGRAG_TEST_ISOLATION_RUN", "")
+    safe = "".join(char if char.isalnum() or char in "-_" else "-" for char in token)
+    return f"{_CONTAINER_PREFIX}{safe}-" if safe else _CONTAINER_PREFIX
+
+
 def _build_vector_store(name: str, prefix: str) -> VectorStore:
     """Build an unregistered client used only to delete a test's collections."""
     if name == "qdrant":
@@ -48,10 +57,6 @@ def _build_vector_store(name: str, prefix: str) -> VectorStore:
     if name == "milvus":
         return MilvusVectorStore(settings=MilvusSettings(collection_prefix=prefix))
     return WeaviateVectorStore(settings=WeaviateSettings(collection_prefix=prefix))
-
-
-class IsolationSetupError(RuntimeError):
-    """An isolated store could not be started for a test case."""
 
 
 @dataclass
@@ -84,7 +89,7 @@ class Neo4jContainer:
                 server did not become ready within the startup timeout.
         """
         password = secrets.token_urlsafe(18)
-        name = f"{_CONTAINER_PREFIX}{uuid4().hex[:12]}"
+        name = f"{_container_name_prefix()}{uuid4().hex[:12]}"
         started = subprocess.run(
             [
                 "docker",
@@ -135,6 +140,16 @@ class Neo4jContainer:
             raise IsolationSetupError(f"could not start {name}: {error}") from error
         return container
 
+    @property
+    def settings(self) -> Neo4jSettings:
+        """Return connection settings that route a client to this container."""
+        return Neo4jSettings(
+            uri=self.uri,
+            username=self.username,
+            password=self.password,
+            database=self.database,
+        )
+
     def _wait_ready(self) -> None:
         """Wait until a Bolt handshake with the generated password succeeds."""
         from neo4j import GraphDatabase  # noqa: PLC0415
@@ -155,40 +170,7 @@ class Neo4jContainer:
 
     def build_store(self, tracer: Tracer | None = None) -> GraphStore:
         """Build a graph store bound to this container."""
-        settings = Neo4jSettings(
-            uri=self.uri,
-            username=self.username,
-            password=self.password,
-            database=self.database,
-        )
-        return Neo4jGraphStore(settings=settings, tracer=tracer)
-
-    def clear(self) -> None:
-        """Delete all data, constraints and indexes before the next case."""
-        from neo4j import GraphDatabase  # noqa: PLC0415
-
-        driver = GraphDatabase.driver(self.uri, auth=(self.username, self.password))
-        try:
-            with driver.session(database=self.database) as session:
-                session.run("MATCH (n) DETACH DELETE n").consume()
-                constraint_names = session.run(
-                    "SHOW CONSTRAINTS YIELD name RETURN name"
-                ).values("name")
-                for name in constraint_names:
-                    if is_safe_identifier(name):
-                        session.run(f"DROP CONSTRAINT {name} IF EXISTS").consume()
-                index_rows = session.run(
-                    "SHOW INDEXES YIELD name, type, owningConstraint "
-                    "RETURN name, type, owningConstraint"
-                )
-                for row in index_rows:
-                    name = row["name"]
-                    if row["type"] == "LOOKUP" or row["owningConstraint"] is not None:
-                        continue
-                    if is_safe_identifier(name):
-                        session.run(f"DROP INDEX {name} IF EXISTS").consume()
-        finally:
-            driver.close()
+        return Neo4jGraphStore(settings=self.settings, tracer=tracer)
 
     def stop(self) -> None:
         """Remove the container and its data."""
@@ -200,47 +182,6 @@ class Neo4jContainer:
         )
 
 
-class _ContainerPool:
-    """Own the containers a single pytest worker process uses."""
-
-    def __init__(self) -> None:
-        """Create an empty pool."""
-        self.shared: Neo4jContainer | None = None
-        self.dedicated: list[Neo4jContainer] = []
-
-    def acquire(self, *, dedicated: bool = False) -> Neo4jContainer:
-        """Return a container, starting one if the worker has none yet."""
-        if not dedicated and self.shared is not None:
-            return self.shared
-        container = Neo4jContainer.start()
-        if dedicated:
-            self.dedicated.append(container)
-        else:
-            self.shared = container
-        return container
-
-    def close(self) -> None:
-        """Remove every container this worker started."""
-        for container in (self.shared, *self.dedicated):
-            if container is not None:
-                container.stop()
-
-
-_pool: list[_ContainerPool] = []
-
-
-@pytest.fixture(scope="session", autouse=True)
-def isolated_store_pool() -> Iterator[None]:
-    """Own the Neo4j containers of one worker and remove them at session end."""
-    pool = _ContainerPool()
-    _pool.append(pool)
-    try:
-        yield
-    finally:
-        pool.close()
-        _pool.remove(pool)
-
-
 @dataclass
 class TestIsolation:
     """Endpoints and namespaces reserved for one collected test case.
@@ -248,22 +189,16 @@ class TestIsolation:
     Attributes:
         run_id: Token unique to this case, used in graph and collection names.
         backend: The graph backend selected for the run.
-        server_wide: Whether the case needs its own server instance.
         patch: Restores the environment after the case.
-        container: The worker's shared container, once a case has used it.
-        dedicated: A single-use container for a server-wide case.
-        cleared: Whether the shared container was cleared for this case.
+        container: This case's Neo4j container, once it needs a graph store.
         falkor_used: Whether this case opened a FalkorDB graph.
         vector_names: External vector adapters and prefixes this case opened.
     """
 
     run_id: str
     backend: str
-    server_wide: bool = False
     patch: pytest.MonkeyPatch = field(default_factory=pytest.MonkeyPatch)
     container: Neo4jContainer | None = None
-    dedicated: Neo4jContainer | None = None
-    cleared: bool = False
     falkor_used: bool = False
     vector_names: list[tuple[str, str]] = field(default_factory=list)
 
@@ -278,34 +213,21 @@ class TestIsolation:
         return f"iso_{self.run_id}"
 
     def neo4j_container(self) -> Neo4jContainer:
-        """Return a cleared Neo4j container for this case.
+        """Start this case's container on first use and point the env at it.
+
+        Returns:
+            A container that no other case uses.
 
         Raises:
-            IsolationSetupError: No container pool is active or startup failed.
+            IsolationSetupError: Startup failed for this case's container.
         """
-        if not _pool:
-            raise IsolationSetupError("the store pool is not active")
-        if self.dedicated is None and self.server_wide:
-            self.dedicated = _pool[0].acquire(dedicated=True)
-        if self.dedicated is not None:
-            container = self.dedicated
-        else:
-            if self.container is None:
-                self.container = _pool[0].acquire()
-            if not self.cleared:
-                self.container.clear()
-                self.cleared = True
-            container = self.container
-        self.patch.setenv("NEO4J_URI", container.uri)
-        self.patch.setenv("NEO4J_USERNAME", container.username)
-        self.patch.setenv("NEO4J_PASSWORD", container.password)
-        self.patch.setenv("NEO4J_DATABASE", container.database)
-        return container
-
-    def ensure_provisioned(self) -> None:
-        """Start and clear the graph service this case will use."""
-        if self.backend == "neo4j":
-            self.neo4j_container()
+        if self.container is None:
+            self.container = Neo4jContainer.start()
+        self.patch.setenv("NEO4J_URI", self.container.uri)
+        self.patch.setenv("NEO4J_USERNAME", self.container.username)
+        self.patch.setenv("NEO4J_PASSWORD", self.container.password)
+        self.patch.setenv("NEO4J_DATABASE", self.container.database)
+        return self.container
 
     def build_neo4j_store(self, tracer: Tracer | None = None) -> GraphStore:
         """Build a graph store bound to this case's Neo4j container."""
@@ -328,20 +250,22 @@ class TestIsolation:
     def subprocess_environment(self) -> dict[str, str]:
         """Return the variables that point a subprocess at this case's stores."""
         environment = {"AGRAG_TEST_RUN_ID": self.run_id}
-        container = self.dedicated or self.container
-        if self.backend == "falkordb":
-            environment.update(
-                {
-                    "MCP_GRAPH_STORE": "falkordb",
-                    "FALKORDB_GRAPH": self.falkor_graph,
-                }
-            )
-        if self.backend != "falkordb" and container is not None:
+        container = None
+        if self.backend != "falkordb":
+            container = self.neo4j_container()
             environment.update(
                 {
                     "NEO4J_URI": container.uri,
                     "NEO4J_USERNAME": container.username,
+                    "NEO4J_PASSWORD": container.password,
                     "NEO4J_DATABASE": container.database,
+                }
+            )
+        else:
+            environment.update(
+                {
+                    "MCP_GRAPH_STORE": "falkordb",
+                    "FALKORDB_GRAPH": self.falkor_graph,
                 }
             )
         for name in _VECTOR_STORE_NAMES:
@@ -349,21 +273,61 @@ class TestIsolation:
         return environment
 
     async def teardown(self) -> None:
-        """Delete external collections, drop the Falkor graph, restore env."""
+        """Release this case's vector data, graph and environment.
+
+        Environment restoration and graph removal run even when a vector
+        collection cannot be deleted. Cleanup errors are reported together
+        after every resource has been released.
+
+        Raises:
+            IsolationSetupError: One or more cleanup operations failed.
+        """
+        errors: list[str] = []
         for name, prefix in self.vector_names:
-            store = _build_vector_store(name, prefix)
-            await store.initialize()
             try:
-                for kind in VectorKind:
-                    await store.delete_collection(kind)
-            finally:
-                await store.close()
+                store = _build_vector_store(name, prefix)
+                await store.initialize()
+                try:
+                    for kind in VectorKind:
+                        await store.delete_collection(kind)
+                finally:
+                    await store.close()
+            except Exception as error:
+                errors.append(f"vector store {name} prefix {prefix}: {error}")
         if self.backend == "falkordb" and self.falkor_used:
-            await _drop_falkor_graph(self.falkor_graph)
-        if self.dedicated is not None and _pool:
-            self.dedicated.stop()
-            _pool[0].dedicated.remove(self.dedicated)
+            try:
+                await _drop_falkor_graph(self.falkor_graph)
+            except Exception as error:
+                errors.append(f"FalkorDB graph {self.falkor_graph}: {error}")
+        if self.container is not None:
+            try:
+                self.container.stop()
+            except Exception as error:
+                errors.append(f"Neo4j container {self.container.name}: {error}")
         self.patch.undo()
+        if errors:
+            raise IsolationSetupError(
+                f"cleanup for case {self.run_id} failed: " + "; ".join(errors)
+            )
+
+
+def require_neo4j_settings() -> Neo4jSettings:
+    """Return the Neo4j settings of the running case for a direct client.
+
+    Returns:
+        Settings that route a raw driver to this case's container.
+
+    Raises:
+        IsolationSetupError: No case is active, so the configured default
+            database would be shared with other cases.
+    """
+    isolation = current_isolation()
+    if isolation is None:
+        raise IsolationSetupError(
+            "no active test isolation context; refusing to use the default "
+            "Neo4j database"
+        )
+    return isolation.neo4j_container().settings
 
 
 async def _drop_falkor_graph(graph: str) -> None:

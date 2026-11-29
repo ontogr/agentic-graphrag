@@ -50,11 +50,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each entry runs as its own job on its own runner. Neo4j cases use a
-        # throwaway Community container per worker, cleared before each case;
-        # other cases use only the services they need from Compose. FalkorDB
-        # cases get a fresh graph and external vector cases a fresh collection
-        # namespace. Worker counts bound the number of containers in a job.
+        # Each entry runs as its own job on its own runner. Every Neo4j case
+        # gets a throwaway Community container with fresh data, started on first
+        # use and removed at case teardown. Cases that do not use a graph start
+        # no container. FalkorDB cases get a fresh graph and external vector
+        # cases a fresh collection namespace. Worker counts bound the number of
+        # containers a job runs at once.
         # backend sets AGRAG_TEST_BACKENDS for the run. Tests that depend on
         # Neo4j-only behavior carry the neo4j_only marker and skip elsewhere.
         # dist picks the xdist scheduler per entry. loadgroup is needed where a
@@ -114,10 +115,29 @@ jobs:
             timeout: 60
           - name: pipeline
             backend: neo4j
-            paths: "tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/test_store_isolation.py --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
+            paths: "tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
             workers: 4
             dist: loadscope
             services: ""
+            timeout: 60
+          # The probe uses a barrier between two cases, so those cases must run
+          # on different workers. loadscope would put the whole module on one
+          # worker; load spreads its cases over the two workers. Two extra cases
+          # have no barrier and prove that successive cases on one worker get
+          # fresh stores too.
+          - name: store-isolation
+            backend: neo4j
+            paths: "tests/integration/test_store_isolation.py"
+            workers: 2
+            dist: load
+            services: ""
+            timeout: 60
+          - name: store-isolation
+            backend: falkordb
+            paths: "tests/integration/test_store_isolation.py"
+            workers: 2
+            dist: load
+            services: falkordb
             timeout: 60
           - name: cutover-concurrency
             backend: neo4j
@@ -202,6 +222,7 @@ jobs:
       UV_PYTHON: "3.12"
       AGRAG_TEST_BACKENDS: ${{ matrix.suite.backend }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      ISOLATION_CONTAINER_PREFIX: agrag-it-neo4j-${{ github.run_id }}-${{ github.run_attempt }}-
       AGRAG_TEST_VECTOR_STORES: ${{ matrix.suite.vector_store || 'fake' }}
       QDRANT_URL: http://localhost:7961
       QDRANT_COLLECTION_PREFIX: ci_qdrant
@@ -226,9 +247,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Started without --wait so image pulls and service boot overlap with the
-      # uv and Python setup and `make sync` steps below, instead of running
-      # after them.
+      # Pull the image once per job so each case starts a fresh container from
+      # a local image instead of waiting on a registry pull.
+      - name: Pull Neo4j image
+        if: ${{ matrix.suite.backend == 'neo4j' }}
+        run: docker pull neo4j:5.26.0-community
+
+      # Started without --wait so service boot overlaps with the uv and Python
+      # setup and `make sync` steps below, instead of running after them.
       - name: Start backend services
         if: ${{ matrix.suite.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml up -d ${{ matrix.suite.services }}
@@ -293,8 +319,12 @@ jobs:
       - name: Collect isolated container logs
         if: failure()
         run: |
-          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
-            docker logs "$name" || true
+          names=$(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}')
+          if [ -z "$names" ]; then echo "No isolated containers owned by this job"; fi
+          for name in $names; do
+            echo "=== $name ==="
+            docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" || true
+            docker logs "$name" 2>&1 || true
           done
 
       - name: Stop backend services
@@ -304,7 +334,7 @@ jobs:
       - name: Remove isolated containers
         if: always()
         run: |
-          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+          for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
             docker rm -f "$name" || true
           done
 
@@ -400,6 +430,7 @@ jobs:
     env:
       UV_PYTHON: "3.12"
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      ISOLATION_CONTAINER_PREFIX: agrag-it-neo4j-${{ github.run_id }}-${{ github.run_attempt }}-
       # Backend credentials below are fixed, throwaway values scoped to this
       # ephemeral job's own Docker network, not secrets.
       NEO4J_URI: bolt://localhost:7687
@@ -413,7 +444,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Started without --wait so image pulls overlap with the uv and Python
+      # Pull the image once per shard so each case starts a fresh container
+      # from a local image instead of waiting on a registry pull.
+      - name: Pull Neo4j image
+        run: docker pull neo4j:5.26.0-community
+
+      # Started without --wait so service boot overlaps with the uv and Python
       # setup below.
       - name: Start backend services
         if: ${{ matrix.shard.services != '' }}
@@ -491,8 +527,12 @@ jobs:
       - name: Collect isolated container logs
         if: failure()
         run: |
-          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
-            docker logs "$name" || true
+          names=$(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}')
+          if [ -z "$names" ]; then echo "No isolated containers owned by this job"; fi
+          for name in $names; do
+            echo "=== $name ==="
+            docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" || true
+            docker logs "$name" 2>&1 || true
           done
 
       - name: Stop backend services
@@ -502,7 +542,7 @@ jobs:
       - name: Remove isolated containers
         if: always()
         run: |
-          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+          for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
             docker rm -f "$name" || true
           done
 
