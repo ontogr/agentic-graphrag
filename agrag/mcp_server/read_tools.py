@@ -1,16 +1,19 @@
 """Register bounded evidence, history, and decision read tools."""
 
 import asyncio
+import json
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.candidates.review import list_candidates as list_candidate_groups
 from agrag.candidates.search import search_candidates
+from agrag.common.data_models.candidate import CandidateRecord
+from agrag.common.data_models.candidate_review import CandidateGroup
 from agrag.common.data_models.decision import (
     ConflictList,
     DecisionHit,
@@ -21,7 +24,11 @@ from agrag.common.data_models.decision import (
 )
 from agrag.common.data_models.document import DocumentSummary
 from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
-from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.evidence import (
+    EvidenceSearchMode,
+    SourceState,
+    SourceStatus,
+)
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
 from agrag.common.data_models.scope import parse_document_scope
@@ -48,6 +55,7 @@ from agrag.evidence import (
 from agrag.evidence import (
     search_themes as search_themes_evidence,
 )
+from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
     DEFAULT_MAX_EDGES,
     DEFAULT_MAX_NODES,
@@ -88,7 +96,7 @@ from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.canonical import dump_schema
 from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.formats.owl import loads_owl
-from agrag.schema.loader import load_schema
+from agrag.schema.loader import SHIPPED_SCHEMA_NAMES, load_schema
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
@@ -99,6 +107,27 @@ _READ_ONLY = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+
+
+class DocumentListing(SourceStatus):
+    """A page of visible documents, or the status of one document."""
+
+    document_key: str = ""
+    state: SourceState = SourceState.UNKNOWN
+    result: list[DocumentSummary] | None = None
+
+
+class CandidateList(BaseModel):
+    """A page of candidate groups or lexical search hits."""
+
+    result: list[CandidateGroup | CandidateRecord] = Field(default_factory=list)
+
+
+class SchemaPreview(BaseModel):
+    """The canonical schema and warnings from a schema preview."""
+
+    canonical: dict[str, Any] = Field(alias="schema")
+    warnings: list[str] = Field(default_factory=list)
 
 
 def register_evidence_read_tools(
@@ -437,6 +466,58 @@ def _in_scope(scope: frozenset[str], document_key: str) -> bool:
     )
 
 
+def _check_extends(value: Any) -> None:
+    """Reject extends values that could make the schema loader read a file."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "extends":
+                _check_extends_value(item)
+            else:
+                _check_extends(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_extends(item)
+
+
+def _check_extends_value(value: Any) -> None:
+    """Allow only a shipped name or inline JSON as an extends value."""
+    if value is None:
+        return
+    if isinstance(value, (dict, list)):
+        _check_extends(value)
+        return
+    if isinstance(value, str):
+        text = value.strip()
+        if text in SHIPPED_SCHEMA_NAMES:
+            return
+        if not text.startswith(("{", "[")):
+            raise ToolError("schema extends must be a shipped name or inline JSON")
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ToolError(f"invalid inline schema extends: {exc.msg}") from None
+        _check_extends(parsed)
+        return
+    raise ToolError("schema extends must be a shipped name or inline JSON")
+
+
+def _inline_schema_source(source: str) -> str | dict[str, Any] | list[Any]:
+    """Accept only a shipped schema name or in-memory JSON from a client."""
+    text = source.strip()
+    if text in SHIPPED_SCHEMA_NAMES:
+        return text
+    if not text.startswith(("{", "[")):
+        raise ToolError("schema source must be a shipped name or inline JSON")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid inline schema JSON: {exc.msg}") from None
+    if not isinstance(parsed, (dict, list)):
+        raise ToolError("inline schema JSON must be an object or a list")
+    _check_extends(parsed)
+    return parsed
+
+
 def register_resource_read_tools(
     server: MCPServer,
     store: GraphStore,
@@ -459,7 +540,7 @@ def register_resource_read_tools(
     )
     async def list_documents(
         document_key: Annotated[str | None, Field(max_length=1000)] = None,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, DocumentListing]:
         """List visible documents or read the status of one visible key."""
         if document_key is not None:
             if not _in_scope(settings.scope, document_key):
@@ -477,44 +558,57 @@ def register_resource_read_tools(
     @server.tool(
         annotations=_READ_ONLY,
         description=(
-            "List candidate groups, optionally filtered by a word query. "
-            "The result is bounded by the configured response limit."
+            "List candidate groups from documents in scope, optionally "
+            "filtered by a word query. The result is bounded by the "
+            "configured response limit."
         ),
     )
     async def list_candidates(
         query: Annotated[str | None, Field(max_length=500)] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 100,
         skip: Annotated[int, Field(ge=0)] = 0,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, CandidateList]:
         """List candidates without letting the caller widen document scope."""
+        resolved = await resolve_document_scope(
+            store, settings.scope, timeout=settings.request_deadline_seconds
+        )
+        scope_ids = None if resolved.all_documents else resolved.node_ids
         if query:
             operation = search_candidates(
-                store, query, limit=min(limit, settings.max_hits)
+                store, query, limit=min(limit, settings.max_hits), scope_ids=scope_ids
             )
         else:
-            operation = list_candidate_groups(store, limit=limit, skip=skip)
+            operation = list_candidate_groups(
+                store, limit=limit, skip=skip, scope_ids=scope_ids
+            )
         return await _bounded(settings, operation)
 
     @server.tool(
         annotations=_READ_ONLY,
         description=(
             "Preview a schema source without writing it. Accepts a shipped "
-            "schema name, canonical schema text, or OWL/RDFS Turtle text."
+            "schema name, inline canonical JSON, or OWL/RDFS Turtle text. "
+            "Paths are not accepted."
         ),
     )
     async def preview_schema_source(
         source_type: Literal["agrag", "owl"],
         source: Annotated[str, Field(min_length=1, max_length=200_000)],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, SchemaPreview]:
         """Return the canonical form and warnings for an in-memory schema source."""
+        source_value = (
+            _inline_schema_source(source) if source_type == "agrag" else source
+        )
         try:
             if source_type == "owl":
                 imported = loads_owl(source)
                 canonical = dump_schema(imported.schema)
                 warnings = list(imported.warnings)
             else:
-                canonical = dump_schema(load_schema(source))
+                canonical = dump_schema(load_schema(source_value))
                 warnings = []
+        except ToolError:
+            raise
         except Exception as error:
             raise ToolError(f"could not preview the schema source: {error}") from None
         return bounded_value(
@@ -572,8 +666,8 @@ async def _bounded_attributed(
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
+            response = bounded_value(settings.max_response_chars, value)
+            await attribute_read(history, task_name, delivered_document_keys(value))
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
-    response = bounded_value(settings.max_response_chars, value)
-    await attribute_read(history, task_name, delivered_document_keys(value))
     return response

@@ -51,20 +51,20 @@ The Python functions, the built-in agent, and the MCP server use the same name f
 
 The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `fetch_evidence` takes `max_chars`, and `set_step` takes `result_event_seq`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
-## Settings that turn tools on
+## Tool access
 
 | Tool group | Built-in agent | MCP server |
 |---|---|---|
 | Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. Each entry is an exact key, a folder prefix ending in `/`, or `*` for all documents. |
-| Task and decision read tools | On. `build_agent` sets the project and the agent. | On when both `MCP_PROJECT_ID` and `MCP_AGENT_ID` are set. |
-| Task and decision write tools | On. | On when the read conditions hold and `MCP_READ_ONLY` is `false`. |
-| `reject_decision` | Not offered. | On when the write conditions hold and `MCP_ALLOW_REJECT` is `true`. |
+| Task and decision read tools | On. `build_agent` sets the project and the agent. | On. `MCP_PROJECT_ID` and `MCP_AGENT_ID` default to `default`. |
+| Task and decision write tools | On. | Write calls are refused when `MCP_READ_ONLY` is `true`. |
+| `reject_decision` | Unavailable. | Requires confirmation. |
 
-The MCP server starts read-only. It refuses to start when write access is on and the project or the agent is missing. A tool call cannot widen the document scope or change the project.
+The MCP server registers every tool. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
 
 ## MCP server tools
 
-The MCP server registers the tools below. The last column shows whether the built-in agent offers the same tool. Four tools exist only on MCP: `list_conflicts`, `create_task`, `record_event`, and `reject_decision`.
+The **On the agent** column shows which MCP tools the built-in agent also offers.
 
 | Tool | Group | On the agent | Notes |
 |---|---|---|---|
@@ -93,7 +93,14 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `supersede_decision` | Decision write | Yes | |
 | `reaffirm_decision` | Decision write | Yes | |
 | `continue_decision_review` | Decision write | Yes | |
-| `reject_decision` | Decision write | No, MCP only | Registered only when `MCP_ALLOW_REJECT` is `true`. |
+| `reject_decision` | Decision write | No, MCP only | Requires confirmation. |
+| `redact_event` | Task write | No, MCP only | Removes event content and requires confirmation. |
+| `delete_task` | Task write | No, MCP only | Deletes task history and requires confirmation. |
+| `list_documents` | Graph read | No, MCP only | Lists current documents in scope. |
+| `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
+| `preview_schema_source` | Schema read | No, MCP only | Checks an inline or built-in schema. |
+| `get_job` | Job read | No, MCP only | Reports status and progress. |
+| `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
 
 ## Evidence tools
 
@@ -236,7 +243,7 @@ The task and decision tools act on the configured project, and the document scop
 | `supersede_decision` | Replaces a decision with a new conclusion and keeps the history. | New evidence changes a conclusion. |
 | `reaffirm_decision` | Reaffirms an active decision using current fetched document evidence. | A flagged decision still holds after you read the current text. |
 | `continue_decision_review` | Advances queued review propagation by a bounded amount. The MCP tool takes `limit` from 1 to 100, default 20. | Review flags are still reaching dependent decisions. |
-| `reject_decision` | Rejects a decision and keeps the history. The MCP server offers it only when `MCP_ALLOW_REJECT` is `true`. | A human reviewer overturns a decision. |
+| `reject_decision` | Rejects a decision and keeps the history. The MCP server asks for confirmation. | A human reviewer overturns a decision. |
 
 The request-based MCP writes take a `request_id` of 1 to 64 characters, and a retry with the same id returns the saved result. The agent cannot rely on a decision marked `needs_review` or `unknown`.
 
@@ -313,7 +320,7 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | `reaffirm_decision` | `explanation` | string | required on MCP, default text on the agent | 1 to 4000 characters on MCP. The agent default is `Reaffirmed after current evidence review.` |
 | `reaffirm_decision` | `request_id` | string | required | MCP only. 1 to 64 characters. |
 | `continue_decision_review` | `limit` | integer | 20 | 1 to 100. The agent allows 0 to 50. |
-| `reject_decision` | `decision_id` | UUID | required | MCP only, and only when `MCP_ALLOW_REJECT` is `true`. |
+| `reject_decision` | `decision_id` | UUID | required | MCP only. Requires confirmation. |
 | `reject_decision` | `reason` | string | required | 1 to 4000 characters. |
 | `reject_decision` | `request_id` | string | required | 1 to 64 characters. |
 

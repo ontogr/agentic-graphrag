@@ -87,7 +87,7 @@ from agrag.decisions import (
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
-from agrag.history.retention import REDACTION_MARKER, redact_stored_result
+from agrag.history.retention import _replay_result_json
 
 
 MAX_PAYLOAD_CHARACTERS = 32_000
@@ -437,6 +437,44 @@ class ConversationHistory:
                     "task_name": task_name,
                     "ids": sorted(set(decision_ids)),
                 },
+            )
+            return True
+
+        return bool(await self._store.run_in_transaction(work))
+
+    async def record_source_reads(
+        self, task_name: str, supports: Sequence[SupportInput]
+    ) -> bool:
+        """Persist the documents behind history content delivered to a task.
+
+        The task inherits the documents that the source events and decisions
+        rest on, so copied text stays within their scope. A source without a
+        document list makes this task's list unknown.
+
+        Args:
+            task_name: The task that received the content.
+            supports: The events or decisions whose content was delivered.
+
+        Returns:
+            True when the documents were recorded, False for a missing or
+            hidden task.
+        """
+        if not supports:
+            return False
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
+        if task is None:
+            return False
+        await self._ensure_schema()
+
+        async def work(tx: GraphStoreTransaction) -> bool:
+            await _add_source_provenance(
+                tx,
+                project_id=self._project_id,
+                task_name=task_name,
+                supports=supports,
+                read_keys=set(),
             )
             return True
 
@@ -818,11 +856,9 @@ class ConversationHistory:
         if claim["payload_sha256"] != digest:
             raise _WriteRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
         if claim["result_json"] is not None:
-            result_json = claim["result_json"]
-            if claim["event_pending"] or claim["decision_pending"]:
-                result_json = redact_stored_result(
-                    operation, result_json, REDACTION_MARKER
-                )
+            result_json = await _replay_result_json(
+                tx, self._project_id, operation, claim
+            )
             return result_type.model_validate_json(result_json)
         result = await effect(tx)
         task_id = None

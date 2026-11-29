@@ -12,7 +12,7 @@ from uuid import uuid4
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.common.data_models.mcp_job import McpJob, McpJobState
 from agrag.cypher.cutover_job_write import acquire_lease_query, steal_terminal_job_query
@@ -57,6 +57,13 @@ _TERMINAL_STATES = frozenset(
 _LEASE_TTL_SECONDS = 60
 _RENEW_INTERVAL_SECONDS = 15
 _TERMINAL_JOB_STATES = frozenset({"done", "rolled_back"})
+
+
+class JobCancellation(BaseModel):
+    """The outcome of one job cancellation request."""
+
+    job_id: str
+    cancellation_requested: bool
 
 
 class JobCancelledError(Exception):
@@ -299,7 +306,7 @@ def register_job_tools(
     async def get_job(
         job_id: Annotated[str, Field(min_length=1, max_length=64)],
         wait_seconds: Annotated[int, Field(ge=0, le=20)] = 0,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Return the current state of one job owned by this server's scope."""
         job = await jobs.get(job_id)
         deadline = asyncio.get_running_loop().time() + wait_seconds
@@ -319,7 +326,7 @@ def register_job_tools(
     )
     async def cancel_job(
         job_id: Annotated[str, Field(min_length=1, max_length=64)],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, JobCancellation]:
         """Request cancellation for a job owned by this server's scope."""
         if settings.read_only:
             raise ToolError("the server is read-only")

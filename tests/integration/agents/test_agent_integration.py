@@ -180,6 +180,12 @@ class TestAgentBuildIntegration:
         )
         await publish_fixture_schema(self.store, self.schema)
         self.embedder = _KeywordEmbedder()
+        await Graph.open(
+            schema=self.schema,
+            graph_store=self.store,
+            embedder=self.embedder,
+            extractor=NoEntityExtractor(),
+        )
         self.document_one = f"agent-integration-one-{uuid4().hex[:8]}"
         self.document_two = f"agent-integration-two-{uuid4().hex[:8]}"
         yield
