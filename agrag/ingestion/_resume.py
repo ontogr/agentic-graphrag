@@ -40,6 +40,7 @@ from agrag.ingestion._cutover import (
     parse_commit_plan,
 )
 from agrag.ingestion._pending_rows import rollback_job_rows
+from agrag.ingestion.match_blocks import acquire_match_write_lock
 from agrag.ingestion.settings import CutoverJobSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.observability import get_tracer, record_swallowed_exception
@@ -312,21 +313,27 @@ async def _finish_commit(
                 deletes=plan.vector_deletes,
             )
         )
-        claimed = await graph_store.execute_write(
-            claim_commit_query(),
-            {
-                "job_id": job_id,
-                "expected_lease_token": expected_lease_token,
-                "lease_token": token,
-                "lease_expires_at": lease_expiry_millis(
-                    datetime.now(UTC) + timedelta(seconds=lease_ttl_seconds)
-                ),
-            },
-        )
-        if not claimed:
+
+        async def claim(txn: GraphStoreTransaction) -> bool:
+            await acquire_match_write_lock(txn)
+            rows = await txn.execute_write(
+                claim_commit_query(),
+                {
+                    "job_id": job_id,
+                    "expected_lease_token": expected_lease_token,
+                    "lease_token": token,
+                    "lease_expires_at": lease_expiry_millis(
+                        datetime.now(UTC) + timedelta(seconds=lease_ttl_seconds)
+                    ),
+                },
+            )
+            return bool(rows)
+
+        if not await graph_store.run_in_transaction(claim):
             return False
 
         async def finish(txn: GraphStoreTransaction) -> None:
+            await acquire_match_write_lock(txn)
             await apply_commit_steps(
                 txn,
                 plan=plan,
