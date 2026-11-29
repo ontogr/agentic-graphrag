@@ -1161,9 +1161,7 @@ class TestMcpRetentionTools:
             reused = await client.call_tool(
                 "delete_task", {**arguments, "confirmation_token": token}
             )
-            after = await client.call_tool(
-                "get_task", {"task_name": "delete-target"}
-            )
+            after = await client.call_tool("get_task", {"task_name": "delete-target"})
 
         assert reused.is_error is True
         assert after.structured_content["found"] is True
