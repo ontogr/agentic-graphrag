@@ -14,7 +14,6 @@ Candidate items rejected by the extraction schema.
 **Functions:**
 
 - [**candidate_key**](candidate_key.md) – Build a stable deduplication key for candidate content.
-- [**is_proposable_label**](is_proposable_label.md) – Return whether a new type label can be saved as a candidate.
 - [**normalize_candidate_text**](normalize_candidate_text.md) – Fold case, accents, punctuation and a leading English article.
 
 **Attributes:**

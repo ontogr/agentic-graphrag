@@ -21,7 +21,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from agrag.common.data_models.candidate import (
     CandidateReason,
     CandidateRecord,
-    is_proposable_label,
 )
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
@@ -35,7 +34,13 @@ from agrag.common.data_models.extraction_reply import (
     ReplyEntity,
     ReplyRelation,
 )
-from agrag.common.data_models.graph_schema import GraphSchema, PropertySpec
+from agrag.common.data_models.graph_schema import (
+    RESERVED_ENTITY_LABELS,
+    RESERVED_RELATION_TYPES,
+    GraphSchema,
+    PropertySpec,
+)
+from agrag.cypher.entities import is_safe_identifier
 from agrag.ingestion._gliner_decode import decode_gliner
 from agrag.ingestion._mentions import endpoint_key, locate_mentions
 from agrag.ingestion.settings import ExtractionSettings
@@ -54,6 +59,25 @@ class _CandidateSpec(TypedDict):
 
     label: str
     text: str
+
+
+def _is_proposable_label(
+    label: str, kind: Literal["entity", "relation"], schema: GraphSchema
+) -> bool:
+    """Return whether a new type label can be saved as a candidate.
+
+    The label must be a safe Cypher identifier that the graph does not write
+    itself and the schema does not already declare.
+    """
+    if not is_safe_identifier(label):
+        return False
+    if kind == "entity":
+        return label not in RESERVED_ENTITY_LABELS and label not in {
+            entity.label for entity in schema.entities
+        }
+    return label not in RESERVED_RELATION_TYPES and label not in {
+        relation.label for relation in schema.relations
+    }
 
 
 def _candidate_specs(
@@ -548,7 +572,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if identity in seen_proposals:
             continue
         seen_proposals.add(identity)
-        if not is_proposable_label(proposal.label, "entity", schema):
+        if not _is_proposable_label(proposal.label, "entity", schema):
             dropped[("entity", proposal.label, "invalid_label")] += 1
             continue
         span = locate_mentions([(proposal.label, proposal.text)], chunk.text)[0]
@@ -595,7 +619,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             continue
         seen_relations.add(identity)
         is_proposed = relation.label not in declared
-        if is_proposed and not is_proposable_label(relation.label, "relation", schema):
+        if is_proposed and not _is_proposable_label(relation.label, "relation", schema):
             dropped[("relation", relation.label, "invalid_label")] += 1
             continue
         if not is_proposed:

@@ -8,12 +8,6 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, Field, model_validator
 
-from agrag.common.data_models.graph_schema import (
-    RESERVED_ENTITY_LABELS,
-    RESERVED_RELATION_TYPES,
-    GraphSchema,
-)
-
 
 CANDIDATE_LABEL = "Candidate"
 EVIDENCED_BY = "EVIDENCED_BY"
@@ -60,37 +54,6 @@ def candidate_key(
     else:
         parts = (normalize_candidate_text(subject),)
     return f"{kind}|{label_part}|{'|'.join(parts)}"
-
-
-def is_proposable_label(
-    label: str, kind: Literal["entity", "relation"], schema: GraphSchema
-) -> bool:
-    """Return whether a new type label can be saved as a candidate.
-
-    The check reuses the identifier validation applied to Cypher labels and
-    relationship types, then rejects labels the graph writes itself and labels
-    the schema already declares. The import is local because the validator
-    module imports ``CANDIDATE_LABEL`` from this one.
-
-    Args:
-        label: The type label the model proposed.
-        kind: Whether the label names an entity type or a relation type.
-        schema: The schema whose declared labels are excluded.
-
-    Returns:
-        ``True`` when the label may name a proposed type.
-    """
-    from agrag.cypher.entities import is_safe_identifier  # noqa: PLC0415
-
-    if not is_safe_identifier(label):
-        return False
-    if kind == "entity":
-        return label not in RESERVED_ENTITY_LABELS and label not in {
-            entity.label for entity in schema.entities
-        }
-    return label not in RESERVED_RELATION_TYPES and label not in {
-        relation.label for relation in schema.relations
-    }
 
 
 def _end_reference(entity_id: UUID | None, text: str | None) -> str:
