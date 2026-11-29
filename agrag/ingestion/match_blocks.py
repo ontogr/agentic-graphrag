@@ -204,12 +204,17 @@ async def allow_match(
         Whether a block was removed.
     """
     first, second = sorted((entity_a_id, entity_b_id), key=str)
-    rows = await graph_store.execute_write(
-        delete_keep_apart_query(),
-        {
-            "first_entity_id": str(first),
-            "second_entity_id": str(second),
-            "block_id": str(keep_apart_id(first, second)),
-        },
-    )
-    return bool(rows)
+
+    async def delete(transaction: GraphStoreTransaction) -> bool:
+        await acquire_match_write_lock(transaction)
+        rows = await transaction.execute_write(
+            delete_keep_apart_query(),
+            {
+                "first_entity_id": str(first),
+                "second_entity_id": str(second),
+                "block_id": str(keep_apart_id(first, second)),
+            },
+        )
+        return bool(rows)
+
+    return await graph_store.run_in_transaction(delete)

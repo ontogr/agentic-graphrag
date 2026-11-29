@@ -15,7 +15,12 @@ from agrag.cypher.entities import validate_identifier
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
-from agrag.ingestion.match_blocks import allow_match, write_keep_apart_blocks
+from agrag.graphdb.base import GraphStoreTransaction
+from agrag.ingestion.match_blocks import (
+    acquire_match_write_lock,
+    allow_match,
+    write_keep_apart_blocks,
+)
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
@@ -398,6 +403,56 @@ class TestMatchRebuildIntegration:
                 "MATCH (node:ResolvedEntity) "
                 "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
                 "DETACH DELETE node",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.close()
+
+    async def test_allow_match_waits_for_an_in_flight_match_write(self) -> None:
+        """Lifting a block waits until a match write holding the lock commits."""
+        store = build_test_store()
+        await store.connect()
+        await store.register_labels([MATCH_LOCK_LABEL])
+        await store.setup_constraints()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        locked = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold_match_lock(transaction: GraphStoreTransaction) -> None:
+            await acquire_match_write_lock(transaction)
+            locked.set()
+            await release.wait()
+
+        async def block(transaction: GraphStoreTransaction) -> None:
+            await write_keep_apart_blocks(
+                transaction,
+                [(first.id, second.id)],
+                source=BlockSource.USER,
+                pending_job_id=None,
+            )
+
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store.run_in_transaction(block)
+            holder = asyncio.create_task(store.run_in_transaction(hold_match_lock))
+            await locked.wait()
+            lift = asyncio.create_task(allow_match(store, first.id, second.id))
+
+            done, _ = await asyncio.wait({lift}, timeout=1.0)
+            assert done == set()
+
+            release.set()
+            assert await lift is True
+            await holder
+        finally:
+            release.set()
+            await store.execute_write(f"MATCH (node:{label}) DETACH DELETE node")
+            await store.execute_write(
+                "MATCH (a)-[block:KEEP_APART]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids DELETE block",
                 {"ids": [str(first.id), str(second.id)]},
             )
             await store.close()
