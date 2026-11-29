@@ -285,7 +285,8 @@ def create_task_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
         "goal: $goal, status: $status, event_seq: 0, author: $author, "
-        "created_at: $created_at, read_document_keys: []}) "
+        "created_at: $created_at, read_document_keys: [], "
+        "read_decision_ids: []}) "
         "RETURN t.id AS id"
     )
 
@@ -542,6 +543,26 @@ def union_task_read_keys_query() -> str:
         "UNWIND ($keys + t.read_document_keys) AS k "
         "WITH t, collect(DISTINCT k) AS keys "
         "SET t.read_document_keys = keys"
+    )
+
+
+def union_task_read_decision_ids_query() -> str:
+    """Build the write that adds delivered decision ids to one task.
+
+    Only tasks that already carry a decision-id list are updated. Older tasks
+    are left alone, and the ids are deduplicated in the same statement.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
+        ``$ids``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: $task_name}) "
+        "WHERE t.read_decision_ids IS NOT NULL "
+        "UNWIND ($ids + t.read_decision_ids) AS id "
+        "WITH t, collect(DISTINCT id) AS ids "
+        "SET t.read_decision_ids = ids"
     )
 
 

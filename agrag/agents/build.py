@@ -336,6 +336,7 @@ class _TaskAgent:
             invalid_citations=invalid,
             task={"name": task_name, "last_event_seq": last_seq},
             recording_failures=run_state.recording_failures,
+            decisions_read=list(run_state.decisions_read),
             messages=messages_out,
         )
 

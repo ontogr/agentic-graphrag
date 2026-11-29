@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from agrag.agents.tools.core import make_core_tools
 from agrag.chunking import Chunker
-from agrag.common.data_models.decision import DECISION_LABEL
+from agrag.common.data_models.decision import DECISION_LABEL, EventSupportInput
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.task import EventKind
@@ -279,5 +279,69 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
             "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
             "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c, d",
             {"prefix": prefix},
+        )
+        await store.close()
+
+
+async def test_records_decisions_the_tools_return() -> None:
+    """Decision tools record the ids they deliver and ignore empty searches."""
+    store = build_test_store()
+    project_id = f"core-tools-{uuid4().hex}"
+    task_name = f"task-{uuid4().hex}"
+    history = ConversationHistory(store, project_id=project_id, agent_id="core-tools")
+    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools")
+    try:
+        created = await history.create_task(task_name, "Keep the harbor record.")
+        assert created.recorded
+        event = await history.record_event(
+            task_name, EventKind.NOTE, payload="harbor record is current"
+        )
+        seeded = await decisions.record_decision(
+            task_name,
+            "harbor-policy",
+            "Keep the harbor record.",
+            "The note supports retention.",
+            supports=[EventSupportInput(task_name=task_name, seq=event.event.seq)],
+        )
+        decision_id = str(seeded.decision.id)
+        await store.ensure_fulltext_index(
+            label=DECISION_LABEL, properties=["conclusion", "rationale"]
+        )
+        await await_indexes(store)
+        tools, run_state = make_core_tools(
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            scope=frozenset(),
+            task_name=task_name,
+            history=history,
+            decisions=decisions,
+            fetched_ids=[],
+            fetched_outcomes=[],
+            max_chars=12_000,
+            max_tool_calls=30,
+            retrieval_settings=RetrievalSettings(),
+        )
+        tool_by_name = {item.name: item for item in tools}
+
+        await tool_by_name["search_decisions"].ainvoke({"query": "harbor retention"})
+        await tool_by_name["get_decision"].ainvoke({"decision_id": decision_id})
+        assert run_state.decisions_read == [decision_id]
+
+        await tool_by_name["search_decisions"].ainvoke({"query": "no such decision"})
+        assert run_state.decisions_read == [decision_id]
+    finally:
+        await store.execute_write(
+            "MATCH (d:Decision {project_id: $project_id}) "
+            "OPTIONAL MATCH (d)-[:HAS_SUPPORT]->(s) DETACH DELETE s, d",
+            {"project_id": project_id},
+        )
+        await store.execute_write(
+            "MATCH (t:Task {project_id: $project_id}) "
+            "OPTIONAL MATCH (t)-[:HAS_EVENT]->(e) DETACH DELETE e, t",
+            {"project_id": project_id},
+        )
+        await store.execute_write(
+            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            {"project_id": project_id},
         )
         await store.close()

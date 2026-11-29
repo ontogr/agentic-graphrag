@@ -48,11 +48,13 @@ class TestRunner:
     ):
         """Writes one corpus entry per corpus and sums usage by path."""
         behaviour = Behaviour()
+        behaviour.decisions_read = ["id-1"]
         env, commands = make_environment(tmp_path, behaviour)
 
         record, path = await run("fake", DOMAIN, "lite", options(), env)
 
         assert [c.corpus_id for c in record.corpora] == ["c1", "c2"]
+        assert all(q.decisions_read == ["id-1"] for q in record.questions)
         by_path = record.usage.by_path
         assert by_path["extraction"].llm_calls == 4
         assert by_path["extraction"].input_tokens == 400

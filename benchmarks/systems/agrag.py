@@ -200,6 +200,7 @@ class AgragSystem:
             cited_chunks=chunks,
             non_chunk_citations=0,
             source_chunks=[],
+            decisions_read=list(result["decisions_read"]),
             raw=result,
         )
 

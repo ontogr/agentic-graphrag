@@ -198,6 +198,7 @@ class QuestionRecord(BaseModel):
             An infrastructure failure aborts the run and writes no record.
         flags: Domain facts, such as ``no_chunk_citation``.
         retrieved_chunk_ids: The chunk ids the searches returned, in order.
+        decisions_read: Ids of decisions whose content the agent received.
     """
 
     id: str
@@ -209,6 +210,7 @@ class QuestionRecord(BaseModel):
     llm_calls: int = 0
     latency_s: float = 0.0
     retrieved_chunk_ids: list[str] = Field(default_factory=list)
+    decisions_read: list[str] = Field(default_factory=list)
 
 
 class TraceRef(BaseModel):

@@ -68,7 +68,12 @@ from agrag.evidence.contract import (
 )
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
-from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
+from agrag.mcp_server.attribution import (
+    attribute_decision_read,
+    attribute_read,
+    delivered_decision_ids,
+    delivered_document_keys,
+)
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
@@ -256,7 +261,9 @@ def register_history_read_tools(
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
     ) -> Annotated[CallToolResult, TaskLookup]:
         """Return task state without event bodies."""
-        return await _bounded(settings, history.get_task(task_name))
+        return await _bounded_decision_read(
+            settings, history.get_task(task_name), task_name=task_name, history=history
+        )
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -309,11 +316,14 @@ def register_history_read_tools(
     async def search_decisions(
         query: Annotated[str, Field(min_length=1, max_length=1000)],
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        task_name: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, list[DecisionHit]]:
         """Search decisions in the configured project."""
-        return await _bounded(
+        return await _bounded_decision_read(
             settings,
             decisions.search_decisions(query, limit=min(limit, settings.max_hits)),
+            task_name=task_name,
+            history=history,
         )
 
     @server.tool(
@@ -332,9 +342,15 @@ def register_history_read_tools(
     )
     async def get_decision(
         decision_id: UUID,
+        task_name: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, DecisionLookup]:
         """Return a project-scoped decision lookup."""
-        return await _bounded(settings, decisions.get_decision(decision_id))
+        return await _bounded_decision_read(
+            settings,
+            decisions.get_decision(decision_id),
+            task_name=task_name,
+            history=history,
+        )
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -361,7 +377,12 @@ def register_history_read_tools(
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
     ) -> Annotated[CallToolResult, DecisionPageLookup]:
         """Return bounded decisions and their support history for one task."""
-        return await _bounded(settings, decisions.list_decisions(task_name))
+        return await _bounded_decision_read(
+            settings,
+            decisions.list_decisions(task_name),
+            task_name=task_name,
+            history=history,
+        )
 
     @server.tool(
         annotations=_READ_ONLY, description="List active decisions that need review."
@@ -371,9 +392,11 @@ def register_history_read_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
     ) -> Annotated[CallToolResult, DecisionReviewList]:
         """Return decisions needing review, optionally limited to one task."""
-        return await _bounded(
+        return await _bounded_decision_read(
             settings,
             decisions.list_decisions_for_review(task_name=task_name, limit=limit),
+            task_name=task_name,
+            history=history,
         )
 
 
@@ -382,6 +405,24 @@ async def _bounded(settings: McpServerSettings, operation: Any) -> CallToolResul
     return await bounded_result(
         settings.request_deadline_seconds, settings.max_response_chars, operation
     )
+
+
+async def _bounded_decision_read(
+    settings: McpServerSettings,
+    operation: Any,
+    *,
+    task_name: str | None,
+    history: ConversationHistory,
+) -> CallToolResult:
+    """Bound a decision read, then attribute only the decisions delivered."""
+    try:
+        async with asyncio.timeout(settings.request_deadline_seconds):
+            value = await operation
+    except TimeoutError:
+        raise ToolError("tool operation deadline exceeded") from None
+    response = bounded_value(settings.max_response_chars, value)
+    await attribute_decision_read(history, task_name, delivered_decision_ids(value))
+    return response
 
 
 async def _bounded_attributed(

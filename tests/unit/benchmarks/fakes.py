@@ -124,7 +124,10 @@ class FakeSystem:
         if self.behaviour.infra_error is not None:
             raise self.behaviour.infra_error
         llm_span(self.context.tracer, prompt=20, completion=8)
-        return SystemAnswer(text=f"answer to {question.query}")
+        return SystemAnswer(
+            text=f"answer to {question.query}",
+            decisions_read=list(self.behaviour.decisions_read),
+        )
 
     async def teardown(self) -> None:
         """Close the store."""
@@ -138,6 +141,7 @@ class Behaviour:
         """Start with no failures and nothing seen."""
         self.agent_failures: set[str] = set()
         self.slow: set[str] = set()
+        self.decisions_read: list[str] = []
         self.infra_error: Exception | None = None
         self.asked: list[BenchmarkQuestion] = []
         self.ingests: list[str] = []

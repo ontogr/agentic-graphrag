@@ -25,6 +25,7 @@ class AgentRunResult(TypedDict):
             actual fetched parent here.
         invalid_citations: Cited evidence ids that did not pass validation.
         recording_failures: Descriptions of task writes that did not complete.
+        decisions_read: Ids of decisions whose content the run received.
         task: Task name and latest persisted event sequence.
         messages: Messages produced by the agent.
     """
@@ -41,5 +42,6 @@ class AgentRunResult(TypedDict):
     citations: list[FetchOutcome]
     invalid_citations: list[str]
     recording_failures: list[str]
+    decisions_read: list[str]
     task: AgentTaskRef
     messages: list[Any]

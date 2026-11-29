@@ -89,6 +89,7 @@ class TestAgragSystem:
                 )
             ],
             "invalid_citations": [],
+            "decisions_read": ["id-1"],
             "task": {"name": "q", "last_event_seq": 0},
             "messages": [],
         }
@@ -104,6 +105,7 @@ class TestAgragSystem:
         )
         assert answer.non_chunk_citations == 0
         assert answer.source_chunks == []
+        assert answer.decisions_read == ["id-1"]
         assert evidence_id in answer.text
         assert seen["payload"] == {"task_name": "q", "question": "second"}
         assert QUESTION.query == "second"

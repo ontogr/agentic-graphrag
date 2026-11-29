@@ -40,6 +40,7 @@ class SystemAnswer:
         non_chunk_citations: The number of citations that are not chunks.
         source_chunks: The chunks that cited entities and relations were extracted
             from.
+        decisions_read: Ids of decisions whose content the run received.
         raw: The system's own result, for graders that need more than the text.
     """
 
@@ -47,6 +48,7 @@ class SystemAnswer:
     cited_chunks: list[CitedChunk] = field(default_factory=list)
     non_chunk_citations: int = 0
     source_chunks: list[CitedChunk] = field(default_factory=list)
+    decisions_read: list[str] = field(default_factory=list)
     raw: Any = None
 
 

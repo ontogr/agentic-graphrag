@@ -411,6 +411,7 @@ async def _grade(
         status="ok",
         flags=grade.flags,
         scores=grade.scores,
+        decisions_read=answer.decisions_read,
     )
 
 

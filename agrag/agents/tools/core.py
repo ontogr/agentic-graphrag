@@ -90,6 +90,25 @@ def _note_read_keys(run_state: RunState, keys: Sequence[str | None]) -> None:
     run_state.read_document_keys.update(key for key in keys if key)
 
 
+async def _note_decision_read(
+    run_state: RunState,
+    history: ConversationHistory,
+    task_name: str,
+    decision_ids: Sequence[str],
+) -> None:
+    """Record delivered decision ids on the run and on its task."""
+    new_ids = [
+        str(item) for item in decision_ids if str(item) not in run_state.decisions_read
+    ]
+    if not new_ids:
+        return
+    run_state.decisions_read.extend(new_ids)
+    try:
+        await history.record_decision_reads(task_name, new_ids)
+    except Exception as exc:  # noqa: BLE001 - a store error must flag the run
+        run_state.fail_recording(f"decision reads: {exc!r}")
+
+
 def make_core_tools(  # noqa: PLR0915
     *,
     graph_store: GraphStore,
@@ -512,6 +531,12 @@ def make_core_tools(  # noqa: PLR0915
             if hit.decision.review_state.value == "clear"
             and all(support.current for support in hit.decision.supports)
         ]
+        await _note_decision_read(
+            run_state,
+            history,
+            bound_task_name,
+            [str(hit["decision"]["id"]) for hit in usable],
+        )
         return json.dumps(usable)
 
     @tool
@@ -547,7 +572,12 @@ def make_core_tools(  # noqa: PLR0915
             parsed_id = UUID(decision_id)
         except ValueError:
             return "decision_id must be a UUID."
-        return (await decisions.get_decision(parsed_id)).model_dump_json()
+        lookup = await decisions.get_decision(parsed_id)
+        if lookup.decision is not None:
+            await _note_decision_read(
+                run_state, history, bound_task_name, [str(lookup.decision.id)]
+            )
+        return lookup.model_dump_json()
 
     @tool
     async def list_support_history(
@@ -572,6 +602,13 @@ def make_core_tools(  # noqa: PLR0915
         page = await decisions.list_decisions(
             task_name, include_history=include_history
         )
+        if page.found:
+            await _note_decision_read(
+                run_state,
+                history,
+                bound_task_name,
+                [str(decision.id) for decision in page.page.decisions],
+            )
         return page.model_dump_json()
 
     @tool
@@ -581,6 +618,12 @@ def make_core_tools(  # noqa: PLR0915
             return "Limit must be between 1 and 50."
         page = await decisions.list_decisions_for_review(
             task_name=task_name, limit=limit
+        )
+        await _note_decision_read(
+            run_state,
+            history,
+            bound_task_name,
+            [str(decision.id) for decision in page.decisions],
         )
         return page.model_dump_json()
 
