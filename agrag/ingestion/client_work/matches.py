@@ -131,10 +131,10 @@ def _outcome(item_id: str, status: ItemStatus, error: str = "") -> ItemOutcome:
     return {"item_id": item_id, "status": status, "error": error}
 
 
-async def _pair_version(
+async def _pair_facts(
     graph_store: GraphStore, a_id: UUID, b_id: UUID, similarity: float
-) -> str:
-    """Hash the current text and neighbor context of one pair."""
+) -> dict[str, object]:
+    """Collect the text and neighbor context one pair's verdict depends on."""
     entities = await load_entities(graph_store, [a_id, b_id])
     chunk_ids = [
         entities[entity_id].source_chunk_ids[0]
@@ -168,18 +168,19 @@ async def _pair_version(
         graph_store=graph_store,
         exclude_relation_types=SYSTEM_RELATION_TYPES,
     )
-    return fingerprint_of(
-        {
-            "pair": [str(a_id), str(b_id)],
-            "entity_a": entities[a_id].name if a_id in entities else "",
-            "context_a": context_by_id[a_id],
-            "neighbors_a": neighbors.get(a_id, []),
-            "entity_b": entities[b_id].name if b_id in entities else "",
-            "context_b": context_by_id[b_id],
-            "neighbors_b": neighbors.get(b_id, []),
-            "similarity": similarity,
-        }
-    )
+    return {
+        "pair": [str(a_id), str(b_id)],
+        "similarity": similarity,
+        "entities": [
+            {
+                "id": str(entity_id),
+                "name": entities[entity_id].name if entity_id in entities else "",
+                "context": context_by_id[entity_id],
+                "neighbors": neighbors.get(entity_id, []),
+            }
+            for entity_id in (a_id, b_id)
+        ],
+    }
 
 
 async def list_pending_matches(
@@ -199,15 +200,12 @@ async def list_pending_matches(
     for row in rows:
         a_id, b_id = UUID(str(row["a_id"])), UUID(str(row["b_id"]))
         similarity = float(row["similarity"] or 0.0)
-        version = await _pair_version(graph_store, a_id, b_id, similarity)
+        facts = await _pair_facts(graph_store, a_id, b_id, similarity)
         items.append(
             {
                 "item_id": str(row["pair_id"]),
-                "content_version": version,
-                "input": {
-                    "pair": [str(a_id), str(b_id)],
-                    "similarity": similarity,
-                },
+                "content_version": fingerprint_of(facts),
+                "input": facts,
             }
         )
     return items
@@ -259,7 +257,8 @@ async def apply_match_verdict(  # noqa: PLR0911
     row = rows[0]
     a_id, b_id = UUID(str(row["a_id"])), UUID(str(row["b_id"]))
     similarity = float(row["similarity"] or 0.0)
-    if await _pair_version(graph_store, a_id, b_id, similarity) != content_version:
+    facts = await _pair_facts(graph_store, a_id, b_id, similarity)
+    if fingerprint_of(facts) != content_version:
         return _outcome(item_id, ItemStatus.STALE, "the pair's inputs have changed")
 
     if row["state"] == "checked":

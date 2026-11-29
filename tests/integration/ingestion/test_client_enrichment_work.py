@@ -457,3 +457,28 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
+
+    async def test_listed_match_carries_the_text_its_version_hashes(self) -> None:
+        """A listed pair includes the entity text used for its content version."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+            items = await list_pending_matches(store, limit=10)
+            names = sorted(
+                str(entity["name"]) for entity in items[0]["input"]["entities"]
+            )
+            assert names == ["Ada", "Ada Lovelace"]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
