@@ -261,6 +261,10 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 
 The server reads `NEO4J_*` or `FALKORDB_*` according to `MCP_GRAPH_STORE`, along with `EMBEDDING_*`. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` selects the backend only for MCP. Python callers select it with `build_graph_store("neo4j")` or `build_graph_store("falkordb")`.
 
+### File ingestion roots
+
+The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server opens a file beneath a matching root one component at a time and refuses symbolic links, parent paths, glob patterns, and paths that leave every root. The resolved path becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
+
 ## Weaviate
 
 Class: `WeaviateSettings` in `agrag.vectordb.weaviate`. Prefix: `WEAVIATE_`.

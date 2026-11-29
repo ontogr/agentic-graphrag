@@ -103,15 +103,19 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `delete_document` | Destructive | No | Removes a document. `purge` also deletes every stored version. Asks for confirmation. |
 | `replace_schema` | Destructive | No | Replaces the stored schema. Asks for confirmation. |
 
-## Graph writes and confirmation
+## Graph writes
 
-Graph writes need a server with `MCP_READ_ONLY` set to `false`. The server refuses a write before it starts a job when the server is read-only, when the document key is outside the scope, or when the graph has no schema.
+`set_initial_schema` publishes the first schema on an empty graph. It requires scope `*` because the schema applies to every document. The server refuses a schema that names an external base. `add_document` and `update_document` take text under a document key. `delete_document` and `replace_schema` change the graph and ask the client to confirm.
 
-A write returns a job id at once. Read the job with `get_job` until its state is `done`, `failed`, `cancelled`, or `interrupted`. One write job runs at a time, and a job keeps running after the client disconnects.
+A graph write needs a writable server, a document key inside the configured scope, and a stored schema. The server checks these before it starts the write. A write that finds another schema published first fails instead of replacing that schema.
 
-A destructive tool does not change anything on its first call. A client that supports form elicitation receives a prompt. Any other client receives the preview and a `confirmation_token`. A second call with that token runs the change. A token works once, expires after ten minutes, and stops working when the previewed state changes. The job checks the state again before it changes the graph.
+Graph writes run without a provider call. Extraction uses the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 
-Graph writes do not call an LLM. Extraction uses the local GLiNER model, which needs the `extract` extra.
+## File ingestion roots
+
+`add_file` reads one UTF-8 file and stores it under its resolved absolute path. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
+
+The file is opened one path component at a time beneath a matching root. Parent paths, glob patterns, symbolic links, and files outside the roots are refused. The resolved path becomes the document key, and the server checks the document scope before it opens the file. The file text is ingested locally with the same extraction model as other writes, so adding a file makes no provider call.
 
 ## Evidence tools
 

@@ -112,6 +112,14 @@ A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetc
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 
+## Write and ingest documents
+
+A writable server can set the first schema with `set_initial_schema` and add or change documents with `add_document`, `update_document`, and `add_file`. Install the `extract` extra so the server can use the local GLiNER model. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
+
+`add_file` reads a UTF-8 file from the working directory or from a directory in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server opens each path beneath a matching root one component at a time. Parent paths, glob patterns, symbolic links, and files outside every root are refused.
+
+The [tools reference](../reference/tools.mdx#graph-writes) lists the graph write tools.
+
 ## Read a graph with Weaviate vectors
 
 Install the `weaviate` extra beside the graph and MCP extras. Set `MCP_VECTOR_STORE=weaviate` and the same `WEAVIATE_MODE`, `WEAVIATE_URL`, `WEAVIATE_COLLECTION_PREFIX`, and credentials used for ingestion. Custom deployments also need `WEAVIATE_GRPC_PORT`. The server validates placement before serving requests. A different prefix, store, or embedding configuration cannot read that graph's vectors.
