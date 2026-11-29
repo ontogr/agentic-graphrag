@@ -162,9 +162,11 @@ async def _resolve_group_rows(
     rows: list[dict[str, str | None]] = []
     skipped: dict[str, str] = {}
     for record in eligible:
-        result = resolved[record.id]
+        result = resolved.get(record.id)
         key = keys[record.id]
-        if key in blocked:
+        if result is None:
+            skipped[str(record.id)] = "no longer pending"
+        elif key in blocked:
             skipped[str(record.id)] = blocked[key]
         elif isinstance(result, str):
             skipped[str(record.id)] = result

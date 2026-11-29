@@ -749,6 +749,11 @@ class TestCandidatesE2E:
             type_descriptions=_PART_TYPES,
         )
         assert approval.patch is not None
+        component = approval.patch.additions["entities"][0]
+        component["parents"] = [env.organization]
+        component["properties"] = {
+            "part_number": {"type": "string", "description": "Supplier part number"}
+        }
 
         report = await graph.apply_patch(
             approval.patch, export_to=tmp_path / "schema.yaml"
@@ -762,6 +767,14 @@ class TestCandidatesE2E:
         ) == (1, 1)
         stored = await read_stored_schema(env.store)
         assert stored is not None
+        component_type = next(
+            item for item in stored.entities if item.label == "Component"
+        )
+        assert component_type.parents == [env.organization]
+        assert (
+            component_type.properties["part_number"].description
+            == "Supplier part number"
+        )
         assert load_schema(tmp_path / "schema.yaml").model_dump() == (
             stored.model_dump()
         )

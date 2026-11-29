@@ -1214,6 +1214,48 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_approval_skips_a_candidate_reviewed_after_selection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent rejection does not abort approval of the rest of the batch."""
+        store = build_test_store()
+        async with store:
+            chunk_id = uuid4()
+            first = CandidateRecord(
+                kind="entity",
+                label="Organization",
+                text="Acme",
+                reason="entity_band",
+                chunk_id=chunk_id,
+            )
+            second = first.model_copy(update={"id": uuid4(), "text": "Globex"})
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([first, second])
+            original_read = store.execute_read
+            selected = False
+
+            async def reject_after_selection(query, parameters=None):
+                nonlocal selected
+                rows = await original_read(query, parameters)
+                if not selected:
+                    selected = True
+                    await reject_candidates(store, keys=[first.key])
+                return rows
+
+            monkeypatch.setattr(store, "execute_read", reject_after_selection)
+
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[first.id, second.id]
+            )
+
+            assert approval.outcome.changed == [second.key]
+            assert approval.outcome.skipped == {str(first.id): "no longer pending"}
+            assert approval.patch is not None
+            assert approval.patch.candidate_ids == [second.id]
+
     async def test_rename_refuses_destination_rejected_after_it_was_read(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

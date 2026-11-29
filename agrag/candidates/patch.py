@@ -234,7 +234,7 @@ def schema_with_patch(
     relations = {relation["label"]: relation for relation in data["relations"]}
     for entity in patch.additions.get("entities", []):
         entities.setdefault(
-            entity["label"], {**entity, "parents": [], "properties": {}}
+            entity["label"], {"parents": [], "properties": {}, **entity}
         )
     for addition in patch.additions.get("relations", []):
         label = addition["label"]
