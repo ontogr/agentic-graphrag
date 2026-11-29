@@ -18,6 +18,7 @@ import pytest_asyncio
 from tests.integration._backend import selected_backend
 from tests.integration._isolation import (  # noqa: F401
     TestIsolation,
+    current_isolation,
     reset_isolation,
     set_isolation,
 )
@@ -75,6 +76,18 @@ async def isolated_backends() -> AsyncGenerator[TestIsolation, None]:
             await isolation.teardown()
         finally:
             reset_isolation(token)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport() -> Generator[
+    None, pytest.TestReport, pytest.TestReport
+]:
+    """Attach failed case diagnostics before per-case cleanup removes its store."""
+    report = yield
+    isolation = current_isolation()
+    if report.failed and isolation is not None and isolation.container is not None:
+        report.sections.append(("isolated Neo4j logs", isolation.container.logs()))
+    return report
 
 
 @pytest.fixture

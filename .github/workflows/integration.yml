@@ -137,7 +137,8 @@ jobs:
             paths: "tests/integration/test_store_isolation.py"
             workers: 2
             dist: loadgroup
-            services: falkordb
+            services: falkordb qdrant
+            vector_store: qdrant
             timeout: 60
           - name: cutover-concurrency
             backend: neo4j
@@ -335,7 +336,7 @@ jobs:
         if: always()
         run: |
           for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
-            docker rm -f "$name" || true
+            docker rm -fv "$name" || true
           done
 
   benchmark-fixtures:
@@ -543,7 +544,7 @@ jobs:
         if: always()
         run: |
           for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
-            docker rm -f "$name" || true
+            docker rm -fv "$name" || true
           done
 
   # Summarize integration test results. Skips are valid only when the selector

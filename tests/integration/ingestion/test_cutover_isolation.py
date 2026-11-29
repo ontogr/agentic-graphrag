@@ -53,9 +53,9 @@ pytestmark = [
 ]
 
 
-@pytest_asyncio.fixture(scope="module", loop_scope="module")
+@pytest_asyncio.fixture(loop_scope="module")
 async def store() -> AsyncIterator[GraphStore]:
-    """Open one connected store for the module."""
+    """Open the isolated store for the current test."""
     graph_store = build_test_store()
     await graph_store.connect()
     try:

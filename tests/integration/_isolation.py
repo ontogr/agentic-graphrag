@@ -95,7 +95,6 @@ class Neo4jContainer:
                 "docker",
                 "run",
                 "-d",
-                "--rm",
                 "--name",
                 name,
                 "-e",
@@ -131,13 +130,11 @@ class Neo4jContainer:
             )
             container._wait_ready()
         except Exception as error:
-            subprocess.run(
-                ["docker", "rm", "-f", name],
-                capture_output=True,
-                timeout=30,
-                check=False,
-            )
-            raise IsolationSetupError(f"could not start {name}: {error}") from error
+            logs = _neo4j_logs(name)
+            _remove_neo4j(name)
+            raise IsolationSetupError(
+                f"could not start {name}: {error}\n{logs}"
+            ) from error
         return container
 
     @property
@@ -172,14 +169,41 @@ class Neo4jContainer:
         """Build a graph store bound to this container."""
         return Neo4jGraphStore(settings=self.settings, tracer=tracer)
 
+    def logs(self) -> str:
+        """Return the most recent logs while this container still exists."""
+        return _neo4j_logs(self.name)
+
     def stop(self) -> None:
-        """Remove the container and its data."""
-        subprocess.run(
-            ["docker", "rm", "-f", self.name],
+        """Remove this container and its anonymous volumes."""
+        _remove_neo4j(self.name)
+
+
+def _neo4j_logs(name: str) -> str:
+    """Capture startup logs before removing the container."""
+    try:
+        result = subprocess.run(
+            ["docker", "logs", "--tail", "30", name],
             capture_output=True,
-            timeout=60,
+            text=True,
+            timeout=5,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        return "Docker logs timed out."
+    return (result.stdout + result.stderr).strip()
+
+
+def _remove_neo4j(name: str) -> None:
+    """Remove a test container and report a failed cleanup."""
+    result = subprocess.run(
+        ["docker", "rm", "-fv", name],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if result.returncode and "No such container" not in result.stderr:
+        raise IsolationSetupError(f"could not remove {name}: {result.stderr.strip()}")
 
 
 @dataclass
@@ -255,6 +279,7 @@ class TestIsolation:
             container = self.neo4j_container()
             environment.update(
                 {
+                    "MCP_GRAPH_STORE": "neo4j",
                     "NEO4J_URI": container.uri,
                     "NEO4J_USERNAME": container.username,
                     "NEO4J_PASSWORD": container.password,
@@ -262,12 +287,16 @@ class TestIsolation:
                 }
             )
         else:
+            settings = FalkorDBSettings()
             environment.update(
                 {
                     "MCP_GRAPH_STORE": "falkordb",
+                    "FALKORDB_URL": settings.url,
                     "FALKORDB_GRAPH": self.falkor_graph,
                 }
             )
+            if settings.password is not None:
+                environment["FALKORDB_PASSWORD"] = settings.password.get_secret_value()
         for name in _VECTOR_STORE_NAMES:
             environment[f"{name.upper()}_COLLECTION_PREFIX"] = self.vector_prefix
         return environment
@@ -337,7 +366,10 @@ async def _drop_falkor_graph(graph: str) -> None:
     settings = FalkorDBSettings()
     password = settings.password
     async with Redis.from_url(
-        settings.url, password=password.get_secret_value() if password else None
+        settings.url,
+        password=password.get_secret_value() if password else None,
+        socket_connect_timeout=5,
+        socket_timeout=5,
     ) as redis:
         names = await redis.execute_command("GRAPH.LIST")
         known = {name.decode() if isinstance(name, bytes) else name for name in names}

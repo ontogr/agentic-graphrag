@@ -57,12 +57,10 @@ sync-docs-pins:
 
 COV_ARGS ?=
 COV_MAP_DIR ?= reports
-# Each graph case starts its own store on first use. The worker count bounds the
-# number of containers a run has at once, and the run token names those
-# containers and lets parallel cases coordinate in the isolation proof.
+# Each graph case starts its own store on first use. Worker counts bound the
+# number of containers started at the same time.
 AGRAG_TEST_BACKENDS ?= neo4j
-AGRAG_TEST_ISOLATION_RUN ?= $(shell python3 -c "import uuid; print(uuid.uuid4().hex)")
-export AGRAG_TEST_BACKENDS AGRAG_TEST_ISOLATION_RUN
+export AGRAG_TEST_BACKENDS
 
 test:
 	uv run pytest tests/unit \

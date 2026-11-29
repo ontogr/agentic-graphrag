@@ -90,7 +90,11 @@ def _subprocess_environment() -> dict[str, str]:
     if isolation is None:
         raise RuntimeError("the isolation probe has no active isolation context")
     return {
-        **os.environ,
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("NEO4J_", "FALKORDB_", "MCP_GRAPH_STORE"))
+        },
         **isolation.subprocess_environment(),
         "PYTHONPATH": str(_REPO_ROOT),
         "LLM_BASE_URL": "",
@@ -176,7 +180,7 @@ class TestParallelStoreIsolation:
             completed = subprocess.run(
                 [sys.executable, "-c", _SUBPROCESS_SCRIPT],
                 env=_subprocess_environment(),
-                cwd=str(_REPO_ROOT),
+                cwd=coordination_dir,
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -204,6 +208,10 @@ class TestSequentialStoreIsolation:
         )
         await vector_store.initialize()
         try:
+            prior = await store.execute_read(
+                "MATCH (s:IsolationProbe) RETURN s.payload"
+            )
+            assert prior == []
             await _write_case_data(case, store, vector_store)
             await _assert_case_data(case, store, vector_store)
         finally:

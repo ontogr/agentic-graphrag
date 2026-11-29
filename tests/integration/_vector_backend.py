@@ -29,7 +29,9 @@ def build_vector_store(name: str, *, collection_prefix: str = "test") -> VectorS
 
     Args:
         name: Backend name from ``selected_vector_stores``.
-        collection_prefix: Prefix that names this case's collections.
+        collection_prefix: Requested prefix for fake stores and calls outside
+            per-case isolation. Isolated external stores use the case's prefix.
+            Read the returned store's prefix when configuring another client.
 
     Returns:
         A vector store that is not initialized yet.
