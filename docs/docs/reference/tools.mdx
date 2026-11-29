@@ -64,10 +64,10 @@ The MCP server registers every tool. A tool call cannot widen the document scope
 
 ## MCP server tools
 
-The **On the agent** column shows which MCP tools the built-in agent also offers.
+The **On the agent** column shows which MCP tools the built-in agent also offers. The server registers every tool for every client, and `tools/list` does not change between connections.
 
 | Tool | Group | On the agent | Notes |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `search_evidence` | Evidence | Yes | Passage search. |
 | `fetch_evidence` | Evidence | Yes | Takes `max_chars`. |
 | `check_citations` | Evidence | Yes | Compares against the ids this server session fetched. |
@@ -75,7 +75,8 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `explore_relationships` | Evidence | Yes | |
 | `navigate_document_tree` | Evidence | Yes | |
 | `search_themes` | Evidence | Yes | |
-| `get_schema` | Evidence | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
+| `get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
+| `preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |
@@ -93,32 +94,40 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `supersede_decision` | Decision write | Yes | |
 | `reaffirm_decision` | Decision write | Yes | |
 | `continue_decision_review` | Decision write | Yes | |
-| `reject_decision` | Decision write | No, MCP only | Requires confirmation. |
-| `redact_event` | Task write | No, MCP only | Removes event content and requires confirmation. |
-| `delete_task` | Task write | No, MCP only | Deletes task history and requires confirmation. |
+| `reject_decision` | Decision destructive | No, MCP only | Requires confirmation. The agent cannot reject a human decision. |
+| `redact_event` | Task destructive | No, MCP only | Removes event content and requires confirmation. |
+| `delete_task` | Task destructive | No, MCP only | Deletes task history and requires confirmation. |
 | `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. |
 | `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
 | `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
 | `get_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
 | `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
-| `preview_schema_source` | Schema read | No, MCP only | Checks an inline or built-in schema. |
-| `get_job` | Job read | No, MCP only | Reports status and progress. |
+| `get_job` | Job read | No, MCP only | Reports status and progress. `wait_seconds` holds the call open for up to 20 seconds. |
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
 | `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
-| `get_job` | Job | No | Reads one background job. `wait_seconds` holds the call open for up to 20 seconds. |
-| `cancel_job` | Job | No | Asks a running job to stop at its next safe point. |
-| `set_initial_schema` | Graph write | No | Publishes the first schema on an empty graph. Takes a preset name or a schema object. Needs scope `*`. |
-| `add_document` | Graph write | No | Adds or changes one text document under a key. Runs as a job. |
-| `add_file` | Graph write | No | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
-| `update_document` | Graph write | No | Replaces the text of a stored document. Runs as a job. |
-| `delete_document` | Destructive | No | Removes a document. `purge` also deletes every stored version. Asks for confirmation. |
-| `replace_schema` | Destructive | No | Replaces the stored schema. Asks for confirmation. |
+| `apply_schema_additions` | Graph write | No, MCP only | Publishes the first schema on an empty graph, or adds types and properties to a stored one. Never removes or tightens. Runs as a job. Needs scope `*`. |
+| `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. Runs as a job. |
+| `add_file` | Graph write | No, MCP only | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
+| `update_document` | Graph write | No, MCP only | Replaces the text of a stored document. Runs as a job. |
+| `repair_vectors` | Graph write | No, MCP only | Re-embeds missing committed vectors. Runs as a job. Needs scope `*` and an external vector store. |
+| `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
+| `replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |
+| `apply_schema_patch` | Graph destructive | No, MCP only | Publishes an approved schema patch and converts its candidates. Asks for confirmation. Runs as a job. |
+| `review_candidates` | Graph destructive | No, MCP only | Moves candidate groups to approved, or rejects them. Asks for confirmation. |
+| `convert_candidates` | Graph destructive | No, MCP only | Converts approved candidates under a patch. Asks for confirmation. Runs as a job. |
+| `prune_candidates` | Graph destructive | No, MCP only | Deletes candidate groups that match a criterion. The first call is a dry run. Asks for confirmation. |
+| `deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. |
+| `allow_match` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. |
+| `consolidate_entities` | Graph destructive | No, MCP only | Merges matching entities into resolved groups. The first call is a dry run. Asks for confirmation. Runs as a job. |
+| `reevaluate_matches` | Graph destructive | No, MCP only | Reevaluates matches among the given entities. Asks for confirmation. Runs as a job. |
+| `apply_communities` | Graph destructive | No, MCP only | Recomputes and writes communities, replacing the stored ones. Asks for confirmation. Runs as a job. |
+| `prune_vectors` | Graph destructive | No, MCP only | Deletes stored vectors whose nodes no longer exist. Asks for confirmation. Runs as a job. |
 
 ## Graph writes
 
-`set_initial_schema` publishes the first schema on an empty graph. It requires scope `*` because the schema applies to every document. The server refuses a schema that names an external base. `add_document` and `update_document` take text under a document key. `delete_document` and `replace_schema` change the graph and ask the client to confirm.
+`apply_schema_additions` is the only tool that publishes a schema. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing or patching a stored schema uses `replace_schema` or `apply_schema_patch`, which ask the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
 
-A graph write needs a writable server, a document key inside the configured scope, and a stored schema. The server checks these before it starts the write. A write that finds another schema published first fails instead of replacing that schema.
+`add_document`, `add_file`, and `update_document` take text under a document key and run as jobs. A graph write needs a writable server, a document key inside the configured scope, and a stored schema, except for `apply_schema_additions`. A write that finds another schema published first fails instead of replacing that schema.
 
 Graph writes run without a provider call. Extraction uses the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 

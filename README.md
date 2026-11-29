@@ -350,7 +350,7 @@ For FalkorDB, install `agentic-graphrag[falkordb,mcp]` instead. In the client co
 
 ### Write and ingest documents
 
-A writable MCP server can publish the first schema with `set_initial_schema` and add or change text with `add_document`, `update_document`, and `add_file`. `delete_document` and `replace_schema` ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,mcp,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
+A writable MCP server can publish the first schema with `apply_schema_additions` and add or change text with `add_document`, `update_document`, and `add_file`. The graph destructive tools, such as `delete_document` and `replace_schema`, ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,mcp,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
 
 `add_file` reads UTF-8 files from the working directory and from the directories listed in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, which must be inside `MCP_SCOPE_DOCUMENT_KEYS`. The server opens each path beneath a matching root, so parent paths, glob patterns, symbolic links, and files outside the roots are refused.
 
