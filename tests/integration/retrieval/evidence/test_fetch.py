@@ -338,6 +338,29 @@ class TestHeadedChunkSpans:
         )
         assert checks.checks[0].verdict is CitationVerdict.VALID
 
+    async def test_span_over_a_short_intro_and_a_headed_section_is_exact(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A span over an unheaded intro and the headed text after it is exact."""
+        intro = "A short note comes before the first heading."
+        golf = "The golf club met on the second Tuesday of each month."
+        key = evidence_env.key("intro-then-heading")
+        document = make_sectioned_document(key, [("", [intro]), ("Golf Notes", [golf])])
+        text = document.text
+        await evidence_env.graph.add(documents=[document])
+        start, end = text.index(intro), text.index(golf) + len(golf)
+        ranges = await _open_chunk_ranges(evidence_env, key)
+        assert any(r[0] <= start and end <= r[1] for r in ranges)
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, text, start, end),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == text[start:end]
+
     async def test_headed_chunk_span_navigates_and_cites_its_source_text(
         self, evidence_env: EvidenceEnv
     ) -> None:
