@@ -1154,13 +1154,18 @@ class DecisionTraces:
     async def _event_support(
         self, tx: GraphStoreTransaction, source: EventSupportInput
     ) -> dict[str, Any]:
-        """Resolve an event of a visible task inside this project."""
-        rows = await tx.execute_read(
+        """Resolve an event of a visible task inside this project.
+
+        The no-op write takes an event lock so redaction cannot collect
+        dependents between the redaction check and the decision write.
+        """
+        rows = await tx.execute_write(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "project_id: $project_id, name: $name})"
             f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
             "seq: $seq}) "
             f"WHERE {visible_task_clause('t')} "
+            "SET e.id = e.id "
             "RETURN e.id AS id, e.redacted_at AS redacted_at",
             {
                 "project_id": self._project_id,
