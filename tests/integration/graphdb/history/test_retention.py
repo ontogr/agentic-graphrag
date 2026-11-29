@@ -118,6 +118,33 @@ class _PausedTransaction(_FailingTransaction):
         return await self._tx.execute_write(query, parameters)
 
 
+class _PausedBeforeQueryTransaction(_FailingTransaction):
+    """A transaction handle that waits before a query fragment is executed."""
+
+    def __init__(
+        self,
+        tx: GraphStoreTransaction,
+        *,
+        reached: asyncio.Event,
+        release: asyncio.Event,
+        fragment: str,
+    ) -> None:
+        super().__init__(tx, fail_on_write=0)
+        self._reached = reached
+        self._release = release
+        self._fragment = fragment
+        self._paused = False
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        if not self._paused and self._fragment in query:
+            self._paused = True
+            self._reached.set()
+            await self._release.wait()
+        return await self._tx.execute_write(query, parameters)
+
+
 @asynccontextmanager
 async def _wrapped_transactions(
     store: GraphStore,
@@ -701,6 +728,76 @@ class TestHistoryRetention:
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
         assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
+
+    async def test_decision_holding_an_event_lock_cannot_escape_redaction(
+        self, store: GraphStore, project
+    ):
+        """A decision paused after its event check still loses its text."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="HELD-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as decision_store,
+            _wrapped_transactions(
+                decision_store,
+                lambda tx: _PausedBeforeQueryTransaction(
+                    tx,
+                    reached=reached,
+                    release=release,
+                    fragment="CREATE (t)-[:MADE]->(d:",
+                ),
+            ),
+        ):
+            pending = asyncio.create_task(
+                DecisionTraces(
+                    decision_store, project_id=project, agent_id="agent"
+                ).record_decision(
+                    "consumer",
+                    "held",
+                    "HELD-CONCLUSION",
+                    "reason",
+                    supports=[
+                        EventSupportInput(task_name="source", seq=event.event.seq)
+                    ],
+                    request_id="held-decision",
+                )
+            )
+            await reached.wait()
+            redaction = asyncio.create_task(
+                HistoryRetention(store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            # Redaction waits for the event lock. Only release the decision
+            # once that wait is visible, so an unlocked writer stays behind.
+            await asyncio.wait({redaction}, timeout=2.0)
+            release.set()
+            added = await pending
+            result = await redaction
+
+        after = await history.get_decision(added.decision.id)
+        replayed = await history.record_decision(
+            "consumer",
+            "held",
+            "HELD-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            request_id="held-decision",
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert after.decision is not None
+        assert after.decision.conclusion == ""
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""
 
     async def test_event_recorded_during_deletion_cannot_be_replayed(
         self, store: GraphStore, project
