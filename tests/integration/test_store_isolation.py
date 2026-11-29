@@ -41,10 +41,11 @@ _BARRIER_TIMEOUT = 60.0
 
 _SUBPROCESS_SCRIPT = """
 import asyncio
-from tests.integration._backend import build_test_store
+from agrag.graphdb import build_graph_store
+from tests.integration._backend import selected_backend
 
 async def main():
-    store = build_test_store()
+    store = build_graph_store(selected_backend())
     try:
         await store.connect()
         rows = await store.execute_read(
