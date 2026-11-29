@@ -18,11 +18,15 @@ reopened against the stored copy.
 **Functions:**
 
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
+- [**allow_match**](#agrag-ingestion-graph-Graph-allow_match) – Lift the keep apart block on a pair.
 - [**consolidate**](#agrag-ingestion-graph-Graph-consolidate) – Run non-destructive resolution against every persisted raw entity.
 - [**convert_candidates**](#agrag-ingestion-graph-Graph-convert_candidates) – Turn approved candidates into graph data after applying their patch.
-- [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a semantic match and embed the replacement resolved entities.
+- [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
+- [**list_documents**](#agrag-ingestion-graph-Graph-list_documents) – List one current-version summary per stored document.
+- [**list_match_blocks**](#agrag-ingestion-graph-Graph-list_match_blocks) – Return committed keep apart blocks in creation-time order.
+- [**list_matches**](#agrag-ingestion-graph-Graph-list_matches) – Return committed match records in decided-time order.
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Reevaluate matches among the given entities.
@@ -173,6 +177,22 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
   regardless of `error_policy`. Documents committed earlier in this
   call remain committed.
 
+## `allow_match` \{#agrag-ingestion-graph-Graph-allow_match}
+
+```python
+allow_match(entity_a_id:UUID, entity_b_id:UUID) -> None
+```
+
+Lift the keep apart block on a pair.
+
+Nothing is rebuilt here. The pair can match again in a later add,
+consolidation, or re-evaluation.
+
+**Parameters:**
+
+- **entity_a_id** (<code>UUID</code>) – One endpoint of the pair.
+- **entity_b_id** (<code>UUID</code>) – The other endpoint.
+
 ## `chunker` \{#agrag-ingestion-graph-Graph-chunker}
 
 ```python
@@ -252,7 +272,9 @@ skip candidates already converted.
 deactivate_match(match_id:UUID) -> list[ResolvedEntity]
 ```
 
-Deactivate a semantic match and embed the replacement resolved entities.
+Deactivate a match, keep its pair apart, and rebuild resolved entities.
+
+The pair stays apart until :meth:`allow_match` lifts its block.
 
 **Raises:**
 
@@ -345,6 +367,49 @@ The extraction mode this graph uses.
 extraction_settings = settings
 ```
 
+## `list_documents` \{#agrag-ingestion-graph-Graph-list_documents}
+
+```python
+list_documents() -> list[DocumentSummary]
+```
+
+List one current-version summary per stored document.
+
+## `list_match_blocks` \{#agrag-ingestion-graph-Graph-list_match_blocks}
+
+```python
+list_match_blocks(*, limit:int = 100, after:tuple[str, str] | None = None) -> list[MatchBlock]
+```
+
+Return committed keep apart blocks in creation-time order.
+
+**Parameters:**
+
+- **limit** (<code>int</code>) – Maximum rows, between 1 and 500. Defaults to 100.
+- **after** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(created_at, id)` from a previous page.
+
+**Returns:**
+
+- <code>list\[[MatchBlock](../../common/data_models/resolved_entity/MatchBlock.md)\]</code> – The keep apart blocks, in ascending creation-time and id order.
+
+## `list_matches` \{#agrag-ingestion-graph-Graph-list_matches}
+
+```python
+list_matches(*, entity_id:UUID | None = None, limit:int = 100, after:tuple[str, str] | None = None) -> list[MatchRecord]
+```
+
+Return committed match records in decided-time order.
+
+**Parameters:**
+
+- **entity_id** (<code>UUID | None</code>) – When set, only matches touching this entity are read.
+- **limit** (<code>int</code>) – Maximum rows, between 1 and 500. Defaults to 100.
+- **after** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(decided_at, id)` from a previous page.
+
+**Returns:**
+
+- <code>list\[[MatchRecord](../../common/data_models/resolved_entity/MatchRecord.md)\]</code> – The match records, in ascending decided-time and id order.
+
 ## `llm_extractor` \{#agrag-ingestion-graph-Graph-llm_extractor}
 
 ```python
@@ -427,6 +492,8 @@ observed, so a writer that started from an obsolete schema is refused.
 - <code>EmbeddingDimensionMismatchError</code> – A vector index in graph_store
   already exists with a different dimension than the embedder
   produces.
+- <code>VectorPlacementError</code> – The graph records a different embedding model
+  or probe, or holds content with no placement record.
 - <code>Exception</code> – Whatever connect(), registration, constraint/index
   setup, or vector-index provisioning raises. graph_store is
   closed first, so a failed open() never leaks a connection.

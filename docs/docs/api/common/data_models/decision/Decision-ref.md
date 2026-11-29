@@ -27,6 +27,7 @@ One recorded decision of a task.
 - [**review_reason**](#agrag-common-data_models-decision-Decision-review_reason) (<code>[ReviewReason](ReviewReason.md) | None</code>) – Why the decision needs review, or None.
 - [**rejection_reason**](#agrag-common-data_models-decision-Decision-rejection_reason) (<code>str | None</code>) – The reason given when the decision was rejected.
 - [**rejected_by**](#agrag-common-data_models-decision-Decision-rejected_by) (<code>str | None</code>) – Who rejected the decision.
+- [**rejected_at**](#agrag-common-data_models-decision-Decision-rejected_at) (<code>datetime | None</code>) – When the decision was rejected, or None for older decisions.
 - [**created_at**](#agrag-common-data_models-decision-Decision-created_at) (<code>datetime</code>) – When the decision was recorded.
 - [**supports**](#agrag-common-data_models-decision-Decision-supports) (<code>list\[[Support](Support.md)\]</code>) – The stored supports, in the order they were given.
 
@@ -82,6 +83,12 @@ open_questions: list[str]
 
 ```python
 rationale: str
+```
+
+## `rejected_at` \{#agrag-common-data_models-decision-Decision-rejected_at}
+
+```python
+rejected_at: datetime | None = None
 ```
 
 ## `rejected_by` \{#agrag-common-data_models-decision-Decision-rejected_by}
