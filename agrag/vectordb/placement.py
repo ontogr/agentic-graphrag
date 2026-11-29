@@ -64,7 +64,8 @@ async def validate_placement(
     holds vectors but has no placement is refused. A graph without vectors may
     claim the identity when ``write`` is true, including when its record
     predates the embedding identity fields. A read-only check defers the
-    identity comparison until a writer can claim that older record.
+    identity comparison until a writer can claim that older record. A writer
+    whose claim loses to another checks the identity of the winning record.
 
     Args:
         graph_store: The graph that holds the placement record.
@@ -113,6 +114,7 @@ async def validate_placement(
     row = rows[0]
     legacy = row.get("embedding_model") is None and row.get("probe_vector") is None
     empty = not await _holds_vectors(graph_store, vector_store) if legacy else False
+    defer_identity = legacy and empty and not write
     if (
         legacy
         and empty
@@ -123,14 +125,15 @@ async def validate_placement(
             if key != "embedding_model"
         )
     ):
-        rows = await graph_store.execute_write(
+        claimed = await graph_store.execute_write(
             claim_legacy_placement_query(),
             {**params, **expected, "probe_vector": probe_vector},
         )
-        if rows:
-            row = rows[0]
-            legacy = False
-    defer_identity = legacy and empty
+        if claimed:
+            row = claimed[0]
+        else:
+            winner = await graph_store.execute_read(read_placement_query(), params)
+            row = winner[0] if winner else row
     for key, value in expected.items():
         if defer_identity and key == "embedding_model":
             continue
