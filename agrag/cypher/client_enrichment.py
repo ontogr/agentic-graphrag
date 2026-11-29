@@ -187,6 +187,25 @@ def community_source_document_keys_query() -> str:
     )
 
 
+def set_community_embedding_query(vector_value: str) -> str:
+    """Build Cypher storing a community's embedding for its applied report.
+
+    Expects ``$community_id``, ``$title``, ``$summary`` and ``$vector``. The
+    vector is written only while the stored title and summary still equal the
+    report it was computed from. Returns ``updated``.
+
+    Args:
+        vector_value: The Cypher expression stored in the embedding property,
+            built from ``$vector`` with ``GraphStore.vector_value``.
+    """
+    return (
+        f"MATCH (c:{COMMUNITY_LABEL} {{id: $community_id}}) "
+        "WHERE c.title = $title AND c.summary = $summary "
+        f"SET c.embedding = {vector_value} "
+        "RETURN count(c) AS updated"
+    )
+
+
 def apply_community_report_query() -> str:
     """Build Cypher applying a client report to one pending community.
 

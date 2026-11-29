@@ -548,3 +548,52 @@ class TestClientEnrichmentWork:
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
+
+    async def test_applied_report_replaces_the_stored_embedding(self) -> None:
+        """A client report replaces the template vector stored on the community."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+            embedding=[0.9] * FAKE_EMBEDDING_DIMENSIONS,
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            outcome = await apply_community_report(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={
+                    "title": "A new report",
+                    "summary": "Ada works here",
+                    "rating": 5.0,
+                    "rating_explanation": "small group",
+                    "findings": [],
+                },
+                embedder=_FixedEmbedder(),
+                schema=schema,
+            )
+            assert outcome["status"] == "applied"
+            rows = await store.execute_read(
+                f"MATCH (c:{COMMUNITY_LABEL} {{id: $id}}) RETURN c.embedding AS vector",
+                {"id": str(community.id)},
+            )
+            assert [float(value) for value in rows[0]["vector"]] == pytest.approx(
+                [0.25] * FAKE_EMBEDDING_DIMENSIONS
+            )
+        finally:
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()

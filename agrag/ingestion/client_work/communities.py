@@ -18,8 +18,8 @@ from agrag.cypher.client_enrichment import (
     apply_community_report_query,
     community_by_id_query,
     pending_communities_query,
+    set_community_embedding_query,
 )
-from agrag.cypher.entities import set_embedding_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
@@ -220,19 +220,12 @@ async def apply_community_report(  # noqa: PLR0911
     await embed_communities([community], embedder=embedder)
     if community.embedding is not None:
         await graph_store.execute_write(
-            set_embedding_query(
-                "embedding", vector_value=graph_store.vector_value("record.vector")
-            ),
+            set_community_embedding_query(graph_store.vector_value("$vector")),
             {
-                "records": [
-                    {
-                        "id": item_id,
-                        "vector": community.embedding,
-                        "expected_name": result.title,
-                        "expected_description": result.summary,
-                        "pending_job_id": None,
-                    }
-                ]
+                "community_id": item_id,
+                "title": result.title,
+                "summary": result.summary,
+                "vector": community.embedding,
             },
         )
     return _outcome(item_id, ItemStatus.APPLIED)
