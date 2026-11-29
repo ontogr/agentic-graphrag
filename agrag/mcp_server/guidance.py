@@ -83,7 +83,8 @@ def register_guide_tool(
 
         Raises:
             ToolError: The topic or reference is unknown, or the text would
-                exceed the configured response limit.
+                exceed the configured response limit. A resource route is
+                offered only when the server registers that resource.
         """
         if topic not in allowed or topic not in by_topic:
             raise ToolError(f"unknown topic: {topic}")
@@ -97,11 +98,19 @@ def register_guide_tool(
             raise ToolError(f"unknown reference: {reference}; use one of: {choices}")
         text = skill.files[key].decode("utf-8")
         if _wire_size(text) > response_limit:
-            choices = ", ".join(sorted(key for key in skill.files if key != "SKILL.md"))
-            hint = f" pass reference with one of: {choices}." if choices else ""
+            references = sorted(name for name in skill.files if name != "SKILL.md")
+            hint = (
+                f" pass reference with one of: {', '.join(references)}."
+                if references
+                else ""
+            )
+            uri = f"skill://{skill.name}/{key}"
+            registered = {str(item.uri) for item in await server.list_resources()}
+            if uri in registered:
+                route = f"Read {uri} as a resource."
+                hint = f"{hint} {route}" if hint else route
             raise ToolError(
-                f"guide exceeds max_response_chars ({response_limit});{hint} "
-                f"or read skill://{skill.name}/{key} as a resource"
+                f"guide exceeds max_response_chars ({response_limit}).{hint}"
             )
         return text
 
