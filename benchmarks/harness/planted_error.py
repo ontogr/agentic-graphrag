@@ -346,12 +346,13 @@ def plan_subset(
     *,
     chunking: Chunker,
     cost: CostModel | None,
+    repeats: int,
 ) -> tuple[DryRun, SpendCapRecord]:
     """Bound the selected questions against the baseline variant's cost cap.
 
-    No judge is used, so the bound counts only ingest and agent calls. The
-    baseline cap refuses a subset that exceeds it unless the caller overrides
-    the cap for this run.
+    No judge is used, so the bound counts ingest once and one agent answer per
+    arm and repeat. The baseline cap refuses a subset that exceeds it unless the
+    caller overrides the cap for this run.
 
     Raises:
         RunRefusedError: No measured cost model exists.
@@ -365,6 +366,7 @@ def plan_subset(
         chunking=chunking,
         cost=cost,
         judge_calls_per_question=0,
+        agent_answers_per_question=len(ARMS) * repeats,
     )
     cap = check_cap(
         bound,
@@ -484,6 +486,7 @@ async def run_planted_error(  # noqa: PLR0917
         options,
         chunking=env.chunking,
         cost=env.cost,
+        repeats=repeats,
     )
 
     now = datetime.now(UTC)

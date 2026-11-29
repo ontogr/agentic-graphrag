@@ -9,6 +9,7 @@ import pytest
 
 from benchmarks.datasets.financial import FIXTURE_DIR
 from benchmarks.harness import planted_error
+from benchmarks.harness.config import BENCH_CHUNKING
 from benchmarks.harness.dry_run import SpendCapError
 from benchmarks.harness.planted_error import (
     PLANTED_FIXTURE,
@@ -16,12 +17,19 @@ from benchmarks.harness.planted_error import (
     answer_status,
     classify_answer,
     classify_case,
+    plan_subset,
     run_planted_error,
 )
 from benchmarks.harness.record import PLANTED_ERROR_RECORD_NAME, PlantedErrorRecord
 from benchmarks.harness.runner import RunOptions
 from benchmarks.models import CorpusManifest
-from tests.unit.benchmarks.fakes import DOMAIN, Behaviour, FakeSystem, make_environment
+from tests.unit.benchmarks.fakes import (
+    COST,
+    DOMAIN,
+    Behaviour,
+    FakeSystem,
+    make_environment,
+)
 
 
 def _normal(text: str) -> str:
@@ -113,6 +121,24 @@ class TestPlantedFixture:
 
 class TestPlantedRunner:
     """Cap checks and records happen without a model call in these tests."""
+
+    def test_the_estimate_counts_both_arms_of_every_repeat(self) -> None:
+        """Each extra repeat adds one answer per arm, but no new ingest."""
+        manifest = DOMAIN.adapter.load("lite")
+        documents = {c.id: DOMAIN.adapter.documents(c) for c in manifest.corpora}
+        options = RunOptions(max_llm_calls=10**6, max_tokens=10**9)
+        kwargs = {"chunking": BENCH_CHUNKING, "cost": COST}
+
+        once, _ = plan_subset(manifest, documents, options, repeats=1, **kwargs)
+        twice, _ = plan_subset(manifest, documents, options, repeats=2, **kwargs)
+
+        n_answers = 2 * len(manifest.questions)
+        assert twice.llm_calls - once.llm_calls == (
+            n_answers * COST.agent_calls_per_question
+        )
+        assert twice.tokens - once.tokens == (
+            n_answers * COST.agent_tokens_per_question
+        )
 
     async def test_refuses_before_a_model_call_when_the_estimate_exceeds_the_cap(
         self, tmp_path
