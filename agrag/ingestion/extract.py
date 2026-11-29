@@ -607,7 +607,9 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         key = endpoint_key(name)
         kept = text_index.get(key, [])
         if kept:
-            return located[kept[0]][0].label, True, entities[kept[0]].text
+            # The mention the model spelled exactly wins over a normalized match.
+            index = min(kept, key=lambda index: located[index][0].text != name)
+            return located[index][0].label, True, entities[index].text
         span = proposal_spans.get(key)
         if span is None:
             return None, False, None
@@ -617,15 +619,15 @@ def convert_reply(  # noqa: PLR0912, PLR0915
 
     relations: list[ExtractedRelation] = []
     seen_relations: set[tuple[str, str, str]] = set()
+    seen_edges: set[tuple[str, int, int]] = set()
+    seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
     declared = {relation.label for relation in schema.relations}
     reply_relations = [
         *reply.relations,
         *reply.proposed_relations,
     ]
     for relation in reply_relations:
-        source_key = endpoint_key(relation.source_text)
-        target_key = endpoint_key(relation.target_text)
-        identity = (relation.label, source_key, target_key)
+        identity = (relation.label, relation.source_text, relation.target_text)
         if identity in seen_relations:
             continue
         seen_relations.add(identity)
@@ -643,6 +645,10 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                 ),
             )
             if chosen is not None:
+                edge = (relation.label, *chosen)
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
                 relations.append(
                     ExtractedRelation(
                         chunk_id=chunk_id,
@@ -653,6 +659,8 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                     )
                 )
                 continue
+        source_key = endpoint_key(relation.source_text)
+        target_key = endpoint_key(relation.target_text)
         if source_key == target_key and len(text_index.get(source_key, [])) == 1:
             continue
         source_label, source_kept, source_text = resolve(relation.source_text)
@@ -674,6 +682,16 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             reason, drop_reason = "proposed_type", None
         elif not source_kept or not target_kept:
             reason, drop_reason = "proposed_type", "proposed_type"
+        rejection = (
+            relation.label,
+            source_label,
+            source_text,
+            target_label,
+            target_text,
+        )
+        if rejection in seen_rejections:
+            continue
+        seen_rejections.add(rejection)
         candidates.append(
             CandidateRecord(
                 kind="relation",
