@@ -293,6 +293,26 @@ class TestHierarchyBehavior:
 class TestPromptSerialization:
     """GraphSchema serializes itself for LLM prompts."""
 
+    def test_model_batch_bounds_schema_descriptions(self) -> None:
+        """Large descriptions cannot fill the context reserved for other inputs."""
+        description = "A" * 900
+        labels = [f"ModelType{index}" for index in range(12)]
+        schema = GraphSchema(
+            name="types",
+            version="1",
+            entities=[
+                EntityType(label=label, description=description) for label in labels
+            ],
+            relations=[],
+        )
+
+        batch = schema.type_descriptions(labels)
+
+        assert batch[0] == {"name": "ModelType0", "description": "A" * 500}
+        assert "ModelType11" not in {entry["name"] for entry in batch}
+        assert sum(len(entry["name"] + entry["description"]) for entry in batch) <= 4096
+        assert schema.entities[0].description == description
+
     def test_to_prompt_description_includes_hierarchy_and_relation_rules(self) -> None:
         """Labels, parents, properties, limits and symmetry appear."""
         text = _CLINICAL_SCHEMA.to_prompt_description()

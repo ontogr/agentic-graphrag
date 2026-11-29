@@ -196,8 +196,9 @@ Return declared types for the given leaf labels, with descriptions.
 
 Each leaf contributes its effective type (see `visible_type`) and that
 type's ancestors. Leaves with no declared type are ignored. Results
-follow entity declaration order and carry no duplicates, so a batch
-describes each type once.
+follow entity declaration order and carry no duplicates. Descriptions
+are limited to 500 characters, with a 4,096-character budget for the
+type context in one batch. The stored schema keeps its full descriptions.
 
 **Parameters:**
 
