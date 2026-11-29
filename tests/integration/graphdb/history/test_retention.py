@@ -409,7 +409,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=2):
+            async with _failing_writes(store, fail_on_write=3):
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
@@ -464,7 +464,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=2):
+            async with _failing_writes(store, fail_on_write=3):
                 await retention.redact_event(str(event.event.id))
 
         partial = await history.get_decision(decision.decision.id)
@@ -635,3 +635,65 @@ class TestHistoryRetention:
 
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
+
+    async def test_decision_recorded_during_redaction_loses_its_text(
+        self, store: GraphStore, project
+    ):
+        """A decision added while redaction starts is blanked with the others."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="LATE-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as redaction_store,
+            _wrapped_transactions(
+                redaction_store,
+                lambda tx: _PausedTransaction(tx, reached=reached, release=release),
+            ),
+        ):
+            redaction = asyncio.create_task(
+                HistoryRetention(redaction_store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            await reached.wait()
+            added = await history.record_decision(
+                "consumer",
+                "late",
+                "LATE-CONCLUSION",
+                "reason",
+                supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+                request_id="late-decision",
+            )
+            release.set()
+            result = await redaction
+
+        after = await history.get_decision(added.decision.id)
+        replayed = await history.record_decision(
+            "consumer",
+            "late",
+            "LATE-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            request_id="late-decision",
+        )
+        rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert str(added.decision.id) in result.affected_decision_ids
+        assert after.decision is not None
+        assert after.decision.conclusion == ""
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""
+        assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)

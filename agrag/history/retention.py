@@ -24,6 +24,7 @@ from agrag.cypher.history import (
     store_request_result_query,
 )
 from agrag.cypher.retention import (
+    begin_event_redaction_query,
     begin_redaction_query,
     clear_redaction_query,
     decision_redaction_query,
@@ -213,6 +214,10 @@ class HistoryRetention:
         if not rows:
             raise _RetentionRefusedError(RetentionErrorCode.EVENT_NOT_FOUND)
         timestamp = rows[0]["redacted_at"] or datetime.now(UTC).isoformat()
+        await tx.execute_write(
+            begin_event_redaction_query(),
+            {**params, "marker": REDACTION_MARKER, "redacted_at": timestamp},
+        )
 
         affected: set[str] = set()
         frontier = {
@@ -228,8 +233,8 @@ class HistoryRetention:
             frontier = {str(row["id"]) for row in dependents} - affected
         decorated = sorted(affected)
 
-        # Blank before collecting replay copies, so every write that committed
-        # earlier is in the scan below.
+        # The event is marked first so new decisions cannot cite it. Blanking
+        # then precedes the replay scan so earlier writes are included there.
         await tx.execute_write(
             begin_redaction_query(
                 copy_set=self._store.fulltext_copy_set(
