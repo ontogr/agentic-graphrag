@@ -46,7 +46,10 @@ from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.loaders.common import text_sections
 from tests.integration._backend import await_indexes, build_test_store
-from tests.integration.retrieval.evidence._corpus import sha256_of
+from tests.integration.retrieval.evidence._corpus import (
+    make_sectioned_document,
+    sha256_of,
+)
 
 
 _KEYWORD_AXES: dict[str, tuple[float, float, float, float]] = {
@@ -460,6 +463,34 @@ class TestFindEntities:
             if hit.name == "Ibuprofen":
                 assert hit.kind is EntityKind.UNSUPPORTED
                 assert hit.support == []
+
+    async def test_support_carries_the_heading_path(
+        self, entity_env: EntityEnv
+    ) -> None:
+        """A supporting passage reports the heading above its chunk."""
+        heading = "Golf Notes"
+        key = entity_env.key("headed")
+        await entity_env.graph.add(
+            documents=[
+                make_sectioned_document(
+                    key, [(heading, ["Aspirin relieves headache."])]
+                )
+            ]
+        )
+
+        result = await entity_search(
+            entity_env.store,
+            _KeywordEmbedder(),
+            "aspirin",
+            scope=frozenset({key}),
+            labels=[entity_env.drug, entity_env.condition],
+            limit=5,
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+
+        [hit] = [hit for hit in result.hits if hit.name == "Aspirin"]
+        assert hit.support
+        assert hit.support[0].heading_path == [heading]
 
     async def test_support_is_limited_to_support_limit(
         self, entity_env: EntityEnv

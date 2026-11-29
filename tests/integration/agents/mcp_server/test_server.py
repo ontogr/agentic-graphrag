@@ -45,6 +45,7 @@ from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     locate,
     make_document,
+    make_table_document,
     span_evidence_id,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -369,6 +370,31 @@ class TestEquivalenceWithDirectCalls:
         # Parallel corpus writes change full-text scores between the two calls.
         exclude = {"hits": {"__all__": {"score"}}}
         assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
+
+    async def test_search_result_carries_heading_path(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """MCP search results carry the heading path above a table passage."""
+        env = evidence_env
+        key = env.harbor
+        await env.graph.add(
+            documents=[
+                make_table_document(
+                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                )
+            ]
+        )
+
+        async with Client(_server(env.store, env)) as client:
+            structured = await _structured(
+                client, "search_evidence", {"query": "lamp", "mode": "lexical"}
+            )
+
+        result = EvidenceSearchResult.model_validate(structured)
+        assert result.status is EvidenceSearchStatus.OK
+        priced = [hit for hit in result.hits if hit.document_key == key]
+        assert priced
+        assert priced[0].heading_path == ["Bravo Pricing"]
 
     async def test_fetch_returns_gold_text_and_treats_out_of_scope_like_missing(
         self, evidence_env: EvidenceEnv

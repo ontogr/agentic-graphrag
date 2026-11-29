@@ -167,6 +167,7 @@ def _chunk_outcome(
         title=stored.title,
         uri=stored.uri,
         location=chunk_location(stored.chunk),
+        heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
         status_of_version=_version_status(stored, stored.chunk.content_hash),
         observed_activation_seq=stored.activation_seq,
@@ -197,6 +198,7 @@ def _span_outcome(
 
     parts: list[str] = []
     covered_start: int | None = None
+    covered_heading: list[str] = []
     cursor = start
     for row in sorted(chunk_set, key=lambda row: _bounds(row.chunk)[0]):
         if cursor >= end:
@@ -208,6 +210,7 @@ def _span_outcome(
             # Text before the first covered chunk is skipped, never padded.
             cursor = max(cursor, chunk_start)
             covered_start = cursor
+            covered_heading = list(row.chunk.heading_path)
         elif chunk_start > cursor:
             # A gap ends the covered part.
             break
@@ -237,6 +240,7 @@ def _span_outcome(
         location=EvidenceLocation(
             char_start=covered_start, char_end=covered_start + len(text)
         ),
+        heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
         status_of_version=_version_status(first, first.chunk.content_hash),
         observed_activation_seq=first.activation_seq,

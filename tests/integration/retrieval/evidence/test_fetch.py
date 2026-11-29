@@ -12,11 +12,12 @@ from agrag.common.data_models.document import Document
 from agrag.common.data_models.evidence import (
     EvidenceKind,
     EvidenceReference,
+    EvidenceSearchMode,
     FetchOutcome,
     FetchStatus,
     VersionStatus,
 )
-from agrag.evidence import fetch_evidence
+from agrag.evidence import fetch_evidence, search_evidence
 from agrag.evidence.ids import encode_evidence_id
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -24,10 +25,13 @@ from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
     HARBOR_TEXT_V2,
     HEADED_BODY,
+    HEADED_HEADING,
     HEADED_TEXT,
     KEEP_TEXT,
+    BagOfWordsEmbedder,
     locate,
     make_headed_document,
+    make_sectioned_document,
     sha256_of,
     span_evidence_id,
 )
@@ -280,6 +284,72 @@ class TestHeadedChunkSpans:
 
         assert outcome.status is FetchStatus.UNAVAILABLE
         assert outcome.text is None
+
+
+class TestHeadingPaths:
+    """Fetched passages carry the heading path above them."""
+
+    async def test_chunk_fetch_returns_its_heading_path(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A headed chunk fetched by id reports the heading above its text."""
+        key = evidence_env.key("headed")
+        await evidence_env.graph.add(documents=[make_headed_document(key)])
+
+        result = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "lighthouse keeper fog",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+        assert result.status is not None
+        assert result.hits
+
+        outcome = await _fetch_one(
+            evidence_env, result.hits[0].evidence_id, scope_keys=frozenset({key})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.heading_path == [HEADED_HEADING]
+
+    async def test_span_fetch_returns_the_heading_path_of_its_first_chunk(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A span reports the heading of the chunk where the covered range starts."""
+        alpha = " ".join(f"alpha{n}" for n in range(70))
+        golf = " ".join(f"golf{n}" for n in range(70)) + " Golf players practice."
+        key = evidence_env.key("sections")
+        await evidence_env.graph.add(
+            documents=[
+                make_sectioned_document(
+                    key, [("Alpha Records", [alpha]), ("Golf Notes", [golf])]
+                )
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "practice",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=20,
+            scope=frozenset({key}),
+        )
+        assert result.status is not None
+        hits = [hit for hit in result.hits if hit.document_key == key]
+        assert hits
+        hit = hits[0]
+        assert hit.evidence_id.startswith("ev1:s:")
+
+        outcome = await _fetch_one(
+            evidence_env, hit.evidence_id, scope_keys=frozenset({key})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert hit.heading_path == ["Golf Notes"]
+        assert outcome.heading_path == hit.heading_path
 
 
 class TestFetchScopeAndLimits:

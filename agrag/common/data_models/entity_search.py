@@ -40,11 +40,14 @@ class SupportingPassage(BaseModel):
         evidence_id: The evidence id of the passage. Fetch it to read the text.
         document_key: The key of the document the passage belongs to.
         location: The offsets or pages of the passage.
+        heading_path: The headings above the passage, from the outermost to the
+            innermost. Empty when the passage has none.
     """
 
     evidence_id: str
     document_key: str
     location: EvidenceLocation
+    heading_path: list[str] = Field(default_factory=list)
 
 
 class EntityHit(BaseModel):

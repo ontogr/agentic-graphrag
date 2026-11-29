@@ -699,6 +699,7 @@ def _hit(entry: _Fused) -> EvidenceSearchHit:
         title=entry.item.title,
         content_hash=chunk.content_hash,
         location=chunk_location(chunk),
+        heading_path=list(chunk.heading_path),
         snippet=chunk.text[:_SNIPPET_CHARS],
         score=entry.score,
         legs=entry.legs,

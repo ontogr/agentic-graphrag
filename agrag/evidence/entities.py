@@ -856,6 +856,7 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
         evidence_id=encode_evidence_id(chunk_reference(chunk)),
         document_key=document_key,
         location=chunk_location(chunk),
+        heading_path=list(chunk.heading_path),
     )
 
 
