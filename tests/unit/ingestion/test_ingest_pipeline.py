@@ -184,7 +184,7 @@ def _store() -> tuple[AsyncMock, dict[str, list[Any]]]:
         handled = lease.handle_cutover_query(query, parameters)
         if handled is not None:
             return handled
-        if query == write_stored_schema_query():
+        if query == write_stored_schema_query() and parameters is not None:
             return [{"fingerprint": parameters["fingerprint"]}]
         return []
 
