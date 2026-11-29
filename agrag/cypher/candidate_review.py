@@ -70,6 +70,28 @@ def load_candidates_query() -> str:
     )
 
 
+def relabel_candidates_query() -> str:
+    """Update candidate labels, keys, and unresolved endpoint types."""
+    return (
+        f"UNWIND $rows AS row MATCH (c:{CANDIDATE_LABEL} {{id: row.id}}) "
+        f"WHERE c.state = 'pending' AND {pending_filter_clause('c')} "
+        "SET c.label = coalesce(row.label, c.label), c.key = row.key, "
+        "c.source_label = coalesce(row.source_label, c.source_label), "
+        "c.target_label = coalesce(row.target_label, c.target_label) "
+        "RETURN c.id AS id"
+    )
+
+
+def relabel_candidate_records_query() -> str:
+    """Load candidate records needed to plan a label change."""
+    return (
+        f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
+        "AND (c.kind = $kind AND c.label IN [$from_label, $to_label] "
+        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'])) "
+        "RETURN properties(c) AS candidate, c.key AS key"
+    )
+
+
 def approved_group_ids_query() -> str:
     """Return all approved candidate ids in the transitioned groups."""
     return (

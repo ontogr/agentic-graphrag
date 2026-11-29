@@ -78,6 +78,7 @@ def plan_patch(
     labels_by_entity: Mapping[str, Sequence[str]],
     base: PatchBase,
     created_at: datetime,
+    type_descriptions: Mapping[str, Mapping[str, str]] | None = None,
 ) -> SchemaPatch:
     """Plan sorted schema additions and evidence from candidate records.
 
@@ -91,6 +92,7 @@ def plan_patch(
         labels_by_entity: Graph labels keyed by entity id.
         base: Name, version, and fingerprint of the base schema.
         created_at: Timestamp recorded in the resulting patch.
+        type_descriptions: Descriptions keyed by entity or relation label.
 
     Returns:
         Patch with sorted additions, evidence totals, and included candidate ids.
@@ -103,6 +105,7 @@ def plan_patch(
     widened: dict[str, _Pairs] = {}
     properties: dict[tuple[str, str], PatchProperty] = {}
     planned: list[str] = []
+    descriptions = type_descriptions or {}
 
     def add_evidence(key: str, count: int) -> None:
         evidence[key] = evidence.get(key, 0) + count
@@ -121,7 +124,7 @@ def plan_patch(
                 labels_by_entity.get(str(record.source_entity_id), ()), schema
             )
             if record.source_entity_id
-            else None
+            else record.source_label
         )
         if source is None:
             continue
@@ -139,7 +142,7 @@ def plan_patch(
                 labels_by_entity.get(str(record.target_entity_id), ()), schema
             )
             if record.target_entity_id
-            else None
+            else record.target_label
         )
         if target is None:
             continue
@@ -158,7 +161,7 @@ def plan_patch(
     relations: list[dict[str, Any]] = [
         {
             "label": label,
-            "description": "",
+            "description": descriptions.get("relation", {}).get(label, ""),
             "patterns": sorted(map(list, pair_set.pairs)),
         }
         for label, pair_set in sorted(new_relations.items())
@@ -172,7 +175,11 @@ def plan_patch(
         base_schema=base,
         additions={
             "entities": [
-                {"label": label, "description": ""} for label in sorted(entities)
+                {
+                    "label": label,
+                    "description": descriptions.get("entity", {}).get(label, ""),
+                }
+                for label in sorted(entities)
             ],
             "relations": relations,
         },
@@ -227,6 +234,7 @@ async def candidate_patch(
     *,
     ids: Sequence[UUID] | None = None,
     now: datetime | None = None,
+    type_descriptions: Mapping[str, Mapping[str, str]] | None = None,
 ) -> SchemaPatch:
     """Build a patch from approved candidate records in the graph.
 
@@ -239,6 +247,7 @@ async def candidate_patch(
         schema: Current schema used to plan additions.
         ids: Candidate ids to consider, or all approved ids when omitted.
         now: Patch creation time, or the current UTC time when omitted.
+        type_descriptions: Descriptions keyed by entity or relation label.
 
     Returns:
         Deterministic patch based on the selected approved records.
@@ -278,4 +287,5 @@ async def candidate_patch(
             fingerprint=schema_fingerprint(schema),
         ),
         created_at=now or datetime.now(UTC),
+        type_descriptions=type_descriptions,
     )

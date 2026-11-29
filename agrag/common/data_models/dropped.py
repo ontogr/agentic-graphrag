@@ -25,6 +25,7 @@ DroppedReason = Literal[
     "not_in_text",
     "invalid_label",
     "proposed_type",
+    "no_word_characters",
 ]
 _DropKey = tuple[DroppedKind, str, DroppedReason]
 
