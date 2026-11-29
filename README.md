@@ -187,7 +187,7 @@ The same records are available from Python without the built-in agent. The [deci
 - **Every citation is checked:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
 - **Every run ends with a status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.
 - **Choose your model:** Use Anthropic, OpenAI, Google, or any OpenAI-compatible model, alone, in a fallback chain, or in rotation.
-- **The same tools work through MCP:** A local MCP server gives other agents the same tools. It starts read-only and shows only the documents you choose. You control whether a client may record conversation history and decisions.
+- **Use the evidence tools through MCP.** A local MCP server gives other agents access to evidence, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
 - **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
 
 ### Tracing
@@ -335,16 +335,14 @@ The server must read the graph that you built with ingestion, with the same embe
         "NEO4J_URI": "bolt://localhost:7687",
         "NEO4J_USERNAME": "neo4j",
         "NEO4J_PASSWORD": "your-neo4j-password",
-        "MCP_SCOPE_DOCUMENT_KEYS": "/full/path/to/your-document.md",
-        "MCP_PROJECT_ID": "my-project",
-        "MCP_AGENT_ID": "researcher"
+        "MCP_SCOPE_DOCUMENT_KEYS": "/full/path/to/your-document.md"
       }
     }
   }
 }
 ```
 
-If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server starts read-only and reads only the documents you list. The list also accepts folder prefixes that end in `/` and `*` for all documents. The project and agent IDs enable history and decision tools, but writes remain disabled until you change the server settings. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
+If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server reads all documents by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to select exact keys or folder prefixes ending in `/`. Write tools are enabled by default, and destructive operations ask for confirmation. Set `MCP_READ_ONLY=true` to restrict the server to reads. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
 
 The server also gives clients a `guide` tool. Call it with no topic for the index, or with a topic for a workflow: ingestion jobs, client work, retrieval and citations, decisions and history, review, or destructive changes. Clients that support MCP Skills can read the same guides from the server. Other clients can install them with `agrag-mcp install-skills --project-dir /path/to/your/project`. The command writes to `.claude/skills/` and `.agents/skills/` and keeps files you have edited. Add `--force` to replace an edited file.
 

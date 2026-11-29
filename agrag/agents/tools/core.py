@@ -7,7 +7,12 @@ from uuid import UUID
 
 from agrag.agents.middleware import RunState, record_event_or_flag
 from agrag.agents.tracing import tool_span_context
-from agrag.common.data_models.decision import DocumentSupportInput, SupportInput
+from agrag.common.data_models.decision import (
+    DecisionSupportInput,
+    DocumentSupportInput,
+    EventSupportInput,
+    SupportInput,
+)
 from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     FetchOutcome,
@@ -108,6 +113,21 @@ async def note_decision_read(
         await history.record_decision_reads(task_name, new_ids)
     except Exception as exc:  # noqa: BLE001 - a store error must flag the run
         run_state.fail_recording(f"decision reads: {exc!r}")
+
+
+async def _note_source_reads(
+    run_state: RunState,
+    history: ConversationHistory,
+    task_name: str,
+    supports: Sequence[SupportInput],
+) -> None:
+    """Give the task the document scope of history content it received."""
+    if not supports:
+        return
+    try:
+        await history.record_source_reads(task_name, supports)
+    except Exception as exc:  # noqa: BLE001 - a store error must flag the run
+        run_state.fail_recording(f"source reads: {exc!r}")
 
 
 def make_core_tools(  # noqa: PLR0915
@@ -548,12 +568,28 @@ def make_core_tools(  # noqa: PLR0915
             bound_task_name,
             [str(hit["decision"]["id"]) for hit in usable],
         )
+        await _note_source_reads(
+            run_state,
+            history,
+            bound_task_name,
+            [
+                DecisionSupportInput(decision_id=str(item["decision"]["id"]))
+                for item in usable
+            ],
+        )
         return json.dumps(usable)
 
     @tool
     async def fetch_event(task_name: str, seq: int) -> str:
         """Read one event by its task name and sequence number."""
         lookup = await history.fetch_event(task_name, seq)
+        if lookup.event is not None:
+            await _note_source_reads(
+                run_state,
+                history,
+                bound_task_name,
+                [EventSupportInput(task_name=task_name, seq=seq)],
+            )
         return lookup.model_dump_json()
 
     @tool
@@ -562,6 +598,16 @@ def make_core_tools(  # noqa: PLR0915
         if not 1 <= limit <= 50:
             return "Limit must be between 1 and 50."
         page = await history.list_events(task_name, after_seq=after_seq, limit=limit)
+        # One event stands for its task, whose document list covers them all.
+        await _note_source_reads(
+            run_state,
+            history,
+            bound_task_name,
+            [
+                EventSupportInput(task_name=task_name, seq=event.seq)
+                for event in page.events[:1]
+            ],
+        )
         return page.model_dump_json()
 
     @tool
@@ -588,6 +634,12 @@ def make_core_tools(  # noqa: PLR0915
             await note_decision_read(
                 run_state, history, bound_task_name, [str(lookup.decision.id)]
             )
+            await _note_source_reads(
+                run_state,
+                history,
+                bound_task_name,
+                [DecisionSupportInput(decision_id=str(parsed_id))],
+            )
         return lookup.model_dump_json()
 
     @tool
@@ -601,11 +653,17 @@ def make_core_tools(  # noqa: PLR0915
             parsed_id = UUID(decision_id)
         except ValueError:
             return "decision_id must be a UUID."
-        return (
-            await decisions.list_support_history(
-                parsed_id, after_ordinal=after_ordinal, limit=limit
+        page = await decisions.list_support_history(
+            parsed_id, after_ordinal=after_ordinal, limit=limit
+        )
+        if page.supports:
+            await _note_source_reads(
+                run_state,
+                history,
+                bound_task_name,
+                [DecisionSupportInput(decision_id=str(parsed_id))],
             )
-        ).model_dump_json()
+        return page.model_dump_json()
 
     @tool
     async def list_decisions(include_history: bool = True) -> str:

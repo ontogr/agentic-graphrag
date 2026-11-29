@@ -8,7 +8,11 @@ from pathlib import Path
 from uuid import UUID
 
 from agrag.common.data_models.chunk import Chunk
-from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
+from agrag.common.data_models.extraction import (
+    ExtractedEntity,
+    ExtractedRelation,
+    ExtractionResult,
+)
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.eval import ExtractionGold
 from agrag.ingestion.extract import Extractor
@@ -64,7 +68,10 @@ class _StubExtractor(Extractor):
                 entity.model_copy(update={"chunk_id": chunk.id})
                 for entity in self.first.gold.entities
             ],
-            relations=[],
+            relations=[
+                relation.model_copy(update={"chunk_id": chunk.id})
+                for relation in self.first.gold.relations
+            ],
             extractor_name="stub",
         )
 
@@ -105,6 +112,7 @@ class TestExtractionBenchmark:
             SCHEMA,
             dataset_sha256=sha256_file(FIXTURE),
             code=code,
+            extractor_settings={"entity_threshold": 0.5},
             results_dir=results_dir,
             reports_dir=reports_dir,
         )
@@ -114,5 +122,50 @@ class TestExtractionBenchmark:
         written = ExtractionRecord.model_validate_json(path.read_text())
         assert written.per_type["Person"].examples == 3
         assert written.extractor == extractor_model
+        assert written.extractor_settings == {"entity_threshold": 0.5}
         assert written.dataset_sha256 == sha256_file(FIXTURE)
         assert written.code.git_dirty is False
+
+    async def test_reversed_endpoints_count_for_an_undirected_relation(
+        self, tmp_path: Path
+    ) -> None:
+        """A relation with no direction scores the same either way round."""
+        entities = [_entity(0, 6), _entity(7, 13)]
+        gold = ExtractionResult(
+            entities=entities,
+            relations=[
+                ExtractedRelation(
+                    chunk_id=UUID(int=1),
+                    label="LINKS",
+                    source_index=0,
+                    target_index=1,
+                )
+            ],
+            extractor_name="gold",
+        )
+        item = ExtractionGold(id="1", text="person person", gold=gold)
+        reversed_gold = gold.model_copy(
+            update={
+                "relations": [
+                    gold.relations[0].model_copy(
+                        update={"source_index": 1, "target_index": 0}
+                    )
+                ]
+            }
+        )
+
+        record, _ = await run_extraction(
+            "kpi_edgar",
+            _StubExtractor(item.model_copy(update={"gold": reversed_gold})),
+            {"model_id": "stub-model", "provider": "stub"},
+            [item],
+            SCHEMA,
+            dataset_sha256=sha256_file(FIXTURE),
+            code=make_code(),
+            extractor_settings={},
+            symmetric_labels=frozenset({"LINKS"}),
+            results_dir=tmp_path / "results",
+            reports_dir=tmp_path / "reports",
+        )
+
+        assert record.scores.relations_exact.f1 == 1.0

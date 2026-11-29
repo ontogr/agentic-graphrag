@@ -259,6 +259,7 @@ class ExtractionRecord(BaseModel):
         dataset: Labeled set name.
         dataset_sha256: Hash of the labeled set file.
         extractor: Model id and provider of the extractor.
+        extractor_settings: Settings that shape the extractor's output.
         code: Code identity, with the commit.
         items: Number of labeled chunks.
         scores: Dataset micro scores, exact and relaxed.
@@ -271,6 +272,7 @@ class ExtractionRecord(BaseModel):
     dataset: str
     dataset_sha256: str
     extractor: ModelInfo
+    extractor_settings: dict[str, Any]
     code: CodeIdentity
     items: int
     scores: MicroScores
