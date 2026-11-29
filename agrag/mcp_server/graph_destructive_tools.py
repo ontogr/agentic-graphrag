@@ -15,9 +15,10 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.mcp_job import McpJobState
 from agrag.evidence.source_status import source_status
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.confirm import (
@@ -48,6 +49,24 @@ _STALE = "the state changed after the preview; preview the change again"
 _NO_SCHEMA = "the graph has no schema to replace; call set_initial_schema first"
 
 Preview = Callable[[], Awaitable[tuple[str, str]]]
+
+
+class GraphDestructiveOutcome(BaseModel):
+    """A preview, a decline, or the job started by a confirmed graph change."""
+
+    operation: str | None = None
+    preview: str | None = None
+    confirmation_token: str | None = None
+    declined: bool | None = None
+    id: str | None = None
+    kind: str | None = None
+    owner_scope: str | None = None
+    state: McpJobState | None = None
+    progress: str | None = None
+    cancellation_requested: bool | None = None
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    lease_expires_at: int | None = None
 
 
 def _digest(*parts: str) -> str:
@@ -131,7 +150,7 @@ def register_graph_destructive_tools(
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         purge: bool = False,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
         """Start the approved removal after the client confirms it."""
 
         async def preview() -> tuple[str, str]:
@@ -197,7 +216,7 @@ def register_graph_destructive_tools(
         confirmation: Annotated[ConfirmationResult, Resolve(replace_gate)],
         schema: _PRESETS | dict[str, Any],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
         """Start the approved schema replacement after the client confirms it."""
         graph_schema = _load(schema)
 

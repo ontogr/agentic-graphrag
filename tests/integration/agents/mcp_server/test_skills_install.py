@@ -163,6 +163,33 @@ class TestInstallSkills:
         assert outside.read_text(encoding="utf-8") == "leave me alone\n"
         assert outside not in [change.path for change in changes]
 
+    @pytest.mark.parametrize("victim_is_packaged", [False, True])
+    def test_a_symlinked_record_cannot_overwrite_its_target(
+        self, tmp_path: Path, victim_is_packaged: bool
+    ) -> None:
+        """A symlinked install record is refused before any file is written."""
+        source = tmp_path / "source"
+        skill = source / "agrag-mcp"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            "---\nname: agrag-mcp\n---\n\nBody.\n", encoding="utf-8"
+        )
+        project = tmp_path / "project"
+        destination = project / ".claude" / "skills" / "agrag-mcp"
+        destination.mkdir(parents=True)
+        if victim_is_packaged:
+            victim = destination / "SKILL.md"
+        else:
+            victim = tmp_path / "outside.txt"
+        victim.write_text("leave me alone\n", encoding="utf-8")
+        (destination / RECORD_FILE).symlink_to(victim)
+
+        with pytest.raises(ValueError, match="record path"):
+            install_skills(project, source=source)
+
+        assert victim.read_text(encoding="utf-8") == "leave me alone\n"
+        assert not (project / ".agents" / "skills").exists()
+
     def test_an_unsafe_packaged_path_prevents_every_write(self, tmp_path: Path) -> None:
         """An escaping file in one skill stops all writes, including earlier skills."""
         source = tmp_path / "source"

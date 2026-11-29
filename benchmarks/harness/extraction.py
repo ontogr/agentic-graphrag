@@ -24,6 +24,7 @@ from benchmarks.harness.record import (
     ModelInfo,
     write_extraction_record,
 )
+from benchmarks.models import canonical_sha256
 
 
 async def run_extraction(
@@ -91,6 +92,7 @@ async def run_extraction(
         created_at=now.isoformat(timespec="seconds"),
         dataset=name,
         dataset_sha256=dataset_sha256,
+        schema_sha256=canonical_sha256(schema.model_dump(mode="json")),
         extractor=extractor_model,
         extractor_settings=dict(extractor_settings),
         code=code,
