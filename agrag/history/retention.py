@@ -232,9 +232,7 @@ class HistoryRetention:
             "delete_task",
             {"name": name, "include_decisions": include_decisions},
             request_id,
-            lambda tx: self._delete_task(
-                tx, name, include_decisions, expected_task_id
-            ),
+            lambda tx: self._delete_task(tx, name, include_decisions, expected_task_id),
         )
 
     async def _redact(
