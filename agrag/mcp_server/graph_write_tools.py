@@ -12,6 +12,7 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
 from agrag.common.data_models.document import SourceFormat
+from agrag.common.data_models.mcp_job import McpJob
 from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
@@ -94,7 +95,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     )
     async def set_initial_schema(
         schema: _PRESETS | dict[str, Any],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that publishes the schema, when the graph has none."""
         if settings.read_only:
             raise ToolError("the server is read-only")
@@ -127,7 +128,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     async def add_document(
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that adds or changes one text document."""
         await check_document_write(document_key)
         return await start_add("add_document", document_key, text)
@@ -142,7 +143,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     )
     async def add_file(
         path: Annotated[str, Field(min_length=1, max_length=4096)],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that adds the text of one file under a configured root."""
         if settings.read_only:
             raise ToolError("the server is read-only")
@@ -162,7 +163,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
         force: bool = False,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that replaces the text of one stored document."""
         await check_document_write(document_key)
 
