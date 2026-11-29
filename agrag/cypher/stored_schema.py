@@ -55,7 +55,8 @@ def add_parent_label_query(parent: str, child: str) -> str:
     """Return the query adding ``parent`` to existing nodes of ``child``.
 
     Only nodes with a merge key are children written by the entity pipeline.
-    The label is added once; nodes that already carry it are left alone.
+    Nodes that already carry the label are not matched, so repeating the query
+    writes and locks nothing.
 
     Args:
         parent: The newly declared parent label.
@@ -71,6 +72,6 @@ def add_parent_label_query(parent: str, child: str) -> str:
     safe_child = validate_identifier(child)
     return (
         f"MATCH (node:{safe_child}) "
-        "WHERE node.merge_key IS NOT NULL "
+        f"WHERE node.merge_key IS NOT NULL AND NOT node:{safe_parent} "
         f"SET node:{safe_parent}"
     )

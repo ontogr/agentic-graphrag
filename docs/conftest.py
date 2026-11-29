@@ -139,14 +139,23 @@ def agent_llm_env(request: pytest.FixtureRequest) -> None:
 
 
 @pytest.fixture(autouse=True)
-def forget_stored_schema() -> None:
-    """Drop the stored schema before each block so blocks can open their own.
+def forget_stored_schema(request: pytest.FixtureRequest) -> None:
+    """Drop the stored schema before a block that opens a graph.
 
-    Blocks share one Neo4j database, and each block opens the schema it needs.
-    Only the StoredSchema node is removed, so a later block still reads what an
-    earlier block wrote. The removal runs only when DOCS_TEST_ALLOW_NEO4J_RESET=1
-    and NEO4J_URI is set.
+    Blocks share one Neo4j database, and each block that calls ``Graph.open``
+    brings its own schema. Only the StoredSchema node is removed, so later blocks
+    still read the data and the schema that an earlier block wrote. The removal
+    runs only when DOCS_TEST_ALLOW_NEO4J_RESET=1 and NEO4J_URI is set.
     """
+    from pytest_markdown_docs.plugin import (  # noqa: PLC0415
+        MarkdownInlinePythonItem,
+    )
+
+    item = request.node
+    if not isinstance(item, MarkdownInlinePythonItem):
+        return
+    if "Graph.open(" not in item.code:
+        return
     if os.environ.get(RESET_GUARD) != "1" or "NEO4J_URI" not in os.environ:
         return
     asyncio.run(_delete_stored_schema())
