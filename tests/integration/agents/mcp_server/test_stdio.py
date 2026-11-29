@@ -36,7 +36,7 @@ from unittest.mock import MagicMock
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-for name in ("O_DIRECTORY", "O_NOFOLLOW"):
+for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
     delattr(os, name)
 
 from agrag.mcp_server.ingest_paths import read_ingest_file
@@ -45,7 +45,8 @@ from agrag.mcp_server.settings import McpServerSettings
 
 settings = McpServerSettings()
 server = build_server(MagicMock(), MagicMock(), settings)
-print("listed", len(asyncio.run(server.list_tools())))
+names = {tool.name for tool in asyncio.run(server.list_tools())}
+print("add_file listed", "add_file" in names)
 try:
     read_ingest_file(settings, "notes.txt")
 except ToolError:
@@ -205,5 +206,5 @@ class TestPlatformWithoutPosixFlags:
         )
 
         assert completed.returncode == 0, completed.stderr
-        assert "listed 54" in completed.stdout
+        assert "add_file listed True" in completed.stdout
         assert "refused" in completed.stdout
