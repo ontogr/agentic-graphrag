@@ -201,6 +201,7 @@ class Decision(BaseModel):
         review_reason: Why the decision needs review, or None.
         rejection_reason: The reason given when the decision was rejected.
         rejected_by: Who rejected the decision.
+        rejected_at: When the decision was rejected, or None for older decisions.
         created_at: When the decision was recorded.
         supports: The stored supports, in the order they were given.
     """
@@ -221,6 +222,7 @@ class Decision(BaseModel):
     review_reason: ReviewReason | None = None
     rejection_reason: str | None = None
     rejected_by: str | None = None
+    rejected_at: datetime | None = None
     created_at: datetime
     supports: list[Support] = Field(default_factory=list)
 
