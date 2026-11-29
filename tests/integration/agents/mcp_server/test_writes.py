@@ -1110,3 +1110,60 @@ class TestMcpRetentionTools:
                 "list_events", {"task_name": "delete-target"}
             )
             assert events.structured_content["found"] is False
+
+    async def test_delete_task_token_does_not_delete_a_recreated_task(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A token approved for one task never deletes a later task with its name."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        goal = "Hold the same goal"
+
+        async with Client(server) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "delete-target",
+                    "goal": goal,
+                    "request_id": "create-original",
+                },
+            )
+            arguments = {
+                "task_name": "delete-target",
+                "request_id": "delete-with-token",
+            }
+            preview = await client.call_tool("delete_task", arguments)
+            token = preview.structured_content["confirmation_token"]
+
+            removal = {
+                "task_name": "delete-target",
+                "request_id": "remove-original",
+            }
+            removed = await client.call_tool("delete_task", removal)
+            removed_token = removed.structured_content["confirmation_token"]
+            assert (
+                await client.call_tool(
+                    "delete_task", {**removal, "confirmation_token": removed_token}
+                )
+            ).structured_content["recorded"] is True
+
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "delete-target",
+                    "goal": goal,
+                    "request_id": "create-replacement",
+                },
+            )
+            reused = await client.call_tool(
+                "delete_task", {**arguments, "confirmation_token": token}
+            )
+            after = await client.call_tool(
+                "get_task", {"task_name": "delete-target"}
+            )
+
+        assert reused.is_error is True
+        assert after.structured_content["found"] is True

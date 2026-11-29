@@ -9,6 +9,7 @@ from typing import Any
 from uuid import NAMESPACE_OID, uuid5
 
 from agrag.common.data_models.retention import RetentionErrorCode, RetentionResult
+from agrag.common.data_models.scope import DocumentScope
 from agrag.common.data_models.task import (
     EVENT_LABEL,
     HAS_EVENT,
@@ -23,8 +24,10 @@ from agrag.cypher.history import (
     claim_request_query,
     history_unique_constraints,
     store_request_result_query,
+    visible_task_by_id_query,
 )
 from agrag.cypher.retention import (
+    begin_event_redaction_query,
     begin_redaction_query,
     clear_redaction_query,
     decision_redaction_query,
@@ -42,6 +45,7 @@ from agrag.cypher.retention import (
     task_dependent_decisions_query,
     task_in_project_query,
 )
+from agrag.cypher.scope import scope_parameters
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 
@@ -78,14 +82,33 @@ async def _replay_result_json(
     project_id: str,
     operation: str,
     claim: Mapping[str, Any],
-) -> str:
-    """Return a replay result after checking its subject's redaction state."""
+    *,
+    scope: DocumentScope | None = None,
+) -> str | None:
+    """Return a replay result, or None when its task is outside the scope.
+
+    Redacted text is removed before the result is returned. The scope check
+    covers both linked tasks and tasks found in older stored results.
+    """
     result_json = claim["result_json"]
+    links = _result_links(operation, result_json)
+    task_id = claim["task_id"] or links.get("task_id")
+    if task_id is not None:
+        rows = await tx.execute_read(
+            visible_task_by_id_query(),
+            {
+                "project_id": project_id,
+                "task_id": task_id,
+                **scope_parameters(scope),
+            },
+        )
+        if not rows or not rows[0]["visible"]:
+            return None
     if claim["event_redacted"] or claim["decision_redacted"]:
         return redact_stored_result(operation, result_json, REDACTION_MARKER)
+    # A linked task passed the visibility read above, so it still exists.
     if claim["task_id"] is not None:
         return result_json
-    links = _result_links(operation, result_json)
     if "event_id" in links:
         rows = await tx.execute_read(
             event_in_project_query(),
@@ -209,18 +232,22 @@ class HistoryRetention:
         name: str,
         include_decisions: bool = True,
         request_id: str | None = None,
+        *,
+        expected_task_id: str | None = None,
     ) -> RetentionResult:
         """Delete a task and its events and steps, and optionally its decisions.
 
         Decisions in other tasks that cite deleted events or decisions are
         directly flagged ``needs_review``. Their ids are returned; no
-        transitive review propagation or queueing is performed here.
+        transitive review propagation or queueing is performed here. When an
+        approved task id is supplied, the delete is refused if the current
+        task with that name is a different one.
         """
         return await self._write(
             "delete_task",
             {"name": name, "include_decisions": include_decisions},
             request_id,
-            lambda tx: self._delete_task(tx, name, include_decisions),
+            lambda tx: self._delete_task(tx, name, include_decisions, expected_task_id),
         )
 
     async def _redact(
@@ -238,6 +265,10 @@ class HistoryRetention:
             if event_revision(event) != expected_revision:
                 raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
         timestamp = rows[0]["redacted_at"] or datetime.now(UTC).isoformat()
+        await tx.execute_write(
+            begin_event_redaction_query(),
+            {**params, "marker": REDACTION_MARKER, "redacted_at": timestamp},
+        )
 
         affected: set[str] = set()
         frontier = {
@@ -253,8 +284,8 @@ class HistoryRetention:
             frontier = {str(row["id"]) for row in dependents} - affected
         decorated = sorted(affected)
 
-        # Blank before collecting replay copies, so every write that committed
-        # earlier is in the scan below.
+        # The event is marked first so new decisions cannot cite it. Blanking
+        # then precedes the replay scan so earlier writes are included there.
         await tx.execute_write(
             begin_redaction_query(
                 copy_set=self._store.fulltext_copy_set(
@@ -308,13 +339,34 @@ class HistoryRetention:
         return RetentionResult(recorded=True, affected_decision_ids=decorated)
 
     async def _delete_task(
-        self, tx: GraphStoreTransaction, name: str, include_decisions: bool
+        self,
+        tx: GraphStoreTransaction,
+        name: str,
+        include_decisions: bool,
+        expected_task_id: str | None,
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "name": name}
         task_rows = await tx.execute_read(task_in_project_query(), params)
         if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
         task_id = str(task_rows[0]["id"])
+        if expected_task_id is not None and task_id != expected_task_id:
+            raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
+        dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
+        affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
+        for decision_id in affected:
+            await tx.execute_write(
+                flag_decisions_query(),
+                {"project_id": self._project_id, "decision_id": decision_id},
+            )
+        await tx.execute_write(delete_task_children_query(), params)
+        if include_decisions:
+            await tx.execute_write(delete_task_decisions_query(), params)
+        else:
+            await tx.execute_write(detach_task_decisions_query(), params)
+        await tx.execute_write(delete_task_node_query(), params)
+        # Cleaning requests last leaves no window where a writer can add a
+        # replay copy after the task is gone.
         requests = await tx.execute_read(
             requests_linked_query("task_id"),
             {"project_id": self._project_id, "value": task_id},
@@ -334,19 +386,6 @@ class HistoryRetention:
                 "unlinked_ids": unlinked_ids,
             },
         )
-        dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
-        affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
-        for decision_id in affected:
-            await tx.execute_write(
-                flag_decisions_query(),
-                {"project_id": self._project_id, "decision_id": decision_id},
-            )
-        await tx.execute_write(delete_task_children_query(), params)
-        if include_decisions:
-            await tx.execute_write(delete_task_decisions_query(), params)
-        else:
-            await tx.execute_write(detach_task_decisions_query(), params)
-        await tx.execute_write(delete_task_node_query(), params)
         return RetentionResult(recorded=True, affected_decision_ids=affected)
 
     async def _write(
