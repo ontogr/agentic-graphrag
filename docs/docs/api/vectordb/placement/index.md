@@ -9,4 +9,9 @@ Validate that a graph continues to use its original vector placement.
 
 **Functions:**
 
-- [**validate_placement**](validate_placement.md) – Compare placement, creating it on first open only when write is true.
+- [**validate_placement**](validate_placement.md) – Compare the graph's placement with the embedder used to open it.
+
+**Attributes:**
+
+- [**PROBE_MIN_COSINE**](PROBE_MIN_COSINE.md) –
+- [**PROBE_TEXT**](PROBE_TEXT.md) –
