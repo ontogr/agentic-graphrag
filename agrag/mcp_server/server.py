@@ -56,6 +56,7 @@ from agrag.mcp_server.read_tools import (
     register_resource_read_tools,
 )
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.skills_extension import SkillsExtension
 from agrag.mcp_server.write_tools import register_write_tools
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
@@ -269,6 +270,7 @@ def build_server(  # noqa: PLR0915
     server = MCPServer(
         name=_SERVER_NAME,
         instructions=SERVER_INSTRUCTIONS,
+        extensions=[SkillsExtension(skills)],
         lifespan=_store_lifespan(
             store,
             cached_embedder,
