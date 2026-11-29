@@ -109,7 +109,7 @@ def reciprocal_rank_fusion(
     return dict(scores)
 
 
-async def search_evidence(
+async def search_evidence(  # noqa: PLR0911
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -164,7 +164,11 @@ async def search_evidence(
     if not scope:
         return EvidenceSearchResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
-    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Evidence document scope read failed")
+        return EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
     unmatched = list(resolved.unmatched)
     if not resolved.all_documents and not resolved.node_ids:
         return EvidenceSearchResult(
