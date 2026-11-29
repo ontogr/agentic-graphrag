@@ -42,7 +42,7 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            await run_job(client, "set_initial_schema", {"schema": "default"})
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
             job = await run_job(client, "add_file", {"path": str(harbor)})
             listed = await client.call_tool("list_documents", {})
 
@@ -68,7 +68,7 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            await run_job(client, "set_initial_schema", {"schema": "default"})
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
             results = [
                 await client.call_tool("add_file", {"path": path}) for path in refused
             ]
@@ -88,7 +88,7 @@ class TestMcpFileIngestion:
         harbor.write_text("The lighthouse logged ferries.", encoding="utf-8")
 
         async with Client(graph_server(empty_store, ingest_roots=str(root))) as writer:
-            await run_job(writer, "set_initial_schema", {"schema": "default"})
+            await run_job(writer, "apply_schema_additions", {"schema": "default"})
         narrow = graph_server(
             empty_store,
             ingest_roots=str(root),

@@ -29,7 +29,7 @@ async def seeded_store() -> AsyncIterator[GraphStore]:
     """Yield a store whose graph has a schema and one lighthouse document."""
     async with isolated_test_store() as (store, _environment):
         async with Client(graph_server(store)) as client:
-            await run_job(client, "set_initial_schema", {"schema": "default"})
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
             await run_job(
                 client,
                 "add_document",

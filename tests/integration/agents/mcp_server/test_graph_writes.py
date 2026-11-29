@@ -41,7 +41,7 @@ class TestMcpGraphWrites:
             )
 
         assert result.is_error is True
-        assert "set_initial_schema" in text_of(result)
+        assert "apply_schema_additions" in text_of(result)
 
     async def test_schema_add_and_update_run_as_jobs_and_change_the_graph(
         self, empty_store: GraphStore
@@ -49,7 +49,9 @@ class TestMcpGraphWrites:
         """Adding then updating a document changes what search finds."""
         key = "notes/harbor.txt"
         async with Client(graph_server(empty_store)) as client:
-            schema = await run_job(client, "set_initial_schema", {"schema": "default"})
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
             assert schema["state"] == "done"
 
             added = await run_job(
@@ -99,7 +101,7 @@ class TestMcpGraphWrites:
     ) -> None:
         """A narrow server refuses a write before a job starts and stores nothing."""
         async with Client(graph_server(empty_store)) as writer:
-            await run_job(writer, "set_initial_schema", {"schema": "default"})
+            await run_job(writer, "apply_schema_additions", {"schema": "default"})
 
         async with Client(graph_server(empty_store, **narrow_settings)) as client:
             result = await client.call_tool(
@@ -119,7 +121,7 @@ class TestMcpGraphWrites:
         """A schema argument cannot pull in a schema from outside the call."""
         async with Client(graph_server(empty_store)) as client:
             result = await client.call_tool(
-                "set_initial_schema",
+                "apply_schema_additions",
                 {"schema": {"entities": [], "relations": [], "extends": "base.json"}},
             )
 
@@ -132,7 +134,9 @@ class TestMcpGraphWrites:
         """Setting the schema is refused when the server only sees some documents."""
         narrow = graph_server(empty_store, scope_document_keys="reports/")
         async with Client(narrow) as client:
-            result = await client.call_tool("set_initial_schema", {"schema": "default"})
+            result = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
 
         assert result.is_error is True
         assert "scope must be '*'" in text_of(result)

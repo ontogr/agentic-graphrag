@@ -64,7 +64,7 @@ _DESTRUCTIVE = ToolAnnotations(
 )
 _PRESETS = Literal["default", "operations", "legal"]
 _STALE = "the state changed after the preview; preview the change again"
-_NO_SCHEMA = "the graph has no schema to replace; call set_initial_schema first"
+_NO_SCHEMA = "the graph has no schema to replace; call apply_schema_additions first"
 
 Preview = Callable[[], Awaitable[tuple[str, str]]]
 

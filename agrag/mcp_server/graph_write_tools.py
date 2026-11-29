@@ -98,35 +98,6 @@ def register_graph_write_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_WRITE,
         description=(
-            "Publish the first schema of an empty graph, as a background job. "
-            "Pass a shipped preset name or an inline schema object. The server "
-            "scope must be '*', because the schema applies to every document. "
-            "External schema sources are not accepted."
-        ),
-    )
-    async def set_initial_schema(
-        schema: _PRESETS | dict[str, Any],
-    ) -> Annotated[CallToolResult, McpJob]:
-        """Start a job that publishes the schema, when the graph has none."""
-        if settings.read_only:
-            raise ToolError("the server is read-only")
-        if "*" not in settings.scope:
-            raise ToolError("the server scope must be '*' to set the schema")
-        if await slot.has_schema():
-            raise ToolError("the graph already has a schema")
-        graph_schema = _load(schema)
-
-        async def publish(handle: JobHandle) -> dict[str, Any]:
-            await handle.progress("publishing schema")
-            await slot.install(graph_schema, expect_absent=True)
-            return {"schema": graph_schema.name, "version": graph_schema.version}
-
-        job = await jobs.start("set_initial_schema", publish)
-        return bounded_value(settings.max_response_chars, job)
-
-    @server.tool(
-        annotations=_WRITE,
-        description=(
             "Add one text document under a document key, as a background job. "
             "Read the job with get_job. Unchanged text is skipped."
         ),
@@ -187,8 +158,9 @@ def register_graph_write_tools(  # noqa: PLR0915
         annotations=_WRITE,
         description=(
             "Add schema types and properties without removing or tightening "
-            "what is stored, as a background job. Pass a shipped preset name "
-            "or an inline schema object. The server scope must be '*'."
+            "what is stored, as a background job. On an empty graph it publishes "
+            "the first schema. Pass a shipped preset name or an inline schema "
+            "object. The server scope must be '*'."
         ),
     )
     async def apply_schema_additions(

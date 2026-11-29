@@ -57,7 +57,7 @@ async def empty_store() -> AsyncIterator[GraphStore]:
 async def seeded_store(empty_store: GraphStore) -> AsyncIterator[GraphStore]:
     """Yield an isolated store with the default schema published."""
     async with Client(graph_server(empty_store)) as client:
-        await run_job(client, "set_initial_schema", {"schema": "default"})
+        await run_job(client, "apply_schema_additions", {"schema": "default"})
     yield empty_store
 
 

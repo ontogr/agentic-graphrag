@@ -18,7 +18,7 @@ from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
 from agrag.vectordb.base import VectorStore
 
 
-NO_SCHEMA_MESSAGE = "the graph has no schema yet; call set_initial_schema first"
+NO_SCHEMA_MESSAGE = "the graph has no schema yet; call apply_schema_additions first"
 _ResultT = TypeVar("_ResultT")
 
 
@@ -61,7 +61,6 @@ class GraphSlot:
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
-        expect_absent: bool = False,
         expected_fingerprint: str | None = None,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
@@ -70,15 +69,13 @@ class GraphSlot:
             schema: The schema to publish.
             replace_schema: Accept a change that removes or tightens the stored
                 schema. False refuses such a change.
-            expect_absent: Publish only while the store still has no schema.
-                A schema published by another writer fails the install.
             expected_fingerprint: Fingerprint the stored schema must still
                 have when the install takes the lock. None skips the check.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
                 and replace_schema is false.
-            StaleSchemaError: expect_absent is true but a schema is stored.
+            StaleSchemaError: The stored schema is not the expected one.
         """
         async with self._lock:
             if expected_fingerprint is not None:
@@ -90,9 +87,7 @@ class GraphSlot:
                     raise StaleSchemaError(
                         expected=expected_fingerprint, current=current or None
                     )
-            self._graph = await self._open(
-                schema, replace_schema=replace_schema, expect_absent=expect_absent
-            )
+            self._graph = await self._open(schema, replace_schema=replace_schema)
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -130,7 +125,6 @@ class GraphSlot:
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
-        expect_absent: bool = False,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
@@ -147,6 +141,5 @@ class GraphSlot:
                 extraction_settings=ExtractionSettings(mode="gliner"),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
-                expect_absent=expect_absent,
                 close_stores_on_error=False,
             )
