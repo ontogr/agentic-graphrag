@@ -110,3 +110,94 @@ class TestGenerateCommunityReports:
                     [c1], entities_by_id, error_policy=ErrorPolicy.RAISE
                 )
             assert not c1.title
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_number_outside_batch_keeps_only_its_unreported_template(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A report with an invalid number cannot replace a missing report."""
+        entities = [
+            Entity(id=uuid4(), label="Person", name=name) for name in ("Ada", "Charles")
+        ]
+        communities = [
+            Community(
+                id=uuid4(),
+                title="",
+                summary="",
+                rating=0,
+                rating_explanation="",
+                member_ids=[entity.id],
+                internal_weight=10.0,
+            )
+            for entity in entities
+        ]
+        reports = [
+            MagicMock(
+                community_number=number,
+                title=title,
+                summary="Summary",
+                rating=2,
+                rating_explanation="Evidence is limited.",
+                findings=[],
+            )
+            for number, title in ((3, "Unknown group"), (2, "Report for Charles"))
+        ]
+
+        with patch(
+            "agrag.llm.baml_client.b.SummarizeCommunities",
+            new_callable=AsyncMock,
+            return_value=reports,
+        ):
+            failures = await generate_community_reports(
+                communities, {entity.id: entity for entity in entities}
+            )
+
+        assert failures == []
+        assert [community.title for community in communities] == [
+            "Ada",
+            "Report for Charles",
+        ]
+        warnings = [
+            r.message for r in caplog.records if "template reports" in r.message
+        ]
+        assert len(warnings) == 1
+        assert "missing for numbers 1" in warnings[0]
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    @pytest.mark.parametrize("policy", [ErrorPolicy.SKIP, ErrorPolicy.RAISE])
+    async def test_no_endpoint_respects_policy(
+        self, policy: ErrorPolicy, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unconfigured report either uses its template or refuses."""
+        for key in (
+            "EXTRACTION_LLM_CLIENTS",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        entity = Entity(id=uuid4(), label="Person", name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0,
+            rating_explanation="",
+            member_ids=[entity.id],
+            internal_weight=10.0,
+        )
+
+        if policy is ErrorPolicy.RAISE:
+            with pytest.raises(
+                RuntimeError, match="Community reports need LLM settings"
+            ):
+                await generate_community_reports(
+                    [community], {entity.id: entity}, error_policy=policy
+                )
+            assert community.title == ""
+        else:
+            failures = await generate_community_reports(
+                [community], {entity.id: entity}, error_policy=policy
+            )
+            assert failures == []
+            assert community.title == "Ada"
