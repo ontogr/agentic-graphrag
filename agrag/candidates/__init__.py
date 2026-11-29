@@ -7,6 +7,7 @@ from agrag.candidates.review import (
     list_candidates,
     prune_candidates,
     reject_candidates,
+    relabel_candidates,
 )
 from agrag.candidates.search import search_candidates
 from agrag.common.data_models.candidate_review import (
@@ -29,6 +30,7 @@ __all__ = [
     "candidate_patch",
     "list_candidates",
     "prune_candidates",
+    "relabel_candidates",
     "read_patch",
     "reject_candidates",
     "search_candidates",

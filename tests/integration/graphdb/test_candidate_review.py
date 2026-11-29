@@ -13,6 +13,7 @@ from agrag.candidates import (
     list_candidates,
     prune_candidates,
     reject_candidates,
+    relabel_candidates,
 )
 from agrag.candidates.errors import PatchNotAppliedError
 from agrag.candidates.patch import read_patch
@@ -645,6 +646,161 @@ class TestCandidateReview:
                 {"id": str(employment.id)},
             )
             assert rows == [{"target": str(acme_id)}]
+        finally:
+            await store.close()
+
+    async def test_rename_moves_only_endpoints_that_name_the_moved_group(
+        self,
+    ) -> None:
+        """A rename changes its group and the endpoints that name it, not others."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        spring = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Spring",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        rotor_supply = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        spring_supply = rotor_supply.model_copy(
+            update={"id": uuid4(), "target_text": "Spring"}
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, spring, rotor_supply, spring_supply])
+            await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[spring.id],
+                type_descriptions={"entity": {"Component": "A part."}},
+            )
+
+            outcome = await relabel_candidates(
+                store, kind="entity", from_label="Component", to_label="Part"
+            )
+
+            assert outcome.changed == [rotor.key]
+            assert outcome.skipped == {}
+            rows = await store.execute_read(
+                "MATCH (c:Candidate) WHERE c.id IN $ids "
+                "RETURN c.id AS id, c.label AS label, c.key AS key, "
+                "c.state AS state, c.target_label AS target_label",
+                {
+                    "ids": [
+                        str(rotor.id),
+                        str(spring.id),
+                        str(rotor_supply.id),
+                        str(spring_supply.id),
+                    ]
+                },
+            )
+            by_id = {row["id"]: row for row in rows}
+            assert by_id[str(rotor.id)]["label"] == "Part"
+            assert by_id[str(rotor.id)]["key"] == "entity|part|rotor"
+            assert by_id[str(rotor.id)]["state"] == "pending"
+            assert by_id[str(rotor_supply.id)]["target_label"] == "Part"
+            assert by_id[str(spring.id)]["label"] == "Component"
+            assert by_id[str(spring.id)]["state"] == "approved"
+            assert by_id[str(spring_supply.id)]["target_label"] == "Component"
+        finally:
+            await store.close()
+
+    async def test_rename_refuses_a_destination_that_was_reviewed(self) -> None:
+        """A pending group does not move onto an approved or rejected key."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        pending = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Gizmo",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        reviewed = pending.model_copy(update={"id": uuid4(), "label": "Part"})
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([pending, reviewed])
+            await reject_candidates(store, keys=[reviewed.key])
+
+            outcome = await relabel_candidates(
+                store, kind="entity", from_label="Component", to_label="Part"
+            )
+
+            assert outcome.changed == []
+            assert outcome.skipped == {
+                pending.key: "destination is approved or rejected"
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.label AS label, "
+                "c.state AS state",
+                {"id": str(pending.id)},
+            )
+            assert rows == [{"label": "Component", "state": "pending"}]
+        finally:
+            await store.close()
+
+    async def test_renamed_candidate_stays_visible_under_declared_type(self) -> None:
+        """A proposal renamed to a declared type is listed and approvable."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        gadget = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Lever",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([gadget])
+
+            await relabel_candidates(
+                store, kind="entity", from_label="Component", to_label="Person"
+            )
+            listed = await list_candidates(
+                store,
+                CandidateQuery(kind="entity", label="Person"),
+                schema=DEFAULT_SCHEMA,
+            )
+            approval = await approve_candidates(store, DEFAULT_SCHEMA, ids=[gadget.id])
+
+            assert [group.key for group in listed] == ["entity|person|lever"]
+            assert approval.outcome.changed == ["entity|person|lever"]
+            assert approval.patch is not None
+            assert approval.patch.additions["entities"] == []
         finally:
             await store.close()
 

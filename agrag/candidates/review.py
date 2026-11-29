@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from agrag.candidates.patch import (
@@ -21,7 +22,11 @@ from agrag.common.data_models.candidate_review import (
     ReviewOutcome,
     states_that_reach,
 )
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import (
+    RESERVED_ENTITY_LABELS,
+    RESERVED_RELATION_TYPES,
+    GraphSchema,
+)
 from agrag.common.text import normalize_text
 from agrag.cypher.candidate_review import (
     alias_owners_query,
@@ -31,11 +36,14 @@ from agrag.cypher.candidate_review import (
     list_candidates_query,
     load_candidates_query,
     match_prunable_query,
+    relabel_candidate_records_query,
+    relabel_candidates_query,
     select_candidate_ids_query,
     select_candidate_keys_query,
     transition_candidates_query,
 )
-from agrag.graphdb.base import GraphStore
+from agrag.cypher.entities import validate_identifier_syntax
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 
 
 # The largest row count every graph backend accepts in a LIMIT clause.
@@ -71,7 +79,9 @@ def _is_covered(group: CandidateGroup, schema: GraphSchema) -> bool:
     if group.state != "pending":
         return False
     if record.kind == "entity":
-        return any(entity.label == record.label for entity in schema.entities)
+        return record.reason != "proposed_type" and any(
+            entity.label == record.label for entity in schema.entities
+        )
     if record.kind == "property":
         return bool(
             record.source_label
@@ -233,6 +243,139 @@ async def reject_candidates(
     return await move_candidates(
         graph_store, [{"key": key} for key in selected], to_state="rejected", now=now
     )
+
+
+def _relabel_endpoint_values(
+    record: CandidateRecord,
+    endpoint_moves: set[tuple[str, str]],
+    from_label: str,
+    to_label: str,
+) -> dict[str, str] | None:
+    if record.state != "pending" or record.kind not in ("relation", "property"):
+        return None
+    values: dict[str, str] = {}
+    if (
+        record.source_entity_id is None
+        and record.source_label == from_label
+        and record.source_text is not None
+        and (normalize_text(record.source_text), from_label) in endpoint_moves
+    ):
+        values["source_label"] = to_label
+    if (
+        record.target_entity_id is None
+        and record.target_label == from_label
+        and record.target_text is not None
+        and (normalize_text(record.target_text), from_label) in endpoint_moves
+    ):
+        values["target_label"] = to_label
+    return values or None
+
+
+async def relabel_candidates(
+    graph_store: GraphStore,
+    *,
+    kind: Literal["entity", "relation"],
+    from_label: str,
+    to_label: str,
+) -> ReviewOutcome:
+    """Rename pending candidate groups and matching unresolved entity endpoints.
+
+    Pending groups whose new key has already been reviewed remain unchanged.
+    Groups at a pending destination merge by sharing the recomputed key.
+
+    Args:
+        graph_store: Store containing the candidate groups.
+        kind: Candidate kind to rename.
+        from_label: Current candidate label.
+        to_label: Replacement label.
+
+    Returns:
+        Source keys moved and source keys skipped with their reasons.
+
+    Raises:
+        ValueError: If ``to_label`` is malformed or reserved, or both labels
+            are equal.
+    """
+    validate_identifier_syntax(to_label)
+    reserved_labels = (
+        RESERVED_ENTITY_LABELS if kind == "entity" else RESERVED_RELATION_TYPES
+    )
+    if to_label in reserved_labels:
+        raise ValueError(f"{to_label!r} is a reserved graph label")
+    if from_label == to_label:
+        raise ValueError("from_label and to_label must differ")
+
+    async def work(transaction: GraphStoreTransaction) -> ReviewOutcome:
+        rows = await transaction.execute_read(
+            relabel_candidate_records_query(),
+            {"kind": kind, "from_label": from_label, "to_label": to_label},
+        )
+        records = [CandidateRecord.model_validate(row["candidate"]) for row in rows]
+        destinations: dict[str, set[str]] = {}
+        for record in records:
+            destinations.setdefault(record.key, set()).add(record.state)
+
+        sources = [
+            record
+            for record in records
+            if record.kind == kind
+            and record.label == from_label
+            and record.state == "pending"
+        ]
+        moved_groups: dict[str, str] = {}
+        skipped: dict[str, str] = {}
+        changed: list[str] = []
+        for record in sources:
+            new_key = record.model_copy(update={"label": to_label}).key
+            if destinations.get(new_key, set()) & {"approved", "rejected"}:
+                skipped[record.key] = "destination is approved or rejected"
+                continue
+            moved_groups[record.key] = new_key
+            if record.key not in changed:
+                changed.append(record.key)
+
+        endpoint_moves: set[tuple[str, str]] = set()
+        if kind == "entity":
+            moved_signatures = {
+                (normalize_text(record.text), record.label)
+                for record in sources
+                if record.key in moved_groups
+            }
+            blocked_signatures = {
+                (normalize_text(record.text), record.label)
+                for record in records
+                if record.kind == "entity"
+                and record.label == from_label
+                and record.key not in moved_groups
+            }
+            endpoint_moves = moved_signatures - blocked_signatures
+
+        updates: dict[str, dict[str, str]] = {}
+        for record in sources:
+            new_key = moved_groups.get(record.key)
+            if new_key is not None:
+                updates[str(record.id)] = {
+                    "id": str(record.id),
+                    "label": to_label,
+                    "key": new_key,
+                }
+        for record in records:
+            endpoint_values = _relabel_endpoint_values(
+                record, endpoint_moves, from_label, to_label
+            )
+            if endpoint_values is not None:
+                update = updates.setdefault(
+                    str(record.id), {"id": str(record.id), "key": record.key}
+                )
+                update.update(endpoint_values)
+
+        if updates:
+            await transaction.execute_write(
+                relabel_candidates_query(), {"rows": list(updates.values())}
+            )
+        return ReviewOutcome(changed=changed, skipped=skipped)
+
+    return await graph_store.run_in_transaction(work)
 
 
 async def prune_candidates(
