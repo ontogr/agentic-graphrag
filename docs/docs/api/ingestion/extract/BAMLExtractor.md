@@ -26,8 +26,8 @@ extra and a reachable LLM endpoint.
 
 **Parameters:**
 
-- **settings** (<code>[ExtractionLLMSettings](ExtractionLLMSettings.md) | None</code>) – LLM client configuration. Defaults to `ExtractionLLMSettings()`,
-  loaded from the environment or `.env`. Ignored when `client` is
+- **settings** (<code>[ExtractionLLMSettings](ExtractionLLMSettings.md) | None</code>) – LLM client configuration. Uses the extraction client list or
+  OpenAI-compatible endpoint when omitted. Ignored when `client` is
   given. An injected client also disables `settings.retry` because
   its caller owns retry behavior.
 - **client** (<code>object | None</code>) – An already-built BAML client exposing
