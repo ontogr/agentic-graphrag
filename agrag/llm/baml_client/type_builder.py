@@ -434,7 +434,7 @@ class CommunityReportAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("CommunityReport")
-        self._properties: typing.Set[str] = set([  "title",  "summary",  "rating",  "rating_explanation",  "findings",  ])
+        self._properties: typing.Set[str] = set([  "community_number",  "title",  "summary",  "rating",  "rating_explanation",  "findings",  ])
         self._props = CommunityReportProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -461,6 +461,10 @@ class CommunityReportProperties:
         self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
 
     
+    
+    @property
+    def community_number(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("community_number"))
     
     @property
     def title(self) -> type_builder.ClassPropertyViewer:

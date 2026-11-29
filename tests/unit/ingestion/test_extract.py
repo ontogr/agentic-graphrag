@@ -234,12 +234,15 @@ async def _extract(reply: str, text: str, schema: GraphSchema) -> ExtractionResu
 
 
 def _prompt_of(request: Any) -> str:
-    """Join the text blocks of a rendered BAML request."""
-    return "".join(
-        block["text"]
-        for message in request.body.json()["messages"]
-        for block in message["content"]
-    )
+    """Join message text from a rendered BAML request."""
+    parts = []
+    for message in request.body.json()["messages"]:
+        content = message["content"]
+        if isinstance(content, str):
+            parts.append(content)
+        else:
+            parts.extend(block["text"] for block in content)
+    return "".join(parts)
 
 
 async def _render_prompt(client: _ParsingClient) -> str:
@@ -969,15 +972,15 @@ class TestValidateExtraction:
 class TestBAMLExtractor:
     """BAMLExtractor sends the section and finds the answered names in the chunk."""
 
-    def test_raises_when_baml_client_not_importable(self) -> None:
-        """ExtractorMissingExtraError is raised if baml_client can't be imported."""
-        extractor = BAMLExtractor.__new__(BAMLExtractor)
-        extractor._client = None
-        extractor.settings = None
-        with patch.dict("sys.modules", {"agrag.llm.baml_client": None}):
-            with pytest.raises(ExtractorMissingExtraError) as exc_info:
-                extractor._default_client()
-            assert exc_info.value.extra == "llm"
+    async def test_raises_when_baml_client_not_importable(self) -> None:
+        """Extraction reports a missing LLM extra before checking settings."""
+        with (
+            patch.dict("sys.modules", {"agrag.llm.baml_client": None}),
+            pytest.raises(ExtractorMissingExtraError) as exc_info,
+        ):
+            await BAMLExtractor().extract(_chunk("Ada"), _KNOWS_SCHEMA)
+
+        assert exc_info.value.extra == "llm"
 
     @staticmethod
     async def test_labels_travel_in_the_enum_values_and_the_section_is_passed() -> None:

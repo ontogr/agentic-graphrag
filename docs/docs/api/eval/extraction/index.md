@@ -30,11 +30,13 @@ weights a short chunk the same as a long one.
 - [**MicroScores**](MicroScores.md) – Dataset scores pooled over every item, for entities and relations.
 - [**RelationBreakdown**](RelationBreakdown.md) – The `score_breakdown` of a relation quality metric for one case.
 - [**Scores**](Scores.md) – Precision, recall and F1.
+- [**TypeScores**](TypeScores.md) – Exact-match precision, recall, F1 and example count for one entity type.
 
 **Functions:**
 
 - [**entity_quality_metric**](entity_quality_metric.md) – Build a metric for entity F1 on one test case.
 - [**extraction_case**](extraction_case.md) – Build a test case that holds a predicted and a gold extraction.
 - [**micro_scores**](micro_scores.md) – Pool measured entity and relation metrics into dataset scores.
+- [**per_type_scores**](per_type_scores.md) – Pool exact per-label counts over measured entity metrics.
 - [**relation_quality_metric**](relation_quality_metric.md) – Build a metric for relation triple F1 on one test case.
 - [**run_extractor**](run_extractor.md) – Run an extractor over gold items and build one test case per item.

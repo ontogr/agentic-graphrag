@@ -3,7 +3,7 @@
 import asyncio
 import inspect
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
@@ -366,18 +366,18 @@ async def generate_community_reports(  # noqa: PLR0915
     evidence actually attests; a relation whose endpoint Entity was not
     loaded is omitted.
 
-    When the ``llm`` extra (baml-py) is not installed, qualifying
-    communities fall back to the heuristic report too: with ErrorPolicy
-    SKIP a warning is logged and the pipeline completes, with RAISE the
-    ImportError propagates.
+    When the ``llm`` extra (baml-py) is not installed, or no LLM settings
+    are configured, qualifying communities fall back to the heuristic
+    report: with ErrorPolicy SKIP a warning is logged and the pipeline
+    completes, with RAISE the ImportError or a RuntimeError propagates.
 
     A batch call failure does not block other batches: it is recorded as
     one StageFailure per community in that batch, each of which then falls
     back to the heuristic report, matching the failure-tolerance shape
-    merge.py's description-summarization step already uses. A batch
-    response with fewer reports than communities (a malformed or truncated
-    response) falls back to the heuristic report for whatever is left over,
-    rather than discarding the reports that did come back.
+    merge.py's description-summarization step already uses. Each reply is
+    matched to the community whose number it carries. A missing, duplicated
+    or out-of-range number leaves that community with the heuristic report,
+    and one warning per batch names the communities left out.
 
     Args:
         communities: The communities to summarize, mutated in place.
@@ -395,9 +395,9 @@ async def generate_community_reports(  # noqa: PLR0915
         max_relations_per_prompt: Attested-relation lines per community
             fed into the LLM prompt, most-attested first.
         max_concurrency: Max concurrent SummarizeCommunities calls.
-        error_policy: RAISE propagates a batch call failure or a missing
-            ``llm`` extra; anything else records it or falls back and
-            continues.
+        error_policy: RAISE propagates a batch call failure, a missing
+            ``llm`` extra, or missing LLM settings; anything else records
+            it or falls back and continues.
         tracer: Opens one span per batch.
 
     Returns:
@@ -433,15 +433,27 @@ async def generate_community_reports(  # noqa: PLR0915
             _apply_heuristic_report(community, entities_by_id)
         return failures
 
-    baml_options: BamlCallOptions = {}
-    retry = None
-    try:
-        from agrag.ingestion.extract import ExtractionLLMSettings  # noqa: PLC0415
-        from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
-        from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
+    from agrag.ingestion.extract import load_extraction_llm_settings  # noqa: PLC0415
+    from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
+    from agrag.llm.retry import call_with_retry  # noqa: PLC0415
 
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        baml_options["client_registry"] = cast(
+    settings = load_extraction_llm_settings()
+    if settings is None:
+        if error_policy is ErrorPolicy.RAISE:
+            raise RuntimeError(
+                "Community reports need LLM settings: set EXTRACTION_LLM_CLIENTS, "
+                "or LLM_BASE_URL and LLM_MODEL_ID."
+            )
+        logger.warning(
+            "No LLM settings are set, so communities get template reports with "
+            "no LLM call. Set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and "
+            "LLM_MODEL_ID."
+        )
+        for community in llm_candidates:
+            _apply_heuristic_report(community, entities_by_id)
+        return failures
+    baml_options: BamlCallOptions = {
+        "client_registry": cast(
             "ClientRegistry",
             build_client_registry(
                 settings.clients,
@@ -449,11 +461,8 @@ async def generate_community_reports(  # noqa: PLR0915
                 request_timeout_ms=settings.retry.request_timeout_ms,
             ),
         )
-        retry = settings.retry
-    except (ImportError, RuntimeError):
-        from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
-
-        retry = NO_RETRY
+    }
+    retry = settings.retry
 
     relation_context = {
         community.id: _relation_summaries_for(
@@ -531,7 +540,28 @@ async def generate_community_reports(  # noqa: PLR0915
                         )
                         _apply_heuristic_report(community, entities_by_id)
                 else:
-                    for community, report in zip(batch, reports, strict=False):
+                    counts = Counter(report.community_number for report in reports)
+                    reports_by_number = {
+                        report.community_number: report
+                        for report in reports
+                        if counts[report.community_number] == 1
+                    }
+                    missing = [
+                        number
+                        for number in range(1, len(batch) + 1)
+                        if number not in reports_by_number
+                    ]
+                    if missing:
+                        logger.warning(
+                            "Community reports are missing for numbers %s; those "
+                            "communities get template reports.",
+                            ", ".join(str(number) for number in missing),
+                        )
+                    for number, community in enumerate(batch, start=1):
+                        report = reports_by_number.get(number)
+                        if report is None:
+                            _apply_heuristic_report(community, entities_by_id)
+                            continue
                         community.title = report.title
                         community.summary = report.summary
                         # Field(ge=0.0, le=10.0) only validates at construction, not
@@ -540,8 +570,6 @@ async def generate_community_reports(  # noqa: PLR0915
                         community.rating = max(0.0, min(10.0, report.rating))
                         community.rating_explanation = report.rating_explanation
                         community.findings = report.findings
-                    for community in batch[len(reports) :]:
-                        _apply_heuristic_report(community, entities_by_id)
 
     batches = [
         llm_candidates[i : i + batch_size]

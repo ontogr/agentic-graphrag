@@ -16,7 +16,7 @@ class MatchVerdict {
 }
 
 function VerifyEntityMatches(pairs: EntityPairInput[]) -> MatchVerdict[] {
-  client "openai/gpt-4o-mini"
+  client FailingLoopback
   prompt #"
     {{ _.role("system") }}
     You are an entity resolution assistant. Verify every candidate pair and

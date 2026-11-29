@@ -191,7 +191,9 @@ async def resolve_description(
 
     Args:
         candidates: Candidate values in encounter order.
-        settings: LLM settings for summarization. None uses defaults.
+        settings: LLM settings for summarization. When omitted, load them from
+            the environment. With no configured endpoint, join the descriptions
+            and report a stage failure.
         client: An already-built BAML client for tests.
         tracer: Opens the ``agrag.merge.resolve_description`` span and the
             LLM call spans below it.
@@ -209,7 +211,9 @@ async def resolve_description(
     ) as span:
         # Try LLM summarization.
         try:
-            from agrag.ingestion.extract import ExtractionLLMSettings  # noqa: PLC0415
+            from agrag.ingestion.extract import (  # noqa: PLC0415
+                load_extraction_llm_settings,
+            )
             from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
             from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
 
@@ -218,7 +222,12 @@ async def resolve_description(
                 retry = NO_RETRY
                 active_client = client
             else:
-                active_settings = settings or ExtractionLLMSettings()  # type: ignore[call-arg]
+                active_settings = settings or load_extraction_llm_settings()
+                if active_settings is None:
+                    raise RuntimeError(
+                        "Description merging needs LLM settings: set "
+                        "EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_ID."
+                    )
                 retry_obj = active_settings.retry
                 registry = build_client_registry(
                     active_settings.clients,

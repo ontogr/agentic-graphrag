@@ -1,15 +1,27 @@
-"""Command line: ``python -m benchmarks run|dry-run|report|clean|healthcare``."""
+"""Command line for benchmark runs, reports and extraction scoring."""
 
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 
 from agrag.chunking import Chunker
+from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.eval import ExtractionGold
+from agrag.ingestion.extract import (
+    BAMLExtractor,
+    ExtractionSettings,
+    Extractor,
+    GlinerExtractor,
+    LLMExtractor,
+    load_extraction_llm_settings,
+)
 from benchmarks.datasets.base import DOMAINS
 from benchmarks.datasets.healthcare_index import INDEX_PATH, build_index, check_index
 from benchmarks.harness.config import BENCH_CHUNKING, COST_MODEL, RUN_LIMITS
 from benchmarks.harness.dry_run import DryRun, SpendCapError
-from benchmarks.harness.record import code_identity
+from benchmarks.harness.extraction import run_extraction
+from benchmarks.harness.record import ModelInfo, code_identity, sha256_file
 from benchmarks.harness.report import load_records, report
 from benchmarks.harness.runner import (
     RunEnvironment,
@@ -125,6 +137,24 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _extraction_model(
+    args: argparse.Namespace,
+) -> tuple[Extractor | LLMExtractor, ModelInfo]:
+    """Build the extractor and its model identity for the extraction command."""
+    if args.extractor == "gliner":
+        settings = ExtractionSettings()
+        extractor = GlinerExtractor(settings=settings)
+        return extractor, {"model_id": settings.model_name, "provider": "gliner"}
+    settings_llm = load_extraction_llm_settings()
+    if settings_llm is None:
+        raise SystemExit("no extraction LLM endpoint is configured")
+    client = settings_llm.clients[0]
+    return BAMLExtractor(settings=settings_llm), {
+        "model_id": client.model,
+        "provider": client.provider,
+    }
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m benchmarks", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -159,23 +189,53 @@ def _parser() -> argparse.ArgumentParser:
     build_index.add_argument(
         "--check", action="store_true", help="Check the index against the fixtures."
     )
+    extraction = commands.add_parser(
+        "extraction", help="Score a labeled set with one extractor."
+    )
+    extraction.add_argument("fixture", help="Directory with the jsonl and schema.")
+    extraction.add_argument("--extractor", choices=("gliner", "llm"), required=True)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command line and return the exit code."""
     args = _parser().parse_args(argv)
-    if args.command == "report":
-        print(report(load_records(), show_all=args.all, domain=args.domain))
-        return 0
-    if args.command == "clean":
-        services = Services()
-        for service in [args.corpus] if args.corpus else sorted(SERVICE_PORTS):
-            services.remove(service)
+    if args.command in ("report", "clean"):
+        if args.command == "report":
+            print(report(load_records(), show_all=args.all, domain=args.domain))
+        else:
+            services = Services()
+            for service in [args.corpus] if args.corpus else sorted(SERVICE_PORTS):
+                services.remove(service)
         return 0
 
     if args.command == "healthcare":
         return _build_index(check=args.check)
+
+    if args.command == "extraction":
+        fixture = Path(args.fixture)
+        items_path = fixture / "kpi_edgar_test_slice.jsonl"
+        lines = items_path.read_text(encoding="utf-8").splitlines()
+        items = [
+            ExtractionGold.model_validate_json(line) for line in lines if line.strip()
+        ]
+        schema = GraphSchema.model_validate_json(
+            (fixture / "schema.json").read_text(encoding="utf-8")
+        )
+        extractor, extractor_model = _extraction_model(args)
+        _, path = asyncio.run(
+            run_extraction(
+                fixture.name,
+                extractor,
+                extractor_model,
+                items,
+                schema,
+                dataset_sha256=sha256_file(items_path),
+                code=code_identity(),
+            )
+        )
+        print(f"wrote {path}")
+        return 0
 
     domain = _domain(args.domain)
     try:

@@ -6,9 +6,8 @@ Benchmarks run agrag on public datasets and write a run record with a trace. A r
 make bench-dry DOMAIN=<name> MODE=lite   # bound the calls and tokens, no model
 make bench-lite DOMAIN=<name>            # run the lite set
 make bench DOMAIN=<name>                 # run the full set, asks first
+make bench-extraction EXTRACTOR=llm      # score the labeled extraction set
 uv run python -m benchmarks report       # print the committed records
 ```
 
-Read the [benchmarks documentation](../docs/docs/benchmarks/index.mdx) for what the
-datasets are and how the records are audited. Read
-[Run the benchmarks](../docs/docs/benchmarks/run-benchmarks.mdx) for the setup.
+Each record names the dataset and its revision, the model of each role, and the commit. An extraction record holds precision, recall, F1 and example count for each entity type.

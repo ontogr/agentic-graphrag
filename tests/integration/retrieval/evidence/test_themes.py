@@ -133,13 +133,14 @@ def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]
     """Return one fake LLM report per requested community."""
     return [
         MagicMock(
+            community_number=index + 1,
             title="LLM Title",
             summary="LLM summary.",
             rating=7.0,
             rating_explanation="ok",
             findings=["f1"],
         )
-        for _ in communities
+        for index, _ in enumerate(communities)
     ]
 
 
@@ -267,6 +268,7 @@ class TestThemeIndexReadiness:
 
 
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 class TestSearchThemes:
     """search_themes returns scoped, fetchable passages for detected themes."""
 
@@ -394,6 +396,7 @@ class TestSearchThemes:
 
 
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 class TestThemeFreshness:
     """Theme results carry the stale-version marker of their corpus."""
 
