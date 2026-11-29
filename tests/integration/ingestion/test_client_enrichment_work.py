@@ -331,3 +331,34 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
+
+    async def test_reversed_pair_keeps_one_unverified_edge(self) -> None:
+        """A pair stored in either order keeps a single unverified edge."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=second.id, b_id=first.id, similarity=0.91)],
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+            rows = await store.execute_read(
+                "MATCH (a)-[u:UNVERIFIED_MATCH]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids RETURN count(u) AS edges",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert rows[0]["edges"] == 1
+            assert len(await list_pending_matches(store, limit=10)) == 1
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()

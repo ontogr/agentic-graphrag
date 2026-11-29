@@ -112,8 +112,8 @@ async def store_unverified_matches(
             "pairs": [
                 {
                     "id": str(unverified_pair_id(pair.a_id, pair.b_id)),
-                    "a_id": str(pair.a_id),
-                    "b_id": str(pair.b_id),
+                    "a_id": str(min(pair.a_id, pair.b_id, key=str)),
+                    "b_id": str(max(pair.a_id, pair.b_id, key=str)),
                     "similarity": pair.similarity,
                     "comparator": pair.comparator,
                     "created_at": pair.created_at.isoformat(),
