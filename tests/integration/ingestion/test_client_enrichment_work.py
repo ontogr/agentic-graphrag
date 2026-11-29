@@ -29,7 +29,7 @@ from agrag.ingestion.client_work.matches import (
 )
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.match_blocks import write_model_blocks
-from agrag.ingestion.merge import compute_merge
+from agrag.ingestion.merge import compute_merge, no_llm_descriptions
 from tests.integration._backend import build_test_store
 
 
@@ -510,5 +510,41 @@ class TestClientEnrichmentWork:
             assert any("Ada" in str(summary) for summary in summaries)
         finally:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_pending_description_sources_all_reach_the_merge(self) -> None:
+        """Every pending source takes part in a later mention's description merge."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            existing = (await load_entities(store, [entity.id]))[entity.id]
+            mention = ExtractedEntity(
+                label=label,
+                text="Acme",
+                chunk_id=uuid4(),
+                char_start=0,
+                char_end=4,
+                properties={"description": "third"},
+            )
+            with no_llm_descriptions():
+                plan, _ = await compute_merge(
+                    existing_entities=[existing],
+                    mentions=[mention],
+                    schema=schema,
+                )
+            assert plan.survivor.properties["description"] == ("first | second | third")
+        finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()

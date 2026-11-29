@@ -471,21 +471,20 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
 
     field_sources: list[dict[str, object]] = []
     pending_sources: list[str] = []
-    pending_indices: set[int] = set()
     for entity in existing_entities:
         record: dict[str, object] = {**entity.properties, "name": entity.name}
         if entity.description_state == "pending" and entity.description_sources:
-            pending_indices.add(len(field_sources))
-            record["description"] = entity.description_sources[0]
+            record.pop("description", None)
             pending_sources.extend(entity.description_sources)
+            field_sources.extend(
+                {"description": source} for source in entity.description_sources
+            )
         field_sources.append(record)
     field_sources.extend(
         {**mention.properties, "name": mention.text} for mention in mentions
     )
-    description_candidates = [*pending_sources]
-    for index, source in enumerate(field_sources):
-        if index in pending_indices:
-            continue
+    description_candidates: list[str] = []
+    for source in field_sources:
         candidate = source.get("description")
         if isinstance(candidate, str) and candidate.strip():
             description_candidates.append(candidate)
