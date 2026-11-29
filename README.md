@@ -58,7 +58,7 @@ Enterprise knowledge already has a defined structure. Platforms such as Palantir
 
 - **Extraction:** The extractor sees each entity type and relation with its description, and it can return only what the schema declares. A relation survives only when its source and target types form an allowed pair.
 - **Graph creation:** Each entity type becomes a node label, and a type with parents also carries the labels of its parents. Relations become typed relationships between the allowed pairs, and each label gets its own indexes.
-- **Retrieval:** Entity search runs for each schema label, and relationship exploration follows only the relation types the schema declares. The queries are built from the schema's labels, relation types, and properties.
+- **Retrieval:** Entity search and relationship exploration read the schema stored in the graph. They search and follow only the labels and relation types it declares. Each entity shows its own type, or the nearest declared parent.
 - **Agents:** The built-in agent and any MCP client use the same labels and relation types, and every entity they get back carries its schema label and properties.
 - **Change:** Anything the models find outside the schema is saved as a candidate with links to its source passages. Approving one returns a schema patch to apply.
 

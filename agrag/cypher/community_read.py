@@ -94,10 +94,12 @@ def theme_passages_query() -> str:
         $scope_ids and $support_limit. One row per community and kept chunk,
         with the ``community_id``, the chunk map and the document columns that
         ``stored_chunk`` reads, the ``member_count`` of distinct members that
-        mention the chunk, and the distinct ``member_names`` of those members.
-        The caller collects the per-community member list from the rows. A
-        community id with no visible passage gives no row, so the caller drops
-        it.
+        mention the chunk, the distinct ``member_names`` of those members, the
+        relation types and endpoint triples the report was built from, and
+        ``members`` as ``[name, merge key, labels]`` triples. The caller resolves
+        each member's effective type and hides a report whose inputs are no
+        longer allowed. A community id with no visible passage gives no row, so
+        the caller drops it.
     """
     return (
         "UNWIND $community_ids AS candidate_id "
@@ -117,17 +119,23 @@ def theme_passages_query() -> str:
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "
         f"AND {pending_filter_clause('mention')} "
-        "WITH community.id AS community_id, chunk, chunk.index AS position, "
+        "WITH community.id AS community_id, "
+        "community.relation_types AS relation_types, "
+        "community.endpoint_triples AS endpoint_triples, "
+        "chunk, chunk.index AS position, "
         "part.version_id AS version_id, "
         "toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, "
         "document.current_content_hash AS current_content_hash, "
         "count(DISTINCT entity) AS member_count, "
-        "collect(DISTINCT entity.name) AS member_names "
+        "collect(DISTINCT entity.name) AS member_names, "
+        "collect(DISTINCT [entity.name, entity.merge_key, labels(entity)]) "
+        "AS members "
         "ORDER BY member_count DESC, position "
         "LIMIT $support_limit "
         f"RETURN community_id, chunk {_CHUNK_FIELDS} AS chunk, "
         "version_id, closed_at, document_key, current_content_hash, "
-        "member_count, member_names, position "
+        "member_count, member_names, relation_types, endpoint_triples, members, "
+        "position "
         "ORDER BY community_id, member_count DESC, position"
     )

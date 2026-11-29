@@ -39,6 +39,10 @@ from agrag.common.schema_fingerprint import (
     RunRecord,
     run_record,
 )
+from agrag.cypher.stored_schema import (
+    STORED_SCHEMA_LABEL,
+    add_parent_label_query,
+)
 from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 from agrag.embedding.base import Embedder
 from agrag.evidence.source_status import source_status as read_source_status
@@ -95,7 +99,13 @@ from agrag.loaders.base import Loader
 from agrag.loaders.types import ErrorPolicy, ReadOptions
 from agrag.observability import get_tracer
 from agrag.schema import load_schema
+from agrag.schema.errors import SchemaChangeError
 from agrag.schema.loader import SchemaSource
+from agrag.schema.stored import (
+    read_stored_schema,
+    schema_changes,
+    write_stored_schema,
+)
 from agrag.vectordb.base import VectorStore
 from agrag.vectordb.placement import validate_placement
 
@@ -340,7 +350,7 @@ class Graph:
         self._cutover_settings = cutover_settings or CutoverJobSettings()
 
     @classmethod
-    async def open(
+    async def open(  # noqa: PLR0912
         cls,
         *,
         schema: SchemaSource,
@@ -356,6 +366,7 @@ class Graph:
         embed_heading_path: bool = True,
         max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+        replace_schema: bool = False,
     ) -> "Graph":
         """Open a graph, connecting and fully provisioning graph_store.
 
@@ -368,7 +379,9 @@ class Graph:
         including the merge_key uniqueness constraints the global exact-match
         tier relies on, the embedding vector indexes native search needs, the
         entity name indexes that entity search reads, and the chunk full-text
-        index that evidence search reads, before this call returns.
+        index that evidence search reads, before this call returns. Once the
+        stores are ready, it writes the schema to the graph so later reads use
+        the same copy.
 
         Args:
             schema: The schema the extractor receives. A ``GraphSchema`` is
@@ -397,12 +410,16 @@ class Graph:
                 label during resolution; see __init__.
             llm_concurrency: Maximum concurrent LLM verification requests per
                 resolution call. Concurrent operations have separate limits.
+            replace_schema: Accept changes that remove or tighten the stored
+                schema. False raises ``SchemaChangeError`` for such changes.
 
         Returns:
             A graph connected to graph_store and ready to accept add() calls.
 
         Raises:
             ValueError: ``llm_concurrency`` is less than one.
+            SchemaChangeError: The change removes or tightens the stored schema
+                and ``replace_schema`` is false.
             EmbeddingDimensionMismatchError: A vector index in graph_store
                 already exists with a different dimension than the embedder
                 produces.
@@ -417,6 +434,21 @@ class Graph:
         with resolved_tracer.start_as_current_span("agrag.ingestion.open"):
             try:
                 await graph_store.connect()
+                stored = await read_stored_schema(graph_store)
+                if stored is not None and not replace_schema:
+                    changes = schema_changes(stored, schema)
+                    if changes:
+                        raise SchemaChangeError(changes)
+                added_parents: list[tuple[str, str]] = []
+                if stored is not None:
+                    old_by_label = {item.label: item for item in stored.entities}
+                    for entity_type in schema.entities:
+                        previous = old_by_label.get(entity_type.label)
+                        if previous is None:
+                            continue
+                        for parent in entity_type.parents:
+                            if parent not in previous.parents:
+                                added_parents.append((entity_type.label, parent))
                 entity_labels = [entity_type.label for entity_type in schema.entities]
                 relation_types = [
                     relation_type.label for relation_type in schema.relations
@@ -434,6 +466,7 @@ class Graph:
                         SOURCE_LABEL,
                         TABLE_LABEL,
                         VECTOR_PLACEMENT_LABEL,
+                        STORED_SCHEMA_LABEL,
                     ]
                 )
                 await graph_store.register_relation_types(
@@ -486,6 +519,11 @@ class Graph:
                     write=True,
                 )
                 await _await_indexes_online(graph_store)
+                for child, parent in added_parents:
+                    await graph_store.execute_write(
+                        add_parent_label_query(parent, child)
+                    )
+                await write_stored_schema(graph_store, schema)
                 graph = cls(
                     schema=schema,
                     graph_store=graph_store,

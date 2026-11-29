@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import date
 from difflib import get_close_matches
 from typing import Literal
@@ -58,6 +58,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         CUTOVER_JOB_LABEL,
         "Candidate",
         "VectorPlacement",
+        "StoredSchema",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are
         # not imported because agrag.cypher.entities loads this package, so
         # the import would be circular. A unit test keeps the copies equal.
@@ -516,6 +517,35 @@ class GraphSchema(BaseModel):
             s in target_labels and t in source_labels for s, t in rel.patterns
         )
 
+    def visible_type(
+        self, leaf_label: str, stored_labels: Collection[str]
+    ) -> str | None:
+        """Return the declared type an entity shows as, or None when hidden.
+
+        An entity shows its own type when that type is declared. Otherwise it
+        shows the nearest declared type it carries. A tie between parents that
+        are not ancestors of each other is broken by declaration order.
+
+        Args:
+            leaf_label: The entity's own label, from its merge key.
+            stored_labels: Every label on the node, including reserved ones.
+
+        Returns:
+            The effective type, or None when no declared type applies.
+        """
+        declared = [entity.label for entity in self.entities]
+        if leaf_label in declared:
+            return leaf_label
+        held = [label for label in declared if label in stored_labels]
+        nearest = [
+            label
+            for label in held
+            if not any(
+                label in self.ancestors(other) for other in held if other != label
+            )
+        ]
+        return nearest[0] if nearest else None
+
     def resolve(self) -> str:
         """Render entity details and relation patterns expanded over child types.
 
@@ -585,10 +615,6 @@ class GraphSchema(BaseModel):
             lines.append(
                 "Note: a pattern that names a type allows every child of that type."
             )
-            lines.append(
-                "Stored nodes carry only their leaf label. Queries for a parent "
-                "type must also match all descendant labels."
-            )
         return "\n".join(lines)
 
     def to_compact_summary(self) -> str:
@@ -617,8 +643,5 @@ class GraphSchema(BaseModel):
             mark = " [symmetric]" if relation.symmetric else ""
             lines.append(f"- {relation.label}: {patterns}{mark}")
         if any(entity.parents for entity in self.entities):
-            lines.append(
-                "Patterns naming a type also cover its descendants. Stored nodes "
-                "carry only their leaf label; parent queries must include descendants."
-            )
+            lines.append("Patterns naming a type also cover its descendants.")
         return "\n".join(lines)

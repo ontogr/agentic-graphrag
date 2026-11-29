@@ -25,13 +25,14 @@ from agrag.common.data_models.extraction import (
     ExtractionResult,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.theme_search import ThemeHit, ThemeResult
+from agrag.common.data_models.theme_search import ThemeEntity, ThemeHit, ThemeResult
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.schema import vector_index_name
 from agrag.embedding.base import Embedder
 from agrag.evidence import fetch_evidence, search_themes
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.schema.stored import write_stored_schema
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     make_document,
@@ -150,14 +151,23 @@ class ThemesEnv:
     Attributes:
         store: The connected graph store.
         graph: The graph that wrote the corpus.
+        person_label: The entity label used for people.
         team_key: The key of the team document.
         offsite_key: The key of the offsite document.
     """
 
-    def __init__(self, store, graph: Graph, team_key: str, offsite_key: str) -> None:
+    def __init__(
+        self,
+        store,
+        graph: Graph,
+        person_label: str,
+        team_key: str,
+        offsite_key: str,
+    ) -> None:
         """Hold the store, the graph, and the two document keys."""
         self.store = store
         self.graph = graph
+        self.person_label = person_label
         self.team_key = team_key
         self.offsite_key = offsite_key
 
@@ -220,7 +230,7 @@ async def themes_env() -> AsyncGenerator[ThemesEnv, None]:
             make_document(offsite_key, _OFFSITE_TEXT),
         ]
     )
-    env = ThemesEnv(store, graph, team_key, offsite_key)
+    env = ThemesEnv(store, graph, person_label, team_key, offsite_key)
     try:
         yield env
     finally:
@@ -235,6 +245,19 @@ async def _detect(env: ThemesEnv) -> None:
         side_effect=_fake_reports,
     ):
         await env.graph.detect_communities(apply=True)
+
+
+async def _replace_without_org(env: ThemesEnv) -> None:
+    """Store a schema without the organization type used by the reports."""
+    schema = GraphSchema(
+        name="themes",
+        version="2",
+        entities=[
+            EntityType(label=env.person_label, description="A person."),
+        ],
+        relations=[],
+    )
+    await write_stored_schema(env.store, schema)
 
 
 class TestThemeIndexReadiness:
@@ -319,6 +342,48 @@ class TestSearchThemes:
         )
         assert fetched.outcomes[0].status.value == "ok"
         assert fetched.outcomes[0].text
+
+    async def test_theme_members_carry_name_and_type(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """Each reported member is an object with a name and an effective type."""
+        await _detect(themes_env)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+
+        assert result.themes
+        members = [member for theme in result.themes for member in theme.entities]
+        assert members
+        assert all(isinstance(member, ThemeEntity) for member in members)
+        assert all(member.name and member.type for member in members)
+
+    async def test_community_built_before_a_schema_change_is_not_returned(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A report whose member type was removed is hidden until detection runs."""
+        await _detect(themes_env)
+        before = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+        assert before.themes
+
+        await _replace_without_org(themes_env)
+
+        after = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+        assert after.themes == []
 
     async def test_narrow_scope_returns_only_that_document(
         self, themes_env: ThemesEnv

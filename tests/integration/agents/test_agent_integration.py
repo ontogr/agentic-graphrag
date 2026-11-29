@@ -21,13 +21,14 @@ from agrag.agents.settings import AgentLLMSettings, AgentSettings
 from agrag.chunking import Chunker
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.search_result import SearchResult
 from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion.graph import Graph
 from agrag.llm.client_config import LLMClientConfig
+from agrag.schema.stored import write_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import (
@@ -37,6 +38,16 @@ from tests.integration.retrieval.evidence._corpus import (
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
+deepagents_missing = importlib.util.find_spec("deepagents") is None
+
+
+class _RecordingAgent:
+    """Agent stand-in that returns an empty run without calling a model."""
+
+    async def ainvoke(self, payload: dict, config: dict | None = None) -> dict:
+        """Return an empty result for one agent run."""
+        del payload, config
+        return {"messages": []}
 
 
 def _agent_llm_configured() -> bool:
@@ -250,6 +261,67 @@ class TestAgentBuildIntegration:
         )
         assert agent is not None
         assert hasattr(agent, "ainvoke")
+
+    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
+    @pytest.mark.skipif(deepagents_missing, reason="deepagents not installed")
+    async def test_model_receives_the_declared_types(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The run prompt lists every declared entity and relation type."""
+        await self._seed_chunk("Alice works at Acme.")
+        schema = GraphSchema(
+            name="agent-schema",
+            version="1",
+            entities=[
+                EntityType(label=self.label, description="A person."),
+                EntityType(label=self.other_label, description="An organization."),
+            ],
+            relations=[
+                RelationType(
+                    label="WORKS_FOR",
+                    description="A person works for an organization.",
+                    patterns=[(self.label, self.other_label)],
+                )
+            ],
+        )
+        await write_stored_schema(self.store, schema)
+        captured: dict[str, str] = {}
+
+        def build_recording_agent(**kwargs: object) -> _RecordingAgent:
+            """Capture the agent's system prompt and return a fake agent."""
+            captured["system_prompt"] = str(kwargs["system_prompt"])
+            return _RecordingAgent()
+
+        monkeypatch.setattr("deepagents.create_deep_agent", build_recording_agent)
+        settings = AgentLLMSettings(
+            clients=[
+                LLMClientConfig(
+                    name="agent",
+                    provider="openai-generic",
+                    model="unused-model",
+                    api_key="unused-key",
+                    base_url="http://127.0.0.1:9/v1",
+                )
+            ]
+        )
+        agent = build_agent(
+            graph_store=self.store,
+            embedder=self.embedder,
+            scope=frozenset({self.document_one, self.document_two}),
+            project_id="agent-integration",
+            agent_id="integration-agent",
+            llm_settings=settings,
+        )
+
+        await agent.ainvoke(
+            {
+                "task_name": f"declared-types-{uuid4().hex[:8]}",
+                "question": "Name the declared types.",
+            }
+        )
+
+        for name in (self.label, self.other_label, "WORKS_FOR"):
+            assert name in captured["system_prompt"]
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
     @pytest.mark.skipif(

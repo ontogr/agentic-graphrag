@@ -14,7 +14,7 @@ import Diagram from '@site/src/components/Diagram';
 
 <Diagram folder="docs" name="entity-search" alt="A query goes to a lexical search over entity names and a semantic search over entity embeddings, for each entity label. The two are fused with reciprocal rank fusion. Each entity then gets up to three supporting passages that are visible in scope." />
 
-1. The call checks the scope and finds the labels to search. Without `labels`, it searches every entity label that has a vector index, which are the labels of your graph schema. Chunk, community, and resolved-entity nodes are not entity labels.
+1. The call checks the scope and finds the labels to search. Without `labels`, it searches every entity label that the stored schema declares. An unknown label is an argument error that lists the declared labels.
 2. The call checks that each label has a full-text index on `name` and a vector index on `embedding`. A missing or offline index returns `index_not_ready`.
 3. The lexical search matches the words of the query against the entity name. The semantic search embeds the query and searches the entity embeddings. Each reads up to twice `limit` candidates for each label, up to 1000. With an external vector store, the semantic read is also capped at the store's `max_results`. When the first semantic read fills up and fewer than `limit` of its entities are visible, the search reads again at that cap.
 4. In `hybrid` mode the call fuses the two ranked lists with reciprocal rank fusion and the constant 60 (`RETRIEVAL_RRF_K`). The other modes use the order of their own search. With an external vector store, the semantic search reads the entity vectors from that store, and the lexical search still reads the graph full-text index on `name`.
@@ -30,7 +30,7 @@ An entity that passages in scope mention, none of which is current, comes back a
 <Diagram folder="docs" name="relationship-exploration" alt="A walk starts at one entity and follows relations out to depth 1 or 2. An edge with a visible supporting passage is an assertion. An edge with no passage is a path. The walk stops at the node, edge, depth, or candidate bound and reports which bound cut it." />
 
 1. The call checks that `entity_id` is a canonical lowercase UUID string and that the entity has at least one visible passage in scope. Otherwise the result is `malformed` or `unavailable`.
-2. The walk follows relations that join two entities. With `relation_types`, only those types are followed. Without it, every stored relation type is followed except the graph-owned types such as `HAS_PART` and `MENTIONED_IN`. An edge must also join two entities that have a passage in scope.
+2. The walk follows relations that join two entities. With `relation_types`, only those declared types are followed. Without it, every relation type that the stored schema declares is followed. Graph-owned types such as `HAS_PART` and `MENTIONED_IN` are never accepted in `relation_types`. An edge must also join two entities with effective types that form an allowed pair and have a passage in scope.
 3. Each step reads the edges around the entities found so far. An edge with a visible passage in scope is an `assertion`, and the edge lists up to three of those passages. An edge with no passage is a `path`. An edge whose passages are all superseded or out of scope is dropped.
 4. The walk stops at the first bound it reaches in each step, and `truncated_by` lists every bound that cut the walk.
 

@@ -38,13 +38,15 @@ from agrag.common.data_models.graph_schema import (
 from agrag.common.schema_fingerprint import schema_fingerprint
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import search_evidence
+from agrag.evidence import entity_search, search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.loaders.types import ErrorPolicy
+from agrag.schema.errors import SchemaChangeError, UnknownSchemaNameError
+from agrag.schema.stored import read_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
@@ -266,6 +268,7 @@ async def _open(
     embedder: _RecordingEmbedder,
     *,
     extraction_settings: ExtractionSettings | None = None,
+    replace_schema: bool = False,
 ) -> Graph:
     """Open a graph on this run's store with local-only extraction settings."""
     settings = (
@@ -279,6 +282,7 @@ async def _open(
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings,
+        replace_schema=replace_schema,
     )
 
 
@@ -380,6 +384,7 @@ async def _cleanup(env: _Env) -> None:
         "MATCH (j:CutoverJob) WHERE j.document_key STARTS WITH $prefix DETACH DELETE j",
         {"prefix": env.key("")},
     )
+    await store.execute_write("MATCH (s:StoredSchema) DETACH DELETE s")
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
@@ -411,6 +416,94 @@ class TestSchemaChangeUpdate:
             finally:
                 await store.close()
 
+    async def test_open_stores_the_schema_it_was_given(self, env: _Env) -> None:
+        """Opening a graph stores the exact schema the caller supplied."""
+        schema = _schema(env)
+
+        await _open(env, schema, _KeywordExtractor(_full(env)), _RecordingEmbedder())
+
+        assert await read_stored_schema(env.store) == schema
+
+    async def test_removing_a_type_is_refused_without_replace(self, env: _Env) -> None:
+        """A second open that removes a type raises with the removed name."""
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+
+        with pytest.raises(SchemaChangeError) as caught:
+            await _open(
+                env,
+                _schema(env, with_place=False),
+                _KeywordExtractor(_people(env)),
+                _RecordingEmbedder(),
+            )
+
+        assert any(env.place in change for change in caught.value.changes)
+
+    async def test_replace_schema_accepts_the_removal(self, env: _Env) -> None:
+        """With replace_schema the removal is stored and the label is unknown."""
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await _open(
+            env,
+            _schema(env, with_place=False),
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert env.place not in {entity.label for entity in stored.entities}
+        with pytest.raises(UnknownSchemaNameError, match=env.place):
+            await entity_search(
+                env.store,
+                _RecordingEmbedder(),
+                "Paris",
+                scope=frozenset({env.key("doc")}),
+                labels=[env.place],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+
+    async def test_description_only_change_updates_the_stored_copy(
+        self, env: _Env
+    ) -> None:
+        """A description edit replaces the stored schema without a flag."""
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        changed = _schema(env, person_description="A human being.")
+
+        await _open(env, changed, _KeywordExtractor(_full(env)), _RecordingEmbedder())
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        person = next(
+            entity for entity in stored.entities if entity.label == env.person
+        )
+        assert person.description == "A human being."
+
+    async def test_addition_opens_without_the_flag(self, env: _Env) -> None:
+        """A new type is accepted by a later open without replace_schema."""
+        await _open(
+            env,
+            _schema(env, with_place=False),
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+        )
+
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert {entity.label for entity in stored.entities} == {
+            env.person,
+            env.place,
+        }
+
     async def test_structure_change_with_same_text_writes_new_chunks(
         self, env: _Env
     ) -> None:
@@ -426,7 +519,11 @@ class TestSchemaChangeUpdate:
         second_schema = _schema(env, with_place=False)
         second_embedder = _RecordingEmbedder()
         second = await _open(
-            env, second_schema, _KeywordExtractor(_people(env)), second_embedder
+            env,
+            second_schema,
+            _KeywordExtractor(_people(env)),
+            second_embedder,
+            replace_schema=True,
         )
         result = await second.update(key, text=text)
 

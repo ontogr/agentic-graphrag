@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
@@ -47,6 +48,36 @@ logger = logging.getLogger(__name__)
 
 WeightedEdge = tuple[str, str, float, str]
 """One domain relation as (source_id, target_id, weight, relation_type)."""
+
+
+def _stamp_report_inputs(
+    communities: list[Community],
+    entities_by_id: dict[UUID, Entity],
+    edges: list[WeightedEdge],
+) -> None:
+    """Record the relation inputs each community report was built from.
+
+    Theme search uses this record to hide a report after a relation type is
+    removed or an endpoint pair is no longer allowed by the schema.
+
+    Args:
+        communities: The communities to stamp, mutated in place.
+        entities_by_id: The loaded members, keyed by id.
+        edges: The current-schema edges used for detection.
+    """
+    for community in communities:
+        members = {str(member_id) for member_id in community.member_ids}
+        internal = [edge for edge in edges if edge[0] in members and edge[1] in members]
+        community.relation_types = sorted({edge[3] for edge in internal})
+        triples: set[str] = set()
+        for source, target, _weight, relation in internal:
+            source_entity = entities_by_id.get(UUID(source))
+            target_entity = entities_by_id.get(UUID(target))
+            if source_entity is not None and target_entity is not None:
+                triples.add(
+                    json.dumps([source_entity.label, relation, target_entity.label])
+                )
+        community.endpoint_triples = sorted(triples)
 
 
 class CommunityDetectionMissingExtraError(Exception):
@@ -406,6 +437,7 @@ async def generate_community_reports(  # noqa: PLR0915
     resolved_tracer = get_tracer(tracer)
     require_positive_batch_size(batch_size)
     require_positive_max_concurrency(max_concurrency)
+    _stamp_report_inputs(communities, entities_by_id, edges or [])
 
     llm_candidates = []
     for community in communities:
