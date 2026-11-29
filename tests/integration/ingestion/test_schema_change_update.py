@@ -45,7 +45,11 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.loaders.types import ErrorPolicy
-from agrag.schema.errors import SchemaChangeError, UnknownSchemaNameError
+from agrag.schema.errors import (
+    SchemaChangeError,
+    StaleSchemaError,
+    UnknownSchemaNameError,
+)
 from agrag.schema.stored import read_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -503,6 +507,70 @@ class TestSchemaChangeUpdate:
             env.person,
             env.place,
         }
+
+    async def test_stale_graph_refuses_writes_after_replacement(
+        self, env: _Env
+    ) -> None:
+        """A handle opened before a replacement cannot write under the old schema."""
+        stale = await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await _open(
+            env,
+            _schema(env, with_place=False),
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        with pytest.raises(StaleSchemaError, match="Reopen the graph"):
+            await stale.add(text=f"Ada met Bob in Paris. ref {env.run}")
+
+    async def test_removed_type_shows_retained_ancestor(self, env: _Env) -> None:
+        """A removed child is shown as the ancestor it was declared under."""
+        nested = GraphSchema(
+            name="schema_change",
+            version="1",
+            entities=[
+                EntityType(label=env.person, description="A person."),
+                EntityType(
+                    label=env.place,
+                    description="A place.",
+                    parents=[env.person],
+                ),
+            ],
+            relations=[],
+        )
+        graph = await _open(
+            env, nested, _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
+
+        reduced = GraphSchema(
+            name="schema_change",
+            version="2",
+            entities=[EntityType(label=env.person, description="A person.")],
+            relations=[],
+        )
+        await _open(
+            env,
+            reduced,
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        found = await entity_search(
+            env.store,
+            _RecordingEmbedder(),
+            "Paris",
+            scope=frozenset({env.key("doc")}),
+            labels=[env.person],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+        paris = [hit for hit in found.hits if hit.name == "Paris"]
+        assert len(paris) == 1
+        assert paris[0].label == env.person
 
     async def test_structure_change_with_same_text_writes_new_chunks(
         self, env: _Env

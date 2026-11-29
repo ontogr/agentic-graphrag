@@ -97,6 +97,27 @@ class SchemaChangeError(StoredSchemaError):
         self.changes = list(changes)
 
 
+class StaleSchemaError(StoredSchemaError):
+    """The stored schema changed after a writer started using an older one.
+
+    Attributes:
+        expected: The fingerprint the writer expected, or None for a first
+            publication.
+        current: The fingerprint found at the write boundary, or None when
+            there was no stored schema.
+    """
+
+    def __init__(self, *, expected: str | None, current: str | None) -> None:
+        """Build the message that tells the caller to reopen the graph."""
+        super().__init__(
+            "The graph's stored schema changed since this handle was opened "
+            f"(expected {expected or 'none'}, found {current or 'none'}). "
+            "Reopen the graph with Graph.open before writing again."
+        )
+        self.expected = expected
+        self.current = current
+
+
 class UnknownSchemaNameError(StoredSchemaError, ValueError):
     """A read named an entity label or relation type the schema does not declare.
 

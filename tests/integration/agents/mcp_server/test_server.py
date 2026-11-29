@@ -37,7 +37,7 @@ from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
-from agrag.schema.stored import write_stored_schema
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT,
@@ -256,7 +256,7 @@ class TestToolListing:
             entities=[EntityType(label="Company", description="A company.")],
             relations=[],
         )
-        await write_stored_schema(evidence_env.store, schema)
+        await publish_fixture_schema(evidence_env.store, schema)
 
         async with Client(_server(evidence_env.store, evidence_env)) as client:
             result = await _structured(client, "get_schema", {})

@@ -24,6 +24,11 @@ hierarchy so direct parent edits cannot cause an invalid traversal.
 - [**version**](#agrag-common-data_models-graph_schema-GraphSchema-version) (<code>str</code>) – The schema version. Bump when types or patterns change.
 - [**entities**](#agrag-common-data_models-graph_schema-GraphSchema-entities) (<code>list\[[EntityType](EntityType.md)\]</code>) – The entity types this schema recognizes.
 - [**relations**](#agrag-common-data_models-graph_schema-GraphSchema-relations) (<code>list\[[RelationType](RelationType.md)\]</code>) – The relation types this schema recognizes.
+- [**retained_ancestry**](#agrag-common-data_models-graph_schema-GraphSchema-retained_ancestry) (<code>dict\[str, list\[str\]\]</code>) – For a type removed by replacement, the nearest-first
+  ancestors it had when it was last declared. Distance is the index
+  in the list. Reads use these paths, never stale node labels, to
+  show a removed type as its nearest declared ancestor. This field
+  is metadata and does not change the schema fingerprint.
 
 **Functions:**
 
@@ -33,6 +38,7 @@ hierarchy so direct parent edits cannot cause an invalid traversal.
 - [**resolve**](#agrag-common-data_models-graph_schema-GraphSchema-resolve) – Render entity details and relation patterns expanded over child types.
 - [**to_compact_summary**](#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary) – Serialize entity labels, parents and relation patterns for a prompt.
 - [**to_prompt_description**](#agrag-common-data_models-graph_schema-GraphSchema-to_prompt_description) – Serialize this schema in full for an LLM prompt.
+- [**visible_type**](#agrag-common-data_models-graph_schema-GraphSchema-visible_type) – Return the declared type an entity shows as, or None when hidden.
 
 ## `allows` \{#agrag-common-data_models-graph_schema-GraphSchema-allows}
 
@@ -120,6 +126,12 @@ Render entity details and relation patterns expanded over child types.
 
 The final line counts entity and relation labels.
 
+## `retained_ancestry` \{#agrag-common-data_models-graph_schema-GraphSchema-retained_ancestry}
+
+```python
+retained_ancestry: dict[str, list[str]] = Field(default_factory=dict)
+```
+
 ## `to_compact_summary` \{#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary}
 
 ```python
@@ -159,3 +171,27 @@ relation's valid patterns, symmetry and cardinality. Use
 ```python
 version: str
 ```
+
+## `visible_type` \{#agrag-common-data_models-graph_schema-GraphSchema-visible_type}
+
+```python
+visible_type(leaf_label:str, stored_labels:Collection[str]) -> str | None
+```
+
+Return the declared type an entity shows as, or None when hidden.
+
+A declared type is shown as itself. A removed type is shown as the
+nearest ancestor it was last declared under that is still declared.
+Historic node labels are not ancestry: an ancestor added by a schema
+that no longer declares the leaf is ignored. `stored_labels` is kept
+so callers can pass the node's labels; visibility does not depend on it.
+
+**Parameters:**
+
+- **leaf_label** (<code>str</code>) – The entity's own label, from its merge key or stored
+  type.
+- **stored_labels** (<code>Collection\[str\]</code>) – Every label on the node, including reserved ones.
+
+**Returns:**
+
+- <code>str | None</code> – The effective type, or None when no declared type applies.

@@ -18,12 +18,25 @@ def read_stored_schema_query() -> str:
 
 
 def write_stored_schema_query() -> str:
-    """Return the query creating or updating the singleton stored schema record."""
+    """Return the query publishing a schema against the expected fingerprint.
+
+    ``$expected`` is the fingerprint the writer observed, or the new
+    fingerprint on a first publication. ``MERGE`` matches the record only when
+    its fingerprint is still the expected one; any other state makes it create
+    a second record with the same id, which the uniqueness constraint refuses.
+    The returned fingerprint lets the caller confirm what was published.
+
+    Returns:
+        Parameterized Cypher expecting ``id``, ``expected``, ``name``,
+        ``version``, ``fingerprint``, ``schema_json`` and ``updated_at``.
+    """
     return (
-        f"MERGE (node:{STORED_SCHEMA_LABEL} {{id: $id}}) "
+        f"MERGE (node:{STORED_SCHEMA_LABEL} "
+        "{id: $id, fingerprint: $expected}) "
         "SET node.name = $name, node.version = $version, "
         "node.fingerprint = $fingerprint, node.schema_json = $schema_json, "
-        "node.updated_at = $updated_at"
+        "node.updated_at = $updated_at "
+        "RETURN node.fingerprint AS fingerprint"
     )
 
 

@@ -32,8 +32,8 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import fetch_evidence, search_themes
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
-from agrag.schema.stored import write_stored_schema
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     make_document,
 )
@@ -257,7 +257,7 @@ async def _replace_without_org(env: ThemesEnv) -> None:
         ],
         relations=[],
     )
-    await write_stored_schema(env.store, schema)
+    await publish_fixture_schema(env.store, schema)
 
 
 class TestThemeIndexReadiness:

@@ -8,6 +8,7 @@ query, so the escalation loop in search counts only visible rows.
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.navigation import NavigationRelation
+from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
     HAS_CHILD,
     HAS_PART,
@@ -385,12 +386,16 @@ def entity_mentions_query() -> str:
         "UNWIND $entity_ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
         f"WHERE {pending_filter_clause('entity')} "
+        "WITH entity, CASE WHEN entity:"
+        f"{RESOLVED_ENTITY_LABEL} "
+        "THEN coalesce(entity.member_ids, []) ELSE [entity.id] END AS evidence_ids "
         "CALL { "
-        "WITH entity "
+        "WITH entity, evidence_ids "
         f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
-        f"-[mention:MENTIONED_IN]->(entity) "
-        "WHERE document.id IN $scope_ids "
+        f"-[mention:MENTIONED_IN]->(mentioned:{NODE_IDENTITY_LABEL}) "
+        "WHERE mentioned.id IN evidence_ids "
+        "AND document.id IN $scope_ids "
         f"AND {pending_filter_clause('document')} "
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "

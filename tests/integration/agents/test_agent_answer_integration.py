@@ -17,11 +17,13 @@ from pytest import MonkeyPatch
 from agrag.agents.build import build_agent
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
 from agrag.common.data_models.agent_answer import AgentAnswer
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.task import EventKind
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from tests.integration._backend import build_test_store
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     KEEP_TEXT,
     make_document,
@@ -31,6 +33,8 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
+
+_AGENT_SCHEMA = GraphSchema(name="agent-answer", version="1", entities=[], relations=[])
 
 
 class _FinalModel(BaseChatModel):
@@ -291,6 +295,7 @@ class TestAgentAnswerIntegration:
         """A clear answer remains insufficient when the model says so."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"answer-{uuid4().hex}"
         task_name = f"task-{uuid4().hex}"
         history = ConversationHistory(
@@ -322,6 +327,7 @@ class TestAgentAnswerIntegration:
         """Plain text without the answer schema is not accepted as a final answer."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"answer-missing-{uuid4().hex}"
         task_name = f"task-{uuid4().hex}"
         try:
@@ -345,6 +351,7 @@ class TestAgentAnswerIntegration:
         """An invalid grouped citation set gets one structured repair attempt."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"answer-repair-{uuid4().hex}"
         task_name = f"task-{uuid4().hex}"
         first_id = f"ev1:s:{uuid4()}:0123456789abcdef:1-2"
@@ -380,6 +387,7 @@ class TestAgentAnswerIntegration:
         """A spent tool budget still ends the run with an answer."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"budget-answer-{uuid4().hex}"
         model = _BudgetModel(
             answer=AgentAnswer(

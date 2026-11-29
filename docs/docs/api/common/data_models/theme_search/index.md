@@ -16,5 +16,6 @@ caller's scope.
 
 **Classes:**
 
+- [**ThemeEntity**](ThemeEntity.md) – A member entity of a theme, with its effective schema type.
 - [**ThemeHit**](ThemeHit.md) – One theme found by theme search.
 - [**ThemeResult**](ThemeResult.md) – The result of one theme search call.

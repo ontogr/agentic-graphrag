@@ -858,8 +858,9 @@ async def _load_visible(
     """Return visible entities that have a passage in scope, with their support.
 
     An entity with no passage in scope is left out. An entity whose leaf label
-    and stored labels give it no declared type is hidden entirely, so none of
-    its rows contribute support.
+    has no declared type or retained ancestor is hidden entirely, so none of
+    its rows contribute support. A resolved entity has no merge key: its stored
+    type is used instead and its members' passages provide the support.
     """
     ids = sorted(set(entity_ids))
     if not ids:
@@ -880,12 +881,13 @@ async def _load_visible(
         if entry is None:
             entity = row["entity"]
             merge_key = entity.get("merge_key")
-            if not merge_key:
+            if merge_key:
+                leaf = leaf_label_of_merge_key(str(merge_key))
+            elif entity.get("label"):
+                leaf = str(entity["label"])
+            else:
                 continue
-            label = schema.visible_type(
-                leaf_label_of_merge_key(str(merge_key)),
-                row.get("entity_labels") or [],
-            )
+            label = schema.visible_type(leaf, row.get("entity_labels") or [])
             if label is None:
                 continue
             entry = _Visible(

@@ -99,6 +99,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
     def __init__(self) -> None:
         """Create the store, tracking close() calls for cleanup assertions."""
         self.close_calls = 0
+        self.stored_schema_json: str | None = None
 
     async def connect(self) -> None:
         return None
@@ -129,6 +130,8 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
+        if "StoredSchema" in query and self.stored_schema_json is not None:
+            return [{"schema_json": self.stored_schema_json}]
         return []
 
     async def execute_write(
@@ -137,6 +140,9 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         handled = self.handle_cutover_query(query, parameters)
         if handled is not None:
             return handled
+        if "MERGE (node:StoredSchema" in query and parameters is not None:
+            self.stored_schema_json = str(parameters["schema_json"])
+            return [{"fingerprint": parameters["fingerprint"]}]
         return []
 
     async def setup_constraints(self) -> None:

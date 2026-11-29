@@ -11,8 +11,9 @@ from agrag.cypher.stored_schema import (
     write_stored_schema_query,
 )
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.errors import GraphStoreConstraintViolationError
 from agrag.schema.canonical import dump_schema
-from agrag.schema.errors import StoredSchemaMissingError
+from agrag.schema.errors import StaleSchemaError, StoredSchemaMissingError
 
 
 async def read_stored_schema(
@@ -58,27 +59,56 @@ async def require_stored_schema(
     return schema
 
 
-async def write_stored_schema(graph_store: GraphStore, schema: GraphSchema) -> None:
-    """Store ``schema`` as the graph's current schema.
+async def write_stored_schema(
+    graph_store: GraphStore,
+    schema: GraphSchema,
+    *,
+    expected_fingerprint: str | None = None,
+) -> None:
+    """Publish ``schema`` as the graph's current schema.
 
-    The write always replaces the record, so descriptions and ``updated_at``
-    stay current on every open.
+    The publication is a compare-and-swap against ``expected_fingerprint``.
+    A writer that observed a schema publishes only while that schema is still
+    stored; a first publication passes no expected fingerprint and creates the
+    singleton record. The id uniqueness constraint makes concurrent first
+    publications and stale writers fail instead of leaving two records or
+    overwriting a newer one.
 
     Args:
         graph_store: The store that receives the record.
         schema: The schema to store.
+        expected_fingerprint: The fingerprint the writer observed, or None for
+            a first publication.
+
+    Raises:
+        StaleSchemaError: The stored schema no longer matches what the writer
+            expected, so the caller must reopen against the current schema.
     """
-    await graph_store.execute_write(
-        write_stored_schema_query(),
-        {
-            "id": str(STORED_SCHEMA_ID),
-            "name": schema.name,
-            "version": schema.version,
-            "fingerprint": schema_fingerprint(schema),
-            "schema_json": json.dumps(dump_schema(schema)),
-            "updated_at": datetime.now(UTC).isoformat(),
-        },
-    )
+    fingerprint = schema_fingerprint(schema)
+    expected = expected_fingerprint if expected_fingerprint is not None else fingerprint
+    parameters = {
+        "id": str(STORED_SCHEMA_ID),
+        "expected": expected,
+        "name": schema.name,
+        "version": schema.version,
+        "fingerprint": fingerprint,
+        "schema_json": json.dumps(dump_schema(schema)),
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    try:
+        rows = await graph_store.execute_write(write_stored_schema_query(), parameters)
+    except GraphStoreConstraintViolationError as exc:
+        current = await _current_fingerprint(graph_store)
+        raise StaleSchemaError(expected=expected_fingerprint, current=current) from exc
+    if not rows or str(rows[0].get("fingerprint")) != fingerprint:
+        current = await _current_fingerprint(graph_store)
+        raise StaleSchemaError(expected=expected_fingerprint, current=current)
+
+
+async def _current_fingerprint(graph_store: GraphStore) -> str | None:
+    """Return the fingerprint of the stored schema, or None when absent."""
+    stored = await read_stored_schema(graph_store)
+    return schema_fingerprint(stored) if stored is not None else None
 
 
 def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa: PLR0912

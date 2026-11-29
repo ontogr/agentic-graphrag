@@ -38,6 +38,7 @@ from agrag.common.schema_fingerprint import (
     LLMOutputSettings,
     RunRecord,
     run_record,
+    schema_fingerprint,
 )
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
@@ -99,7 +100,7 @@ from agrag.loaders.base import Loader
 from agrag.loaders.types import ErrorPolicy, ReadOptions
 from agrag.observability import get_tracer
 from agrag.schema import load_schema
-from agrag.schema.errors import SchemaChangeError
+from agrag.schema.errors import SchemaChangeError, StaleSchemaError
 from agrag.schema.loader import SchemaSource
 from agrag.schema.stored import (
     read_stored_schema,
@@ -240,7 +241,12 @@ async def _await_indexes_online(graph_store: GraphStore, timeout: float = 60.0) 
 
 
 class Graph:
-    """A knowledge graph that a caller can open and add content to."""
+    """A knowledge graph that a caller can open and add content to.
+
+    A graph writes under the schema it was opened with. If another handle
+    replaces that schema, writes raise ``StaleSchemaError`` until the graph is
+    reopened against the stored copy.
+    """
 
     def __init__(
         self,
@@ -350,7 +356,7 @@ class Graph:
         self._cutover_settings = cutover_settings or CutoverJobSettings()
 
     @classmethod
-    async def open(  # noqa: PLR0912
+    async def open(  # noqa: PLR0912,PLR0915
         cls,
         *,
         schema: SchemaSource,
@@ -379,9 +385,11 @@ class Graph:
         including the merge_key uniqueness constraints the global exact-match
         tier relies on, the embedding vector indexes native search needs, the
         entity name indexes that entity search reads, and the chunk full-text
-        index that evidence search reads, before this call returns. Once the
-        stores are ready, it writes the schema to the graph so later reads use
-        the same copy.
+        index that evidence search reads, before this call returns. The
+        ``StoredSchema`` label is registered before constraints are set up, so
+        its id is unique and only one schema record can be published. Once the
+        stores are ready, it publishes the schema against the fingerprint it
+        observed, so a writer that started from an obsolete schema is refused.
 
         Args:
             schema: The schema the extractor receives. A ``GraphSchema`` is
@@ -435,12 +443,24 @@ class Graph:
             try:
                 await graph_store.connect()
                 stored = await read_stored_schema(graph_store)
+                expected_fingerprint = (
+                    schema_fingerprint(stored) if stored is not None else None
+                )
                 if stored is not None and not replace_schema:
                     changes = schema_changes(stored, schema)
                     if changes:
                         raise SchemaChangeError(changes)
                 added_parents: list[tuple[str, str]] = []
                 if stored is not None:
+                    retained = dict(stored.retained_ancestry)
+                    old_labels = {item.label for item in stored.entities}
+                    new_labels = {item.label for item in schema.entities}
+                    for label in old_labels - new_labels:
+                        retained.setdefault(label, stored.ancestors(label))
+                    if retained:
+                        schema = schema.model_copy(
+                            update={"retained_ancestry": retained}
+                        )
                     old_by_label = {item.label: item for item in stored.entities}
                     for entity_type in schema.entities:
                         previous = old_by_label.get(entity_type.label)
@@ -523,7 +543,9 @@ class Graph:
                     await graph_store.execute_write(
                         add_parent_label_query(parent, child)
                     )
-                await write_stored_schema(graph_store, schema)
+                await write_stored_schema(
+                    graph_store, schema, expected_fingerprint=expected_fingerprint
+                )
                 graph = cls(
                     schema=schema,
                     graph_store=graph_store,
@@ -687,6 +709,7 @@ class Graph:
                 regardless of ``error_policy``. Documents committed earlier in this
                 call remain committed.
         """
+        await self._require_current_schema()
         result = await add_documents(
             source,
             text=text,
@@ -822,6 +845,7 @@ class Graph:
             ``Graph.add()``; both callers observe the same pipeline behavior
             for the same input.
         """
+        await self._require_current_schema()
         result = await update_document(
             document_key,
             text=text,
@@ -879,6 +903,7 @@ class Graph:
             call into the same shared document-lifecycle helpers. See
             ``Graph.add()`` for the shared ingestion behavior.
         """
+        await self._require_current_schema()
         return await delete_document(
             document_key,
             graph_store=self._graph_store,
@@ -932,6 +957,7 @@ class Graph:
         Raises:
             ValueError: The document exceeds a purge preflight record limit.
         """
+        await self._require_current_schema()
         return await purge_document(
             document_key,
             graph_store=self._graph_store,
@@ -940,6 +966,21 @@ class Graph:
             cleanup=self._cleanup(),
             tracer=self._tracer,
         )
+
+    async def _require_current_schema(self) -> None:
+        """Refuse a write when another handle replaced the stored schema.
+
+        This is the write boundary for schema-dependent graph operations. A
+        handle that started with a schema no longer stored cannot write data
+        shaped by that schema; it must reopen against the current one.
+        """
+        stored = await read_stored_schema(self._graph_store)
+        expected = schema_fingerprint(self._schema)
+        if stored is None:
+            return
+        current = schema_fingerprint(stored)
+        if current != expected:
+            raise StaleSchemaError(expected=expected, current=current)
 
     def _run_record(self) -> RunRecord:
         """Describe the current extraction setup for stamping a document."""
@@ -998,6 +1039,7 @@ class Graph:
             ValueError: The match does not exist or an in-flight job has not
                 committed it.
         """
+        await self._require_current_schema()
         return await deactivate_match(
             match_id,
             schema=self._schema,
@@ -1038,6 +1080,7 @@ class Graph:
                 pairs over the per-label cap, pairs skipped because LLM
                 settings were missing, and every other failure.
         """
+        await self._require_current_schema()
         return await consolidate(
             apply=apply,
             schema=self._schema,
@@ -1074,6 +1117,7 @@ class Graph:
         Raises:
             PatchNotAppliedError: The active schema does not include the patch.
         """
+        await self._require_current_schema()
         resolved = read_patch(patch) if isinstance(patch, Path) else patch
         return await convert_candidates(
             resolved,
@@ -1120,6 +1164,7 @@ class Graph:
         Raises:
             ValueError: An id has no live persisted entity.
         """
+        await self._require_current_schema()
         return await reevaluate(
             entity_ids,
             schema=self._schema,
