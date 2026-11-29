@@ -56,17 +56,22 @@ class GraphSlot:
         """Report whether the store holds a schema for writes to use."""
         return await read_stored_schema(self._store) is not None
 
-    async def install(self, schema: GraphSchema) -> None:
-        """Provision the graph under a first schema and keep it for later writes.
+    async def install(
+        self, schema: GraphSchema, *, replace_schema: bool = False
+    ) -> None:
+        """Provision the graph under a schema and keep it for later writes.
 
         Args:
-            schema: The schema to publish. The store must hold no other schema.
+            schema: The schema to publish.
+            replace_schema: Accept a change that removes or tightens the stored
+                schema. False refuses such a change.
 
         Raises:
-            SchemaChangeError: The store already holds a different schema.
+            SchemaChangeError: The change removes or tightens the stored schema
+                and replace_schema is false.
         """
         async with self._lock:
-            self._graph = await self._open(schema)
+            self._graph = await self._open(schema, replace_schema=replace_schema)
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -98,7 +103,9 @@ class GraphSlot:
                     self._graph = None
             raise
 
-    async def _open(self, schema: GraphSchema) -> Graph:
+    async def _open(
+        self, schema: GraphSchema, *, replace_schema: bool = False
+    ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
         Graph.open closes the store it was given when it fails. The read tools
@@ -113,6 +120,7 @@ class GraphSlot:
                 extractor=self._extractor,
                 extraction_settings=ExtractionSettings(mode="gliner"),
                 max_llm_pairs=0,
+                replace_schema=replace_schema,
             )
         except Exception:
             with contextlib.suppress(Exception):
