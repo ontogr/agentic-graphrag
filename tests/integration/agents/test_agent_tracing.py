@@ -256,8 +256,8 @@ class TestAgentTracing:
 
         tools = [span for span in spans if _is_tool(span)]
         assert tools, "the agent made no tool calls"
-        # Evidence search and fetch read the graph through the store, so
-        # each read sits under the evidence TOOL call that issued it.
+        # Every evidence tool resolves the document scope through the store,
+        # so its read sits under the TOOL span of the call that issued it.
         owners: dict[int, str | None] = {}
         for span in spans:
             if span.name != "agrag.graphdb.execute_read":
@@ -272,8 +272,13 @@ class TestAgentTracing:
             "explore_relationships",
             "fetch_evidence",
             "navigate_document_tree",
+            "search_themes",
+            "check_citations",
         }
-        assert len(owners) >= 2, "fewer than two tool calls ran retrieval"
+        retrieval_tools = [
+            name for name in owners.values() if name != "check_citations"
+        ]
+        assert len(retrieval_tools) >= 2, "fewer than two tool calls ran retrieval"
 
         searches = [
             step for step in read_trajectory(spans).steps if step.kind == "tool"
