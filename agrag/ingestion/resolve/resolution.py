@@ -87,7 +87,7 @@ async def _already_decided_pairs(
 ) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
     """Return index pairs already joined and index pairs kept apart.
 
-    Only recording spans issue the database read. Read failures are recorded
+    The read runs even without a recording span. Read failures are recorded
     in the trace without changing comparisons or ingestion failure reports.
 
     Returns:
@@ -116,11 +116,7 @@ async def _already_decided_pairs(
     if not indices_by_entity_pair:
         return decided, blocked
     pairs = [list(pair) for pair in sorted(indices_by_entity_pair)]
-    with get_tracer(tracer).start_as_current_span(
-        "agrag.resolution.decided_pairs"
-    ) as span:
-        if not span.is_recording():
-            return decided, blocked
+    with get_tracer(tracer).start_as_current_span("agrag.resolution.decided_pairs"):
         try:
             rows = await graph_store.execute_read(
                 fetch_decided_pairs_query(),

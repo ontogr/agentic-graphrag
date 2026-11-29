@@ -75,7 +75,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `explore_relationships` | Evidence | Yes | |
 | `navigate_document_tree` | Evidence | Yes | |
 | `search_themes` | Evidence | Yes | |
-| `get_schema` | Evidence | No | Returns the schema the graph was last opened with. |
+| `get_schema` | Evidence | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |
@@ -96,8 +96,11 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `reject_decision` | Decision write | No, MCP only | Requires confirmation. |
 | `redact_event` | Task write | No, MCP only | Removes event content and requires confirmation. |
 | `delete_task` | Task write | No, MCP only | Deletes task history and requires confirmation. |
-| `list_documents` | Graph read | No, MCP only | Lists current documents in scope. |
+| `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. |
 | `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
+| `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
+| `get_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
+| `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
 | `preview_schema_source` | Schema read | No, MCP only | Checks an inline or built-in schema. |
 | `get_job` | Job read | No, MCP only | Reports status and progress. |
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
@@ -218,7 +221,7 @@ Python takes the cited ids, the fetched ids, and the scope. It returns one verdi
 
 ### Source status
 
-Source status is not a tool on either surface. The Python function `source_status` in `agrag.evidence` reads it, and `Graph.source_status(document_key)` in `agrag/ingestion/graph.py` calls the same function with the graph's stores.
+On MCP, `list_documents` returns the status of one document when you pass `document_key`. The built-in agent does not expose source status as a tool. The Python function `source_status` in `agrag.evidence` reads it, and `Graph.source_status(document_key)` in `agrag/ingestion/graph.py` calls the same function with the graph's stores.
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
@@ -237,6 +240,24 @@ Returns a `SourceStatus` with `document_key`, `state`, `content_hash`, `activati
 | `unknown` | The store has no record of this key. |
 
 An index `state` is the database state, such as `ONLINE`. It is `MISSING` when the store does not list the index.
+
+### Graph and schema reads
+
+These MCP tools read graph state without writing or calling a model. They take no `scope` argument; the server applies its configured document scope to every result.
+
+| Tool | Parameter | Type | Default | Range and notes |
+|---|---|---|---|---|
+| `list_documents` | `document_key` | string | None | Lists all visible documents, or reads the status of one visible key. Out-of-scope keys are refused. |
+| `list_matches` | `kind` | `active` or `blocks` | `active` | `blocks` lists keep apart records and does not accept `entity_id`. |
+| `list_matches` | `entity_id` | UUID | None | Limits active matches to one entity. |
+| `list_matches` | `limit` | integer | 100 | 1 to 500. |
+| `list_matches` | `after` | two strings | None | Keyset cursor from a previous page. |
+| `get_candidate_patch` | none | | | Builds the patch from approved candidates in scope. |
+| `preview_communities` | `max_cluster_size` | integer | 10 | 2 to 50. |
+| `preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
+| `get_schema` | `format` | `agrag`, `json_schema`, `jsonld`, `shacl` | `agrag` | Returns `format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
+
+`get_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
 
 ## Task and decision tools
 

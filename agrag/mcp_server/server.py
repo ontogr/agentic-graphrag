@@ -210,7 +210,7 @@ def _register_history_tools(
         attribution_history=attribution_history,
     )
     register_history_read_tools(server, store, settings)
-    register_resource_read_tools(server, store, settings)
+    register_resource_read_tools(server, store, embedder, settings)
     register_job_tools(server, jobs, settings)
     register_write_tools(
         server,

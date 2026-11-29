@@ -316,7 +316,7 @@ To run the example on FalkorDB, follow the [FalkorDB setup](https://ontogr.githu
 
 ## MCP
 
-Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, and access conversation history and decision traces.
+Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, inspect documents, matches, candidates and schema, and access conversation history and decision traces.
 
 Install the server in the same virtual environment as before:
 

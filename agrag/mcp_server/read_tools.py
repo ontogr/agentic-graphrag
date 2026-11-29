@@ -1,7 +1,8 @@
-"""Register bounded evidence, history, and decision read tools."""
+"""Register bounded evidence, history, decision and graph read tools."""
 
 import asyncio
 import json
+from collections.abc import Iterable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -10,10 +11,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
+from agrag.candidates.patch import candidate_patch
+from agrag.candidates.review import CandidateQuery
 from agrag.candidates.review import list_candidates as list_candidate_groups
 from agrag.candidates.search import search_candidates
 from agrag.common.data_models.candidate import CandidateRecord
-from agrag.common.data_models.candidate_review import CandidateGroup
+from agrag.common.data_models.candidate_review import CandidateGroup, SchemaPatch
 from agrag.common.data_models.decision import (
     ConflictList,
     DecisionHit,
@@ -29,8 +32,8 @@ from agrag.common.data_models.evidence import (
     SourceState,
     SourceStatus,
 )
-from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
+from agrag.common.data_models.resolved_entity import MatchBlock, MatchRecord
 from agrag.common.data_models.task import (
     EventLookup,
     EventPage,
@@ -40,6 +43,7 @@ from agrag.common.data_models.task import (
 )
 from agrag.common.data_models.theme_search import ThemeResult
 from agrag.cypher.documents import document_list_query
+from agrag.cypher.evidence import entity_mentions_query
 from agrag.decisions import DecisionTraces
 from agrag.embedding.base import Embedder
 from agrag.evidence import (
@@ -65,7 +69,6 @@ from agrag.evidence.contract import (
     DEFAULT_THEME_LIMIT,
     ENTITY_SEARCH,
     EXPLORE_RELATIONSHIPS,
-    GET_SCHEMA,
     NAVIGATE_DOCUMENT_TREE,
     SEARCH_THEMES,
     EntityId,
@@ -83,6 +86,17 @@ from agrag.evidence.contract import (
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
+from agrag.ingestion.community import (
+    CommunityDetectionMissingExtraError,
+    detect_communities,
+)
+from agrag.ingestion.reports.community_detection_report import CommunityDetectionReport
+from agrag.ingestion.resolved_entities import (
+    list_match_blocks as read_match_blocks,
+)
+from agrag.ingestion.resolved_entities import (
+    list_matches as read_matches,
+)
 from agrag.mcp_server.attribution import (
     attribute_decision_read,
     attribute_read,
@@ -94,7 +108,10 @@ from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.canonical import dump_schema
 from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
+from agrag.schema.formats.json_schema import to_json_schema
+from agrag.schema.formats.jsonld import to_jsonld
 from agrag.schema.formats.owl import loads_owl
+from agrag.schema.formats.shacl import to_shacl
 from agrag.schema.loader import SHIPPED_SCHEMA_NAMES, load_schema
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
@@ -106,6 +123,10 @@ _READ_ONLY = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+
+SchemaFormat = Literal["agrag", "json_schema", "jsonld", "shacl"]
+MatchKind = Literal["active", "blocks"]
+_PATCH_CANDIDATE_LIMIT = 500
 
 
 class DocumentListing(SourceStatus):
@@ -127,6 +148,20 @@ class SchemaPreview(BaseModel):
 
     canonical: dict[str, Any] = Field(alias="schema")
     warnings: list[str] = Field(default_factory=list)
+
+
+class SchemaView(BaseModel):
+    """The stored schema rendered in one export format."""
+
+    format: SchemaFormat
+    value: dict[str, Any] | str = Field(alias="schema")
+
+
+class MatchListing(BaseModel):
+    """A bounded page of committed matches or keep apart blocks."""
+
+    kind: MatchKind
+    result: list[MatchRecord | MatchBlock] = Field(default_factory=list)
 
 
 def register_evidence_read_tools(
@@ -278,11 +313,27 @@ def register_evidence_read_tools(
 
     @server.tool(
         annotations=_READ_ONLY,
-        description=GET_SCHEMA,
+        description=(
+            "Return the stored schema in the requested export format: agrag "
+            "canonical JSON, JSON Schema, JSON-LD, or SHACL Turtle."
+        ),
     )
-    async def get_schema() -> Annotated[CallToolResult, GraphSchema]:
-        """Return the schema currently stored in the graph."""
-        return await _bounded(settings, _schema_aware(require_stored_schema(store)))
+    async def get_schema(
+        format: SchemaFormat = "agrag",  # noqa: A002
+    ) -> Annotated[CallToolResult, SchemaView]:
+        """Return the stored schema in one of four export formats."""
+        schema = await _schema_aware(require_stored_schema(store))
+        if format == "agrag":
+            exported: dict[str, Any] | str = dump_schema(schema)
+        elif format == "json_schema":
+            exported = to_json_schema(schema)
+        elif format == "jsonld":
+            exported = to_jsonld(schema)
+        else:
+            exported = to_shacl(schema)
+        return bounded_value(
+            settings.max_response_chars, {"format": format, "schema": exported}
+        )
 
 
 def register_history_read_tools(
@@ -455,6 +506,42 @@ def register_history_read_tools(
         )
 
 
+async def _await_scoped(settings: McpServerSettings, operation: Any) -> Any:
+    """Await one read within the configured deadline."""
+    try:
+        async with asyncio.timeout(settings.request_deadline_seconds):
+            return await operation
+    except TimeoutError:
+        raise ToolError("tool operation deadline exceeded") from None
+
+
+async def _visible_entity_ids(
+    store: GraphStore,
+    settings: McpServerSettings,
+    entity_ids: Iterable[UUID],
+) -> frozenset[str]:
+    """Return the ids of entities with a current mention in the document scope."""
+    ids = sorted({str(value) for value in entity_ids})
+    if not ids:
+        return frozenset()
+    resolved = await resolve_document_scope(
+        store, settings.scope, timeout=settings.request_deadline_seconds
+    )
+    if resolved.all_documents:
+        return frozenset(ids)
+    rows = await store.execute_read(
+        entity_mentions_query(),
+        {
+            "entity_ids": ids,
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": False,
+            "support_limit": 1,
+        },
+        timeout=settings.request_deadline_seconds,
+    )
+    return frozenset(str(row["entity_id"]) for row in rows if row.get("visible"))
+
+
 def _check_extends(value: Any) -> None:
     """Reject extends values that could make the schema loader read a file."""
     if isinstance(value, dict):
@@ -507,16 +594,18 @@ def _inline_schema_source(source: str) -> str | dict[str, Any] | list[Any]:
     return parsed
 
 
-def register_resource_read_tools(
+def register_resource_read_tools(  # noqa: PLR0915
     server: MCPServer,
     store: GraphStore,
+    embedder: Embedder,
     settings: McpServerSettings,
 ) -> None:
-    """Register document, candidate and schema preview tools.
+    """Register document, candidate, match, community and schema read tools.
 
     Args:
         server: MCP server that receives the read tools.
-        store: Graph store used by the document and candidate reads.
+        store: Graph store used by the document and graph reads.
+        embedder: Passed to the community dry run, which never embeds anything.
         settings: Trusted scope and output limits.
     """
 
@@ -601,6 +690,131 @@ def register_resource_read_tools(
             raise ToolError(f"could not preview the schema source: {error}") from None
         return bounded_value(
             settings.max_response_chars, {"schema": canonical, "warnings": warnings}
+        )
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "List committed match decisions or keep apart blocks. Rows whose "
+            "endpoints are outside the document scope are hidden."
+        ),
+    )
+    async def list_matches(
+        kind: MatchKind = "active",
+        entity_id: UUID | None = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 100,
+        after: tuple[str, str] | None = None,
+    ) -> Annotated[CallToolResult, MatchListing]:
+        """List scoped matches or blocks without changing either."""
+        if kind == "blocks" and entity_id is not None:
+            raise ToolError("entity_id applies only to active matches")
+        operation = (
+            read_match_blocks(store, limit=limit, after=after)
+            if kind == "blocks"
+            else read_matches(store, entity_id=entity_id, limit=limit, after=after)
+        )
+        rows = await _await_scoped(settings, operation)
+        visible = await _visible_entity_ids(
+            store,
+            settings,
+            (
+                endpoint
+                for row in rows
+                for endpoint in (row.first_entity_id, row.second_entity_id)
+            ),
+        )
+        kept = [
+            row
+            for row in rows
+            if str(row.first_entity_id) in visible
+            and str(row.second_entity_id) in visible
+        ]
+        return bounded_value(
+            settings.max_response_chars, {"kind": kind, "result": kept}
+        )
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "Build a schema patch from approved candidates in the configured "
+            "document scope. Nothing is written or generated by a model."
+        ),
+    )
+    async def get_candidate_patch() -> Annotated[CallToolResult, SchemaPatch]:
+        """Return the patch proposed by approved, in-scope candidates."""
+        schema = await _schema_aware(require_stored_schema(store))
+        resolved = await resolve_document_scope(
+            store, settings.scope, timeout=settings.request_deadline_seconds
+        )
+        scope_ids = None if resolved.all_documents else resolved.node_ids
+        groups = await _await_scoped(
+            settings,
+            list_candidate_groups(
+                store,
+                CandidateQuery(state="approved"),
+                limit=_PATCH_CANDIDATE_LIMIT,
+                scope_ids=scope_ids,
+            ),
+        )
+        ids = [candidate_id for group in groups for candidate_id in group.ids]
+        patch = await _await_scoped(settings, candidate_patch(store, schema, ids=ids))
+        return bounded_value(settings.max_response_chars, patch)
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "Preview the communities a detection run would write, without "
+            "writing anything or calling a model. Members outside the "
+            "document scope and communities with no visible member are hidden."
+        ),
+    )
+    async def preview_communities(
+        max_cluster_size: Annotated[int, Field(ge=2, le=50)] = 10,
+        resolution: Annotated[float, Field(gt=0, le=2)] = 1.0,
+    ) -> Annotated[CallToolResult, CommunityDetectionReport]:
+        """Return a dry-run community report limited to visible members."""
+        schema = await _schema_aware(require_stored_schema(store))
+        try:
+            report = await _await_scoped(
+                settings,
+                detect_communities(
+                    store,
+                    schema=schema,
+                    embedder=embedder,
+                    apply=False,
+                    max_cluster_size=max_cluster_size,
+                    resolution=resolution,
+                ),
+            )
+        except CommunityDetectionMissingExtraError:
+            raise ToolError("community detection needs the community extra") from None
+        except ToolError:
+            raise
+        except Exception:
+            raise ToolError("community preview failed") from None
+        visible = await _visible_entity_ids(
+            store,
+            settings,
+            (
+                member
+                for community in report.communities
+                for member in community.member_ids
+            ),
+        )
+        communities = []
+        for community in report.communities:
+            members = [
+                member for member in community.member_ids if str(member) in visible
+            ]
+            if members:
+                communities.append(community.model_copy(update={"member_ids": members}))
+        return bounded_value(
+            settings.max_response_chars,
+            {
+                "communities": communities,
+                "applied": False,
+                "failures": [],
+            },
         )
 
 
