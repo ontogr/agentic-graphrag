@@ -23,6 +23,8 @@ The groups, non-exact evidence, and failure counts of one pass.
   settings were found or the resolver has no LLM comparator.
 - [**unresolved_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-unresolved_pairs) (<code>list\[tuple\[int, int\]\]</code>) – Every pair the resolver could not decide, sorted as
   `(left_index, right_index)` with the lower index first.
+- [**no_match_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-no_match_pairs) (<code>list\[tuple\[int, int\]\]</code>) – Pairs the resolver explicitly rejected, with the lower
+  index first. A caller can record these as keep apart blocks.
 
 ## `ambiguous_count` \{#agrag-ingestion-resolve-resolver-ResolutionResult-ambiguous_count}
 
@@ -58,6 +60,12 @@ llm_unavailable_pairs: int = 0
 
 ```python
 matches: list[ResolvedMatch]
+```
+
+## `no_match_pairs` \{#agrag-ingestion-resolve-resolver-ResolutionResult-no_match_pairs}
+
+```python
+no_match_pairs: list[tuple[int, int]] = Field(default_factory=list)
 ```
 
 ## `unresolved_pairs` \{#agrag-ingestion-resolve-resolver-ResolutionResult-unresolved_pairs}
