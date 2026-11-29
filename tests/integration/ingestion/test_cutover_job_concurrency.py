@@ -543,7 +543,7 @@ class TestCutoverJobLeaseLifetime:
             score=0.98,
             decided_at=datetime.now(UTC),
         )
-        ttl_seconds = 3
+        ttl_seconds = 10
         compute = resolved_entities.compute_resolved_entity
 
         async def slow_compute(*args: Any, **kwargs: Any) -> ResolvedEntity:

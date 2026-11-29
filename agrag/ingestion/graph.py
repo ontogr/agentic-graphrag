@@ -450,7 +450,6 @@ class Graph:
                     changes = schema_changes(stored, schema)
                     if changes:
                         raise SchemaChangeError(changes)
-                added_parents: list[tuple[str, str]] = []
                 if stored is not None:
                     retained = dict(stored.retained_ancestry)
                     old_labels = {item.label for item in stored.entities}
@@ -461,14 +460,6 @@ class Graph:
                         schema = schema.model_copy(
                             update={"retained_ancestry": retained}
                         )
-                    old_by_label = {item.label: item for item in stored.entities}
-                    for entity_type in schema.entities:
-                        previous = old_by_label.get(entity_type.label)
-                        if previous is None:
-                            continue
-                        for parent in entity_type.parents:
-                            if parent not in previous.parents:
-                                added_parents.append((entity_type.label, parent))
                 entity_labels = [entity_type.label for entity_type in schema.entities]
                 relation_types = [
                     relation_type.label for relation_type in schema.relations
@@ -539,13 +530,18 @@ class Graph:
                     write=True,
                 )
                 await _await_indexes_online(graph_store)
-                for child, parent in added_parents:
-                    await graph_store.execute_write(
-                        add_parent_label_query(parent, child)
-                    )
                 await write_stored_schema(
                     graph_store, schema, expected_fingerprint=expected_fingerprint
                 )
+                # Runs after publication, so a refused or stale open leaves no
+                # labels behind. Every ancestor is added, not only new parents,
+                # so a type that gains a parent also gets the grandparent labels
+                # its existing nodes lack.
+                for entity_type in schema.entities:
+                    for ancestor in schema.ancestors(entity_type.label):
+                        await graph_store.execute_write(
+                            add_parent_label_query(ancestor, entity_type.label)
+                        )
                 graph = cls(
                     schema=schema,
                     graph_store=graph_store,

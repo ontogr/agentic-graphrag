@@ -17,6 +17,17 @@ def read_stored_schema_query() -> str:
     )
 
 
+def read_stored_fingerprint_query() -> str:
+    """Return the query reading the fingerprint of the stored schema record.
+
+    Returns no row when the graph has no stored schema.
+    """
+    return (
+        f"MATCH (node:{STORED_SCHEMA_LABEL} {{id: $id}}) "
+        "RETURN node.fingerprint AS fingerprint"
+    )
+
+
 def write_stored_schema_query() -> str:
     """Return the query publishing a schema against the expected fingerprint.
 
@@ -44,7 +55,8 @@ def add_parent_label_query(parent: str, child: str) -> str:
     """Return the query adding ``parent`` to existing nodes of ``child``.
 
     Only nodes with a merge key are children written by the entity pipeline.
-    The label is added once; nodes that already carry it are left alone.
+    Nodes that already carry the label are not matched, so repeating the query
+    writes and locks nothing.
 
     Args:
         parent: The newly declared parent label.
@@ -60,6 +72,6 @@ def add_parent_label_query(parent: str, child: str) -> str:
     safe_child = validate_identifier(child)
     return (
         f"MATCH (node:{safe_child}) "
-        "WHERE node.merge_key IS NOT NULL "
+        f"WHERE node.merge_key IS NOT NULL AND NOT node:{safe_parent} "
         f"SET node:{safe_parent}"
     )

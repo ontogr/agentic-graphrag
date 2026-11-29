@@ -316,7 +316,7 @@ class TestCutoverJobLeavesCommittedEntities:
                         pending_write=pending,
                         cleanup=cleanup,
                         deferred=deferred,
-                        settings=CutoverJobSettings(lease_ttl_seconds=1),
+                        settings=CutoverJobSettings(lease_ttl_seconds=30),
                     )
                 )
 

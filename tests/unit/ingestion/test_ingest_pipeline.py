@@ -39,6 +39,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.stage_failure import StageFailure
+from agrag.cypher.stored_schema import write_stored_schema_query
 from agrag.embedding.base import Embedder
 from agrag.ingestion._ingest_pipeline import (
     embed_chunks_stage,
@@ -181,7 +182,11 @@ def _store() -> tuple[AsyncMock, dict[str, list[Any]]]:
         query: str, parameters: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         handled = lease.handle_cutover_query(query, parameters)
-        return handled if handled is not None else []
+        if handled is not None:
+            return handled
+        if query == write_stored_schema_query():
+            return [{"fingerprint": parameters["fingerprint"]}]
+        return []
 
     # Graph.add() runs its pipeline as a Cutover Job, so the store has to
     # answer the lease protocol's queries.

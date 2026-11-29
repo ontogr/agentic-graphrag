@@ -267,7 +267,7 @@ def _combine(
     the themes; passages and members do not rank them.
     """
     passages_by_theme: dict[str, list[SupportingPassage]] = {}
-    members_by_theme: dict[str, dict[str, str]] = {}
+    members_by_theme: dict[str, dict[tuple[str, str], ThemeEntity]] = {}
     inputs_by_theme: dict[str, tuple[Sequence[str], Sequence[str], Sequence[str]]] = {}
     hidden: set[str] = set()
     for row in rows:
@@ -293,7 +293,7 @@ def _combine(
             if member_type is None:
                 hidden.add(theme_id)
             else:
-                members[name] = member_type
+                members[(name, member_type)] = ThemeEntity(name=name, type=member_type)
 
     declared = {relation.label for relation in schema.relations}
     hits: list[ThemeHit] = []
@@ -314,12 +314,7 @@ def _combine(
             ThemeHit(
                 theme_id=theme_id,
                 score=candidate.score,
-                entities=[
-                    ThemeEntity(name=name, type=member_type)
-                    for name, member_type in list(members_by_theme[theme_id].items())[
-                        :_MAX_ENTITIES
-                    ]
-                ],
+                entities=list(members_by_theme[theme_id].values())[:_MAX_ENTITIES],
                 passages=passages_by_theme[theme_id],
             )
         )
@@ -329,12 +324,20 @@ def _combine(
 
 
 def _triple_allowed(schema: GraphSchema, triple: str) -> bool:
-    """Return whether a stored endpoint triple is still allowed by the schema."""
+    """Return whether a stored endpoint triple is still allowed by the schema.
+
+    The endpoints are stored as leaf labels, so each one is mapped to the
+    type it now shows as. An endpoint with no visible type is not allowed.
+    """
     try:
         source, relation, target = json.loads(triple)
     except (TypeError, ValueError):
         return True
-    return schema.allows(str(relation), str(source), str(target))
+    visible_source = schema.visible_type(str(source))
+    visible_target = schema.visible_type(str(target))
+    if visible_source is None or visible_target is None:
+        return False
+    return schema.allows(str(relation), visible_source, visible_target)
 
 
 def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
