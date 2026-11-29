@@ -268,6 +268,77 @@ class TestHeadingPaths:
         assert result.status is EvidenceSearchStatus.OK
         assert result.hits[0].heading_path == [heading]
 
+    async def test_heading_is_in_the_text_of_the_first_chunk_of_its_section(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A heading stays with the first text of a long section, once."""
+        heading = "Charlie Termination"
+        filler = " ".join(f"filler{n}" for n in range(150))
+        key = evidence_env.key("charlie")
+        await evidence_env.graph.add(
+            documents=[make_sectioned_document(key, [(heading, [filler])])]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "charlie",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=10,
+            scope=frozenset({key}),
+        )
+        assert result.status is EvidenceSearchStatus.OK
+
+        fetched = await fetch_evidence(
+            evidence_env.store,
+            [hit.evidence_id for hit in result.hits],
+            scope=frozenset({key}),
+        )
+        texts = [outcome.text or "" for outcome in fetched.outcomes]
+        led = [text for text in texts if text.startswith(f"{heading}\n\n")]
+        assert len(led) == 1
+
+    async def test_outer_heading_without_body_is_kept_in_the_next_chunk(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """An empty section's heading travels into the next section's chunk."""
+        outer = (
+            "Juliet alpha bravo delta echo foxtrot golf hotel "
+            "india kilo lima mike november oscar"
+        )
+        key = evidence_env.key("nested")
+        await evidence_env.graph.add(
+            documents=[
+                make_sectioned_document(
+                    key,
+                    [
+                        (outer, []),
+                        ("Clause One", ["The clause sets out the delivery terms."]),
+                    ],
+                )
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "juliet",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=10,
+            scope=frozenset({key}),
+        )
+        assert result.status is EvidenceSearchStatus.OK
+
+        fetched = await fetch_evidence(
+            evidence_env.store,
+            [hit.evidence_id for hit in result.hits],
+            scope=frozenset({key}),
+        )
+        assert any(
+            outcome.text is not None and outer in outcome.text
+            for outcome in fetched.outcomes
+        )
+
 
 class TestSemanticSearch:
     """Vector search finds the gold passage with the bag-of-words embedder."""

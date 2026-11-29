@@ -128,8 +128,8 @@ class TestSplit:
         wrong = SimpleNamespace(text="ab", start_index=0, end_index=0, token_count=1)
         monkeypatch.setattr(
             chunker_module,
-            "RecursiveChunker",
-            lambda **_: _SplitterThatReturns([wrong]),
+            "_recursive_splitter",
+            lambda *_: _SplitterThatReturns([wrong]),
         )
         chunker = Chunker(size=40, min_size=10)
 
