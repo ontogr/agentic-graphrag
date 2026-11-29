@@ -309,10 +309,15 @@ async def relabel_candidates(
             relabel_candidate_records_query(),
             {"kind": kind, "from_label": from_label, "to_label": to_label},
         )
-        records = [CandidateRecord.model_validate(row["candidate"]) for row in rows]
+        records: list[CandidateRecord] = []
+        stored_keys: dict[UUID, str] = {}
+        for row in rows:
+            record = CandidateRecord.model_validate(row["candidate"])
+            records.append(record)
+            stored_keys[record.id] = str(row["key"])
         destinations: dict[str, set[str]] = {}
         for record in records:
-            destinations.setdefault(record.key, set()).add(record.state)
+            destinations.setdefault(stored_keys[record.id], set()).add(record.state)
 
         sources = [
             record
@@ -325,33 +330,34 @@ async def relabel_candidates(
         skipped: dict[str, str] = {}
         changed: list[str] = []
         for record in sources:
+            key = stored_keys[record.id]
             new_key = record.model_copy(update={"label": to_label}).key
             if destinations.get(new_key, set()) & {"approved", "rejected"}:
-                skipped[record.key] = "destination is approved or rejected"
+                skipped[key] = "destination is approved or rejected"
                 continue
-            moved_groups[record.key] = new_key
-            if record.key not in changed:
-                changed.append(record.key)
+            moved_groups[key] = new_key
+            if key not in changed:
+                changed.append(key)
 
         endpoint_moves: set[tuple[str, str]] = set()
         if kind == "entity":
             moved_signatures = {
                 (normalize_text(record.text), record.label)
                 for record in sources
-                if record.key in moved_groups
+                if stored_keys[record.id] in moved_groups
             }
             blocked_signatures = {
                 (normalize_text(record.text), record.label)
                 for record in records
                 if record.kind == "entity"
                 and record.label == from_label
-                and record.key not in moved_groups
+                and stored_keys[record.id] not in moved_groups
             }
             endpoint_moves = moved_signatures - blocked_signatures
 
         updates: dict[str, dict[str, str]] = {}
         for record in sources:
-            new_key = moved_groups.get(record.key)
+            new_key = moved_groups.get(stored_keys[record.id])
             if new_key is not None:
                 updates[str(record.id)] = {
                     "id": str(record.id),
@@ -364,7 +370,8 @@ async def relabel_candidates(
             )
             if endpoint_values is not None:
                 update = updates.setdefault(
-                    str(record.id), {"id": str(record.id), "key": record.key}
+                    str(record.id),
+                    {"id": str(record.id), "key": stored_keys[record.id]},
                 )
                 update.update(endpoint_values)
 

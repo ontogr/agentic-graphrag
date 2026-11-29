@@ -1049,6 +1049,66 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_rename_respects_a_reviewed_relation_stored_under_text_key(
+        self,
+    ) -> None:
+        """A rename onto an approved relation's stored key is refused."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, ada_id, beacon_id = uuid4(), uuid4(), uuid4()
+        reviewed = CandidateRecord(
+            kind="relation",
+            label="MENTORS",
+            source_text="Ada",
+            source_label="Person",
+            target_text="Beacon",
+            target_label="Organization",
+            reason="unresolved_endpoint",
+            chunk_id=chunk_id,
+        )
+        pending = reviewed.model_copy(update={"id": uuid4(), "label": "MENTOR"})
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(p:_Node:Person {id: $ada, name: 'Ada', "
+                "merge_key: 'Person:ada', merge_count: 1, source_chunk_ids: []}), "
+                "(o:_Node:Organization {id: $beacon, name: 'Beacon', "
+                "merge_key: 'Organization:beacon', merge_count: 1, "
+                "source_chunk_ids: []}), "
+                "(:_MergeAlias {merge_key: 'Person:ada', entity_id: $ada}), "
+                "(:_MergeAlias {merge_key: 'Organization:beacon', entity_id: $beacon})",
+                {
+                    "chunk": str(chunk_id),
+                    "ada": str(ada_id),
+                    "beacon": str(beacon_id),
+                },
+            )
+            await store.upsert_candidates([reviewed, pending])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[reviewed.id],
+                type_descriptions={"relation": {"MENTORS": "A person mentors."}},
+            )
+            assert approval.outcome.changed == [reviewed.key]
+
+            outcome = await relabel_candidates(
+                store, kind="relation", from_label="MENTOR", to_label="MENTORS"
+            )
+
+            assert outcome.changed == []
+            assert outcome.skipped == {
+                pending.key: "destination is approved or rejected"
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.label AS label, "
+                "c.state AS state",
+                {"id": str(pending.id)},
+            )
+            assert rows == [{"label": "MENTOR", "state": "pending"}]
+        finally:
+            await store.close()
+
     async def test_renamed_candidate_stays_visible_under_declared_type(self) -> None:
         """A proposal renamed to a declared type is listed and approvable."""
         store = build_test_store()
