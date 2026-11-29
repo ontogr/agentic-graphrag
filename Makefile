@@ -174,6 +174,8 @@ test-all: test test-integration test-e2e
 MODE ?= lite
 FIXTURE ?= benchmarks/fixtures/extraction/kpi_edgar
 EXTRACTOR ?= llm
+PLANTED_FIXTURE ?= benchmarks/fixtures/planted_error/financial
+REPEATS ?= 1
 
 bench-lite:
 	uv run python -m benchmarks run $(DOMAIN) --mode lite
@@ -186,6 +188,9 @@ bench-dry:
 
 bench-extraction:
 	uv run python -m benchmarks extraction $(FIXTURE) --extractor $(EXTRACTOR)
+
+bench-planted:
+	uv run python -m benchmarks planted-error $(PLANTED_FIXTURE) --repeats $(REPEATS)
 
 bench-clean:
 	uv run python -m benchmarks clean

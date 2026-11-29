@@ -30,6 +30,21 @@ def write_placement_query() -> str:
     )
 
 
+def claim_legacy_placement_query() -> str:
+    """Fill in embedding identity on an older empty graph's placement record.
+
+    The record predates the identity fields. The write only matches a record
+    that still lacks both, so a concurrent claim cannot overwrite it.
+    """
+    return (
+        f"MATCH (node:{VECTOR_PLACEMENT_LABEL} {{id: $id}}) "
+        "WHERE node.embedding_model IS NULL AND node.probe_vector IS NULL "
+        "SET node.embedding_model = $embedding_model, "
+        "node.probe_vector = $probe_vector "
+        f"{_PLACEMENT_RETURN}"
+    )
+
+
 def has_graph_vectors_query() -> str:
     """Return Cypher reporting one node that stores an embedding.
 
