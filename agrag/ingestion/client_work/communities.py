@@ -63,13 +63,13 @@ def _stored_report_matches(
     )
 
 
-async def _report_version(
+async def _report_facts(
     graph_store: GraphStore,
     community_id: str,
     member_ids: list[str],
     schema: GraphSchema,
-) -> str:
-    """Hash the member and relation summaries a report is written from."""
+) -> dict[str, object]:
+    """Collect the member and relation summaries a report is written from."""
     parsed_members: list[UUID] = []
     for member_id in member_ids:
         try:
@@ -97,13 +97,12 @@ async def _report_version(
         entities,
         max_relations=_DEFAULT_MAX_RELATIONS_PER_PROMPT,
     )
-    return fingerprint_of(
-        {
-            "community_id": community_id,
-            "entity_summaries": entity_summaries,
-            "relation_summaries": relation_summaries,
-        }
-    )
+    return {
+        "community_id": community_id,
+        "member_ids": member_ids,
+        "entity_summaries": entity_summaries,
+        "relation_summaries": relation_summaries,
+    }
 
 
 async def list_pending_communities(
@@ -124,16 +123,12 @@ async def list_pending_communities(
     for row in rows:
         community_id = str(row["community_id"])
         member_ids = [str(member_id) for member_id in row.get("member_ids") or []]
+        facts = await _report_facts(graph_store, community_id, member_ids, schema)
         items.append(
             {
                 "item_id": community_id,
-                "content_version": await _report_version(
-                    graph_store, community_id, member_ids, schema
-                ),
-                "input": {
-                    "community_id": community_id,
-                    "member_ids": member_ids,
-                },
+                "content_version": fingerprint_of(facts),
+                "input": facts,
             }
         )
     return items
@@ -182,8 +177,8 @@ async def apply_community_report(  # noqa: PLR0911
         return _outcome(item_id, ItemStatus.NOT_FOUND, "the community no longer exists")
     row = rows[0]
     member_ids = [str(member_id) for member_id in row.get("member_ids") or []]
-    version = await _report_version(graph_store, item_id, member_ids, schema)
-    if version != content_version:
+    facts = await _report_facts(graph_store, item_id, member_ids, schema)
+    if fingerprint_of(facts) != content_version:
         return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
     if row["report_source"] == "client":
         if _stored_report_matches(row, result):

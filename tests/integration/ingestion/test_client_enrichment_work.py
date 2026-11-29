@@ -482,3 +482,33 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
+
+    async def test_listed_community_carries_the_summaries_its_version_hashes(
+        self,
+    ) -> None:
+        """A listed community includes the member summaries its version hashes."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            summaries = items[0]["input"]["entity_summaries"]
+            assert any("Ada" in str(summary) for summary in summaries)
+        finally:
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
