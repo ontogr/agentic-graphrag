@@ -184,6 +184,7 @@ async def list_candidates(
     schema: GraphSchema | None = None,
     include_covered: bool = False,
     scope_ids: frozenset[str] | None = None,
+    keys: frozenset[str] | None = None,
 ) -> list[CandidateGroup]:
     """List candidate groups, ordered and paged by aggregate sightings.
 
@@ -199,6 +200,7 @@ async def list_candidates(
         include_covered: Whether to retain candidates covered by the schema.
         scope_ids: Document node ids whose evidence may be read. None allows
             every document.
+        keys: Group keys to include. None includes every group.
 
     Returns:
         Matching candidate groups.
@@ -214,6 +216,7 @@ async def list_candidates(
             _UNBOUNDED_LIMIT if schema is not None and not include_covered else limit
         ),
         "skip": 0 if schema is not None and not include_covered else skip,
+        "keys": None if keys is None else sorted(keys),
     }
     if scope_ids is not None:
         params["scope_ids"] = sorted(scope_ids)

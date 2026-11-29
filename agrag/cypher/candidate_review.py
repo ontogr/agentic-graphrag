@@ -42,6 +42,7 @@ def list_candidates_query(*, scoped: bool = False) -> str:
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
+        "AND ($keys IS NULL OR c.key IN $keys) "
         f"{candidate_scope}"
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
         "sum(c.count) AS total, max(c.confidence) AS best "

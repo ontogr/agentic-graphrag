@@ -235,7 +235,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
         scope_ids = None if resolved.all_documents else resolved.node_ids
         groups = await list_candidate_groups(
-            store, limit=max(200, len(keys) * 2), scope_ids=scope_ids
+            store, limit=len(keys), scope_ids=scope_ids, keys=frozenset(keys)
         )
         visible = {group.key: group for group in groups}
         rows: list[dict[str, str | None]] = []

@@ -223,6 +223,46 @@ class TestMcpGraphOperations:
         assert pruned["deleted"] == 1
         assert after == []
 
+    async def test_review_reaches_a_key_below_the_first_page_of_groups(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A key ranked past the first page of candidate groups can be reviewed."""
+        busy = [
+            CandidateRecord(
+                kind="entity",
+                label="Person",
+                text=f"Busy {index}",
+                reason="entity_band",
+                chunk_id=uuid4(),
+                count=2,
+            )
+            for index in range(201)
+        ]
+        quiet = CandidateRecord(
+            kind="entity",
+            label="Person",
+            text="Quiet",
+            reason="entity_band",
+            chunk_id=uuid4(),
+            count=1,
+        )
+        rows = [
+            {**record.model_dump(mode="json"), "key": record.key}
+            for record in [*busy, quiet]
+        ]
+        await seeded_store.execute_write(
+            "UNWIND $rows AS properties CREATE (c:Candidate) SET c += properties",
+            {"rows": rows},
+        )
+        async with Client(graph_server(seeded_store)) as client:
+            _, rejected = await confirm(
+                client,
+                "review_candidates",
+                {"keys": [quiet.key], "action": "reject"},
+            )
+
+        assert rejected["changed"] == [quiet.key]
+
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
