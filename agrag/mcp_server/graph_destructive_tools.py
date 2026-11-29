@@ -238,6 +238,18 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             store, limit=len(keys), scope_ids=scope_ids, keys=frozenset(keys)
         )
         visible = {group.key: group for group in groups}
+        if scope_ids is not None:
+            unscoped = await list_candidate_groups(
+                store, limit=len(keys), keys=frozenset(keys)
+            )
+            for group in unscoped:
+                visible_group = visible.get(group.key)
+                if visible_group is not None and set(group.ids) != set(
+                    visible_group.ids
+                ):
+                    raise ToolError(
+                        "the server scope must be '*' to review this candidate group"
+                    )
         rows: list[dict[str, str | None]] = []
         for key in keys:
             group = visible.get(key)
