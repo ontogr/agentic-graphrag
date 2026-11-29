@@ -1,0 +1,34 @@
+---
+title: agrag.common.data_models.extraction_reply.ReplyRelation
+sidebar_label: ReplyRelation
+---
+
+# `agrag.common.data_models.extraction_reply.ReplyRelation` \{#agrag-common-data_models-extraction_reply-ReplyRelation}
+
+Bases: <code>BaseModel</code>
+
+One relation whose endpoints are named by their surface text.
+
+**Attributes:**
+
+- [**label**](#agrag-common-data_models-extraction_reply-ReplyRelation-label) (<code>str</code>) – The relation type the model chose.
+- [**source_text**](#agrag-common-data_models-extraction_reply-ReplyRelation-source_text) (<code>str</code>) – The source endpoint's surface form.
+- [**target_text**](#agrag-common-data_models-extraction_reply-ReplyRelation-target_text) (<code>str</code>) – The target endpoint's surface form.
+
+## `label` \{#agrag-common-data_models-extraction_reply-ReplyRelation-label}
+
+```python
+label: str
+```
+
+## `source_text` \{#agrag-common-data_models-extraction_reply-ReplyRelation-source_text}
+
+```python
+source_text: str
+```
+
+## `target_text` \{#agrag-common-data_models-extraction_reply-ReplyRelation-target_text}
+
+```python
+target_text: str
+```
