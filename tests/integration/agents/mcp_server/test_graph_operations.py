@@ -1,0 +1,282 @@
+"""Exercise the graph operations exposed through the in-memory MCP client.
+
+Each destructive operation shows a preview first and runs only after the
+client returns its token. Long operations run as jobs that the client reads
+with get_job.
+"""
+
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from mcp import Client
+
+from agrag.candidates.patch import candidate_patch
+from agrag.candidates.review import list_candidates
+from agrag.common.data_models.candidate_review import CandidateQuery, CandidateRecord
+from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.match_blocks import fetch_keep_apart_query
+from agrag.cypher.resolution_read import list_matches_query
+from agrag.graphdb.base import GraphStore
+from agrag.mcp_server.server import build_server
+from agrag.mcp_server.settings import McpServerSettings
+from agrag.schema.stored import read_stored_schema
+from tests.integration._backend import isolated_test_store
+from tests.integration._fake_vector_store import FakeVectorStore
+from tests.integration.agents.mcp_server._graph_client import (
+    graph_server,
+    run_job,
+    text_of,
+)
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    NoEntityExtractor,
+)
+
+
+_ENTITY_A = "11111111-1111-4111-8111-111111111111"
+_ENTITY_B = "22222222-2222-4222-8222-222222222222"
+_SCHEMA = {
+    "name": "mcp-operations",
+    "version": "1",
+    "entities": [],
+    "relations": [],
+}
+
+
+@pytest.fixture
+async def seeded_store() -> AsyncIterator[GraphStore]:
+    """Yield an isolated store with the default schema published."""
+    async with isolated_test_store() as (store, _environment):
+        async with Client(graph_server(store)) as client:
+            await run_job(client, "set_initial_schema", {"schema": "default"})
+        yield store
+
+
+async def confirm(
+    client: Client, tool: str, arguments: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Preview a destructive call, then apply it with the returned token."""
+    preview = await client.call_tool(tool, arguments)
+    assert preview.is_error is False, text_of(preview)
+    token = preview.structured_content["confirmation_token"]
+    applied = await client.call_tool(tool, {**arguments, "confirmation_token": token})
+    assert applied.is_error is False, text_of(applied)
+    return preview.structured_content, applied.structured_content
+
+
+async def seed_match(store: GraphStore) -> str:
+    """Create two entities and one active match between them."""
+    match_id = str(uuid4())
+    await store.execute_write(
+        "CREATE (a:_Node:Person {id: $a, name: 'Alpha', merge_key: 'person:alpha'}), "
+        "(b:_Node:Person {id: $b, name: 'Beta', merge_key: 'person:beta'}), "
+        "(a)-[r:MATCHES {id: $id, active: true, comparator: 'exact', "
+        "score: 1.0, decided_at: '2026-01-01T00:00:00+00:00'}]->(b)",
+        {"a": _ENTITY_A, "b": _ENTITY_B, "id": match_id},
+    )
+    return match_id
+
+
+async def seed_candidate(store: GraphStore) -> CandidateRecord:
+    """Create one pending candidate with no evidence."""
+    record = CandidateRecord(
+        kind="entity", label="Person", text="Gamma", reason="proposed_type"
+    )
+    await store.execute_write(
+        "CREATE (c:Candidate $properties)",
+        {"properties": record.model_dump(mode="json")},
+    )
+    return record
+
+
+class TestMcpGraphOperations:
+    """Graph operations are confirmed, scoped, and reported as jobs."""
+
+    async def test_apply_schema_additions_bootstraps_and_extends_the_schema(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """An additive schema installs on an empty graph and adds a type later."""
+        extended = {
+            **_SCHEMA,
+            "version": "2",
+            "entities": [
+                {"label": "Company", "description": "A company.", "properties": {}}
+            ],
+        }
+        async with Client(graph_server(seeded_store)) as client:
+            first = await run_job(client, "apply_schema_additions", {"schema": _SCHEMA})
+            before = await client.call_tool("get_schema", {})
+            second = await run_job(
+                client, "apply_schema_additions", {"schema": extended}
+            )
+            after = await client.call_tool("get_schema", {})
+
+        assert first["state"] == "done"
+        assert second["state"] == "done"
+        assert before.structured_content["schema"]["name"] == "mcp-operations"
+        assert "Company" in [
+            entity["label"] for entity in after.structured_content["schema"]["entities"]
+        ]
+
+    async def test_repair_and_prune_vectors_run_as_jobs(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A vector repair and a vector prune both finish as durable jobs."""
+        vectors = FakeVectorStore()
+        settings = McpServerSettings(read_only=False)
+        server = build_server(
+            seeded_store,
+            BagOfWordsEmbedder(),
+            settings,
+            vector_store=vectors,
+            extractor=NoEntityExtractor(),
+        )
+        async with Client(server) as client:
+            await run_job(
+                client,
+                "add_document",
+                {"document_key": "notes/harbor.txt", "text": "The harbor log."},
+            )
+            repaired = await run_job(client, "repair_vectors", {})
+            _, pruned = await confirm(client, "prune_vectors", {})
+
+        assert repaired["state"] == "done"
+        assert VectorKind.CHUNK.value in repaired["result"]["kinds"]
+        assert pruned["state"] == "done"
+        assert VectorKind.CHUNK.value in pruned["result"]["kinds"]
+
+    async def test_deactivate_match_and_allow_match_require_a_token(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A match stays active until approval, and the block lifts after approval."""
+        match_id = await seed_match(seeded_store)
+        async with Client(graph_server(seeded_store)) as client:
+            preview, applied = await confirm(
+                client, "deactivate_match", {"match_id": match_id}
+            )
+            rows = await seeded_store.execute_read(list_matches_query(), {})
+            blocks = await seeded_store.execute_read(
+                fetch_keep_apart_query(),
+                {
+                    "entity_ids": [_ENTITY_A, _ENTITY_B],
+                    "pending_job_id": None,
+                },
+            )
+            lifted_preview, _ = await confirm(
+                client,
+                "allow_match",
+                {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+            )
+            remaining = await seeded_store.execute_read(
+                fetch_keep_apart_query(),
+                {
+                    "entity_ids": [_ENTITY_A, _ENTITY_B],
+                    "pending_job_id": None,
+                },
+            )
+
+        assert "match" in preview["preview"]
+        assert applied["result"]
+        assert [row for row in rows if str(row["id"]) == match_id][0]["active"] is False
+        assert blocks
+        assert "block" in lifted_preview["preview"]
+        assert remaining == []
+
+    async def test_candidate_review_and_prune_change_only_after_approval(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """Rejecting and pruning candidates both wait for a token."""
+        record = await seed_candidate(seeded_store)
+        async with Client(graph_server(seeded_store)) as client:
+            _, rejected = await confirm(
+                client,
+                "review_candidates",
+                {"keys": [record.key], "action": "reject"},
+            )
+            groups = await list_candidates(
+                seeded_store, CandidateQuery(state="rejected")
+            )
+            replay = await client.call_tool(
+                "review_candidates", {"keys": [record.key], "action": "reject"}
+            )
+            _, pruned = await confirm(client, "prune_candidates", {"rejected": True})
+            after = await list_candidates(seeded_store, CandidateQuery(state=None))
+
+        assert rejected["changed"] == [record.key]
+        assert [group.key for group in groups] == [record.key]
+        assert replay.is_error is True
+        assert pruned["deleted"] == 1
+        assert after == []
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("apply_communities", {}),
+            ("consolidate_entities", {}),
+            ("reevaluate_matches", {"entity_ids": []}),
+        ],
+        ids=["communities", "consolidate", "reevaluate"],
+    )
+    async def test_graph_wide_changes_run_as_jobs_after_confirmation(
+        self,
+        seeded_store: GraphStore,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        """Approved graph-wide changes finish as durable jobs."""
+        async with Client(graph_server(seeded_store)) as client:
+            _, applied = await confirm(client, tool, arguments)
+            job = await client.call_tool(
+                "get_job", {"job_id": applied["id"], "wait_seconds": 20}
+            )
+
+        assert job.structured_content["state"] == "done"
+
+    @pytest.mark.parametrize("tool", ["convert_candidates", "apply_schema_patch"])
+    async def test_patch_operations_run_as_jobs_after_confirmation(
+        self, seeded_store: GraphStore, tool: str
+    ) -> None:
+        """A patch from the stored schema can be converted or applied."""
+        schema = await read_stored_schema(seeded_store)
+        assert schema is not None
+        patch = await candidate_patch(seeded_store, schema)
+        async with Client(graph_server(seeded_store)) as client:
+            _, applied = await confirm(
+                client, tool, {"patch": patch.model_dump(mode="json")}
+            )
+            job = await client.call_tool(
+                "get_job", {"job_id": applied["id"], "wait_seconds": 20}
+            )
+
+        assert job.structured_content["state"] == "done"
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("apply_schema_additions", {"schema": _SCHEMA}),
+            ("deactivate_match", {"match_id": _ENTITY_A}),
+            ("allow_match", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
+            ("review_candidates", {"keys": [], "action": "reject"}),
+            ("prune_candidates", {"rejected": True}),
+            ("convert_candidates", {"patch": {}}),
+            ("apply_communities", {}),
+            ("consolidate_entities", {}),
+            ("reevaluate_matches", {"entity_ids": []}),
+            ("apply_schema_patch", {"patch": {}}),
+        ],
+    )
+    async def test_read_only_server_refuses_before_a_preview(
+        self,
+        seeded_store: GraphStore,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> None:
+        """A read-only server refuses each new operation without a preview."""
+        async with Client(graph_server(seeded_store, read_only=True)) as client:
+            result = await client.call_tool(tool, arguments)
+
+        assert result.is_error is True
+        assert "read-only" in text_of(result)
+        assert "confirmation_token" not in (result.structured_content or {})
