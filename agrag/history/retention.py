@@ -43,7 +43,6 @@ from agrag.cypher.retention import (
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
-    task_exists_query,
     task_in_project_query,
 )
 from agrag.cypher.scope import scope_parameters
@@ -107,13 +106,8 @@ async def _replay_result_json(
             return None
     if claim["event_redacted"] or claim["decision_redacted"]:
         return redact_stored_result(operation, result_json, REDACTION_MARKER)
+    # A linked task passed the visibility read above, so it still exists.
     if claim["task_id"] is not None:
-        rows = await tx.execute_read(
-            task_exists_query(),
-            {"project_id": project_id, "task_id": claim["task_id"]},
-        )
-        if not rows or not rows[0]["exists"]:
-            return redact_stored_result(operation, result_json, REDACTION_MARKER)
         return result_json
     if "event_id" in links:
         rows = await tx.execute_read(
