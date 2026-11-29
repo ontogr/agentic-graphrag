@@ -52,11 +52,13 @@ def chunk_work_query() -> str:
 
 
 def count_pending_chunks_query() -> str:
-    """Return how many chunks still carry pending extraction work."""
+    """Return how many chunks in open documents still carry pending work."""
     return (
-        f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        f"WHERE c.llm_state = 'pending' AND {pending_filter_clause('c')} "
-        "RETURN count(c) AS remaining"
+        f"MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})-"
+        f"[p:{HAS_PART}]->(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
+        f"WHERE p.invalid_at IS NULL AND c.llm_state = 'pending' "
+        f"AND {pending_filter_clause('p')} AND {pending_filter_clause('c')} "
+        "RETURN count(DISTINCT c) AS remaining"
     )
 
 

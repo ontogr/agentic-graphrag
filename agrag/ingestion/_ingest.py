@@ -31,6 +31,7 @@ from agrag.common.data_models.extraction import (
     ExtractedRelation,
     ExtractionResult,
 )
+from agrag.common.data_models.extraction_reply import ExtractionReply
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.stage_failure import StageFailure, cap_failures
@@ -65,7 +66,7 @@ from agrag.ingestion._ingest_pipeline import (
 from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
 from agrag.ingestion.client_work.extraction import attach_llm_work
-from agrag.ingestion.extract import Extractor, LLMExtractor
+from agrag.ingestion.extract import Extractor, LLMExtractor, convert_reply
 from agrag.ingestion.reports import AddResult, EscalationReport, UpdateResult
 from agrag.ingestion.resolved_entities import MatchComponent
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
@@ -1145,9 +1146,13 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 {"document_node_id": str(found.document_node_id)},
             )
             for row in rows:
-                client_results[UUID(str(row["chunk_id"]))] = (
-                    ExtractionResult.model_validate(json.loads(row["client_result"]))
-                )
+                chunk_id = UUID(str(row["chunk_id"]))
+                chunk = next((item for item in chunks if item.id == chunk_id), None)
+                if chunk is not None:
+                    reply = ExtractionReply.model_validate(
+                        json.loads(row["client_result"])
+                    )
+                    client_results[chunk_id] = convert_reply(reply, chunk, schema)
         extracted = await extract_chunks(
             chunks,
             start_index=0,
@@ -1168,6 +1173,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         failed_chunk_ids = {failure.item_id for failure in extraction_failures}
         if failed_chunk_ids:
             chunks, [document] = _without_extraction_stamps(chunks, [document])
+        if extraction_settings.client_work and not in_place:
+            chunks = attach_llm_work(chunks, extracted.llm_work)
 
         change = (
             None

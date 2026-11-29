@@ -60,7 +60,7 @@ def install_skills(
 
     Raises:
         ValueError: A packaged path, a recorded path or a destination resolves
-            outside its skill folder.
+            outside its skill folder, or the install record is a symlink.
     """
     plans: list[tuple[Path, _FileAction, bytes | None]] = []
     records: dict[Path, dict[str, str]] = {}
@@ -109,7 +109,9 @@ def _plan_target(
     destination = root / folder.name
     for relative in packaged:
         _require_inside(destination, relative)
-    record_path = destination / RECORD_FILE
+    if (destination / RECORD_FILE).is_symlink():
+        raise ValueError(f"skill record path is a symlink: {RECORD_FILE}")
+    record_path = _require_inside(destination, RECORD_FILE)
     record = _read_record(record_path)
     for relative in record:
         _require_inside(destination, relative)

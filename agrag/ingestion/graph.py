@@ -6,10 +6,10 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -87,6 +87,7 @@ from agrag.ingestion._escalation import (
     accept_escalated,
     combine_results,
     format_escalation,
+    keep_proposals,
 )
 from agrag.ingestion._ingest import (
     CleanupStep,
@@ -207,6 +208,117 @@ _MSG_SETTINGS_MISMATCH = (
 def _canonical_json(value: object) -> str:
     """Return a stable JSON string for comparing a submitted result."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+class _ResultNotAppliedError(Exception):
+    """Raised under the document lease when the item's state blocks the result.
+
+    Attributes:
+        error: The refusal to report, or None when the item already holds this
+            output and nothing changes.
+    """
+
+    def __init__(self, error: WorkResultError | None) -> None:
+        """Record the refusal for the submission that raised it."""
+        super().__init__(error.message if error is not None else "unchanged")
+        self.error = error
+
+
+def _item_refusal(
+    result: WorkResult, row: Mapping[str, Any] | None
+) -> WorkResultError | None:
+    """Return why the item's current state blocks ``result``, or None.
+
+    An applied item with the same output is not a refusal. Callers skip it.
+
+    Args:
+        result: The submitted result.
+        row: The item's current state from ``chunk_work_query``, or None when
+            the item is missing or its document link is closed.
+
+    Returns:
+        The error to report, or None when the result may apply or repeats an
+        applied output.
+    """
+    if row is None:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is stale or no longer pending; list again",
+        )
+    version = extraction_content_version(
+        UUID(str(row["chunk_id"])),
+        str(row["content_hash"]),
+        row["extraction_fingerprint"],
+        row["schema_fingerprint"],
+    )
+    if version != result.content_version:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="content_version",
+            message="the source changed; list the work again",
+        )
+    if row["llm_state"] == "applied":
+        previous = json.loads(str(row.get("client_result") or "{}"))
+        if _canonical_json(previous) == _canonical_json(result.output):
+            return None
+        return WorkResultError(
+            item_id=result.item_id,
+            path="output",
+            message="this item was applied with a different output",
+        )
+    if row["llm_state"] != "pending":
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is not pending",
+        )
+    return None
+
+
+def _collapse_submission(
+    results: Sequence[WorkResult],
+) -> tuple[list[WorkResult], list[WorkResultError]]:
+    """Enforce the per-submission limit and keep one result per item id.
+
+    Args:
+        results: The submitted results, in submission order.
+
+    Returns:
+        The first result of each item id, or no results when the limit is
+        exceeded, and the errors that refuse the submission. Identical repeats
+        are dropped without an error. A conflicting repeat is an error for its
+        item id.
+    """
+    if len(results) > 20:
+        return [], [
+            WorkResultError(
+                item_id="",
+                path="results",
+                message="at most 20 results per submission",
+            )
+        ]
+    by_item: dict[str, WorkResult] = {}
+    conflicts: list[WorkResultError] = []
+    for result in results:
+        previous = by_item.setdefault(result.item_id, result)
+        if previous is result:
+            continue
+        if previous.content_version == result.content_version and _canonical_json(
+            previous.output
+        ) == _canonical_json(result.output):
+            continue
+        conflicts.append(
+            WorkResultError(
+                item_id=result.item_id,
+                path="item_id",
+                message=(
+                    "the same item appears twice with different results. "
+                    "Send one result per item."
+                ),
+            )
+        )
+    return list(by_item.values()), conflicts
 
 
 def _extraction_settings_of(extractor: Extractor | None) -> ExtractionSettings:
@@ -1559,6 +1671,9 @@ class Graph:
         Returns:
             The number of applied results and one error per refused result.
         """
+        results, submission_errors = _collapse_submission(results)
+        if submission_errors:
+            return SubmitOutcome(errors=submission_errors)
         if kind is not PendingWorkKind.EXTRACTION:
             return SubmitOutcome(
                 errors=[
@@ -1566,16 +1681,6 @@ class Graph:
                         item_id="",
                         path="kind",
                         message=f"unknown work kind {kind!s}",
-                    )
-                ]
-            )
-        if len(results) > 20:
-            return SubmitOutcome(
-                errors=[
-                    WorkResultError(
-                        item_id="",
-                        path="results",
-                        message="at most 20 results per submission",
                     )
                 ]
             )
@@ -1591,50 +1696,11 @@ class Graph:
         ] = []
         for result in results:
             row = by_id.get(result.item_id)
-            if row is None:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="item_id",
-                        message="the item is stale or no longer pending; list again",
-                    )
-                )
+            refusal = _item_refusal(result, row)
+            if refusal is not None:
+                errors.append(refusal)
                 continue
-            version = extraction_content_version(
-                UUID(str(row["chunk_id"])),
-                str(row["content_hash"]),
-                row["extraction_fingerprint"],
-                row["schema_fingerprint"],
-            )
-            if version != result.content_version:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="content_version",
-                        message="the source changed; list the work again",
-                    )
-                )
-                continue
-            if row["llm_state"] == "applied":
-                previous = json.loads(row.get("client_result") or "{}")
-                if _canonical_json(previous) == _canonical_json(result.output):
-                    continue
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="output",
-                        message="this item was applied with a different output",
-                    )
-                )
-                continue
-            if row["llm_state"] != "pending":
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="item_id",
-                        message="the item is not pending",
-                    )
-                )
+            if row is None or row["llm_state"] == "applied":
                 continue
             chunk = Chunk.from_node(
                 {
@@ -1659,9 +1725,14 @@ class Graph:
             return SubmitOutcome(errors=errors)
         accepted = 0
         for result, row, chunk, reply in accepted_items:
-            await self._apply_extraction_result(result, row, chunk, reply)
+            try:
+                await self._apply_extraction_result(result, row, chunk, reply)
+            except _ResultNotAppliedError as refusal:
+                if refusal.error is not None:
+                    errors.append(refusal.error)
+                continue
             accepted += 1
-        return SubmitOutcome(accepted=accepted)
+        return SubmitOutcome(accepted=accepted, errors=errors)
 
     async def _apply_extraction_result(
         self,
@@ -1670,7 +1741,12 @@ class Graph:
         chunk: Chunk,
         reply: ExtractionReply,
     ) -> None:
-        """Apply one validated extraction result in its own write job."""
+        """Apply one validated extraction result in its own write job.
+
+        Raises:
+            _ResultNotAppliedError: The item changed after the submission read it,
+                so the job wrote nothing.
+        """
         if chunk.id is None:
             raise ValueError("a pending chunk must have an id")
         local = row.get("local_result")
@@ -1681,7 +1757,7 @@ class Graph:
                 combine_results(primary, escalated), self._schema
             )
         elif primary is not None:
-            merged = primary
+            merged = keep_proposals(primary, escalated)
         else:
             merged = escalated
         rank_group = row.get("llm_rank_group")
@@ -1707,6 +1783,15 @@ class Graph:
         components: list[MatchComponent] = []
 
         async def pending_write(job_id: UUID) -> object:
+            current_rows = await self._graph_store.execute_read(
+                chunk_work_query(), {"chunk_ids": [str(chunk.id)]}
+            )
+            current = current_rows[0] if current_rows else None
+            refusal = _item_refusal(result, current)
+            if refusal is not None:
+                raise _ResultNotAppliedError(refusal)
+            if current is not None and current["llm_state"] == "applied":
+                raise _ResultNotAppliedError(None)
             batch = await ingest_chunks(
                 [chunk],
                 [],
@@ -1721,9 +1806,10 @@ class Graph:
                 placements={},
                 job_id=job_id,
                 deferred=deferred,
+                candidates=merged.candidates,
                 reuse_chunks=True,
                 llm_enabled=False,
-                write_candidates=False,
+                write_candidates=self.extraction_settings.candidates_enabled,
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )

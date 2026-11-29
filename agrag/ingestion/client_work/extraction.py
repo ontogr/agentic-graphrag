@@ -72,25 +72,34 @@ def extraction_output_schema(schema: GraphSchema) -> dict[str, object]:
     """
     labels = [entity.label for entity in schema.entities]
     relation_labels = [relation.label for relation in schema.relations]
-    entity_properties: dict[str, object] = {
-        "type": "object",
-        "additionalProperties": {"type": "string"},
-    }
-    entity_fields: dict[str, object] = {
-        "label": {"type": "string", "enum": labels},
-        "text": {"type": "string", "minLength": 1},
-    }
-    if any(entity.properties for entity in schema.entities):
-        entity_fields["properties"] = entity_properties
-    entity_item: dict[str, object] = {
-        "type": "object",
-        "properties": entity_fields,
-        "required": ["label", "text"],
-        "additionalProperties": False,
-    }
+    declares_properties = any(entity.properties for entity in schema.entities)
+
+    def entity_item(label_schema: dict[str, object]) -> dict[str, object]:
+        fields: dict[str, object] = {
+            "label": label_schema,
+            "text": {"type": "string", "minLength": 1},
+        }
+        if declares_properties:
+            fields["properties"] = {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+            }
+        return {
+            "type": "object",
+            "properties": fields,
+            "required": ["label", "text"],
+            "additionalProperties": False,
+        }
+
     properties: dict[str, object] = {
-        "entities": {"type": "array", "items": entity_item},
-        "proposed_entities": {"type": "array", "items": entity_item},
+        "entities": {
+            "type": "array",
+            "items": entity_item({"type": "string", "enum": labels}),
+        },
+        "proposed_entities": {
+            "type": "array",
+            "items": entity_item({"type": "string", "minLength": 1}),
+        },
         "proposed_relations": {
             "type": "array",
             "items": {

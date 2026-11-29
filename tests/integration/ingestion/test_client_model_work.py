@@ -10,18 +10,23 @@ The final test writes ``reports/e2e/client_model_work.json`` as a repeatable
 record of the scenario.
 """
 
+import asyncio
 import importlib.util
 from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import uuid4
 
+import jsonschema
 import pytest
 
+from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.client_work import (
     PendingWorkKind,
     WorkResult,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.cypher.client_work import chunk_work_query
+from agrag.cypher.cutover_job_write import acquire_lease_query
 from agrag.ingestion.extract import LLMExtractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -47,6 +52,50 @@ class _FakeLLMExtractor(LLMExtractor):
     async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
+
+
+class _GatedLeaseStore:
+    """Holds the second lease acquisition until the test releases it.
+
+    Both submissions read their chunk before either takes the document lease,
+    so the first acquisition waits until both reads have happened. The second
+    acquisition waits for the test, which releases it after the first finishes.
+    """
+
+    def __init__(self, store: Any) -> None:
+        """Wrap a connected store. The gate is off until ``armed`` is set."""
+        self.store = store
+        self.armed = False
+        self.reads = 0
+        self.acquisitions = 0
+        self.both_read = asyncio.Event()
+        self.second_released = asyncio.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate everything this wrapper does not override."""
+        return getattr(self.store, name)
+
+    async def execute_read(
+        self, query: str, parameters: dict[str, Any] | None = None, **options: Any
+    ) -> list[dict[str, Any]]:
+        """Count the chunk reads that submissions make before the lease."""
+        if self.armed and query == chunk_work_query():
+            self.reads += 1
+            if self.reads == 2:
+                self.both_read.set()
+        return await self.store.execute_read(query, parameters, **options)
+
+    async def execute_write(
+        self, query: str, parameters: dict[str, Any] | None = None, **options: Any
+    ) -> list[dict[str, Any]]:
+        """Hold lease acquisitions to force the race."""
+        if self.armed and query == acquire_lease_query():
+            self.acquisitions += 1
+            if self.acquisitions == 1:
+                await self.both_read.wait()
+            else:
+                await self.second_released.wait()
+        return await self.store.execute_write(query, parameters, **options)
 
 
 def _schema(env: _Env) -> GraphSchema:
@@ -171,8 +220,18 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         assert "untrusted data" in batch.instructions
         properties = batch.output_schema["properties"]
+        assert isinstance(properties, dict)
         assert "entities" in properties
-        labels = properties["entities"]["items"]["properties"]["label"]["enum"]
+        entity_schema = properties["entities"]
+        assert isinstance(entity_schema, dict)
+        items_schema = entity_schema["items"]
+        assert isinstance(items_schema, dict)
+        entity_properties = items_schema["properties"]
+        assert isinstance(entity_properties, dict)
+        label_schema = entity_properties["label"]
+        assert isinstance(label_schema, dict)
+        labels = label_schema["enum"]
+        assert isinstance(labels, list)
         assert env.person in labels
         assert any(entry.get("label") == env.person for entry in batch.schema_types)
         assert all(item.content_version for item in batch.items)
@@ -231,7 +290,9 @@ class TestClientModelWork:
         )
         assert record["accepted"] == 1
         assert record["repeated_accepted"] == 0
-        assert record["entity_count"] >= 1
+        entity_count = record["entity_count"]
+        assert isinstance(entity_count, int)
+        assert entity_count >= 1
 
     async def test_unknown_label_and_text_outside_chunk_are_refused(
         self, env: _Env
@@ -324,3 +385,187 @@ class TestClientModelWork:
                 llm_extractor=_FakeLLMExtractor(),
             )
         await store.close()
+
+    async def test_conflicting_duplicate_results_are_refused(self, env: _Env) -> None:
+        """Two outputs for one item in one submission are refused, not applied."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("dup"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                ),
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                ),
+            ],
+        )
+        assert outcome.accepted == 0
+        assert len(outcome.errors) == 1
+        assert outcome.errors[0].item_id == item.item_id
+        assert all(row["state"] == "pending" for row in await _states(env))
+
+    async def test_identical_duplicate_results_apply_once(self, env: _Env) -> None:
+        """A repeated identical result in one submission is applied once."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("twice"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        result = WorkResult(
+            item_id=item.item_id,
+            content_version=item.content_version,
+            output={"entities": [{"label": env.person, "text": "Ada"}]},
+        )
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION, [result, result]
+        )
+        assert outcome.errors == []
+        assert outcome.accepted == 1
+
+    async def test_deleted_document_leaves_no_pending_work(self, env: _Env) -> None:
+        """Deleting a document drops its pending chunks from the remaining count."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("deleted")
+        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
+        before = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in before.items if env.run in str(item.input["text"]))
+        total_before = before.remaining + len(before.items)
+
+        await graph.delete_document(key)
+
+        refused = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert refused.accepted == 0
+        assert len(refused.errors) == 1
+        after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert after.remaining + len(after.items) == total_before - 1
+
+    async def test_output_schema_accepts_a_proposed_new_type(self, env: _Env) -> None:
+        """A client can propose an entity type the schema does not declare."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("proposal"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        proposal = {"proposed_entities": [{"label": "Vendor", "text": "Ada"}]}
+        assert jsonschema.Draft202012Validator(batch.output_schema).is_valid(proposal)
+
+    async def test_new_version_chunks_are_pending_for_client_review(
+        self, env: _Env
+    ) -> None:
+        """Chunks of a changed document version are listed for client review."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("new-version")
+        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
+        await graph.update(key, text=env.text("Ada met Bob."))
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        texts = [str(item.input["text"]) for item in batch.items]
+        assert any("Bob" in text and env.run in text for text in texts)
+
+    @pytest.mark.parametrize(
+        "known_entities",
+        [
+            pytest.param(True, id="accepted-escalation"),
+            pytest.param(False, id="rejected-escalation"),
+        ],
+    )
+    async def test_accepted_proposals_become_candidates(
+        self, env: _Env, known_entities: bool
+    ) -> None:
+        """A proposed new type becomes a candidate, even if known entities fail."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key(f"proposed-{known_entities}")
+        await graph.add(documents=[_document(key, f"Ada met Bob. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        output: dict[str, object] = {
+            "proposed_entities": [{"label": "Vendor", "text": "Bob"}],
+        }
+        if known_entities:
+            output["entities"] = [{"label": env.person, "text": "Ada"}]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output=output,
+                )
+            ],
+        )
+        assert outcome.errors == []
+        assert outcome.accepted == 1
+        rows = await env.store.execute_read(
+            f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk:Chunk) "
+            "WHERE chunk.text CONTAINS $run RETURN count(candidate) AS total",
+            {"run": env.run},
+        )
+        assert int(rows[0]["total"]) >= 1
+
+    async def test_competing_answers_for_one_chunk_apply_once(self, env: _Env) -> None:
+        """Two answers read as pending together: only one is applied."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        gated = _GatedLeaseStore(env.store)
+        graph = await _open(env, embedder, extractor, graph_store=gated)
+        await graph.add(documents=[_document(env.key("race"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        gated.armed = True
+        first = graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        second = graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                )
+            ],
+        )
+        async with asyncio.timeout(120):
+            first_task = asyncio.ensure_future(first)
+            second_task = asyncio.ensure_future(second)
+            await asyncio.wait(
+                {first_task, second_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            gated.second_released.set()
+            outcomes = await asyncio.gather(first_task, second_task)
+        assert sum(outcome.accepted for outcome in outcomes) == 1
+        refusals = [error for outcome in outcomes for error in outcome.errors]
+        assert len(refusals) == 1
+        assert refusals[0].item_id == item.item_id
