@@ -7,6 +7,16 @@ from agrag.common.data_models.resolved_entity import (
 )
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
+from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
+
+
+def acquire_match_write_lock_query() -> str:
+    """Build a write that serializes match decisions on the schema record."""
+    return (
+        f"MATCH (node:{STORED_SCHEMA_LABEL} {{id: $id}}) "
+        "SET node.match_write_revision = coalesce(node.match_write_revision, 0) + 1 "
+        "RETURN node.id AS id"
+    )
 
 
 def upsert_keep_apart_query() -> str:

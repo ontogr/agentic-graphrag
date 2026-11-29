@@ -251,6 +251,62 @@ class TestReevaluateIntegration:
             )
             await store.close()
 
+    async def test_llm_no_match_blocks_the_pair_in_a_later_reevaluation(
+        self, monkeypatch
+    ) -> None:
+        """A model rejection keeps the pair apart when a later verdict would join it."""
+        store = build_test_store()
+        await store.connect()
+        monkeypatch.setattr(
+            resolution_module,
+            "LLMVerify",
+            lambda **kwargs: LLMVerify(client=_FailingVerifier("no_match"), **kwargs),
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_NoopExtractor(),
+        )
+        suffix = uuid4().hex[:8]
+        first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
+        second = Entity(id=uuid4(), label="Person", name=f"Reeval B {suffix}")
+        ids = [str(first.id), str(second.id)]
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+            await graph.reevaluate([first.id, second.id])
+            monkeypatch.setattr(
+                resolution_module,
+                "LLMVerify",
+                lambda **kwargs: LLMVerify(client=_FailingVerifier("match"), **kwargs),
+            )
+
+            await graph.reevaluate([first.id, second.id])
+
+            blocks = await graph.list_match_blocks()
+            assert [block.source for block in blocks] == ["model"]
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN match.active AS active",
+                {"ids": ids},
+            )
+            assert not any(row["active"] for row in rows)
+        finally:
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
+                {"ids": ids},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": ids},
+            )
+            await store.close()
+
     async def test_reevaluate_does_not_restore_an_undone_match(
         self, monkeypatch
     ) -> None:

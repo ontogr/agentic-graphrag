@@ -470,6 +470,61 @@ class TestEntityResolutionEndToEnd:
             )
             await store.close()
 
+    async def test_consolidate_apply_skips_an_undone_pair(self) -> None:
+        """A pair whose match the user undid stays apart after consolidation."""
+        store = build_test_store()
+        await store.connect()
+        suffix = uuid4().hex[:8]
+        first = Entity(
+            id=uuid4(),
+            label="Person",
+            name=f"E2e Undone {suffix}",
+            embedding=[1.0, 0.0, 0.0, 0.0],
+        )
+        second = Entity(
+            id=uuid4(),
+            label="Person",
+            name=f"E2e Undone Twin {suffix}",
+            embedding=[1.0, 0.0, 0.0, 0.0],
+        )
+        ids = [str(first.id), str(second.id)]
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_SuffixEmbedder(suffix),
+            extractor=_ProbeExtractor({}),
+        )
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+            await graph.consolidate(apply=True)
+            (match,) = await graph.list_matches(entity_id=first.id)
+            await graph.deactivate_match(match.id)
+
+            again = await graph.consolidate(apply=True)
+
+            assert again.refused_matches >= 1
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN match.active AS active",
+                {"ids": ids},
+            )
+            assert rows == [{"active": False}]
+        finally:
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
+                {"ids": ids},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": ids},
+            )
+            await store.close()
+
     async def test_consolidate_dry_run_then_apply(self) -> None:
         """Dry-run reports the seeded duplicate pair with zero writes."""
         store = build_test_store()

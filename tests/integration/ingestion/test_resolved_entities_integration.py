@@ -1,5 +1,6 @@
 """Integration tests for non-destructive entity-match rebuild."""
 
+import asyncio
 import importlib.util
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -12,6 +13,7 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema, Relat
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.resolution_read import fetch_decided_pairs_query
+from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.ingestion.match_blocks import allow_match, write_keep_apart_blocks
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
@@ -451,6 +453,90 @@ class TestMatchRebuildIntegration:
                 "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
                 "DETACH DELETE node",
                 {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.close()
+
+    async def test_concurrent_decisions_never_join_a_blocked_pair(self) -> None:
+        """Two decisions that are admissible alone cannot join a blocked pair.
+
+        Each round blocks X from Y, then races X to Z against Z to Y. Either one
+        alone keeps X and Y apart, but both together would join them. Only one
+        may be written, whichever transaction runs first.
+        """
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        all_ids: list[str] = []
+        try:
+            await store.execute_write(
+                "MERGE (node:StoredSchema {id: $id})",
+                {"id": str(STORED_SCHEMA_ID)},
+            )
+            for _ in range(5):
+                suffix = "".join(char for char in uuid4().hex if char.isalpha())
+                x = Entity(id=uuid4(), label=label, name=f"Race X {suffix}")
+                y = Entity(id=uuid4(), label=label, name=f"Race Y {suffix}")
+                z = Entity(id=uuid4(), label=label, name=f"Race Z {suffix}")
+                ids = [str(x.id), str(y.id), str(z.id)]
+                all_ids.extend(ids)
+                await store.upsert_nodes(
+                    label, [x.to_node_record(), y.to_node_record(), z.to_node_record()]
+                )
+
+                async def block(txn, x_id=x.id, y_id=y.id):  # noqa: ANN001
+                    await write_keep_apart_blocks(
+                        txn,
+                        [(x_id, y_id)],
+                        source=BlockSource.USER,
+                        pending_job_id=None,
+                    )
+
+                await store.run_in_transaction(block)
+                now = datetime.now(UTC)
+                await asyncio.gather(
+                    write_matches_and_rebuild(
+                        [
+                            MatchDecision(
+                                entity_a_id=x.id,
+                                entity_b_id=z.id,
+                                comparator="FuzzyMatch",
+                                decided_at=now,
+                            )
+                        ],
+                        graph_store=store,
+                        schema=schema,
+                        members=[x, z],
+                    ),
+                    write_matches_and_rebuild(
+                        [
+                            MatchDecision(
+                                entity_a_id=z.id,
+                                entity_b_id=y.id,
+                                comparator="FuzzyMatch",
+                                decided_at=now,
+                            )
+                        ],
+                        graph_store=store,
+                        schema=schema,
+                        members=[z, y],
+                    ),
+                )
+
+                rows = await store.execute_read(
+                    "MATCH (a)-[edge:MATCHES]->(b) "
+                    "WHERE a.id IN $ids AND b.id IN $ids AND edge.active "
+                    "RETURN count(edge) AS active",
+                    {"ids": ids},
+                )
+                assert rows == [{"active": 1}]
+        finally:
+            await store.execute_write(f"MATCH (node:{label}) DETACH DELETE node")
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": all_ids},
             )
             await store.close()
 

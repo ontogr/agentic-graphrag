@@ -75,7 +75,11 @@ from agrag.ingestion._pending_rows import (
     fold_job_relations,
     rollback_job_rows,
 )
-from agrag.ingestion.match_blocks import admit_decisions, fetch_blocked_partners
+from agrag.ingestion.match_blocks import (
+    acquire_match_write_lock,
+    admit_decisions,
+    fetch_blocked_partners,
+)
 from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 from agrag.ingestion.resolved_entities import (
     MatchComponent,
@@ -754,6 +758,7 @@ async def _commit_pending_writes(
     plan_json = _PLAN_ADAPTER.dump_json(plan).decode()
 
     async def begin_commit(txn: GraphStoreTransaction) -> int:
+        await acquire_match_write_lock(txn)
         if expected_schema_fingerprint is not None:
             stored = await txn.execute_read(
                 read_stored_fingerprint_query(), {"id": str(STORED_SCHEMA_ID)}
@@ -796,6 +801,7 @@ async def _commit_pending_writes(
         recorded_parts_closed = int(row.get("parts_closed") or 0)
 
         async def finish_commit(txn: GraphStoreTransaction) -> int:
+            await acquire_match_write_lock(txn)
             fenced = await txn.execute_write(
                 resume_commit_fence_query(),
                 {"job_id": job_arg, "lease_token": token_arg},

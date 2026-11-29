@@ -20,6 +20,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.serialize import parse_entity_node
+from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
 from agrag.ingestion.resolve import resolve_among, resolve_created, resolve_persisted
 from agrag.ingestion.resolve.zone_classifier import DEFAULT_LLM_CONCURRENCY
@@ -128,6 +129,8 @@ async def write_and_rebuild_components(
         "agrag.merge.rebuild_components",
         attributes={"agrag.component_count": len(components)},
     ):
+        if no_match_pairs and not components:
+            await write_model_blocks(graph_store, no_match_pairs)
         failures: list[StageFailure] = []
         rebuilt: list[ResolvedEntity] = []
         refused_count = 0
@@ -506,6 +509,8 @@ async def reevaluate(
             ),
             key=lambda d: str(matches_id(d.entity_a_id, d.entity_b_id)),
         )
+        if no_match_pairs and not decisions:
+            await write_model_blocks(graph_store, no_match_pairs)
         rebuilt: list[ResolvedEntity] = []
         matches_added: list[MatchDecision] = []
         refused_matches = 0

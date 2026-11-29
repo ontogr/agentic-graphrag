@@ -49,6 +49,7 @@ from agrag.graphdb.errors import GraphStoreFenceError
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import run_staged_transaction
 from agrag.ingestion.match_blocks import (
+    acquire_match_write_lock,
     admit_decisions,
     fetch_blocked_partners,
     write_keep_apart_blocks,
@@ -374,6 +375,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     async def prepare(
         transaction: GraphStoreTransaction, staged: DeferredWrites | None
     ) -> tuple[list[list[Entity]], list[MatchDecision]]:
+        await acquire_match_write_lock(transaction)
         if model_blocks:
             await write_keep_apart_blocks(
                 transaction,
@@ -476,6 +478,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         computed: list[tuple[ResolvedEntity, list[Entity]]],
         refused: list[MatchDecision],
     ) -> RebuildResult:
+        if pending_job_id is not None:
+            await acquire_match_write_lock(transaction)
         removed: list[UUID] = []
         resolved_entities: list[ResolvedEntity] = []
         for resolved, part in computed:
@@ -720,6 +724,7 @@ async def deactivate_match_and_rebuild(
     """
 
     async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:
+        await acquire_match_write_lock(transaction)
         endpoint_rows = await transaction.execute_read(
             fetch_match_endpoints_query(), {"match_id": str(match_id)}
         )

@@ -9,15 +9,32 @@ from uuid import NAMESPACE_OID, UUID, uuid5
 
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.match_blocks import (
+    acquire_match_write_lock_query,
     delete_keep_apart_query,
     fetch_keep_apart_query,
     upsert_keep_apart_query,
 )
+from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 
 
 if TYPE_CHECKING:
     from agrag.ingestion.resolved_entities import MatchDecision
+
+
+async def acquire_match_write_lock(transaction: GraphStoreTransaction) -> None:
+    """Acquire the graph's shared lock before reading or changing matches.
+
+    Neo4j holds the schema-record write lock until the transaction commits.
+    FalkorDB serializes each transaction callback in its store before running
+    this first statement. Call this before a Cutover Job fence; the lock order
+    is the match lock followed by the job lock.
+    """
+    rows = await transaction.execute_write(
+        acquire_match_write_lock_query(), {"id": str(STORED_SCHEMA_ID)}
+    )
+    if not rows:
+        raise RuntimeError("The stored schema record is required to lock match writes")
 
 
 def keep_apart_id(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
@@ -126,6 +143,25 @@ async def write_keep_apart_blocks(
                 "pending_job_id": pending_job_id,
             },
         )
+
+
+async def write_model_blocks(
+    graph_store: GraphStore, pairs: Sequence[tuple[UUID, UUID]]
+) -> None:
+    """Write standalone model rejections under the match-write lock."""
+    if not pairs:
+        return
+
+    async def write(transaction: GraphStoreTransaction) -> None:
+        await acquire_match_write_lock(transaction)
+        await write_keep_apart_blocks(
+            transaction,
+            pairs,
+            source=BlockSource.MODEL,
+            pending_job_id=None,
+        )
+
+    await graph_store.run_in_transaction(write)
 
 
 async def fetch_blocked_partners(
