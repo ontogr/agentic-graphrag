@@ -160,9 +160,7 @@ class CandidateGroup(BaseModel):
             ValueError: If an identifier or candidate field is invalid.
         """
         record_data = dict(row.get("candidate", row))
-        record_data.update(
-            count=int(row["count"]), confidence=row.get("confidence", 0.0)
-        )
+        record_data.update(count=int(row["count"]), confidence=row.get("confidence"))
         return cls(
             key=str(row["key"]),
             state=row["state"],

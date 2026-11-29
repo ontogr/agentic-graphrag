@@ -5,10 +5,12 @@ from uuid import UUID, uuid4
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.evidence import EvidenceSearchMode, EvidenceSearchStatus
 from agrag.common.data_models.graph_record import RelationRecord
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
 from agrag.evidence import entity_search, search_evidence
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._fake_vector_store import FakeVectorStore
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT_V2,
     BagOfWordsEmbedder,
@@ -55,6 +57,15 @@ class TestExternalSearch:
         vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
         embedder = BagOfWordsEmbedder()
         label = f"ExternalEntity{uuid4().hex[:8]}"
+        await publish_fixture_schema(
+            evidence_env.store,
+            GraphSchema(
+                name="external-search",
+                version="1",
+                entities=[EntityType(label=label, description="A test entity.")],
+                relations=[],
+            ),
+        )
         entity = Entity(id=uuid4(), label=label, name="Lighthouse Keeper")
         try:
             await vector_store.ensure_collection(

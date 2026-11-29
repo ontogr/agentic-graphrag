@@ -205,8 +205,7 @@ class TestExternalPlacementE2E:
     ) -> None:
         """The configured CLI opens, searches and closes a real external index."""
         store = build_test_store()
-        prefix = f"mcp_{uuid4().hex[:12]}"
-        vectors = build_vector_store(backend, collection_prefix=prefix)
+        vectors = build_vector_store(backend)
         key = "external://mcp"
         schema = GraphSchema(
             name="external_mcp",
@@ -238,7 +237,7 @@ class TestExternalPlacementE2E:
                     "MCP_GRAPH_STORE": "neo4j",
                     "MCP_VECTOR_STORE": backend,
                     "MCP_SCOPE_DOCUMENT_KEYS": key,
-                    f"{backend.upper()}_COLLECTION_PREFIX": prefix,
+                    f"{backend.upper()}_COLLECTION_PREFIX": vectors.collection_prefix,
                 },
                 cwd=str(Path(__file__).resolve().parents[3]),
             )

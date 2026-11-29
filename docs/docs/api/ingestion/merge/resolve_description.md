@@ -6,7 +6,7 @@ sidebar_label: resolve_description
 # `agrag.ingestion.merge.resolve_description` \{#agrag-ingestion-merge-resolve_description}
 
 ```python
-resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None) -> tuple[object, bool, StageFailure | None]
+resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None, type_descriptions:Sequence[SchemaTypeDescription] | None = None) -> tuple[object, bool, StageFailure | None]
 ```
 
 Resolve a description field, trying LLM summarization.
@@ -17,10 +17,14 @@ LLM summarization. On failure, fall back to concatenation.
 **Parameters:**
 
 - **candidates** (<code>list\[object\]</code>) – Candidate values in encounter order.
-- **settings** (<code>Any | None</code>) – LLM settings for summarization. None uses defaults.
+- **settings** (<code>Any | None</code>) – LLM settings for summarization. When omitted, load them from
+  the environment. With no configured endpoint, join the descriptions
+  and report a stage failure.
 - **client** (<code>Any | None</code>) – An already-built BAML client for tests.
 - **tracer** (<code>Tracer | None</code>) – Opens the `agrag.merge.resolve_description` span and the
   LLM call spans below it.
+- **type_descriptions** (<code>Sequence\[[SchemaTypeDescription](../../common/data_models/graph_schema/SchemaTypeDescription.md)\] | None</code>) – Declared entity types for this batch, with their
+  descriptions. Passed to the model as data.
 
 **Returns:**
 

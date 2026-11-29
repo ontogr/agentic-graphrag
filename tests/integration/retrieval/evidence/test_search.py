@@ -37,6 +37,7 @@ from agrag.cypher.schema import (
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.ingestion.graph import Graph
+from tests.integration._backend import build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT_V2,
@@ -901,7 +902,7 @@ class TestTelemetry:
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
-        store = Neo4jGraphStore(tracer=provider.get_tracer("agrag-test"))
+        store = build_test_store(tracer=provider.get_tracer("agrag-test"))
         await store.connect()
         try:
             await search_evidence(

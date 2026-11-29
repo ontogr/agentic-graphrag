@@ -48,6 +48,18 @@ def _reply_for(mode: str) -> str:
         "stall-first": "[]",
         "408-first": "[]",
         "verify": "[]",
+        "community": json.dumps(
+            [
+                {
+                    "community_number": 1,
+                    "title": "Stub Title",
+                    "summary": "Stub summary",
+                    "rating": 5,
+                    "rating_explanation": "stub",
+                    "findings": [],
+                }
+            ]
+        ),
         "flaky": "[]",
         "rate-limited": "served after retries",
     }.get(mode, "merged description")

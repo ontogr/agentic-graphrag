@@ -6,7 +6,7 @@ sidebar_label: approve_candidates
 # `agrag.candidates.review.approve_candidates` \{#agrag-candidates-review-approve_candidates}
 
 ```python
-approve_candidates(graph_store:GraphStore, schema:GraphSchema, *, ids:Sequence[UUID] | None = None, query:CandidateQuery | None = None, output:Path | None = None, overwrite:bool = False, now:datetime | None = None) -> ApprovalResult
+approve_candidates(graph_store:GraphStore, schema:GraphSchema, *, ids:Sequence[UUID] | None = None, query:CandidateQuery | None = None, output:Path | None = None, overwrite:bool = False, now:datetime | None = None, type_descriptions:Mapping[str, Mapping[str, str]] | None = None) -> ApprovalResult
 ```
 
 Approve resolvable candidates and plan a deterministic schema patch.
@@ -24,6 +24,7 @@ is built from the approved groups; `output` also writes it as JSON.
 - **output** (<code>Path | None</code>) – Optional path for the patch JSON file.
 - **overwrite** (<code>bool</code>) – Whether to replace an existing output file.
 - **now** (<code>datetime | None</code>) – Decision and patch creation time, or current UTC time.
+- **type_descriptions** (<code>Mapping\[str, Mapping\[str, str\]\] | None</code>) – Descriptions for new entity and relation labels.
 
 **Returns:**
 

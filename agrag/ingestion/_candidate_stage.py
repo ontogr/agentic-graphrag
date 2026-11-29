@@ -133,10 +133,15 @@ def _aggregate(
                 }
             )
             continue
+        scores = [
+            score
+            for score in (held.confidence, candidate.confidence)
+            if score is not None
+        ]
         merged[key] = held.model_copy(
             update={
                 "count": held.count + candidate.count,
-                "confidence": max(held.confidence, candidate.confidence),
+                "confidence": max(scores, default=None),
             }
         )
     return merged

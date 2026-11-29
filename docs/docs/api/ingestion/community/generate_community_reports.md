@@ -6,7 +6,7 @@ sidebar_label: generate_community_reports
 # `agrag.ingestion.community.generate_community_reports` \{#agrag-ingestion-community-generate_community_reports}
 
 ```python
-generate_community_reports(communities:list[Community], entities_by_id:dict[UUID, Entity], *, edges:list[WeightedEdge] | None = None, min_importance_for_llm_report:float = _DEFAULT_MIN_IMPORTANCE_FOR_LLM_REPORT, batch_size:int = _DEFAULT_REPORT_BATCH_SIZE, max_members_per_prompt:int = _DEFAULT_MAX_MEMBERS_PER_PROMPT, max_relations_per_prompt:int = _DEFAULT_MAX_RELATIONS_PER_PROMPT, max_concurrency:int = 4, error_policy:ErrorPolicy = ErrorPolicy.SKIP, tracer:Tracer | None = None) -> list[StageFailure]
+generate_community_reports(communities:list[Community], entities_by_id:dict[UUID, Entity], *, edges:list[WeightedEdge] | None = None, min_importance_for_llm_report:float = _DEFAULT_MIN_IMPORTANCE_FOR_LLM_REPORT, batch_size:int = _DEFAULT_REPORT_BATCH_SIZE, max_members_per_prompt:int = _DEFAULT_MAX_MEMBERS_PER_PROMPT, max_relations_per_prompt:int = _DEFAULT_MAX_RELATIONS_PER_PROMPT, max_concurrency:int = 4, error_policy:ErrorPolicy = ErrorPolicy.SKIP, tracer:Tracer | None = None, schema:GraphSchema | None = None) -> list[StageFailure]
 ```
 
 Generate a report for each community, in place.
@@ -33,18 +33,18 @@ max_relations_per_prompt), so the report can state connections the
 evidence actually attests; a relation whose endpoint Entity was not
 loaded is omitted.
 
-When the `llm` extra (baml-py) is not installed, qualifying
-communities fall back to the heuristic report too: with ErrorPolicy
-SKIP a warning is logged and the pipeline completes, with RAISE the
-ImportError propagates.
+When the `llm` extra (baml-py) is not installed, or no LLM settings
+are configured, qualifying communities fall back to the heuristic
+report: with ErrorPolicy SKIP a warning is logged and the pipeline
+completes, with RAISE the ImportError or a RuntimeError propagates.
 
 A batch call failure does not block other batches: it is recorded as
 one StageFailure per community in that batch, each of which then falls
 back to the heuristic report, matching the failure-tolerance shape
-merge.py's description-summarization step already uses. A batch
-response with fewer reports than communities (a malformed or truncated
-response) falls back to the heuristic report for whatever is left over,
-rather than discarding the reports that did come back.
+merge.py's description-summarization step already uses. Each reply is
+matched to the community whose number it carries. A missing, duplicated
+or out-of-range number leaves that community with the heuristic report,
+and one warning per batch names the communities left out.
 
 **Parameters:**
 
@@ -63,10 +63,12 @@ rather than discarding the reports that did come back.
 - **max_relations_per_prompt** (<code>int</code>) – Attested-relation lines per community
   fed into the LLM prompt, most-attested first.
 - **max_concurrency** (<code>int</code>) – Max concurrent SummarizeCommunities calls.
-- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a batch call failure or a missing
-  `llm` extra; anything else records it or falls back and
-  continues.
+- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a batch call failure, a missing
+  `llm` extra, or missing LLM settings; anything else records
+  it or falls back and continues.
 - **tracer** (<code>Tracer | None</code>) – Opens one span per batch.
+- **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each batch describes the member types
+  it contains, with their descriptions.
 
 **Returns:**
 

@@ -10,9 +10,11 @@ Find themes: entity communities with the passages that mention their members.
 A theme comes from the last community detection run, so its membership can be
 stale. Membership that has since become invisible is filtered by the query, so
 no hidden or out-of-scope passage can appear; documents added after the last
-run are absent until the next run. Only passages and member names are returned,
+run are absent until the next run. Only passages and typed members are returned,
 never community report text, because a community node carries no document
-scope.
+scope. A report is hidden when one of its members has no effective type, or
+when a relation or endpoint pair used to build it is no longer allowed by the
+stored schema.
 
 **Functions:**
 

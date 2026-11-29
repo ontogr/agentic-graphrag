@@ -164,7 +164,7 @@ Each kept entity and relation has a `confidence`. The extractor keeps an entity 
 
 A stored relation edge records which extractor found it in `extractors`: `gliner`, `llm`, or both when both read the same chunk. It also records `confidence`, the highest score among the extracted relations for that edge. An edge found only by the LLM has no `confidence`. Both values only grow as the edge is written again. They are not lowered when a source chunk is later removed or replaced, so treat them as a record of the best evidence the edge has had.
 
-`result.candidates` lists proposed candidate records. GLiNER reports relation drops in extraction statistics whether candidate writing is enabled or not. Set `EXTRACTION_CANDIDATES_ENABLED=false` to stop writing candidate records; GLiNER still makes one model call for each chunk and skips the entity-band candidate pass. With candidates on, it makes two calls.
+`result.candidates` lists proposed candidate records, including proposed types. GLiNER reports relation drops in extraction statistics whether candidate writing is enabled or not. Set `EXTRACTION_CANDIDATES_ENABLED=false` to stop writing candidate records; GLiNER still makes one model call for each chunk and skips the entity-band candidate pass. With candidates on, it makes two calls.
 
 The default chunk size fits the model in one pass. See [Configure chunking](./configure-chunking.mdx) before you set a much larger size.
 
@@ -268,7 +268,7 @@ asyncio.run(main())
 
 ## Consolidate the whole graph
 
-`consolidate()` runs the same resolution as a full pass over every persisted entity of each type. The LLM reviews the most similar pairs first for each label, with entity indices breaking ties. Pairs over the cap stay undecided. Run a dry run first, then apply:
+`consolidate()` runs the same resolution as a full pass over every persisted entity of each type. The LLM reviews the most similar pairs first for each label, with entity indices breaking ties. Pairs over the cap stay undecided. Pairs blocked by a keep apart block are never applied. The report counts them in `refused_matches`. Run a dry run first, then apply:
 
 ```python
 import asyncio
@@ -351,7 +351,7 @@ There is no automatic trigger. A caller that learns something new calls `reevalu
 
 `Resolver.resolve()` also takes an optional `neighbors_by_index` map of per-entity neighboring-relationship strings, which batched `LLMVerify` calls send to the model as extra context. `Graph.add()` and `Graph.consolidate()` build one automatically from a batch's extracted relations and each persisted entity's stored graph edges.
 
-To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and embeds the replacement resolved entities.
+To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and embeds the replacement resolved entities. It also records a keep apart block for the pair. Call `await graph.allow_match(entity_a_id, entity_b_id)` to lift the block. Call `await graph.list_matches()` and `await graph.list_match_blocks()` to read the stored records.
 
 ## Define your own schema
 

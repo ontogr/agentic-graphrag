@@ -22,6 +22,7 @@ CandidateReason = Literal[
     "unresolved_endpoint",
     "entity_band",
     "property",
+    "proposed_type",
 ]
 CandidateState = Literal["pending", "approved", "rejected"]
 _MAX_TEXT_CHARS = 200
@@ -75,7 +76,7 @@ class CandidateRecord(BaseModel):
         text: Entity surface text or property value. Empty for relations.
         source_text: Unresolved source endpoint or property holder text.
         target_text: Unresolved target endpoint text.
-        confidence: Extractor score from 0 to 1. Use 0 for an unscored item.
+        confidence: Extractor score from 0 to 1, or None when none exists.
         reason: Why the extractor rejected the item.
         chunk_id: Evidence chunk id.
         source_entity_id: Source endpoint or property holder, when resolved.
@@ -93,7 +94,7 @@ class CandidateRecord(BaseModel):
     text: str = ""
     source_text: str | None = None
     target_text: str | None = None
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     reason: CandidateReason
     chunk_id: UUID
     source_entity_id: UUID | None = None

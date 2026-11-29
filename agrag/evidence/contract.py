@@ -108,6 +108,13 @@ CHECK_CITATIONS = (
     "traceability only; it does not show that the text supports the claim. "
     "not_fetched means the id was not fetched."
 )
+GET_SCHEMA = (
+    "Return the schema stored in the graph: entity types with their parents "
+    "and descriptions, and relation types with their patterns and "
+    "descriptions. Use it to choose valid label and relation type names for "
+    "entity_search and explore_relationships. The schema changes only when "
+    "the graph is opened or updated."
+)
 
 
 def validation_message(exc: ValidationError | V1ValidationError) -> str:
