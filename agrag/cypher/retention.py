@@ -32,12 +32,19 @@ _MADE = validate_identifier(MADE)
 
 
 def event_in_project_query() -> str:
-    """Find an event only through a task in the configured project."""
+    """Find an event only through a task in the configured project.
+
+    The returned properties are the full event record, so a caller can bind an
+    approval to the state it previewed.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_HAS_EVENT}]->"
         f"(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, id: $event_id}}) "
-        "RETURN e.id AS id, e.payload AS payload, e.redacted_at AS redacted_at"
+        "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
+        "e.role AS role, e.name AS name, e.payload AS payload, "
+        "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
+        "e.author AS author, e.at AS at, e.redacted_at AS redacted_at"
     )
 
 

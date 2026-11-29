@@ -10,9 +10,10 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.common.data_models.decision import (
+    Decision,
     DocumentSupportInput,
     ReaffirmDecisionResult,
     RecordDecisionResult,
@@ -20,7 +21,7 @@ from agrag.common.data_models.decision import (
     SupportInput,
 )
 from agrag.common.data_models.evidence import FetchOutcome
-from agrag.common.data_models.retention import RetentionResult
+from agrag.common.data_models.retention import RetentionErrorCode, RetentionResult
 from agrag.common.data_models.task import (
     CreateTaskResult,
     EventKind,
@@ -30,10 +31,11 @@ from agrag.common.data_models.task import (
     StepResultBasis,
     StepState,
 )
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
-from agrag.history.retention import HistoryRetention
+from agrag.history.retention import HistoryRetention, event_revision
 from agrag.mcp_server.confirm import (
     ConfirmAction,
     ConfirmationResult,
@@ -57,6 +59,19 @@ _DESTRUCTIVE = ToolAnnotations(
     idempotent_hint=False,
     open_world_hint=False,
 )
+
+
+class DestructiveOutcome(BaseModel):
+    """A destructive result: an applied change, a preview, or a decline."""
+
+    recorded: bool | None = None
+    error: WriteErrorCode | RetentionErrorCode | None = None
+    decision: Decision | None = None
+    affected_decision_ids: list[str] = Field(default_factory=list)
+    operation: str | None = None
+    preview: str | None = None
+    confirmation_token: str | None = None
+    declined: bool | None = None
 
 
 def _require_writable(settings: McpServerSettings) -> None:
@@ -344,11 +359,11 @@ def register_write_tools(  # noqa: PLR0915
         reason: Annotated[str, Field(min_length=1, max_length=4000)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, RejectDecisionResult]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Reject a decision after the client confirms the change."""
         _require_writable(settings)
 
-        async def apply() -> RejectDecisionResult:
+        async def apply(_revision: str) -> RejectDecisionResult:
             return await decisions.reject_decision(
                 decision_id, reason, request_id=request_id
             )
@@ -376,12 +391,7 @@ def register_write_tools(  # noqa: PLR0915
         if not lookup.found or lookup.event is None:
             raise ToolError("event not found")
         event = lookup.event
-        revision = json.dumps(
-            event.model_dump(mode="json"),
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        )
+        revision = event_revision(event)
         text = (
             f"Redact event {seq} of task {task_name} ({event.kind.value}). "
             "Its body will be replaced and decisions resting on it will be flagged."
@@ -426,7 +436,7 @@ def register_write_tools(  # noqa: PLR0915
         seq: Annotated[int, Field(ge=1)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, RetentionResult]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Redact one event after the client confirms the change."""
         _require_writable(settings)
 
@@ -434,9 +444,11 @@ def register_write_tools(  # noqa: PLR0915
             _, text, revision = await event_redaction_preview(task_name, seq)
             return text, revision
 
-        async def apply() -> RetentionResult:
+        async def apply(revision: str) -> RetentionResult:
             event_id, _, _ = await event_redaction_preview(task_name, seq)
-            return await retention.redact_event(event_id, request_id=request_id)
+            return await retention.redact_event(
+                event_id, request_id=request_id, expected_revision=revision
+            )
 
         return await run_destructive(
             ctx,
@@ -508,11 +520,11 @@ def register_write_tools(  # noqa: PLR0915
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         include_decisions: bool = True,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, RetentionResult]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Delete a task after the client confirms the change."""
         _require_writable(settings)
 
-        async def apply() -> RetentionResult:
+        async def apply(_revision: str) -> RetentionResult:
             return await retention.delete_task(
                 task_name, include_decisions=include_decisions, request_id=request_id
             )

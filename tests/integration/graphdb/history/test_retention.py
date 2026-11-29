@@ -107,6 +107,26 @@ async def _failing_writes(store: GraphStore, *, fail_on_write: int):
 class TestHistoryRetention:
     """Project-scoped event and task retention behavior."""
 
+    async def test_redact_event_refuses_a_stale_revision(self, store, project):
+        """A redaction approved for an older event state changes nothing."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("revision", "record a redactable event")
+        event = await tasks.record_event(
+            "revision", EventKind.NOTE, payload="private text", request_id="revision-1"
+        )
+
+        result = await HistoryRetention(store, project, "agent").redact_event(
+            str(event.event.id), expected_revision='{"stale": true}'
+        )
+        rows = await store.execute_read(
+            "MATCH (e:Event {id: $id}) RETURN e.payload AS payload",
+            {"id": str(event.event.id)},
+        )
+
+        assert not result.recorded
+        assert result.error is RetentionErrorCode.REVISION_CHANGED
+        assert rows[0]["payload"] == "private text"
+
     async def test_redact_event_is_idempotent_and_preserves_event_identity(
         self, store, project, other_project
     ):
