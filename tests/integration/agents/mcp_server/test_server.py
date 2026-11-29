@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
     CitationResult,
     CitationVerdict,
@@ -30,6 +30,7 @@ from agrag.common.data_models.evidence import (
     FetchStatus,
     LegFailure,
 )
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
 from agrag.embedding.base import Embedder
 from agrag.evidence import check_citations, fetch_evidence, search_evidence
@@ -37,6 +38,8 @@ from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.vectordb.errors import VectorPlacementError
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT,
@@ -46,6 +49,7 @@ from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     locate,
     make_document,
+    make_table_document,
     span_evidence_id,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -93,7 +97,9 @@ class _HookedStore(Neo4jGraphStore):
         self.before_read: Callable[[], Awaitable[None]] | None = None
         self.vector_dimensions = vector_dimensions
         self._hidden_index = (
-            fulltext_index_name(CHUNK_LABEL, ["text"]) if hide_lexical_index else None
+            fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)
+            if hide_lexical_index
+            else None
         )
 
     async def connect(self) -> None:
@@ -193,6 +199,12 @@ class _FiveDimensionEmbedder(BagOfWordsEmbedder):
         return [[*vector, 0.0] for vector in vectors]
 
 
+class _OtherModelEmbedder(BagOfWordsEmbedder):
+    """The corpus embedder's shape with a different model name."""
+
+    model = "another-mcp-model"
+
+
 _EMBEDDING_MISMATCH = (
     "the query embedding model does not match the stored vectors; set the same "
     "EMBEDDING_* settings that ingestion used or use lexical mode"
@@ -227,27 +239,60 @@ class TestToolListing:
         async with Client(_server(evidence_env.store, evidence_env)) as client:
             listing = await client.list_tools()
 
-        names = sorted(tool.name for tool in listing.tools)
-        assert {
+        evidence_names = {
             "check_citations",
             "explore_relationships",
             "fetch_evidence",
             "entity_search",
+            "get_schema",
             "navigate_document_tree",
             "search_evidence",
             "search_themes",
-        } <= set(names)
+        }
+        names = sorted(tool.name for tool in listing.tools)
+        assert evidence_names <= set(names)
         for tool in listing.tools:
             assert tool.input_schema is not None
             assert tool.output_schema is not None
             assert tool.annotations is not None
-            assert tool.annotations.read_only_hint is True
+            if tool.name in evidence_names:
+                assert tool.annotations.read_only_hint is True
             assert "scope" not in tool.input_schema["properties"]
 
-    async def test_lists_history_and_decision_reads_when_project_and_agent_are_set(
+    async def test_get_schema_returns_the_stored_schema(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Add project-scoped history and decision reads to the evidence tools."""
+        """get_schema reads the current stored schema on demand."""
+        schema = GraphSchema(
+            name="mcp-schema",
+            version="1",
+            entities=[EntityType(label="Company", description="A company.")],
+            relations=[],
+        )
+        await publish_fixture_schema(evidence_env.store, schema)
+
+        async with Client(_server(evidence_env.store, evidence_env)) as client:
+            result = await _structured(client, "get_schema", {})
+
+        assert result is not None
+        assert [entity["label"] for entity in result["entities"]] == ["Company"]
+
+    async def test_unknown_label_is_reported_as_a_tool_error(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A schema argument error reaches the client with the valid names."""
+        async with Client(_server(evidence_env.store, evidence_env)) as client:
+            response = await client.call_tool(
+                "entity_search", {"query": "harbor", "labels": ["Company"]}
+            )
+
+        assert response.is_error
+        assert "Company" in str(response.content)
+
+    async def test_registers_every_tool_with_default_settings(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Register history, writes and reads with no enabling settings."""
         settings = _settings(evidence_env).model_copy(
             update={"project_id": "project-a", "agent_id": "assistant-a"}
         )
@@ -257,23 +302,39 @@ class TestToolListing:
 
         names = sorted(tool.name for tool in listing.tools)
         assert names == [
+            "cancel_job",
             "check_citations",
+            "continue_decision_review",
+            "create_task",
+            "delete_task",
             "entity_search",
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
             "get_decision",
+            "get_job",
+            "get_schema",
             "get_task",
+            "list_candidates",
             "list_conflicts",
             "list_decisions",
             "list_decisions_for_review",
+            "list_documents",
             "list_events",
             "list_steps",
             "list_support_history",
             "navigate_document_tree",
+            "preview_schema_source",
+            "reaffirm_decision",
+            "record_decision",
+            "record_event",
+            "redact_event",
+            "reject_decision",
             "search_decisions",
             "search_evidence",
             "search_themes",
+            "set_step",
+            "supersede_decision",
         ]
 
 
@@ -370,6 +431,31 @@ class TestEquivalenceWithDirectCalls:
         # Parallel corpus writes change full-text scores between the two calls.
         exclude = {"hits": {"__all__": {"score"}}}
         assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
+
+    async def test_search_result_carries_heading_path(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """MCP search results carry the heading path above a table passage."""
+        env = evidence_env
+        key = env.harbor
+        await env.graph.add(
+            documents=[
+                make_table_document(
+                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                )
+            ]
+        )
+
+        async with Client(_server(env.store, env)) as client:
+            structured = await _structured(
+                client, "search_evidence", {"query": "lamp", "mode": "lexical"}
+            )
+
+        result = EvidenceSearchResult.model_validate(structured)
+        assert result.status is EvidenceSearchStatus.OK
+        priced = [hit for hit in result.hits if hit.document_key == key]
+        assert priced
+        assert priced[0].heading_path == ["Bravo Pricing"]
 
     async def test_fetch_returns_gold_text_and_treats_out_of_scope_like_missing(
         self, evidence_env: EvidenceEnv
@@ -608,6 +694,18 @@ class TestStoreFailures:
 @pytest.mark.neo4j_only
 class TestEmbeddingModelMismatch:
     """A query embedder that differs from the stored vectors never searches them."""
+
+    async def test_startup_refuses_a_graph_native_store_built_with_another_model(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A graph built with another model cannot be served by this embedder."""
+        server = _server(
+            evidence_env.store, evidence_env, embedder=_OtherModelEmbedder()
+        )
+
+        with pytest.raises(VectorPlacementError, match="embedding_model"):
+            async with Client(server):
+                pass
 
     async def test_index_changes_take_effect_without_restarting_the_server(
         self, evidence_env: EvidenceEnv

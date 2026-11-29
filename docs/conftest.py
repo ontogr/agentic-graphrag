@@ -60,6 +60,16 @@ async def _reset_neo4j() -> None:
         await graph_store.close()
 
 
+async def _delete_stored_schema() -> None:
+    """Remove the stored schema record, leaving every other node in place."""
+    graph_store = build_graph_store("neo4j")
+    await graph_store.connect()
+    try:
+        await graph_store.execute_write("MATCH (node:StoredSchema) DETACH DELETE node")
+    finally:
+        await graph_store.close()
+
+
 def _live_llm_config(
     fixture_name: _LLMFixture,
 ) -> tuple[str, str | None, str] | None:
@@ -126,6 +136,29 @@ def llm_env(request: pytest.FixtureRequest) -> None:
 def agent_llm_env(request: pytest.FixtureRequest) -> None:
     """Check the configured agent LLM before a docs block runs."""
     _require_live_llm("agent_llm_env", getattr(request, "param", None))
+
+
+@pytest.fixture(autouse=True)
+def forget_stored_schema(request: pytest.FixtureRequest) -> None:
+    """Drop the stored schema before a block that opens a graph.
+
+    Blocks share one Neo4j database, and each block that calls ``Graph.open``
+    brings its own schema. Only the StoredSchema node is removed, so later blocks
+    still read the data and the schema that an earlier block wrote. The removal
+    runs only when DOCS_TEST_ALLOW_NEO4J_RESET=1 and NEO4J_URI is set.
+    """
+    from pytest_markdown_docs.plugin import (  # noqa: PLC0415
+        MarkdownInlinePythonItem,
+    )
+
+    item = request.node
+    if not isinstance(item, MarkdownInlinePythonItem):
+        return
+    if "Graph.open(" not in item.code:
+        return
+    if os.environ.get(RESET_GUARD) != "1" or "NEO4J_URI" not in os.environ:
+        return
+    asyncio.run(_delete_stored_schema())
 
 
 @pytest.fixture

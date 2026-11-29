@@ -25,7 +25,7 @@ from agrag.common.data_models.extraction import (
     ExtractionResult,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.theme_search import ThemeHit, ThemeResult
+from agrag.common.data_models.theme_search import ThemeEntity, ThemeHit, ThemeResult
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.schema import vector_index_name
 from agrag.embedding.base import Embedder
@@ -33,6 +33,7 @@ from agrag.evidence import fetch_evidence, search_themes
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     make_document,
 )
@@ -49,6 +50,7 @@ _OFFSITE_TEXT = (
     "lighthouse. Carol and Dave from Globex came too."
 )
 _OFFSITE_UPDATE = "Offsite Notes. The spring offsite moved to the pier boathouse."
+_ORION_TEXT = "Alice and Orion work at Orion."
 _PEOPLE = ["alice", "bob", "carol", "dave"]
 _ORGS = ["acme", "globex"]
 
@@ -129,6 +131,52 @@ class _TeamExtractor(Extractor):
         )
 
 
+class _ClashExtractor(Extractor):
+    """Extractor that names a person and an organization both Orion."""
+
+    def __init__(self, person_label: str, org_label: str) -> None:
+        self._person_label = person_label
+        self._org_label = org_label
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return Alice, the person Orion, and the organization Orion."""
+        entities = [
+            ExtractedEntity(
+                chunk_id=chunk.id,
+                label=self._person_label,
+                text="Alice",
+                char_start=0,
+                char_end=5,
+            ),
+            ExtractedEntity(
+                chunk_id=chunk.id,
+                label=self._person_label,
+                text="Orion",
+                char_start=10,
+                char_end=15,
+            ),
+            ExtractedEntity(
+                chunk_id=chunk.id,
+                label=self._org_label,
+                text="Orion",
+                char_start=24,
+                char_end=29,
+            ),
+        ]
+        relations = [
+            ExtractedRelation(
+                chunk_id=chunk.id,
+                label="WORKS_AT",
+                source_index=source,
+                target_index=2,
+            )
+            for source in (0, 1)
+        ]
+        return ExtractionResult(
+            entities=entities, relations=relations, extractor_name="fake"
+        )
+
+
 def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]:
     """Return one fake LLM report per requested community."""
     return [
@@ -150,14 +198,27 @@ class ThemesEnv:
     Attributes:
         store: The connected graph store.
         graph: The graph that wrote the corpus.
+        person_label: The entity label used for people.
+        org_label: The entity label used for organizations.
         team_key: The key of the team document.
         offsite_key: The key of the offsite document.
     """
 
-    def __init__(self, store, graph: Graph, team_key: str, offsite_key: str) -> None:
+    def __init__(
+        self,
+        store,
+        *,
+        graph: Graph,
+        person_label: str,
+        org_label: str,
+        team_key: str,
+        offsite_key: str,
+    ) -> None:
         """Hold the store, the graph, and the two document keys."""
         self.store = store
         self.graph = graph
+        self.person_label = person_label
+        self.org_label = org_label
         self.team_key = team_key
         self.offsite_key = offsite_key
 
@@ -220,21 +281,49 @@ async def themes_env() -> AsyncGenerator[ThemesEnv, None]:
             make_document(offsite_key, _OFFSITE_TEXT),
         ]
     )
-    env = ThemesEnv(store, graph, team_key, offsite_key)
+    env = ThemesEnv(
+        store,
+        graph=graph,
+        person_label=person_label,
+        org_label=org_label,
+        team_key=team_key,
+        offsite_key=offsite_key,
+    )
     try:
         yield env
     finally:
-        await _cleanup(store, team_key, offsite_key)
+        try:
+            await _cleanup(store, team_key, offsite_key)
+        finally:
+            await store.close()
 
 
-async def _detect(env: ThemesEnv) -> None:
-    """Run community detection with mocked LLM reports."""
+async def _detect(env: ThemesEnv, graph: Graph | None = None) -> None:
+    """Run community detection with mocked LLM reports.
+
+    Args:
+        env: The corpus whose graph runs detection unless ``graph`` is given.
+        graph: A graph opened on the current stored schema.
+    """
     with patch(
         "agrag.llm.baml_client.b.SummarizeCommunities",
         new_callable=AsyncMock,
         side_effect=_fake_reports,
     ):
-        await env.graph.detect_communities(apply=True)
+        await (graph or env.graph).detect_communities(apply=True)
+
+
+async def _replace_without_org(env: ThemesEnv) -> None:
+    """Store a schema without the organization type used by the reports."""
+    schema = GraphSchema(
+        name="themes",
+        version="2",
+        entities=[
+            EntityType(label=env.person_label, description="A person."),
+        ],
+        relations=[],
+    )
+    await publish_fixture_schema(env.store, schema)
 
 
 class TestThemeIndexReadiness:
@@ -334,6 +423,66 @@ class TestSearchThemes:
         assert fetched.outcomes[0].status.value == "ok"
         assert fetched.outcomes[0].text
 
+    async def test_theme_members_carry_name_and_type(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """Each reported member is an object with a name and an effective type."""
+        await _detect(themes_env)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+
+        assert result.themes
+        members = [member for theme in result.themes for member in theme.entities]
+        assert members
+        assert all(isinstance(member, ThemeEntity) for member in members)
+        assert all(member.name and member.type for member in members)
+
+    async def test_each_theme_gets_its_own_passage_limit(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A small passage limit still returns both supported communities."""
+        await _detect(themes_env)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme globex",
+            scope=themes_env.scope,
+            limit=2,
+            support_limit=1,
+        )
+
+        assert len(result.themes) == 2
+        assert [len(theme.passages) for theme in result.themes] == [1, 1]
+
+    async def test_community_built_before_a_schema_change_is_not_returned(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A report whose member type was removed is hidden until detection runs."""
+        await _detect(themes_env)
+        before = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+        assert before.themes
+
+        await _replace_without_org(themes_env)
+
+        after = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+        assert after.themes == []
+
     async def test_narrow_scope_returns_only_that_document(
         self, themes_env: ThemesEnv
     ) -> None:
@@ -393,6 +542,122 @@ class TestSearchThemes:
 
         passages = [passage for theme in result.themes for passage in theme.passages]
         assert all(passage.document_key != themes_env.team_key for passage in passages)
+
+    async def test_rebuilt_theme_shows_its_retained_parent_type(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """Organization members show as their retained parent after it is removed.
+
+        The stored endpoint pairs of a rebuilt report still name Organization, a
+        removed type. Each endpoint maps to its visible type, so the report stays.
+        """
+        run = uuid4().hex[:8]
+        group_label = validate_identifier(f"Group_{run}")
+        person = EntityType(label=themes_env.person_label, description="A person.")
+        group = EntityType(label=group_label, description="A group.")
+        org = EntityType(
+            label=themes_env.org_label,
+            description="An organization.",
+            parents=[group_label],
+        )
+        works_at = RelationType(
+            label="WORKS_AT",
+            description="A person works at an organization.",
+            patterns=[(themes_env.person_label, themes_env.org_label)],
+        )
+        with_parent = await Graph.open(
+            schema=GraphSchema(
+                name="themes",
+                version="2",
+                entities=[person, group, org],
+                relations=[works_at],
+            ),
+            graph_store=themes_env.store,
+            embedder=_TeamEmbedder(),
+            extractor=_TeamExtractor(themes_env.person_label, themes_env.org_label),
+            chunker=Chunker(size=60),
+        )
+        await _detect(themes_env, with_parent)
+
+        reduced = await Graph.open(
+            schema=GraphSchema(
+                name="themes",
+                version="3",
+                entities=[person, group],
+                relations=[
+                    RelationType(
+                        label="WORKS_AT",
+                        description="A person works at a group.",
+                        patterns=[(themes_env.person_label, group_label)],
+                    )
+                ],
+            ),
+            graph_store=themes_env.store,
+            embedder=_TeamEmbedder(),
+            extractor=_TeamExtractor(themes_env.person_label, themes_env.org_label),
+            chunker=Chunker(size=60),
+            replace_schema=True,
+        )
+        await _detect(themes_env, reduced)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=themes_env.scope,
+        )
+
+        members = [member for theme in result.themes for member in theme.entities]
+        assert any(member.type == group_label for member in members)
+
+    async def test_same_name_under_two_types_shows_both_members(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A person and an organization with one name are both listed as members."""
+        orion_key = f"evidence://{uuid4().hex[:8]}/orion"
+        clash = Graph(
+            schema=GraphSchema(
+                name="themes",
+                version="1",
+                entities=[
+                    EntityType(label=themes_env.person_label, description="A person."),
+                    EntityType(
+                        label=themes_env.org_label, description="An organization."
+                    ),
+                ],
+                relations=[
+                    RelationType(
+                        label="WORKS_AT",
+                        description="A person works at an organization.",
+                        patterns=[(themes_env.person_label, themes_env.org_label)],
+                    )
+                ],
+            ),
+            graph_store=themes_env.store,
+            embedder=_TeamEmbedder(),
+            extractor=_ClashExtractor(themes_env.person_label, themes_env.org_label),
+            chunker=Chunker(size=60),
+        )
+        await clash.add(documents=[make_document(orion_key, _ORION_TEXT)])
+        await _detect(themes_env, clash)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=frozenset({themes_env.team_key, themes_env.offsite_key, orion_key}),
+        )
+
+        orion_members = {
+            (member.name, member.type)
+            for theme in result.themes
+            for member in theme.entities
+            if member.name == "Orion"
+        }
+        assert orion_members == {
+            ("Orion", themes_env.person_label),
+            ("Orion", themes_env.org_label),
+        }
 
 
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")

@@ -13,13 +13,22 @@ from agrag.mcp_server.settings import McpServerSettings
 class TestMcpServerSettingsScope:
     """The scope of the settings is the set of keys that the server may read."""
 
-    def test_settings_default_to_read_only(self) -> None:
-        """Do not enable project writes unless the operator opts in."""
+    def test_settings_default_to_all_documents_and_writes(self) -> None:
+        """Start with every document in scope and writes available."""
+        settings = McpServerSettings(_env_file=None)
+
+        assert settings.scope == frozenset({"*"})
+        assert settings.read_only is False
+        assert settings.project_id == "default"
+        assert settings.agent_id == "default"
+
+    def test_ingest_roots_holds_each_trimmed_non_blank_directory_once(self) -> None:
+        """Keep each configured ingestion root once and drop blank entries."""
         settings = McpServerSettings(
-            scope_document_keys="a/document.txt", _env_file=None
+            ingest_roots=" /data/a , /data/b , , /data/a ", _env_file=None
         )
 
-        assert settings.read_only is True
+        assert settings.roots == frozenset({"/data/a", "/data/b"})
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -43,18 +52,17 @@ class TestMcpServerSettingsScope:
         with pytest.raises(ValidationError, match="at least one document key"):
             McpServerSettings(scope_document_keys=raw, _env_file=None)
 
-    def test_refuses_a_missing_scope(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Refuse a server started with no scope variable."""
+    def test_missing_scope_variable_uses_all_documents(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Use the all-documents default when no scope variable is set."""
         monkeypatch.delenv("MCP_SCOPE_DOCUMENT_KEYS", raising=False)
 
-        with pytest.raises(ValidationError, match="at least one document key"):
-            McpServerSettings(_env_file=None)
+        assert McpServerSettings(_env_file=None).scope == frozenset({"*"})
 
-    def test_requires_project_and_agent_identity_for_writes(self) -> None:
-        """Require trusted project and author ids before enabling writes."""
-        with pytest.raises(ValidationError, match="project_id and agent_id"):
-            McpServerSettings(
-                scope_document_keys="a/document.txt",
-                read_only=False,
-                _env_file=None,
-            )
+    def test_read_only_still_accepts_default_identities(self) -> None:
+        """Default identities let a read-only server register history tools."""
+        settings = McpServerSettings(read_only=True, _env_file=None)
+
+        assert settings.read_only is True
+        assert settings.project_id == "default"

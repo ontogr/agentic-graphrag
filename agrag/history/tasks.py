@@ -80,7 +80,11 @@ from agrag.cypher.history import (
     upsert_step_query,
 )
 from agrag.cypher.scope import scope_parameters
-from agrag.decisions import DecisionTraces, _decision_from_row
+from agrag.decisions import (
+    DecisionTraces,
+    _add_source_provenance,
+    _decision_from_row,
+)
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 from agrag.history.retention import REDACTION_MARKER, redact_stored_result
@@ -280,6 +284,7 @@ class ConversationHistory:
         self._store = store
         self._project_id = project_id
         self._agent_id = agent_id
+        self._scope_keys = scope
         self._scope = parse_document_scope(scope) if scope is not None else None
         self._schema_ready = False
         self._schema_lock = asyncio.Lock()
@@ -952,7 +957,10 @@ class ConversationHistory:
                 raise _WriteRefusedError(WriteErrorCode.SUPPORT_REQUIRED)
             try:
                 resolved, changed = await DecisionTraces(
-                    self._store, project_id=self._project_id, agent_id=self._agent_id
+                    self._store,
+                    project_id=self._project_id,
+                    agent_id=self._agent_id,
+                    scope=self._scope_keys,
                 ).resolve_supports(tx, supports, fetched_evidence)
             except ValueError:
                 raise _WriteRefusedError(WriteErrorCode.SUPPORT_INVALID) from None
@@ -971,6 +979,14 @@ class ConversationHistory:
                 found[0]["redacted_at"] or found[0]["truncated"]
             ):
                 raise _WriteRefusedError(WriteErrorCode.SUPPORT_INVALID)
+        if resolved:
+            await _add_source_provenance(
+                tx,
+                project_id=self._project_id,
+                task_name=task_name,
+                supports=supports,
+                read_keys=set(),
+            )
         rows = await tx.execute_write(
             upsert_step_query(),
             {

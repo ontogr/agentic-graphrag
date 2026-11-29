@@ -197,6 +197,7 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     assert conflicts.groups[0].choice_key == "route"
     assert [d.id for d in view.view.decisions] == [replacement.decision.id]
     assert rejected.decision.status.value == "rejected"
+    assert rejected.decision.rejected_at is not None
     assert before <= rejected.decision.rejected_at <= after
     assert other_project != project
 

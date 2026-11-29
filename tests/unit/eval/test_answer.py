@@ -75,6 +75,7 @@ def _result(answer: str) -> AgentRunResult:
         ],
         "invalid_citations": [],
         "recording_failures": [],
+        "decisions_read": [],
         "task": {"name": "test", "last_event_seq": 0},
         "messages": [{"role": "assistant", "content": answer}],
     }

@@ -1,0 +1,330 @@
+"""Long-running MCP operations backed by one graph-scope write lease."""
+
+import asyncio
+import logging
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+from uuid import uuid4
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, ToolAnnotations
+from pydantic import Field
+
+from agrag.common.data_models.mcp_job import McpJob, McpJobState
+from agrag.cypher.cutover_job_write import acquire_lease_query, steal_terminal_job_query
+from agrag.cypher.mcp_jobs import (
+    MCP_GRAPH_SCOPE_KEY,
+    mcp_job_cancel_query,
+    mcp_job_finish_query,
+    mcp_job_get_query,
+    mcp_job_mark_expired_query,
+    mcp_job_progress_query,
+    mcp_job_release_lease_query,
+    mcp_job_renew_lease_query,
+    mcp_job_upsert_query,
+)
+from agrag.graphdb.base import GraphStore
+from agrag.ingestion._cutover import lease_expiry_millis
+from agrag.mcp_server.results import bounded_value
+from agrag.mcp_server.settings import McpServerSettings
+
+
+_LOGGER = logging.getLogger(__name__)
+_READ_ONLY = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_TERMINAL_STATES = frozenset(
+    {
+        McpJobState.DONE,
+        McpJobState.FAILED,
+        McpJobState.CANCELLED,
+        McpJobState.INTERRUPTED,
+    }
+)
+_LEASE_TTL_SECONDS = 60
+_RENEW_INTERVAL_SECONDS = 15
+_TERMINAL_JOB_STATES = frozenset({"done", "rolled_back"})
+
+
+class JobCancelledError(Exception):
+    """Raised at a safe point when a job's cancellation was requested."""
+
+
+@dataclass(frozen=True)
+class _Lease:
+    """The graph-scope lease held by one running job."""
+
+    job_id: str
+    token: str
+
+
+class JobHandle:
+    """The interface an operation uses to report progress and check cancellation."""
+
+    def __init__(self, manager: "JobManager", job_id: str, lease: _Lease) -> None:
+        """Bind a handle to one job and its lease."""
+        self._manager = manager
+        self._job_id = job_id
+        self._lease = lease
+
+    @property
+    def job_id(self) -> str:
+        """Return the id reported to the client."""
+        return self._job_id
+
+    @property
+    def lease_token(self) -> str:
+        """Return the fencing token for the job's graph-scope lease."""
+        return self._lease.token
+
+    async def progress(self, text: str) -> None:
+        """Record progress, refusing to continue once cancellation is asked for."""
+        if await self.cancelled():
+            raise JobCancelledError
+        await self._manager.store.execute_write(
+            mcp_job_progress_query(), {"id": self._job_id, "progress": text[:500]}
+        )
+
+    async def cancelled(self) -> bool:
+        """Read whether the job's owner asked for cancellation."""
+        job = await self._manager.get(self._job_id)
+        return job is None or job.cancellation_requested
+
+
+class JobManager:
+    """Start, read and cancel durable MCP jobs for one server process."""
+
+    def __init__(self, store: GraphStore, scope: frozenset[str]) -> None:
+        """Bind the manager to a store and the server's document scope."""
+        self.store = store
+        self.scope = scope
+        self.task_group: Any = None
+
+    async def mark_expired(self) -> None:
+        """Mark jobs whose lease expired before they finished as interrupted."""
+        await self.store.execute_write(mcp_job_mark_expired_query(), {})
+
+    async def get(self, job_id: str) -> McpJob | None:
+        """Read one job when it belongs to this server's scope."""
+        rows = await self.store.execute_read(
+            mcp_job_get_query(), {"id": job_id, "owner_scope": _owner(self.scope)}
+        )
+        if not rows:
+            return None
+        return McpJob.model_validate(rows[0])
+
+    async def cancel(self, job_id: str) -> bool:
+        """Ask a running job to stop at its next safe point."""
+        rows = await self.store.execute_write(
+            mcp_job_cancel_query(), {"id": job_id, "owner_scope": _owner(self.scope)}
+        )
+        return bool(rows)
+
+    async def start(
+        self,
+        kind: str,
+        operation: Callable[[JobHandle], Awaitable[Any]],
+    ) -> McpJob:
+        """Claim the write lease, record a job, and run the operation in background."""
+        lease = await self._claim()
+        now = datetime.now(UTC)
+        expires_at = lease_expiry_millis(now + timedelta(seconds=_LEASE_TTL_SECONDS))
+        await self.store.execute_write(
+            mcp_job_upsert_query(),
+            {
+                "id": lease.job_id,
+                "kind": kind,
+                "owner_scope": _owner(self.scope),
+                "state": McpJobState.PENDING.value,
+                "lease_expires_at": expires_at,
+                "created_at": now.isoformat(),
+            },
+        )
+        handle = JobHandle(self, lease.job_id, lease)
+        if self.task_group is None:
+            raise ToolError("the server cannot run jobs outside its lifespan")
+        self.task_group.start_soon(self._run, handle, operation, lease)
+        return McpJob(
+            id=lease.job_id,
+            kind=kind,
+            owner_scope=_owner(self.scope),
+            state=McpJobState.PENDING,
+            lease_expires_at=expires_at,
+        )
+
+    async def _claim(self) -> _Lease:
+        """Atomically claim the single graph-scope lease for a new job."""
+        token = secrets.token_urlsafe(24)
+        job_id = str(uuid4())
+        now = datetime.now(UTC)
+        expires_at = lease_expiry_millis(now + timedelta(seconds=_LEASE_TTL_SECONDS))
+        parameters = {
+            "job_id": job_id,
+            "document_key": MCP_GRAPH_SCOPE_KEY,
+            "verb": "mcp_job",
+            "lease_token": token,
+            "lease_expires_at": expires_at,
+            "affected_entity_ids": [],
+            "created_at": now.isoformat(),
+        }
+        rows = await self.store.execute_write(acquire_lease_query(), parameters)
+        if rows and rows[0].get("lease_token") == token:
+            return _Lease(job_id, token)
+        if rows and rows[0].get("status") in _TERMINAL_JOB_STATES:
+            parameters["expected_lease_token"] = rows[0].get("lease_token")
+            stolen = await self.store.execute_write(
+                steal_terminal_job_query(), parameters
+            )
+            if stolen and stolen[0].get("lease_token") == token:
+                return _Lease(job_id, token)
+        raise ToolError("a graph write job is already running")
+
+    async def _run(
+        self,
+        handle: JobHandle,
+        operation: Callable[[JobHandle], Awaitable[Any]],
+        lease: _Lease,
+    ) -> None:
+        """Run a job, renew its lease, and finalize or report its outcome."""
+        renewal = asyncio.create_task(self._renew(lease))
+        try:
+            result = await operation(handle)
+        except JobCancelledError:
+            await self._finish(handle, McpJobState.CANCELLED, None)
+        except asyncio.CancelledError:
+            await self._finish(handle, McpJobState.INTERRUPTED, None)
+            raise
+        except Exception as error:
+            _LOGGER.exception("MCP job %s failed", handle.job_id)
+            await self._finish(handle, McpJobState.FAILED, None, str(error)[:500])
+        else:
+            await self._finish(handle, McpJobState.DONE, result)
+        finally:
+            renewal.cancel()
+            await self._release(lease)
+
+    async def _renew(self, lease: _Lease) -> None:
+        """Keep the lease alive while the operation is still running."""
+        while True:
+            await asyncio.sleep(_RENEW_INTERVAL_SECONDS)
+            expires_at = lease_expiry_millis(
+                datetime.now(UTC) + timedelta(seconds=_LEASE_TTL_SECONDS)
+            )
+            rows = await self.store.execute_write(
+                mcp_job_renew_lease_query(),
+                {
+                    "scope_key": MCP_GRAPH_SCOPE_KEY,
+                    "lease_token": lease.token,
+                    "lease_expires_at": expires_at,
+                },
+            )
+            if not rows:
+                return
+
+    async def _finish(
+        self,
+        handle: JobHandle,
+        state: McpJobState,
+        result: Any,
+        error: str | None = None,
+    ) -> None:
+        """Finalize a job only while its graph-scope lease still belongs to it."""
+        rows = await self.store.execute_write(
+            mcp_job_finish_query(),
+            {
+                "scope_key": MCP_GRAPH_SCOPE_KEY,
+                "lease_token": handle.lease_token,
+                "id": handle.job_id,
+                "state": state.value,
+                "result": _result_value(result),
+                "error": error,
+            },
+        )
+        if not rows:
+            _LOGGER.warning("MCP job %s lost its lease before finishing", handle.job_id)
+
+    async def _release(self, lease: _Lease) -> None:
+        """Release the graph-scope lease under its current token."""
+        await self.store.execute_write(
+            mcp_job_release_lease_query(),
+            {"scope_key": MCP_GRAPH_SCOPE_KEY, "lease_token": lease.token},
+        )
+
+
+def _owner(scope: frozenset[str]) -> str:
+    """Render the server scope as the owner identity stored on jobs."""
+    return ",".join(sorted(scope)) or "*"
+
+
+def _result_value(result: Any) -> dict[str, Any] | None:
+    """Keep a bounded JSON object as the durable job result."""
+    if result is None:
+        return None
+    if isinstance(result, dict):
+        return result
+    return {"result": result}
+
+
+def register_job_tools(
+    server: MCPServer, jobs: JobManager, settings: McpServerSettings
+) -> None:
+    """Register the job status and cancellation tools.
+
+    Args:
+        server: MCP server that receives the tools.
+        jobs: The manager that owns this server's jobs.
+        settings: Trusted read-only gate and response limit.
+    """
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "Read a job's state and progress by id. wait_seconds holds the "
+            "call open until the job finishes or the wait expires."
+        ),
+    )
+    async def get_job(
+        job_id: Annotated[str, Field(min_length=1, max_length=64)],
+        wait_seconds: Annotated[int, Field(ge=0, le=20)] = 0,
+    ) -> Annotated[CallToolResult, Any]:
+        """Return the current state of one job owned by this server's scope."""
+        job = await jobs.get(job_id)
+        deadline = asyncio.get_running_loop().time() + wait_seconds
+        while job is not None and job.state not in _TERMINAL_STATES:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(0.5, remaining))
+            job = await jobs.get(job_id)
+        if job is None:
+            raise ToolError("job not found")
+        return bounded_value(settings.max_response_chars, job)
+
+    @server.tool(
+        annotations=_WRITE,
+        description="Ask a running job to stop at its next safe point.",
+    )
+    async def cancel_job(
+        job_id: Annotated[str, Field(min_length=1, max_length=64)],
+    ) -> Annotated[CallToolResult, Any]:
+        """Request cancellation for a job owned by this server's scope."""
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        changed = await jobs.cancel(job_id)
+        return bounded_value(
+            settings.max_response_chars,
+            {"job_id": job_id, "cancellation_requested": changed},
+        )

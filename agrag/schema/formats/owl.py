@@ -5,16 +5,22 @@ from dataclasses import dataclass
 from functools import partial
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from agrag.schema.formats.errors import (
     SchemaFormatError,
     SchemaFormatMissingExtraError,
 )
-from agrag.schema.formats.result import FormatWarning, ImportResult
+from agrag.schema.formats.result import (
+    FormatWarning,
+    ImportedDescription,
+    ImportResult,
+)
 
 
 _EXTRA = "schema-formats"
+_MAX_DESCRIPTION_CHARS = 500
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _SCALAR_TYPES = {
     "string": "string",
     "normalizedString": "string",
@@ -44,6 +50,7 @@ def _rdflib() -> tuple[Any, ...]:
         rdf.RDFS,
         rdf.URIRef,
         namespace.XSD,
+        namespace.SKOS,
     )
 
 
@@ -89,30 +96,70 @@ def _warn(warnings: list[FormatWarning], code: str, element: Any, message: str) 
     warnings.append(FormatWarning(code, str(element), message))
 
 
-def _property_description(
-    graph: Any, prop: Any, rdfs: Any, warnings: list[FormatWarning]
-) -> str:
-    values = list(graph.objects(prop, rdfs.comment))
-    comments = sorted(
+def _clean_description(value: str) -> str:
+    """Strip control characters and cap a description at 500 characters."""
+    cleaned = " ".join(_CONTROL_CHARS.sub(" ", value).split())
+    return cleaned[:_MAX_DESCRIPTION_CHARS].rstrip()
+
+
+def _annotation(
+    graph: Any,
+    subject: Any,
+    predicate: Any,
+    *,
+    warnings: list[FormatWarning],
+    element: Any,
+    code: str,
+) -> str | None:
+    """Return one cleaned annotation, preferring values with no language tag."""
+    values = list(graph.objects(subject, predicate))
+    selected = sorted(
         (value for value in values if not getattr(value, "language", None)),
         key=str,
     ) or sorted(values, key=str)
-    comments = [str(value) for value in comments]
     if len(values) > 1:
-        _warn(
-            warnings,
-            "comment_alternatives_dropped",
-            prop,
-            "Extra comments were dropped.",
+        _warn(warnings, code, element, "Extra annotation values were dropped.")
+    return _clean_description(str(selected[0])) if selected else None
+
+
+def _property_description(
+    graph: Any,
+    prop: Any,
+    rdfs: Any,
+    skos: Any,
+    *,
+    warnings: list[FormatWarning],
+    descriptions: list[ImportedDescription],
+    element: str,
+) -> str:
+    comment = _annotation(
+        graph,
+        prop,
+        rdfs.comment,
+        warnings=warnings,
+        element=prop,
+        code="comment_alternatives_dropped",
+    )
+    if comment is not None:
+        descriptions.append(
+            ImportedDescription(element=element, source="comment", description=comment)
         )
-    if comments:
-        _warn(
-            warnings,
-            "comment_ignored",
-            prop,
-            "Ontology comments are not used as schema descriptions.",
+        return comment
+    definition = _annotation(
+        graph,
+        prop,
+        skos.definition,
+        warnings=warnings,
+        element=prop,
+        code="definition_alternatives_dropped",
+    )
+    if definition is not None:
+        descriptions.append(
+            ImportedDescription(
+                element=element, source="definition", description=definition
+            )
         )
-        return _local(prop)
+        return definition
     _warn(
         warnings,
         "missing_description",
@@ -201,8 +248,10 @@ class _Source:
     rdfs: Any
     uri_ref: Any
     xsd: Any
+    skos: Any
     warnings: list[FormatWarning]
     declared: dict[Any, str]
+    descriptions: list[ImportedDescription]
 
 
 def _declared_classes(src: _Source) -> dict[Any, str]:
@@ -240,34 +289,41 @@ def _read_entities(
     entities: list[dict[str, Any]] = []
     parent_uris: dict[Any, list[Any]] = {}
     for uri, label in sorted(declared.items(), key=lambda pair: pair[1]):
-        comment_values = list(graph.objects(uri, rdfs.comment))
-        comments = sorted(
-            (value for value in comment_values if not getattr(value, "language", None)),
-            key=str,
-        ) or sorted(comment_values, key=str)
-        comments = [str(value) for value in comments]
-        if len(comment_values) > 1:
-            _warn(
-                warnings,
-                "comment_alternatives_dropped",
+        source: Literal["comment", "definition"] | None = None
+        comment = _annotation(
+            graph,
+            uri,
+            rdfs.comment,
+            warnings=warnings,
+            element=uri,
+            code="comment_alternatives_dropped",
+        )
+        if comment is not None:
+            description, source = comment, "comment"
+        else:
+            definition = _annotation(
+                graph,
                 uri,
-                "Extra comments were dropped.",
+                src.skos.definition,
+                warnings=warnings,
+                element=uri,
+                code="definition_alternatives_dropped",
             )
-        fallback = sorted(map(str, graph.objects(uri, rdfs.label)))
-        description = label
-        if comments or fallback:
-            _warn(
-                warnings,
-                "description_ignored",
-                uri,
-                "Ontology text is not used as a schema description.",
-            )
-        if not comments and not fallback:
-            _warn(
-                warnings,
-                "missing_description",
-                uri,
-                "The class name is used as its description.",
+            if definition is not None:
+                description, source = definition, "definition"
+            else:
+                description = label
+                _warn(
+                    warnings,
+                    "missing_description",
+                    uri,
+                    "The class name is used as its description.",
+                )
+        if source is not None:
+            src.descriptions.append(
+                ImportedDescription(
+                    element=label, source=source, description=description
+                )
             )
         parent_uris[uri] = sorted(
             (
@@ -470,7 +526,15 @@ def _read_datatype_property(
         )
         return
     value_type, enum_values = _datatype_and_enum(src, prop)
-    description = _property_description(graph, prop, rdfs, warnings)
+    description = _property_description(
+        graph,
+        prop,
+        rdfs,
+        src.skos,
+        warnings=warnings,
+        descriptions=src.descriptions,
+        element=prop_label,
+    )
     for domain in class_domains:
         required = _required_by_restrictions(src, domain, prop)
         properties = entity_by_uri[domain]["properties"]
@@ -561,7 +625,7 @@ def _relation_endpoints(src: _Source, prop: Any) -> tuple[list[str], list[str]] 
 
 def _relation_label(src: _Source, prop: Any) -> str | None:
     raw_label = _local(prop)
-    rel_label = re.sub(r"(?<!^)(?=[A-Z])", "_", raw_label).upper()
+    rel_label = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw_label).upper()
     if rel_label != raw_label.upper():
         _warn(
             src.warnings,
@@ -581,8 +645,12 @@ def _relation_label(src: _Source, prop: Any) -> str | None:
 
 
 def _relation_patterns_and_limits(
-    src: _Source, prop: Any, sources: list[str], targets: list[str]
-) -> tuple[list[list[str]], int | None, int | None]:
+    src: _Source,
+    prop: Any,
+    sources: list[str],
+    targets: list[str],
+    parent_uris: dict[Any, list[Any]],
+) -> tuple[list[list[str]], int | None, int | None, bool]:
     graph = src.graph
     owl = src.owl
     rdf = src.rdf
@@ -620,10 +688,49 @@ def _relation_patterns_and_limits(
             }
         )
         patterns = [[source, target] for source, target in reverse_patterns]
-    return patterns, max_per_source, max_per_target
+        parents_by_label = {
+            src.declared[uri]: [
+                src.declared[parent]
+                for parent in parent_uris.get(uri, [])
+                if parent in src.declared
+            ]
+            for uri in src.declared
+        }
+
+        def ancestors(label: str) -> list[str]:
+            found: list[str] = []
+            frontier = [label]
+            while frontier:
+                following: list[str] = []
+                for current in frontier:
+                    for parent in parents_by_label.get(current, []):
+                        if parent not in found:
+                            found.append(parent)
+                            following.append(parent)
+                frontier = following
+            return found
+
+        def related(first: str, second: str) -> bool:
+            return (
+                first == second
+                or first in ancestors(second)
+                or second in ancestors(first)
+            )
+
+        if not all(related(source, target) for source in sources for target in targets):
+            _warn(
+                src.warnings,
+                "symmetric_dropped",
+                prop,
+                "Symmetric is not kept because not every endpoint pair is related.",
+            )
+            symmetric = False
+    return patterns, max_per_source, max_per_target, symmetric
 
 
-def _read_relation(src: _Source, prop: Any) -> dict[str, Any] | None:
+def _read_relation(
+    src: _Source, prop: Any, parent_uris: dict[Any, list[Any]]
+) -> dict[str, Any] | None:
     endpoints = _relation_endpoints(src, prop)
     if endpoints is None:
         return None
@@ -631,9 +738,17 @@ def _read_relation(src: _Source, prop: Any) -> dict[str, Any] | None:
     rel_label = _relation_label(src, prop)
     if rel_label is None:
         return None
-    description = _property_description(src.graph, prop, src.rdfs, src.warnings)
-    patterns, max_per_source, max_per_target = _relation_patterns_and_limits(
-        src, prop, sources, targets
+    description = _property_description(
+        src.graph,
+        prop,
+        src.rdfs,
+        src.skos,
+        warnings=src.warnings,
+        descriptions=src.descriptions,
+        element=rel_label,
+    )
+    patterns, max_per_source, max_per_target, symmetric = _relation_patterns_and_limits(
+        src, prop, sources, targets, parent_uris
     )
     return {
         "label": rel_label,
@@ -643,7 +758,7 @@ def _read_relation(src: _Source, prop: Any) -> dict[str, Any] | None:
             "max_per_source": max_per_source,
             "max_per_target": max_per_target,
         },
-        "symmetric": False,
+        "symmetric": symmetric,
     }
 
 
@@ -736,7 +851,7 @@ def _report_unsupported(src: _Source) -> None:
 
 
 def _read(text: str, *, name: str | None, version: str | None) -> ImportResult:
-    graph_type, owl, rdf, rdfs, uri_ref, xsd = _rdflib()
+    graph_type, owl, rdf, rdfs, uri_ref, xsd, skos = _rdflib()
     graph = graph_type()
     try:
         graph.parse(data=text, format="turtle", publicID="urn:agrag:input:")
@@ -744,7 +859,7 @@ def _read(text: str, *, name: str | None, version: str | None) -> ImportResult:
     except Exception as exc:
         raise SchemaFormatError(f"invalid Turtle document: {exc}") from exc
 
-    src = _Source(graph, owl, rdf, rdfs, uri_ref, xsd, [], {})
+    src = _Source(graph, owl, rdf, rdfs, uri_ref, xsd, skos, [], {}, [])
     src.declared = _declared_classes(src)
     entities, parent_uris = _read_entities(src)
     by_label = {entity["label"]: entity for entity in entities}
@@ -755,7 +870,7 @@ def _read(text: str, *, name: str | None, version: str | None) -> ImportResult:
     relations = [
         relation
         for prop in sorted(set(graph.subjects(rdf.type, owl.ObjectProperty)), key=str)
-        if (relation := _read_relation(src, prop)) is not None
+        if (relation := _read_relation(src, prop, parent_uris)) is not None
     ]
     _report_unsupported(src)
 
@@ -767,7 +882,7 @@ def _read(text: str, *, name: str | None, version: str | None) -> ImportResult:
     }
     from agrag.schema import load_schema  # noqa: PLC0415
 
-    return ImportResult(load_schema(data), src.warnings)
+    return ImportResult(load_schema(data), src.warnings, src.descriptions)
 
 
 def loads_owl(

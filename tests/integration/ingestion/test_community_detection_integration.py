@@ -297,6 +297,69 @@ class TestCommunityDetectionIntegration:
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
     )
+    async def test_stored_report_types_cover_members_outside_the_report(
+        self,
+    ) -> None:
+        """A member the report text leaves out still records its type."""
+        other = validate_identifier(f"Other_{uuid4().hex[:8]}")
+        schema = GraphSchema(
+            name="test",
+            version="1",
+            entities=[
+                EntityType(label=self.label, description="test entity"),
+                EntityType(label=other, description="other entity"),
+            ],
+            relations=[
+                RelationType(
+                    label="RELATED_TO",
+                    description="test relation",
+                    patterns=[(self.label, self.label), (other, self.label)],
+                )
+            ],
+        )
+        core = [Entity(id=uuid4(), label=self.label, name=f"C{i}") for i in range(3)]
+        # The least connected member, so a template report does not read it.
+        outer = Entity(id=uuid4(), label=other, name="Outer")
+        await self.store.upsert_nodes(self.label, [e.to_node_record() for e in core])
+        await self.store.upsert_nodes(other, [outer.to_node_record()])
+        pairs = [
+            (core[0], core[1]),
+            (core[1], core[2]),
+            (core[2], core[0]),
+            (outer, core[0]),
+        ]
+        await self.store.upsert_relations(
+            [
+                Relation(
+                    id=uuid4(),
+                    type="RELATED_TO",
+                    source_id=source.id,
+                    target_id=target.id,
+                    source_chunk_ids=[uuid4()],
+                ).to_relation_record()
+                for source, target in pairs
+            ]
+        )
+        graph = Graph(
+            schema=schema,
+            graph_store=self.store,
+            embedder=self.embedder,
+            extractor=_NoopExtractor(),
+        )
+
+        # A low resolution keeps all four members in one community.
+        await graph.detect_communities(apply=True, resolution=0.5)
+
+        rows = await self.store.execute_read(
+            f"MATCH (:{other} {{id: $id}})-[:MEMBER_OF]->(c:{COMMUNITY_LABEL}) "
+            "RETURN c.member_types AS types",
+            {"id": str(outer.id)},
+        )
+        assert [sorted(row["types"]) for row in rows] == [sorted([self.label, other])]
+
+    @pytest.mark.skipif(
+        graspologic_native_missing, reason="graspologic-native not installed"
+    )
     async def test_clusters_only_current_schema_entities_and_relations(self) -> None:
         """Cluster only entities and relations declared by the active schema."""
         entities = [
@@ -597,7 +660,7 @@ class TestCommunityDetectionIntegration:
 
         captured: dict[str, list] = {}
 
-        async def fake_summarize(communities):  # type: ignore[no-untyped-def]
+        async def fake_summarize(communities, type_descriptions):  # type: ignore[no-untyped-def]
             captured["inputs"] = communities
             return [
                 MagicMock(
@@ -616,13 +679,19 @@ class TestCommunityDetectionIntegration:
             failures = await generate_community_reports(
                 all_comms,
                 entities_by_id,
+                schema=self.schema,
                 batch_size=batch_size,
                 max_members_per_prompt=max_members,
             )
             assert failures == []
-            # Verify truncation: each input should have max_members entries.
+            # Verify truncation: each input should have max_members entries,
+            # and each member names its declared type.
             for inp in captured["inputs"]:
                 assert len(inp.entity_summaries) == max_members
+                assert all(
+                    summary.endswith(f"(type: {self.label})")
+                    for summary in inp.entity_summaries
+                )
         # Re-verify call count with AsyncMock.
         mock = AsyncMock(
             side_effect=[

@@ -10,13 +10,21 @@ from uuid import UUID, uuid4
 
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.evidence import (
+    CitationVerdict,
     EvidenceKind,
     EvidenceReference,
+    EvidenceSearchMode,
     FetchOutcome,
     FetchStatus,
     VersionStatus,
 )
-from agrag.evidence import fetch_evidence
+from agrag.common.data_models.navigation import NavigationRelation, NavigationStatus
+from agrag.evidence import (
+    check_citations,
+    fetch_evidence,
+    navigate_document_tree,
+    search_evidence,
+)
 from agrag.evidence.ids import encode_evidence_id
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -24,10 +32,13 @@ from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
     HARBOR_TEXT_V2,
     HEADED_BODY,
+    HEADED_HEADING,
     HEADED_TEXT,
     KEEP_TEXT,
+    BagOfWordsEmbedder,
     locate,
     make_headed_document,
+    make_sectioned_document,
     sha256_of,
     span_evidence_id,
 )
@@ -261,12 +272,12 @@ class TestCollidingPrefixes:
 
 
 class TestHeadedChunkSpans:
-    """A span never joins a chunk whose text is longer than its offsets."""
+    """A packed heading stays out of the source-aligned span text."""
 
-    async def test_span_over_headed_body_is_unavailable(
+    async def test_span_over_headed_body_returns_the_exact_source_text(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Body text under a heading is reached through the chunk id, not a span."""
+        """A span under a heading fetches the body without the heading line."""
         key = evidence_env.key("headed")
         await evidence_env.graph.add(documents=[make_headed_document(key)])
         start = HEADED_TEXT.index(HEADED_BODY[0])
@@ -278,8 +289,154 @@ class TestHeadedChunkSpans:
             scope_keys=frozenset({key}),
         )
 
-        assert outcome.status is FetchStatus.UNAVAILABLE
-        assert outcome.text is None
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == HEADED_BODY[0]
+        assert outcome.covered_range == (start, end)
+        assert outcome.heading_path == [HEADED_HEADING]
+
+    async def test_span_crossing_a_chunk_with_an_inline_heading_is_exact(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A range crossing from a headed chunk to the next returns the source slice."""
+        alpha = " ".join(f"alpha{n}" for n in range(60))
+        golf = " ".join(f"golf{n}" for n in range(60))
+        key = evidence_env.key("headed-boundary")
+        document = make_sectioned_document(
+            key, [("Alpha Records", [alpha]), ("Golf Notes", [golf])]
+        )
+        text = document.text
+        await evidence_env.graph.add(documents=[document])
+        ranges = await _open_chunk_ranges(evidence_env, key)
+        golf_start = text.index(golf)
+        start, end = golf_start + 20, golf_start + 250
+        crossed = [r for r in ranges if r[0] < end and start < r[1]]
+        assert len(crossed) >= 2
+
+        headed_rows = await evidence_env.store.execute_read(
+            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
+            "WHERE r.invalid_at IS NULL AND c.text STARTS WITH $heading "
+            "RETURN c.body_text AS body",
+            {"key": key, "heading": "Golf Notes\n\n"},
+        )
+        assert headed_rows
+        assert all("Golf Notes" not in row["body"] for row in headed_rows)
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, text, start, end),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == text[start:end]
+        assert "Golf Notes" not in outcome.text
+        assert outcome.covered_range == (start, end)
+
+        narrower = span_evidence_id(key, text, start + 4, end - 4)
+        checks = await check_citations(
+            evidence_env.store,
+            [narrower],
+            [outcome.evidence_id],
+            scope=frozenset({key}),
+        )
+        assert checks.checks[0].verdict is CitationVerdict.VALID
+
+    async def test_headed_chunk_span_navigates_and_cites_its_source_text(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A headed span resolves for navigation and cites a fetched range."""
+        key = evidence_env.key("headed-roundtrip")
+        await evidence_env.graph.add(documents=[make_headed_document(key)])
+        start = HEADED_TEXT.index(HEADED_BODY[0])
+        end = start + len(HEADED_BODY[0])
+        span_id = span_evidence_id(key, HEADED_TEXT, start, end)
+        scope = frozenset({key})
+
+        navigation = await navigate_document_tree(
+            evidence_env.store,
+            span_id,
+            NavigationRelation.PARENT,
+            scope=scope,
+        )
+
+        assert navigation.status is NavigationStatus.OK
+        assert navigation.items[0].heading_path == [HEADED_HEADING]
+
+        fetched = await _fetch_one(evidence_env, span_id, scope_keys=scope)
+        assert fetched.status is FetchStatus.OK
+        assert fetched.text == HEADED_BODY[0]
+
+        narrower = span_evidence_id(key, HEADED_TEXT, start + 4, end - 4)
+        checks = await check_citations(
+            evidence_env.store, [narrower], [span_id], scope=scope
+        )
+        assert checks.checks[0].verdict is CitationVerdict.VALID
+
+
+class TestHeadingPaths:
+    """Fetched passages carry the heading path above them."""
+
+    async def test_chunk_fetch_returns_its_heading_path(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A headed chunk fetched by id reports the heading above its text."""
+        key = evidence_env.key("headed")
+        await evidence_env.graph.add(documents=[make_headed_document(key)])
+
+        result = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "lighthouse keeper fog",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+        assert result.status is not None
+        assert result.hits
+
+        outcome = await _fetch_one(
+            evidence_env, result.hits[0].evidence_id, scope_keys=frozenset({key})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.heading_path == [HEADED_HEADING]
+
+    async def test_span_fetch_returns_the_heading_path_of_its_first_chunk(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A span reports the heading of the chunk where the covered range starts."""
+        alpha = " ".join(f"alpha{n}" for n in range(70))
+        golf = " ".join(f"golf{n}" for n in range(70)) + " Golf players practice."
+        key = evidence_env.key("sections")
+        await evidence_env.graph.add(
+            documents=[
+                make_sectioned_document(
+                    key, [("Alpha Records", [alpha]), ("Golf Notes", [golf])]
+                )
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "practice",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=20,
+            scope=frozenset({key}),
+        )
+        assert result.status is not None
+        hits = [hit for hit in result.hits if hit.document_key == key]
+        assert hits
+        hit = hits[0]
+        assert hit.evidence_id.startswith("ev1:s:")
+
+        outcome = await _fetch_one(
+            evidence_env, hit.evidence_id, scope_keys=frozenset({key})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert hit.heading_path == ["Golf Notes"]
+        assert outcome.heading_path == hit.heading_path
 
 
 class TestFetchScopeAndLimits:

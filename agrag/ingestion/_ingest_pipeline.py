@@ -50,6 +50,7 @@ from agrag.ingestion._deferred import write_or_defer
 from agrag.ingestion._escalation import (
     accept_escalated,
     combine_results,
+    keep_proposals,
     kept_entities,
     labels_with_properties,
     plan_escalation,
@@ -261,6 +262,9 @@ async def _escalate(
                         combine_results(first, outcome), schema
                     )
                 else:
+                    merged[position] = validate_extraction(
+                        keep_proposals(first, outcome), schema
+                    )
                     failed += 1
         span.set_attribute("agrag.chunks_failed", failed)
     report = report.model_copy(update={"failed": failed, "escalation_seconds": seconds})
@@ -851,6 +855,7 @@ async def ingest_chunks(
         merge=merge.stats,
         storage=storage,
         chunks=list(chunks) if return_chunks else [],
+        refused_matches=merge.refused_matches,
     )
     return BatchResult(
         add_result=add_result,

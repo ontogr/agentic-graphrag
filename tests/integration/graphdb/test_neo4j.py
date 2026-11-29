@@ -1,9 +1,8 @@
 """Integration tests for the Neo4j graph-store backend.
 
-Run against the Docker Compose Neo4j instance from ``docker/docker-compose.ci.yml``
-(``make dev-services-up``). The ``skipif`` only guards the missing extra; with
-the extra installed the tests expect a reachable Neo4j at the default
-``NEO4J_URI``.
+Each case runs against a throwaway Neo4j Community container with fresh data.
+The ``skipif`` only guards the missing extra; with the extra installed the tests
+expect Docker to be available to start that container.
 """
 
 import asyncio
@@ -15,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
@@ -37,9 +37,9 @@ from agrag.embedding.errors import EmbeddingDimensionMismatchError
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 from agrag.graphdb.neo4j import Neo4jGraphStore
-from agrag.graphdb.settings import Neo4jSettings
 from tests.integration._backend import build_test_store
 from tests.integration._cutover_job import create_live_job
+from tests.integration._isolation import require_neo4j_settings
 from tests.integration._schema_cleanup import drop_schema_for
 from tests.integration._vector_hit import assert_is_usable_vector_hit
 
@@ -956,10 +956,8 @@ class TestConnectionFailure:
         from neo4j.exceptions import AuthError  # noqa: PLC0415
 
         store = Neo4jGraphStore(
-            settings=Neo4jSettings(
-                uri="bolt://localhost:7687",
-                username="neo4j",
-                password="deliberately-wrong-password",
+            settings=require_neo4j_settings().model_copy(
+                update={"password": SecretStr("deliberately-wrong-password")}
             )
         )
         start = time.monotonic()

@@ -35,7 +35,15 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
-from agrag.cypher.vector_placement import read_placement_query
+from agrag.cypher.stored_schema import (
+    read_stored_fingerprint_query,
+    read_stored_schema_query,
+    write_stored_schema_query,
+)
+from agrag.cypher.vector_placement import (
+    has_graph_vectors_query,
+    read_placement_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.serialize import parse_entity_node
@@ -106,7 +114,10 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         self.execute_read_calls.append((query, parameters))
         if query in {
             find_incomplete_jobs_query(),
+            has_graph_vectors_query(),
             read_placement_query(),
+            read_stored_schema_query(),
+            read_stored_fingerprint_query(),
         }:
             return []
         if self._read_index < len(self.execute_read_responses):
@@ -123,6 +134,8 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         handled = self.handle_cutover_query(query, parameters)
         if handled is not None:
             return handled
+        if query == write_stored_schema_query() and parameters is not None:
+            return [{"fingerprint": parameters["fingerprint"]}]
         return []
 
     async def setup_constraints(self) -> None:
@@ -877,7 +890,10 @@ class TestGraphAddPipeline:
         existing_cid = uuid4()
 
         async def fake_read(
-            query: str, params: Mapping[str, Any] | None = None
+            query: str,
+            params: Mapping[str, Any] | None = None,
+            *,
+            timeout: float | None = None,
         ) -> list[dict[str, Any]]:
             if "merge_key" in query:
                 return []
@@ -1035,7 +1051,10 @@ class TestGraphAddPipeline:
                 )  # type: ignore[arg-type]
 
         async def fake_read(
-            query: str, params: Mapping[str, Any] | None = None
+            query: str,
+            params: Mapping[str, Any] | None = None,
+            *,
+            timeout: float | None = None,
         ) -> list[dict[str, Any]]:
             if "merge_key" in query:
                 return []
@@ -1102,15 +1121,21 @@ class TestGraphAddPipeline:
         store = MockStore()
 
         class _FailingEmbedder(MockEmbedder):
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                raise RuntimeError("embed backend down")
+            fail = False
 
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                if self.fail:
+                    raise RuntimeError("embed backend down")
+                return await super().embed(texts)
+
+        embedder = _FailingEmbedder()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_FailingEmbedder(),
+            embedder=embedder,
             extractor=MockExtractor(),
         )
+        embedder.fail = True
 
         class BobExtractor(Extractor):
             async def extract(
@@ -1207,7 +1232,9 @@ class TestGraphAddPipeline:
         store.execute_read_responses = [[row] * 256, [row], []]
         call_count = 0
 
-        async def fake_read(q: str, p: Any = None) -> list[dict[str, Any]]:
+        async def fake_read(
+            q: str, p: Any = None, *, timeout: float | None = None
+        ) -> list[dict[str, Any]]:
             nonlocal call_count
             if "RETURN n ORDER BY" in q:
                 idx = call_count

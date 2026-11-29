@@ -89,9 +89,14 @@ def _store(
 class TestWriteMatchesAndRebuild:
     """Match rebuild uses one atomic graph transaction."""
 
-    async def test_raises_when_a_bulk_write_reports_failure(self) -> None:
+    async def test_raises_when_a_bulk_write_reports_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A failed membership write prevents a partial rebuild result."""
         first, second = _entity("Ada"), _entity("Ada Lovelace")
+        _use_components(
+            monkeypatch, [_member_row(first, first), _member_row(first, second)]
+        )
         store = _store(
             node_result=UpsertResult(written=1),
             relation_result=UpsertResult(
@@ -164,7 +169,7 @@ class TestRebuildResolvedEntities:
         )
 
         assert len(results) == 1
-        assert results[0].resolved_entity.member_ids == sorted(
+        assert results[0].resolved_entities[0].member_ids == sorted(
             [first.id, second.id], key=str
         )
         assert results[0].removed_entity_ids == [stale_id]
@@ -278,6 +283,7 @@ class TestDeactivateMatch:
             AsyncMock(return_value=recreated),
         )
         store.current_transaction.execute_write.side_effect = [
+            [{"revision": 1}],
             [{"id": "match"}],
             [
                 {

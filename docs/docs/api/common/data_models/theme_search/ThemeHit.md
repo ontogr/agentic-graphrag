@@ -15,15 +15,15 @@ One theme found by theme search.
 - [**score**](#agrag-common-data_models-theme_search-ThemeHit-score) (<code>float</code>) – The vector similarity of the query to the community report
   embedding. An ordering value. Higher scores rank first. It is not a
   confidence, and it is not a probability that the theme is relevant.
-- [**entities**](#agrag-common-data_models-theme_search-ThemeHit-entities) (<code>list\[str\]</code>) – Up to five names of member entities that a visible in-scope
-  passage mentions.
+- [**entities**](#agrag-common-data_models-theme_search-ThemeHit-entities) (<code>list\[[ThemeEntity](ThemeEntity.md)\]</code>) – Up to five member entities that a visible in-scope passage
+  mentions, each with its name and effective type.
 - [**passages**](#agrag-common-data_models-theme_search-ThemeHit-passages) (<code>list\[[SupportingPassage](../entity_search/SupportingPassage.md)\]</code>) – Visible in-scope passages that mention member entities, best
   first. Each passage is an evidence id. Fetch it to read the text.
 
 ## `entities` \{#agrag-common-data_models-theme_search-ThemeHit-entities}
 
 ```python
-entities: list[str] = Field(default_factory=list)
+entities: list[ThemeEntity] = Field(default_factory=list)
 ```
 
 ## `passages` \{#agrag-common-data_models-theme_search-ThemeHit-passages}

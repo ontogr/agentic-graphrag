@@ -47,7 +47,7 @@ class ExtractedRelationLabel(str, Enum):
     PLACEHOLDER = "PLACEHOLDER"
 
 # #########################################################################
-# Generated classes (8)
+# Generated classes (11)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -63,6 +63,17 @@ class BAMLExtractedRelation(BaseModel):
 class BAMLExtractionResult(BaseModel):
     model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
+    proposed_entities: typing.List["BAMLProposedEntity"]
+    proposed_relations: typing.List["BAMLProposedRelation"]
+
+class BAMLProposedEntity(BaseModel):
+    label: str
+    text: str
+
+class BAMLProposedRelation(BaseModel):
+    label: str
+    source_text: str
+    target_text: str
 
 class CandidateEntity(BaseModel):
     label: str
@@ -83,9 +94,11 @@ class CommunityReport(BaseModel):
 class EntityPairInput(BaseModel):
     pair_id: str
     entity_a: str
+    label_a: typing.Optional[str] = None
     context_a: str
     neighbors_a: typing.List[str]
     entity_b: str
+    label_b: typing.Optional[str] = None
     context_b: str
     neighbors_b: typing.List[str]
     similarity: float
@@ -95,13 +108,17 @@ class MatchVerdict(BaseModel):
     reasoning: str
     verdict: typing.Union[typing_extensions.Literal['match'], typing_extensions.Literal['no_match'], typing_extensions.Literal['uncertain']]
 
+class SchemaTypeInput(BaseModel):
+    name: str
+    description: str
+
 # #########################################################################
 # Generated type aliases (0)
 # #########################################################################
 
 
 # #########################################################################
-# Model rebuilds (8)
+# Model rebuilds (11)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -110,8 +127,11 @@ class MatchVerdict(BaseModel):
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()
+BAMLProposedEntity.model_rebuild()
+BAMLProposedRelation.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()
 EntityPairInput.model_rebuild()
 MatchVerdict.model_rebuild()
+SchemaTypeInput.model_rebuild()
