@@ -155,9 +155,11 @@ def text_range(chunk: Chunk) -> tuple[int, int] | None:
     """Return the offsets of a chunk whose text is exactly the range it names.
 
     A chunk under a heading holds the heading line in its text, but its offsets
-    cover only the body. Such a chunk has no span: its text cannot be sliced from
-    the document by those offsets. The lengths must match, because the document
-    text is not stored and the length is the only check that needs no document.
+    cover only the body. Its display text cannot be sliced from the document by
+    those offsets, so this helper reports no range. Span reads use
+    ``source_range`` for the body text instead. The lengths must match, because
+    the document text is not stored and the length is the only check that needs
+    no document.
 
     Args:
         chunk: The chunk.
@@ -168,6 +170,27 @@ def text_range(chunk: Chunk) -> tuple[int, int] | None:
     """
     bounds = text_offsets(chunk)
     if bounds is None or bounds[1] - bounds[0] != len(chunk.text):
+        return None
+    return bounds
+
+
+def source_range(chunk: Chunk) -> tuple[int, int] | None:
+    """Return the offsets of a chunk whose body text is exactly its range.
+
+    A chunk with inline headings holds display text longer than its offsets. Its
+    ``body_text`` still matches the source, so span reads can slice the body and
+    leave the headings in ``heading_path``. Chunks without inline headings give
+    the same range as ``text_range``.
+
+    Args:
+        chunk: The chunk.
+
+    Returns:
+        ``(char_start, char_end)`` when the body text length equals the range
+        length, else None.
+    """
+    bounds = text_offsets(chunk)
+    if bounds is None or bounds[1] - bounds[0] != len(chunk.body_text):
         return None
     return bounds
 

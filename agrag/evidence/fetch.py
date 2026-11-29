@@ -20,6 +20,7 @@ from agrag.evidence._shared import (
     choose_chunk_set,
     chunk_location,
     scope_node_ids,
+    source_range,
     stored_chunk,
     text_range,
 )
@@ -187,7 +188,7 @@ def _span_outcome(
     if len({row.chunk.content_hash for row in stored}) > 1:
         return _unavailable(evidence_id)
     chunk_set = choose_chunk_set(
-        [row for row in stored if text_range(row.chunk) is not None]
+        [row for row in stored if source_range(row.chunk) is not None]
     )
     if chunk_set is None:
         return _unavailable(evidence_id)
@@ -215,7 +216,8 @@ def _span_outcome(
             # A gap ends the covered part.
             break
         stop = min(end, chunk_end)
-        parts.append(row.chunk.text[cursor - chunk_start : stop - chunk_start])
+        body = row.chunk.body_text
+        parts.append(body[cursor - chunk_start : stop - chunk_start])
         cursor = stop
 
     if covered_start is None:
@@ -250,8 +252,8 @@ def _span_outcome(
 
 
 def _bounds(chunk: Chunk) -> tuple[int, int]:
-    """Return the offsets of a chunk whose text is exactly its text range."""
-    bounds = text_range(chunk)
+    """Return the offsets of a chunk whose body text is exactly its range."""
+    bounds = source_range(chunk)
     if bounds is None:
-        raise ValueError("only chunks with an exact text range have offsets")
+        raise ValueError("only chunks with an exact source range have offsets")
     return bounds

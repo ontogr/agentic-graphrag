@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.evidence import (
+    CitationVerdict,
     EvidenceKind,
     EvidenceReference,
     EvidenceSearchMode,
@@ -17,7 +18,13 @@ from agrag.common.data_models.evidence import (
     FetchStatus,
     VersionStatus,
 )
-from agrag.evidence import fetch_evidence, search_evidence
+from agrag.common.data_models.navigation import NavigationRelation, NavigationStatus
+from agrag.evidence import (
+    check_citations,
+    fetch_evidence,
+    navigate_document_tree,
+    search_evidence,
+)
 from agrag.evidence.ids import encode_evidence_id
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -265,12 +272,12 @@ class TestCollidingPrefixes:
 
 
 class TestHeadedChunkSpans:
-    """A span never joins a chunk whose text is longer than its offsets."""
+    """A packed heading stays out of the source-aligned span text."""
 
-    async def test_span_over_headed_body_is_unavailable(
+    async def test_span_over_headed_body_returns_the_exact_source_text(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Body text under a heading is reached through the chunk id, not a span."""
+        """A span under a heading fetches the body without the heading line."""
         key = evidence_env.key("headed")
         await evidence_env.graph.add(documents=[make_headed_document(key)])
         start = HEADED_TEXT.index(HEADED_BODY[0])
@@ -282,8 +289,39 @@ class TestHeadedChunkSpans:
             scope_keys=frozenset({key}),
         )
 
-        assert outcome.status is FetchStatus.UNAVAILABLE
-        assert outcome.text is None
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == HEADED_BODY[0]
+        assert outcome.covered_range == (start, end)
+        assert outcome.heading_path == [HEADED_HEADING]
+
+    async def test_headed_chunk_span_navigates_and_cites_its_source_text(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A headed span resolves for navigation and cites a fetched range."""
+        key = evidence_env.key("headed-roundtrip")
+        await evidence_env.graph.add(documents=[make_headed_document(key)])
+        start = HEADED_TEXT.index(HEADED_BODY[0])
+        end = start + len(HEADED_BODY[0])
+        span_id = span_evidence_id(key, HEADED_TEXT, start, end)
+        scope = frozenset({key})
+
+        navigation = await navigate_document_tree(
+            evidence_env.store,
+            span_id,
+            NavigationRelation.PARENT,
+            scope=scope,
+        )
+
+        assert navigation.status is NavigationStatus.OK
+        assert navigation.items[0].heading_path == [HEADED_HEADING]
+
+        fetched = await _fetch_one(evidence_env, span_id, scope_keys=scope)
+        assert fetched.status is FetchStatus.OK
+        assert fetched.text == HEADED_BODY[0]
+
+        narrower = span_evidence_id(key, HEADED_TEXT, start + 4, end - 4)
+        checks = await check_citations([narrower], [span_id], scope=scope)
+        assert checks.checks[0].verdict is CitationVerdict.VALID
 
 
 class TestHeadingPaths:

@@ -20,7 +20,10 @@ One retrieval-sized piece of a Document.
   stays on the chunk after the document changes, so a superseded chunk
   still names the text it came from.
 - [**index**](#agrag-common-data_models-chunk-Chunk-index) (<code>int</code>) – The position of the chunk within its document, from 0.
-- [**text**](#agrag-common-data_models-chunk-Chunk-text) (<code>str</code>) – The chunk text.
+- [**text**](#agrag-common-data_models-chunk-Chunk-text) (<code>str</code>) – The chunk text, including any headings placed inline.
+- [**body_text**](#agrag-common-data_models-chunk-Chunk-body_text) (<code>str</code>) – The text aligned to the provenance offsets. It omits headings
+  that are part of `text`. Defaults to `text` when no heading was
+  placed inline.
 - [**provenance**](#agrag-common-data_models-chunk-Chunk-provenance) (<code>[TextProvenance](../provenance/TextProvenance.md) | [PageProvenance](../provenance/PageProvenance.md)</code>) – The location of this chunk in its source. A text source gives
   character offsets. A source with page layout gives pages and boxes, and
   a source with neither gives no page spans.
@@ -44,6 +47,12 @@ One retrieval-sized piece of a Document.
 - [**from_node**](#agrag-common-data_models-chunk-Chunk-from_node) – Build a Chunk from the flat properties of a stored Chunk node.
 - [**section_label**](#agrag-common-data_models-chunk-Chunk-section_label) – Return the heading path as one line, or `None` when the path is empty.
 - [**to_node_record**](#agrag-common-data_models-chunk-Chunk-to_node_record) – Return this chunk as a GraphStore write record.
+
+## `body_text` \{#agrag-common-data_models-chunk-Chunk-body_text}
+
+```python
+body_text: str = ''
+```
 
 ## `chunker` \{#agrag-common-data_models-chunk-Chunk-chunker}
 
@@ -75,10 +84,11 @@ content_kind: Literal['text', 'table'] = 'text'
 contextual_text: str
 ```
 
-The text with its heading path above it, for embedding.
+The text with its heading path above it, for embedding and reranking.
 
-The stored text and its offsets do not change. A chunk with no heading path
-returns its text.
+A chunk whose body already carries the headings returns its text unchanged.
+Heading context is added only when the headings live in metadata, as with a
+table or a heading too long to fit in the body. Offsets do not change.
 
 ## `created_at` \{#agrag-common-data_models-chunk-Chunk-created_at}
 

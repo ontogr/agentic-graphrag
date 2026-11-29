@@ -477,6 +477,9 @@ class _Run:
         if not pieces:
             return
         text = _SEPARATOR.join(piece.text for piece in pieces)
+        body_text = _SEPARATOR.join(
+            piece.text for piece in pieces if not piece.is_heading
+        )
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
@@ -489,7 +492,7 @@ class _Run:
                 page_spans=_by_page([span for piece in pieces for span in piece.pages])
             )
         covered = sorted({piece.section for piece in pieces if not piece.is_heading})
-        self._emit(text, provenance, covered, pieces[0].position)
+        self._emit(text, provenance, covered, pieces[0].position, body_text=body_text)
         self._open, self._used = [], 0
 
     def _covered_section_ids(self, covered: list[int]) -> list[UUID]:
@@ -519,6 +522,7 @@ class _Run:
         kind: Literal["text", "table"] = "text",
         *,
         table: UUID | None = None,
+        body_text: str | None = None,
     ) -> None:
         ancestor = None if not covered else common_ancestor(self._sections, covered)
         index = len(self._chunks)
@@ -533,6 +537,7 @@ class _Run:
                 content_hash=self._content_hash,
                 index=index,
                 text=text,
+                body_text=text if body_text is None else body_text,
                 provenance=provenance,
                 heading_path=[] if ancestor is None else self._paths[ancestor],
                 content_kind=kind,

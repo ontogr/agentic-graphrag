@@ -94,7 +94,9 @@ class TestSectionIds:
 class TestContextualText:
     """Heading context for embedding and extraction."""
 
-    def _chunk(self, path: list[str], text: str = "body text") -> Chunk:
+    def _chunk(
+        self, path: list[str], text: str = "body text", *, body_text: str = ""
+    ) -> Chunk:
         return Chunk(
             id=uuid4(),
             document_id=uuid4(),
@@ -102,6 +104,7 @@ class TestContextualText:
             content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=len(text)),
             heading_path=path,
+            body_text=body_text,
         )
 
     def test_no_path_leaves_text_and_no_section(self) -> None:
@@ -117,6 +120,13 @@ class TestContextualText:
 
         assert chunk.section_label() == "Guide > Setup"
         assert chunk.contextual_text == "Guide > Setup\n\nbody text"
+
+    def test_inline_heading_is_not_prepended_again(self) -> None:
+        """A chunk that already leads with its heading keeps one copy of it."""
+        text = "Guide\n\nSetup\n\nbody text"
+        chunk = self._chunk(["Guide", "Setup"], text=text, body_text="body text")
+
+        assert chunk.contextual_text == text
 
     def test_keeps_non_ascii_headings(self) -> None:
         """Unicode headings pass through."""
