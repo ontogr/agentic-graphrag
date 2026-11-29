@@ -240,6 +240,7 @@ class TestHistoryRetention:
             "notes", EventKind.NOTE, payload="private text", request_id="event-1"
         )
         assert replayed_event.event.payload == "[REDACTED]"
+        assert replayed_event.event.redacted_at == exact.event.redacted_at
         assert str(decision.decision.id) in result.affected_decision_ids
         current = await DecisionTraces(
             store, project_id=project, agent_id="agent"

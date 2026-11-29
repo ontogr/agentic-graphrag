@@ -83,15 +83,17 @@ async def _replay_result_json(
 ) -> str:
     """Return a replay result after checking its subject's redaction state."""
     result_json = claim["result_json"]
-    if claim["event_redacted"] or claim["decision_redacted"]:
-        return redact_stored_result(operation, result_json, REDACTION_MARKER)
+    if claim["event_redacted_at"] is not None or claim["decision_redacted"]:
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, claim["event_redacted_at"]
+        )
     if claim["task_id"] is not None:
         rows = await tx.execute_read(
             task_exists_query(),
             {"project_id": project_id, "task_id": claim["task_id"]},
         )
         if not rows or not rows[0]["exists"]:
-            return redact_stored_result(operation, result_json, REDACTION_MARKER)
+            return redact_stored_result(operation, result_json, REDACTION_MARKER, None)
         return result_json
     links = _result_links(operation, result_json)
     if "event_id" in links:
@@ -107,21 +109,27 @@ async def _replay_result_json(
     else:
         return result_json
     if rows and rows[0]["redacted_at"] is not None:
-        return redact_stored_result(operation, result_json, REDACTION_MARKER)
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, rows[0]["redacted_at"]
+        )
     return result_json
 
 
-def redact_stored_result(operation: str, result_json: str, marker: str) -> str:
+def redact_stored_result(
+    operation: str, result_json: str, marker: str, redacted_at: str | None
+) -> str:
     """Remove redacted text from a serialized write result.
 
-    Event payloads become the marker. Decision text and explanations become
-    empty, while identities and hashes stay as they were. An operation without
-    removable text is returned unchanged.
+    Event payloads become the marker and keep the redaction time. Decision text
+    and explanations become empty, while identities and hashes stay as they
+    were. An operation without removable text is returned unchanged.
 
     Args:
         operation: The stored ``Request.operation`` of the result.
         result_json: The stored serialized result.
         marker: The replacement text for a redacted event payload.
+        redacted_at: The event's redaction time, or None when no event is
+            redacted.
 
     Returns:
         Serialized result safe to replay after redaction.
@@ -131,6 +139,7 @@ def redact_stored_result(operation: str, result_json: str, marker: str) -> str:
         event = result.get("event")
         if event is not None:
             event["payload"] = marker
+            event["redacted_at"] = redacted_at
     elif operation in _DECISION_WRITES:
         decision = result.get("decision")
         if decision is not None:
@@ -284,7 +293,10 @@ class HistoryRetention:
                 requests[str(row["id"])] = {
                     "id": str(row["id"]),
                     "result_json": redact_stored_result(
-                        str(row["operation"]), row["result_json"], REDACTION_MARKER
+                        str(row["operation"]),
+                        row["result_json"],
+                        REDACTION_MARKER,
+                        timestamp,
                     ),
                 }
 
