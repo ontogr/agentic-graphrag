@@ -7,7 +7,9 @@ to empty strings, so the settings readers see them as unset. EXTRACTION_LLM_CLIE
 is not blanked.
 """
 
+import json
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 
@@ -39,6 +41,27 @@ _LIVE_FIXTURES = frozenset(
 # Eval tests request live fixtures with getfixturevalue, so pytest does not
 # list them in fixturenames. The eval workflows also set their own env.
 _EVAL_TREE = "/tests/integration/eval/"
+
+
+@pytest.fixture
+def community_llm_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Provide dummy report settings when the report call itself is patched."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv(
+        "EXTRACTION_LLM_CLIENTS",
+        json.dumps(
+            [
+                {
+                    "name": "dummy",
+                    "provider": "openai-generic",
+                    "model": "dummy-model",
+                    "base_url": "http://127.0.0.1:9/v1",
+                    "api_key": "dummy",
+                }
+            ]
+        ),
+    )
 
 
 @pytest.fixture

@@ -7,6 +7,7 @@ property merging, and full merge-plan computation.
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -269,6 +270,26 @@ class TestResolveDescription:
         value, conflicted, failure = await resolve_description(
             [42, {"source": "import"}], client=MockClient()
         )
+        assert value == "summarized"
+        assert conflicted is True
+        assert failure is None
+
+    async def test_global_llm_settings_are_used_without_extraction_clients(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Global LLM_* settings drive summarization without extraction clients."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+        monkeypatch.setenv("LLM_MODEL_ID", "dummy")
+        monkeypatch.setenv("LLM_API_KEY", "dummy")
+
+        async def summarize(descriptions, baml_options):  # noqa: N802, ARG001
+            return "summarized"
+
+        with patch("agrag.llm.baml_client.b.SummarizeDescriptions", new=summarize):
+            value, conflicted, failure = await resolve_description(["d1", "d2"])
+
         assert value == "summarized"
         assert conflicted is True
         assert failure is None

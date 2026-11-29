@@ -1,6 +1,8 @@
 """Tests for generate_community_reports batching and fallbacks."""
 
 import importlib.util
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -15,6 +17,28 @@ from agrag.loaders.types import ErrorPolicy
 baml_missing = importlib.util.find_spec("baml_py") is None
 
 
+@pytest.fixture
+def community_llm_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Provide dummy report settings when the report call itself is patched."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv(
+        "EXTRACTION_LLM_CLIENTS",
+        json.dumps(
+            [
+                {
+                    "name": "dummy",
+                    "provider": "openai-generic",
+                    "model": "dummy-model",
+                    "base_url": "http://127.0.0.1:9/v1",
+                    "api_key": "dummy",
+                }
+            ]
+        ),
+    )
+
+
+@pytest.mark.usefixtures("community_llm_settings")
 class TestGenerateCommunityReports:
     """Batched LLM reports with heuristic fallback."""
 
@@ -50,6 +74,7 @@ class TestGenerateCommunityReports:
             mock_b.SummarizeCommunities = AsyncMock(
                 return_value=[
                     MagicMock(
+                        community_number=1,
                         title="T1",
                         summary="S1",
                         rating=42.0,

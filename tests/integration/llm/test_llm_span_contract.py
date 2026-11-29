@@ -9,6 +9,7 @@ written to a JSON artifact under ``reports/llm/`` for hand inspection.
 
 import hashlib
 import importlib.util
+import json
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -340,6 +341,50 @@ class TestCommunity:
         assert (call.attributes or {})["agrag.llm.function"] == "SummarizeCommunities"
         assert len(local.received) == 1
         write_span_tree(span_tree_path("community.json"), spans)
+
+    async def test_extraction_llm_clients_alone_reach_the_endpoint(
+        self, local: LocalLLM, monkeypatch: Any
+    ) -> None:
+        """EXTRACTION_LLM_CLIENTS alone sends reports to its configured endpoint."""
+        monkeypatch.delenv("LLM_BASE_URL", raising=False)
+        monkeypatch.delenv("LLM_MODEL_ID", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.setenv(
+            "EXTRACTION_LLM_CLIENTS",
+            json.dumps(
+                [
+                    {
+                        "name": "local",
+                        "provider": "openai-generic",
+                        "model": "requested-model",
+                        "base_url": local.url("community"),
+                        "api_key": "local",
+                    }
+                ]
+            ),
+        )
+        ids = [uuid4(), uuid4()]
+        entities = {
+            each: Entity(id=each, label="Person", name=f"N{index}", properties={})
+            for index, each in enumerate(ids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0,
+            rating_explanation="",
+            member_ids=ids,
+            internal_weight=10.0,
+        )
+
+        failures = await generate_community_reports(
+            [community], entities, error_policy=ErrorPolicy.RAISE
+        )
+
+        assert failures == []
+        assert len(local.received) == 1
+        assert community.title == "Stub Title"
 
 
 class TestJudge:

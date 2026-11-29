@@ -16,6 +16,7 @@ from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
+    DOCUMENT_ACTIVATION_LABEL,
     FIGURE_LABEL,
     SECTION_LABEL,
     SOURCE_LABEL,
@@ -51,6 +52,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         TABLE_LABEL,
         FIGURE_LABEL,
         SOURCE_LABEL,
+        DOCUMENT_ACTIVATION_LABEL,
         COMMUNITY_LABEL,
         RESOLVED_ENTITY_LABEL,
         CUTOVER_JOB_LABEL,

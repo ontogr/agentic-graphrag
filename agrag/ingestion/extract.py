@@ -14,7 +14,7 @@ from uuid import UUID
 
 from dotenv import load_dotenv
 from opentelemetry.trace import Tracer
-from pydantic import Field
+from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.candidate import CandidateRecord
@@ -558,6 +558,31 @@ class ExtractionLLMSettings(BaseSettings):
             base_url=base_url,
         )
         return cls(clients=[client])
+
+
+def load_extraction_llm_settings() -> ExtractionLLMSettings | None:
+    """Return extraction LLM settings, or None when no endpoint is configured.
+
+    ``EXTRACTION_LLM_*`` is read first. Only a missing client list falls back
+    to ``LLM_BASE_URL``, ``LLM_API_KEY`` and ``LLM_MODEL_ID``; a configured but
+    invalid client list raises its validation error instead of falling back.
+
+    Returns:
+        Settings for the configured endpoint, or None when neither source is
+        set.
+    """
+    try:
+        return ExtractionLLMSettings()
+    except ValidationError as error:
+        if any(
+            detail["type"] != "missing" or detail["loc"] != ("clients",)
+            for detail in error.errors()
+        ):
+            raise
+    try:
+        return ExtractionLLMSettings.from_openai_compatible_env()
+    except RuntimeError:
+        return None
 
 
 class GlinerExtractor(Extractor):

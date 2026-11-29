@@ -79,13 +79,14 @@ def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]
     """Return one fake LLM report per requested community."""
     return [
         MagicMock(
+            community_number=index + 1,
             title="LLM Title",
             summary="LLM summary.",
             rating=7.0,
             rating_explanation="ok",
             findings=["f1"],
         )
-        for _ in communities
+        for index, _ in enumerate(communities)
     ]
 
 
@@ -225,6 +226,7 @@ async def _cleanup_support_document(store: GraphStore, document_key: str) -> Non
 @pytest.mark.xdist_group(name="community_label")
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
     """Store-seeded seam: upsert -> detect -> entity search + themes."""
     store = build_test_store()
@@ -422,6 +424,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
 @pytest.mark.xdist_group(name="community_label")
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
     """Exclude unrelated graph entities from schema-scoped communities.
 

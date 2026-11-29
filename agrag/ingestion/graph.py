@@ -12,7 +12,6 @@ from typing import Literal
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
-from pydantic import ValidationError
 
 from agrag.candidates.patch import read_patch
 from agrag.chunking import Chunker
@@ -64,11 +63,11 @@ from agrag.ingestion._walk import SourcesType
 from agrag.ingestion.community import detect_communities
 from agrag.ingestion.extract import (
     BAMLExtractor,
-    ExtractionLLMSettings,
     Extractor,
     ExtractorMissingExtraError,
     GlinerExtractor,
     LLMExtractor,
+    load_extraction_llm_settings,
 )
 from agrag.ingestion.reports import (
     AddResult,
@@ -192,18 +191,9 @@ def _default_gliner_extractor(
 
 def _default_llm_extractor(tracer: Tracer | None) -> BAMLExtractor | None:
     """Build the default LLM slot from environment settings when available."""
-    try:
-        settings = ExtractionLLMSettings()
-    except ValidationError as error:
-        if any(
-            detail["type"] != "missing" or detail["loc"] != ("clients",)
-            for detail in error.errors()
-        ):
-            raise
-        try:
-            settings = ExtractionLLMSettings.from_openai_compatible_env()
-        except RuntimeError:
-            return None
+    settings = load_extraction_llm_settings()
+    if settings is None:
+        return None
     return BAMLExtractor(settings=settings, tracer=tracer)
 
 
