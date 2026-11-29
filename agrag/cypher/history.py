@@ -537,7 +537,8 @@ def union_task_read_keys_query() -> str:
     """Build the write that adds read keys to one task.
 
     The task must already carry a document list; older tasks that have no list
-    are left alone. The list is deduplicated in the same statement as the write.
+    are left alone. The task is locked before its list is read, so concurrent
+    calls cannot overwrite each other's additions.
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
@@ -547,6 +548,8 @@ def union_task_read_keys_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name}) "
         "WHERE t.read_document_keys IS NOT NULL "
+        "SET t.id = t.id "
+        "WITH t "
         "UNWIND ($keys + t.read_document_keys) AS k "
         "WITH t, collect(DISTINCT k) AS keys "
         "SET t.read_document_keys = keys"

@@ -1,10 +1,13 @@
 """Integration tests for document scope leaks in history reads and retries."""
 
+import asyncio
+
 import pytest
 
 from agrag.common.data_models.task import EventKind
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
+from agrag.history import tasks as tasks_module
 
 
 class TestScopeLeaks:
@@ -62,3 +65,63 @@ class TestScopeLeaks:
 
         assert result.found is False
         assert payloads == []
+
+    @pytest.mark.neo4j_only
+    async def test_concurrent_read_key_updates_keep_both_documents(
+        self,
+        store: GraphStore,
+        project: str,
+        documents,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A delayed read-key write cannot erase a key added while it ran.
+
+        Neo4j lets the read and the write interleave with another writer.
+        FalkorDB serializes graph writes, so only Neo4j exposes the race.
+        """
+        first = ConversationHistory(store, project_id=project, agent_id="first")
+        second = ConversationHistory(store, project_id=project, agent_id="second")
+        await first.create_task("shared", "Shared goal")
+        original_query = tasks_module.union_task_read_keys_query
+        delayed_query = original_query().replace(
+            "SET t.read_document_keys = keys",
+            "UNWIND range(1, 200000) AS i WITH t, keys SET t.read_document_keys = keys",
+        )
+        started = asyncio.Event()
+        run_in_transaction = store.run_in_transaction
+
+        async def run_with_signal(work):
+            async def signal_query(transaction):
+                execute_write = transaction.execute_write
+
+                async def execute_and_signal(query, parameters=None):
+                    if "range(1, 200000)" in query:
+                        started.set()
+                    return await execute_write(query, parameters)
+
+                monkeypatch.setattr(transaction, "execute_write", execute_and_signal)
+                return await work(transaction)
+
+            return await run_in_transaction(signal_query)
+
+        monkeypatch.setattr(store, "run_in_transaction", run_with_signal)
+        monkeypatch.setattr(
+            tasks_module,
+            "union_task_read_keys_query",
+            lambda: delayed_query,
+        )
+        delayed = asyncio.create_task(
+            first.record_read_keys("shared", [documents.harbor])
+        )
+        await asyncio.wait_for(started.wait(), timeout=60)
+        monkeypatch.setattr(tasks_module, "union_task_read_keys_query", original_query)
+
+        assert await second.record_read_keys("shared", [documents.keep]) is True
+        assert await delayed is True
+
+        rows = await store.execute_read(
+            "MATCH (t:Task {_agrag_history_record: true, name: $name}) "
+            "RETURN t.read_document_keys AS keys",
+            {"name": "shared"},
+        )
+        assert set(rows[0]["keys"]) == {documents.harbor, documents.keep}
