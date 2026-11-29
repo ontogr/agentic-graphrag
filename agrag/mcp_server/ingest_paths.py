@@ -39,7 +39,9 @@ def read_ingest_file(settings: McpServerSettings, path: str) -> tuple[str, str]:
         raise ToolError("glob patterns are not accepted; give one file path")
     if ".." in path.replace("\\", "/").split("/"):
         raise ToolError(_NOT_READABLE)
-    requested = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    requested = os.path.normpath(
+        path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    )
     root, parts = _find_root(settings, requested)
     key = os.path.join(root, *parts)
     if not settings.allows_document(key):

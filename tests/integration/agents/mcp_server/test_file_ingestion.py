@@ -107,6 +107,29 @@ class TestMcpFileIngestion:
         assert result.is_error is True
         assert elapsed < 0.5
 
+    async def test_dot_components_resolve_to_the_scoped_document_key(
+        self, empty_store: GraphStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A harmless dot component keeps the resolved key and the scope check."""
+        root = tmp_path / "roots"
+        root.mkdir()
+        harbor = root / "harbor.txt"
+        harbor.write_text("The lighthouse logged ferries.", encoding="utf-8")
+        monkeypatch.chdir(root)
+        key = os.path.realpath(harbor)
+        settings = {"ingest_roots": str(root)}
+
+        async with Client(graph_server(empty_store, **settings)) as writer:
+            await run_job(writer, "apply_schema_additions", {"schema": "default"})
+        narrow = graph_server(empty_store, scope_document_keys=key, **settings)
+        async with Client(narrow) as client:
+            job = await run_job(client, "add_file", {"path": "./harbor.txt"})
+            listed = await client.call_tool("list_documents", {})
+
+        keys = [row["document_key"] for row in listed.structured_content["result"]]
+        assert job["state"] == "done"
+        assert keys == [key]
+
     async def test_refuses_a_file_outside_the_document_scope(
         self, empty_store: GraphStore, tmp_path: Path
     ) -> None:
