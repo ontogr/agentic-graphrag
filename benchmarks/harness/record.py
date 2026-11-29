@@ -256,6 +256,7 @@ class ExtractionRecord(BaseModel):
         created_at: ISO time of the run.
         dataset: Labeled set name.
         dataset_sha256: Hash of the labeled set file.
+        schema_sha256: Hash of the schema the extractor worked to.
         extractor: Model id and provider of the extractor.
         extractor_settings: Settings that shape the extractor's output.
         code: Code identity, with the commit.
@@ -269,6 +270,7 @@ class ExtractionRecord(BaseModel):
     created_at: str
     dataset: str
     dataset_sha256: str
+    schema_sha256: str
     extractor: ModelInfo
     extractor_settings: dict[str, Any]
     code: CodeIdentity
