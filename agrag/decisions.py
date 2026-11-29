@@ -43,6 +43,7 @@ from agrag.common.data_models.decision import (
     SupportKind,
 )
 from agrag.common.data_models.evidence import FetchOutcome, FetchStatus, VersionStatus
+from agrag.common.data_models.scope import parse_document_scope
 from agrag.common.data_models.task import (
     HISTORY_RECORD_PROPERTY,
     PROJECT_LABEL,
@@ -64,9 +65,18 @@ from agrag.cypher.decision_review import (
     replace_document_supports_query,
     support_history_query,
 )
+from agrag.cypher.decisions_read import (
+    conflict_decisions_query,
+    conflict_keys_query,
+    decision_count_query,
+    decision_review_count_query,
+    decision_review_page_query,
+    decision_search_query,
+)
 from agrag.cypher.documents import lock_current_document_query
 from agrag.cypher.history import (
     append_event_query,
+    cited_decision_ids_query,
     claim_request_query,
     create_decision_query,
     decision_by_id_query,
@@ -76,7 +86,10 @@ from agrag.cypher.history import (
     history_unique_constraints,
     set_event_id_query,
     store_request_result_query,
+    support_source_read_keys_query,
+    union_task_read_keys_query,
 )
+from agrag.cypher.scope import scope_parameters
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
@@ -124,16 +137,80 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
     return Decision.model_validate(raw)
 
 
+def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> set[str]:
+    """Return the document keys of readable fetch outcomes."""
+    return {key for outcome in outcomes if (key := outcome.document_key)}
+
+
 class DecisionTraces:
     """Write and search durable decisions for one configured project."""
 
-    def __init__(self, store: GraphStore, *, project_id: str, agent_id: str) -> None:
-        """Bind decision operations to a project and an author."""
+    def __init__(
+        self,
+        store: GraphStore,
+        *,
+        project_id: str,
+        agent_id: str,
+        scope: frozenset[str] | None = None,
+    ) -> None:
+        """Bind decision operations to a project and an author.
+
+        Args:
+            store: The graph store holding decisions and their tasks.
+            project_id: The project every operation is scoped to.
+            agent_id: The author recorded on new decisions.
+            scope: Document scope for reads and writes. None allows every task.
+        """
         self._store = store
         self._project_id = project_id
         self._agent_id = agent_id
+        self._scope = parse_document_scope(scope) if scope is not None else None
         self._schema_ready = False
         self._schema_lock = asyncio.Lock()
+
+    async def _source_read_keys(
+        self, tx: GraphStoreTransaction, supports: Sequence[SupportInput]
+    ) -> set[str]:
+        """Collect read keys recorded on the tasks behind cited supports.
+
+        Event supports name a task and sequence. Decision supports name a
+        decision id, and the walk repeats over the decisions that cite those
+        decisions until no new id appears, so a citation cannot escape scope
+        through an older task.
+        """
+        event_refs = [
+            {"task_name": item.task_name, "seq": item.seq}
+            for item in supports
+            if isinstance(item, EventSupportInput)
+        ]
+        decision_ids = {
+            item.decision_id
+            for item in supports
+            if isinstance(item, DecisionSupportInput)
+        }
+        keys: set[str] = set()
+        visited: set[str] = set()
+        while event_refs or (decision_ids - visited):
+            pending = sorted(decision_ids - visited)
+            visited.update(pending)
+            rows = await tx.execute_read(
+                support_source_read_keys_query(),
+                {
+                    "project_id": self._project_id,
+                    "event_refs": event_refs,
+                    "decision_ids": pending,
+                },
+            )
+            for row in rows:
+                keys.update(row["keys"] or [])
+            event_refs = []
+            if pending:
+                cited = await tx.execute_read(
+                    cited_decision_ids_query(),
+                    {"project_id": self._project_id, "decision_ids": pending},
+                )
+                decision_ids.update(str(row["decision_id"]) for row in cited)
+        return keys
 
     async def record_decision(
         self,
@@ -323,10 +400,14 @@ class DecisionTraces:
         )
 
     async def get_decision(self, decision_id: UUID) -> DecisionLookup:
-        """Read a decision only when it belongs to this project."""
+        """Read a decision only when its task is visible in this project."""
         rows = await self._store.execute_read(
             decision_by_id_query(),
-            {"project_id": self._project_id, "id": str(decision_id)},
+            {
+                "project_id": self._project_id,
+                "id": str(decision_id),
+                **scope_parameters(self._scope),
+            },
         )
         return DecisionLookup(
             found=bool(rows), decision=_decision_from_row(rows[0]) if rows else None
@@ -377,6 +458,7 @@ class DecisionTraces:
                 "id": str(decision_id),
                 "after_ordinal": after_ordinal,
                 "limit": size + 1,
+                **scope_parameters(self._scope),
             },
         )
         return SupportHistoryPage(
@@ -408,41 +490,13 @@ class DecisionTraces:
             The decisions in the page, the total count, and whether more exist.
         """
         size = max(1, min(limit, DECISION_PAGE_LIMIT))
+        scoped = {"project_id": self._project_id, **scope_parameters(self._scope)}
         rows = await self._store.execute_read(
-            f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            f"project_id: $project_id}})-[:{MADE}]->"
-            f"(d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "status: 'active'}) "
-            f"MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id}) "
-            "WHERE (d.review_state = 'needs_review' OR "
-            "p.review_incomplete) "
-            "AND ($task_name IS NULL OR t.name = $task_name) "
-            f"OPTIONAL MATCH (d)-[:{HAS_SUPPORT}]->"
-            f"(s:{SUPPORT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, current: true}}) "
-            "WITH t, d, p, s ORDER BY s.current DESC, s.ordinal "
-            "WITH t, d, p, collect(s) AS supports "
-            "RETURN d AS decision, supports, t.name AS task_name, "
-            "p.review_incomplete AS review_incomplete "
-            "ORDER BY d.created_at DESC LIMIT $limit",
-            {
-                "project_id": self._project_id,
-                "task_name": task_name,
-                "limit": size + 1,
-            },
+            decision_review_page_query(),
+            {**scoped, "task_name": task_name, "limit": size + 1},
         )
         count_rows = await self._store.execute_read(
-            f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            f"project_id: $project_id}})-[:{MADE}]->"
-            f"(d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "status: 'active'}) "
-            f"MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id}) "
-            "WHERE (d.review_state = 'needs_review' OR "
-            "p.review_incomplete) "
-            "AND ($task_name IS NULL OR t.name = $task_name) "
-            "RETURN count(d) AS count",
-            {"project_id": self._project_id, "task_name": task_name},
+            decision_review_count_query(), {**scoped, "task_name": task_name}
         )
         count = int(count_rows[0]["count"])
         decisions = [_decision_from_row(row) for row in rows[:size]]
@@ -453,32 +507,20 @@ class DecisionTraces:
     async def list_decisions(
         self, task_name: str, *, include_history: bool = True
     ) -> DecisionPageLookup:
-        """List decisions for a task, including lifecycle history by default."""
+        """List decisions for a visible task, including history by default."""
+        scoped = {
+            "project_id": self._project_id,
+            "task_name": task_name,
+            "include_history": include_history,
+            **scope_parameters(self._scope),
+        }
         rows = await self._store.execute_read(
-            decision_page_query(),
-            {
-                "project_id": self._project_id,
-                "task_name": task_name,
-                "limit": DECISION_PAGE_LIMIT + 1,
-                "include_history": include_history,
-            },
+            decision_page_query(), {**scoped, "limit": DECISION_PAGE_LIMIT + 1}
         )
-        count_rows = await self._store.execute_read(
-            f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id, name: $task_name})"
-            f"-[:{MADE}]->(d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-            "WHERE $include_history OR d.status = 'active' RETURN count(d) AS count",
-            {
-                "project_id": self._project_id,
-                "task_name": task_name,
-                "include_history": include_history,
-            },
-        )
+        count_rows = await self._store.execute_read(decision_count_query(), scoped)
         if not rows:
-            task = await self._store.execute_read(
-                find_task_query(), {"project_id": self._project_id, "name": task_name}
-            )
-            return DecisionPageLookup(found=bool(task))
+            task = await self._store.execute_read(find_task_query(), scoped)
+            return DecisionPageLookup(found=bool(task) and bool(task[0]["visible"]))
         decisions = [_decision_from_row(row) for row in rows]
         count = int(count_rows[0]["count"])
         return DecisionPageLookup(
@@ -493,28 +535,17 @@ class DecisionTraces:
     async def search_decisions(
         self, query: str, *, task_name: str | None = None, limit: int = 20
     ) -> list[DecisionHit]:
-        """Find same-project decisions as precedents, with their task context."""
+        """Find same-project decisions as precedents, with their task context.
+
+        Visibility is applied inside the query before the row limit, so a
+        hidden decision cannot push a visible one out of the page.
+        """
         size = max(1, min(limit, MAX_DECISIONS))
         call = await self._store.fulltext_search_call(
             label=DECISION_LABEL, properties=DECISION_TEXT_PROPERTIES
         )
         rows = await self._store.execute_read(
-            f"{call.text} "
-            f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            f"project_id: $project_id}})-[:{MADE}]->(node) "
-            f"WHERE node:{DECISION_LABEL} AND node.{HISTORY_RECORD_PROPERTY} = true "
-            "AND node.status = 'active' "
-            "AND ($task_name IS NULL OR t.name = $task_name) "
-            f"OPTIONAL MATCH (node)-[:{HAS_SUPPORT}]->"
-            f"(s:{SUPPORT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, current: true}}) "
-            f"OPTIONAL MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id}) "
-            "WITH node, score, t, p, s ORDER BY s.current DESC, s.ordinal "
-            "WITH node, score, t, p, collect(s) AS supports "
-            "RETURN node AS decision, supports, t.name AS task_name, "
-            "t.goal AS task_goal, score, "
-            "coalesce(p.review_incomplete, false) AS review_incomplete "
-            "ORDER BY score DESC LIMIT $limit",
+            decision_search_query(call.text),
             {
                 **call.params,
                 "fulltext_terms": query,
@@ -522,6 +553,7 @@ class DecisionTraces:
                 "project_id": self._project_id,
                 "task_name": task_name,
                 "limit": size + 1,
+                **scope_parameters(self._scope),
             },
         )
         return [
@@ -531,40 +563,15 @@ class DecisionTraces:
 
     async def list_conflicts(self) -> ConflictList:
         """List active same-choice decisions with different conclusions."""
-        rows = await self._store.execute_read(
-            f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            f"project_id: $project_id}})-[:{MADE}]->"
-            f"(d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "status: 'active'}) "
-            "WITH d.choice_key AS choice_key, collect(d) AS decisions, "
-            "collect(DISTINCT d.conclusion) AS conclusions, "
-            "collect(DISTINCT t.name) AS task_names "
-            "WHERE size(conclusions) > 1 AND size(task_names) > 1 "
-            "RETURN choice_key, [d IN decisions[..51] | d.id] AS ids, "
-            "size(decisions) AS count "
-            "ORDER BY choice_key LIMIT 51",
-            {"project_id": self._project_id},
-        )
+        scoped = {"project_id": self._project_id, **scope_parameters(self._scope)}
+        rows = await self._store.execute_read(conflict_keys_query(), scoped)
         groups = []
         for row in rows[:50]:
             ids = row["ids"][:50]
             decisions = []
             if ids:
                 found = await self._store.execute_read(
-                    f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-                    f"project_id: $project_id}})-[:{MADE}]->"
-                    f"(d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-                    "WHERE d.id IN $ids "
-                    f"OPTIONAL MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
-                    "project_id: $project_id}) "
-                    f"OPTIONAL MATCH (d)-[:{HAS_SUPPORT}]->"
-                    f"(s:{SUPPORT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-                    "current: true}) "
-                    "WITH d, t, p, s ORDER BY s.current DESC, s.ordinal "
-                    "WITH d, t, p, collect(s) AS supports "
-                    "RETURN d AS decision, supports, t.name AS task_name, "
-                    "coalesce(p.review_incomplete, false) AS review_incomplete",
-                    {"project_id": self._project_id, "ids": ids},
+                    conflict_decisions_query(), {**scoped, "ids": ids}
                 )
                 decisions = [_decision_from_row(item) for item in found]
             groups.append(
@@ -593,13 +600,27 @@ class DecisionTraces:
         explanation: str | None,
     ) -> RecordDecisionResult:
         task_rows = await tx.execute_read(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id, name: $name}) RETURN t",
-            {"project_id": self._project_id, "name": task_name},
+            find_task_query(),
+            {
+                "project_id": self._project_id,
+                "name": task_name,
+                **scope_parameters(self._scope),
+            },
         )
-        if not task_rows:
+        if not task_rows or not task_rows[0]["visible"]:
             raise _DecisionRefusedError(WriteErrorCode.TASK_NOT_FOUND)
-        task = task_rows[0]["t"]
+        task = task_rows[0]
+        keys = _outcome_keys(fetched) | _outcome_keys(consulted)
+        keys |= await self._source_read_keys(tx, supports)
+        if keys:
+            await tx.execute_write(
+                union_task_read_keys_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_name": task_name,
+                    "keys": sorted(keys),
+                },
+            )
         await tx.execute_write(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) "
@@ -788,7 +809,7 @@ class DecisionTraces:
             recorded=True, decision=await self._get_decision_tx(tx, str(decision_id))
         )
 
-    async def _reaffirm(
+    async def _reaffirm(  # noqa: PLR0912
         self,
         tx: GraphStoreTransaction,
         decision_id: UUID,
@@ -802,6 +823,16 @@ class DecisionTraces:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
         if lookup.status is not DecisionStatus.ACTIVE:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_ACTIVE)
+        keys = _outcome_keys(fetched)
+        if keys:
+            await tx.execute_write(
+                union_task_read_keys_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_name": lookup.task_name,
+                    "keys": sorted(keys),
+                },
+            )
         await tx.execute_write(
             f"MATCH (d:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) "
@@ -1140,7 +1171,12 @@ class DecisionTraces:
         self, tx: GraphStoreTransaction, decision_id: str
     ) -> Decision | None:
         rows = await tx.execute_read(
-            decision_by_id_query(), {"project_id": self._project_id, "id": decision_id}
+            decision_by_id_query(),
+            {
+                "project_id": self._project_id,
+                "id": decision_id,
+                **scope_parameters(self._scope),
+            },
         )
         return _decision_from_row(rows[0]) if rows else None
 

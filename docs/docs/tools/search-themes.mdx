@@ -103,6 +103,7 @@ A call returns a `ThemeResult`.
 | `truncated` | True when fewer than `limit` themes remained and the candidate read filled its window, so more themes may exist. |
 | `index_state` | `ready`, `not_ready`, or `null` when no index was checked. |
 | `failures` | The legs that failed. Each one has the leg and a message. |
+| `unmatched_scope` | Scope keys and folder prefixes that matched no stored document. |
 
 Each theme has these fields.
 

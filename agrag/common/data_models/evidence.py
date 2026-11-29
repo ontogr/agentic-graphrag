@@ -297,6 +297,8 @@ class EvidenceSearchResult(BaseModel):
         reranked: True when a reranker reordered the hits. Each hit's score is
             then the cross-encoder score, whose scale differs from the fused
             score.
+        unmatched_scope: Scope keys and prefixes that matched no stored
+            document. It explains an empty result that is caused by a wrong key.
     """
 
     status: EvidenceSearchStatus
@@ -305,6 +307,7 @@ class EvidenceSearchResult(BaseModel):
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
     reranked: bool = False
+    unmatched_scope: list[str] = Field(default_factory=list)
 
 
 class FetchStatus(StrEnum):

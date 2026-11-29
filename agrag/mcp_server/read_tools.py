@@ -1,9 +1,11 @@
 """Register bounded evidence, history, and decision read tools."""
 
+import asyncio
 from typing import Annotated, Any
 from uuid import UUID
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
@@ -66,7 +68,8 @@ from agrag.evidence.contract import (
 )
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
-from agrag.mcp_server.results import bounded_result
+from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
+from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
@@ -89,6 +92,7 @@ def register_evidence_read_tools(
     *,
     retrieval_settings: RetrievalSettings,
     timeout: float,
+    attribution_history: ConversationHistory | None = None,
 ) -> None:
     """Register scoped evidence search, exploration and navigation tools.
 
@@ -100,21 +104,24 @@ def register_evidence_read_tools(
         vector_store: Optional external vector store for semantic legs.
         retrieval_settings: Fusion and rerank configuration for the searches.
         timeout: Store-read timeout in seconds for each evidence operation.
+        attribution_history: Service used to persist delivered reads on a task,
+            or None when the server has no writable history.
     """
 
     @server.tool(
         annotations=_READ_ONLY,
         description=ENTITY_SEARCH,
     )
-    async def entity_search(
+    async def entity_search(  # noqa: PLR0917
         query: Query,
         labels: Labels = None,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
     ) -> Annotated[CallToolResult, EntityResult]:
         """Find entities using only the configured document scope."""
-        return await _bounded(
+        return await _bounded_attributed(
             settings,
             entity_search_evidence(
                 store,
@@ -129,21 +136,24 @@ def register_evidence_read_tools(
                 settings=retrieval_settings,
                 timeout=timeout,
             ),
+            task_name=task_name,
+            history=attribution_history,
         )
 
     @server.tool(
         annotations=_READ_ONLY,
         description=EXPLORE_RELATIONSHIPS,
     )
-    async def explore_relationships(
+    async def explore_relationships(  # noqa: PLR0917
         entity_id: EntityId,
         depth: ExploreDepth = 1,
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
+        task_name: str | None = None,
     ) -> Annotated[CallToolResult, ExplorationResult]:
         """Explore relations without allowing the caller to widen source scope."""
-        return await _bounded(
+        return await _bounded_attributed(
             settings,
             explore_relationships_evidence(
                 store,
@@ -155,6 +165,8 @@ def register_evidence_read_tools(
                 max_edges=max_edges,
                 timeout=timeout,
             ),
+            task_name=task_name,
+            history=attribution_history,
         )
 
     @server.tool(
@@ -166,9 +178,10 @@ def register_evidence_read_tools(
         relation: NavigationRelation,
         limit: SearchLimit = DEFAULT_NAV_LIMIT,
         max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
+        task_name: str | None = None,
     ) -> Annotated[CallToolResult, NavigationResult]:
         """Read neighboring passages within the trusted document scope."""
-        return await _bounded(
+        return await _bounded_attributed(
             settings,
             navigate_document_tree_evidence(
                 store,
@@ -179,6 +192,8 @@ def register_evidence_read_tools(
                 max_chars=max_chars,
                 timeout=timeout,
             ),
+            task_name=task_name,
+            history=attribution_history,
         )
 
     @server.tool(
@@ -189,9 +204,10 @@ def register_evidence_read_tools(
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
     ) -> Annotated[CallToolResult, ThemeResult]:
         """Find themes using only the configured document scope."""
-        return await _bounded(
+        return await _bounded_attributed(
             settings,
             search_themes_evidence(
                 store,
@@ -204,6 +220,8 @@ def register_evidence_read_tools(
                 settings=retrieval_settings,
                 timeout=timeout,
             ),
+            task_name=task_name,
+            history=attribution_history,
         )
 
 
@@ -218,10 +236,16 @@ def register_history_read_tools(
         settings: Trusted project identity and output limits.
     """
     history = ConversationHistory(
-        store, project_id=settings.project_id, agent_id=settings.agent_id
+        store,
+        project_id=settings.project_id,
+        agent_id=settings.agent_id,
+        scope=settings.scope,
     )
     decisions = DecisionTraces(
-        store, project_id=settings.project_id, agent_id=settings.agent_id
+        store,
+        project_id=settings.project_id,
+        agent_id=settings.agent_id,
+        scope=settings.scope,
     )
 
     @server.tool(
@@ -358,3 +382,21 @@ async def _bounded(settings: McpServerSettings, operation: Any) -> CallToolResul
     return await bounded_result(
         settings.request_deadline_seconds, settings.max_response_chars, operation
     )
+
+
+async def _bounded_attributed(
+    settings: McpServerSettings,
+    operation: Any,
+    *,
+    task_name: str | None,
+    history: ConversationHistory | None,
+) -> CallToolResult:
+    """Bound a read, then attribute only the passages that were delivered."""
+    try:
+        async with asyncio.timeout(settings.request_deadline_seconds):
+            value = await operation
+    except TimeoutError:
+        raise ToolError("tool operation deadline exceeded") from None
+    response = bounded_value(settings.max_response_chars, value)
+    await attribute_read(history, task_name, delivered_document_keys(value))
+    return response

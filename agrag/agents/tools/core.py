@@ -85,6 +85,11 @@ def _refusal_message(error: str | None) -> str | None:
     return _SUPPORT_REFUSAL_MESSAGES.get(error)
 
 
+def _note_read_keys(run_state: RunState, keys: Sequence[str | None]) -> None:
+    """Record the document keys of text delivered to the run."""
+    run_state.read_document_keys.update(key for key in keys if key)
+
+
 def make_core_tools(  # noqa: PLR0915
     *,
     graph_store: GraphStore,
@@ -105,6 +110,7 @@ def make_core_tools(  # noqa: PLR0915
     """Bind evidence, history, and decision tools to one trusted task scope."""
     from langchain_core.tools import tool  # noqa: PLC0415
 
+    bound_task_name = task_name
     run_state = RunState(
         max_tool_calls=max_tool_calls,
         fetched_ids=fetched_ids,
@@ -121,6 +127,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find in-scope source passages and return their evidence ids."""
@@ -141,6 +148,7 @@ def make_core_tools(  # noqa: PLR0915
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated
             )
+            _note_read_keys(run_state, [hit.document_key for hit in found.hits])
             return found.model_dump_json()
 
     search_evidence_tool.handle_validation_error = validation_message
@@ -151,6 +159,7 @@ def make_core_tools(  # noqa: PLR0915
     async def fetch_evidence_tool(
         evidence_ids: EvidenceIds,
         max_chars: FetchMaxChars = None,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Fetch exact passage text for evidence ids returned by discovery."""
@@ -181,13 +190,16 @@ def make_core_tools(  # noqa: PLR0915
                     FetchStatus.PARTIAL,
                 }:
                     run_state.retrieval_failed = True
+            _note_read_keys(
+                run_state, [outcome.document_key for outcome in result.outcomes]
+            )
             valid_ids = [
                 o.evidence_id for o in result.outcomes if o.status is FetchStatus.OK
             ]
             if valid_ids:
                 await record_event_or_flag(
                     history,
-                    task_name,
+                    task_name or bound_task_name,
                     run_state,
                     EventKind.NOTE,
                     name="fetched_evidence",
@@ -198,11 +210,12 @@ def make_core_tools(  # noqa: PLR0915
     fetch_evidence_tool.handle_validation_error = validation_message
 
     @tool("navigate_document_tree", description=NAVIGATE_DOCUMENT_TREE)
-    async def navigate_evidence(
+    async def navigate_evidence(  # noqa: PLR0917
         evidence_id: EvidenceId,
         relation: NavigationRelation,
         limit: SearchLimit = DEFAULT_NAV_LIMIT,
         max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Read nearby passages in the same document version."""
@@ -219,17 +232,19 @@ def make_core_tools(  # noqa: PLR0915
             run_state.retrieval_failed |= (
                 result.status.value == "failed" or result.truncated
             )
+            _note_read_keys(run_state, [item.document_key for item in result.items])
             return result.model_dump_json()
 
     navigate_evidence.handle_validation_error = validation_message
 
     @tool("entity_search", description=ENTITY_SEARCH)
-    async def search_entities(
+    async def search_entities(  # noqa: PLR0917
         query: Query,
         labels: Labels = None,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
@@ -252,17 +267,26 @@ def make_core_tools(  # noqa: PLR0915
                 result.status.value not in {"ok", "no_match", "empty_scope"}
                 or result.truncated
             )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for hit in result.hits
+                    for passage in hit.support
+                ],
+            )
             return result.model_dump_json()
 
     search_entities.handle_validation_error = validation_message
 
     @tool("explore_relationships", description=EXPLORE_RELATIONSHIPS)
-    async def explore_relationships_tool(
+    async def explore_relationships_tool(  # noqa: PLR0917
         entity_id: EntityId,
         depth: ExploreDepth = 1,
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
+        task_name: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
@@ -281,6 +305,14 @@ def make_core_tools(  # noqa: PLR0915
             run_state.retrieval_failed |= result.status.value == "failed" or bool(
                 result.truncated_by
             )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for edge in result.edges
+                    for passage in edge.evidence
+                ],
+            )
             return result.model_dump_json()
 
     explore_relationships_tool.handle_validation_error = validation_message
@@ -290,6 +322,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find themes that span many documents, with their supporting passages."""
@@ -309,6 +342,14 @@ def make_core_tools(  # noqa: PLR0915
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated
             )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for theme in found.themes
+                    for passage in theme.passages
+                ],
+            )
             return found.model_dump_json()
 
     search_themes_tool.handle_validation_error = validation_message
@@ -321,7 +362,7 @@ def make_core_tools(  # noqa: PLR0915
         """Check that evidence ids were fetched in the permitted scope."""
         with tool_span_context(callbacks):
             result = await check_citations(
-                evidence_ids, run_state.fetched_ids, scope=scope
+                graph_store, evidence_ids, run_state.fetched_ids, scope=scope
             )
             return result.model_dump_json()
 

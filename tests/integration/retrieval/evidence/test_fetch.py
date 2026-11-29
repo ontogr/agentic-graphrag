@@ -342,3 +342,18 @@ class TestFetchScopeAndLimits:
         assert outcome.status is FetchStatus.TRUNCATED
         assert outcome.text == GOLD_SENTENCE[:10]
         assert outcome.covered_range == (_GOLD_START, _GOLD_START + 10)
+
+    async def test_folder_prefix_allows_fetch_of_documents_under_it(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A fetch succeeds when a folder prefix covers the passage's document."""
+        evidence_id = span_evidence_id(
+            evidence_env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END
+        )
+
+        outcome = await _fetch_one(
+            evidence_env, evidence_id, scope_keys=frozenset({evidence_env.key("")})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == GOLD_SENTENCE

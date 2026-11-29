@@ -38,6 +38,25 @@ async def bounded_result(
             value = await operation
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
+    return bounded_value(response_limit, value)
+
+
+def bounded_value(response_limit: int, value: Any) -> CallToolResult:
+    """Apply the size cap to an already-computed value and build the tool result.
+
+    A caller that needs to act on a value only when it is delivered uses this
+    after its own success checks, then attributes the delivered passages.
+
+    Args:
+        response_limit: The most characters the sent result may take.
+        value: The fully computed result.
+
+    Returns:
+        The result with the value as structured content.
+
+    Raises:
+        ToolError: The result exceeds the configured response limit.
+    """
     structured = to_jsonable_python(value, by_alias=True)
     if not isinstance(structured, dict):
         # Match the wrapped output schema that the SDK advertises for lists.

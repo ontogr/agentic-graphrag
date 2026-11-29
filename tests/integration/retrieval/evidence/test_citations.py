@@ -42,10 +42,13 @@ async def _fetched_ids(env: EvidenceEnv, evidence_ids: list[str]) -> list[str]:
 
 
 async def _verdicts(
-    cited: list[str], fetched: list[str], scope: frozenset[str]
+    env: EvidenceEnv,
+    cited: list[str],
+    fetched: list[str],
+    scope: frozenset[str],
 ) -> list[CitationVerdict]:
     """Return the verdicts for cited ids in order."""
-    result = await check_citations(cited, fetched, scope=scope)
+    result = await check_citations(env.store, cited, fetched, scope=scope)
     checks = result.checks
     assert [check.cited_id for check in checks] == cited
     return [check.verdict for check in checks]
@@ -60,7 +63,10 @@ class TestCitationVerdicts:
         fetched = await _fetched_ids(evidence_env, [gold])
 
         verdicts = await _verdicts(
-            [gold], fetched, frozenset({evidence_env.keep, evidence_env.viber})
+            evidence_env,
+            [gold],
+            fetched,
+            frozenset({evidence_env.keep, evidence_env.viber}),
         )
 
         assert verdicts == [CitationVerdict.VALID]
@@ -70,6 +76,7 @@ class TestCitationVerdicts:
     ) -> None:
         """An invented string that does not decode is malformed."""
         verdicts = await _verdicts(
+            evidence_env,
             ["ev1:s:made-up:0123456789abcdef:1-5"],
             [],
             frozenset({evidence_env.keep}),
@@ -91,7 +98,9 @@ class TestCitationVerdicts:
             )
         )
 
-        verdicts = await _verdicts([invented], [], frozenset({evidence_env.keep}))
+        verdicts = await _verdicts(
+            evidence_env, [invented], [], frozenset({evidence_env.keep})
+        )
 
         assert verdicts == [CitationVerdict.UNAVAILABLE]
 
@@ -106,7 +115,7 @@ class TestCitationVerdicts:
         fetched = await _fetched_ids(evidence_env, [gold])
 
         verdicts = await _verdicts(
-            [never_fetched], fetched, frozenset({evidence_env.keep})
+            evidence_env, [never_fetched], fetched, frozenset({evidence_env.keep})
         )
 
         assert verdicts == [CitationVerdict.NOT_FETCHED]
@@ -118,7 +127,9 @@ class TestCitationVerdicts:
         gold = span_evidence_id(evidence_env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END)
         fetched = await _fetched_ids(evidence_env, [gold])
 
-        verdicts = await _verdicts([gold], fetched, frozenset({evidence_env.viber}))
+        verdicts = await _verdicts(
+            evidence_env, [gold], fetched, frozenset({evidence_env.viber})
+        )
 
         assert verdicts == [CitationVerdict.UNAVAILABLE]
 
@@ -134,7 +145,9 @@ class TestCitationVerdicts:
         )
         fetched = await _fetched_ids(evidence_env, [fetched_id])
 
-        verdicts = await _verdicts([narrower], fetched, frozenset({evidence_env.keep}))
+        verdicts = await _verdicts(
+            evidence_env, [narrower], fetched, frozenset({evidence_env.keep})
+        )
 
         assert verdicts == [CitationVerdict.VALID]
 
@@ -150,7 +163,9 @@ class TestCitationVerdicts:
         )
         fetched = await _fetched_ids(evidence_env, [fetched_id])
 
-        verdicts = await _verdicts([wider], fetched, frozenset({evidence_env.keep}))
+        verdicts = await _verdicts(
+            evidence_env, [wider], fetched, frozenset({evidence_env.keep})
+        )
 
         assert verdicts == [CitationVerdict.NOT_FETCHED]
 
@@ -161,7 +176,7 @@ class TestCitationVerdicts:
         gold = span_evidence_id(evidence_env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END)
 
         verdicts = await _verdicts(
-            [gold], ["ev1:s:garbage"], frozenset({evidence_env.keep})
+            evidence_env, [gold], ["ev1:s:garbage"], frozenset({evidence_env.keep})
         )
 
         assert verdicts == [CitationVerdict.NOT_FETCHED]

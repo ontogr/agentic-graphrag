@@ -36,6 +36,8 @@ class RunState:
         retrieval_failed: Whether a search leg failed or a result was truncated.
         fetched_ids: Evidence ids fetched in this run with complete text.
         fetches: Fetch outcomes by evidence id.
+        read_document_keys: Keys of documents whose text this run delivered.
+            They are recorded on the task with every event.
         open_steps: Steps this run set in progress and has not yet resolved,
             by name, with their kind.
     """
@@ -48,6 +50,7 @@ class RunState:
     retrieval_failed: bool = False
     fetched_ids: list[str] = field(default_factory=list)
     fetches: dict[str, Any] = field(default_factory=dict)
+    read_document_keys: set[str] = field(default_factory=set)
     open_steps: dict[str, StepKind] = field(default_factory=dict)
 
     def fail_recording(self, description: str) -> None:
@@ -93,6 +96,7 @@ async def record_event_or_flag(
                 role=role,
                 name=name,
                 payload=payload,
+                read_document_keys=sorted(run_state.read_document_keys),
                 request_id=request_id,
             )
         except Exception as exc:  # noqa: BLE001 - a store error must end up in the result

@@ -25,11 +25,11 @@ from agrag.common.data_models.decision import (
     SupportInput,
 )
 from agrag.common.data_models.evidence import FetchOutcome
+from agrag.common.data_models.scope import DocumentScope, parse_document_scope
 from agrag.common.data_models.task import (
     EVENT_LABEL,
     HAS_EVENT,
     HAS_STEP,
-    HISTORY_RECORD_PROPERTY,
     PROJECT_LABEL,
     REQUEST_LABEL,
     STEP_LABEL,
@@ -72,9 +72,13 @@ from agrag.cypher.history import (
     store_request_result_query,
     task_conflict_decisions_query,
     task_conflict_keys_query,
+    task_decision_count_query,
+    task_decision_page_query,
     task_review_decisions_query,
+    union_task_read_keys_query,
     upsert_step_query,
 )
+from agrag.cypher.scope import scope_parameters
 from agrag.decisions import DecisionTraces, _decision_from_row
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
@@ -204,6 +208,11 @@ def _uuid(*parts: str | int | UUID) -> UUID:
     return uuid5(NAMESPACE_OID, json.dumps([str(part) for part in parts]))
 
 
+def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> list[str]:
+    """Return the document keys of readable fetch outcomes."""
+    return [key for outcome in outcomes if (key := outcome.document_key)]
+
+
 def _digest(operation: str, arguments: Mapping[str, Any]) -> str:
     """Hash an operation name with its arguments in canonical JSON form."""
     body = json.dumps(
@@ -215,12 +224,26 @@ def _digest(operation: str, arguments: Mapping[str, Any]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-async def _find_task(reader: _Reader, project_id: str, name: str) -> Task | None:
-    """Read one task of a project by name, or return None when it is absent."""
+async def _find_task(
+    reader: _Reader,
+    project_id: str,
+    name: str,
+    *,
+    scope: DocumentScope | None = None,
+    visible_only: bool = True,
+) -> Task | None:
+    """Read one task of a project by name, or return None when it is absent.
+
+    A reader skips a task hidden by the scope. A writer asks for the row without
+    that filter so a hidden task still blocks a duplicate name.
+    """
     rows = await reader.execute_read(
-        find_task_query(), {"project_id": project_id, "name": name}
+        find_task_query(),
+        {"project_id": project_id, "name": name, **scope_parameters(scope)},
     )
     if not rows:
+        return None
+    if visible_only and not rows[0]["visible"]:
         return None
     return Task.model_validate(rows[0])
 
@@ -235,7 +258,14 @@ class ConversationHistory:
 
     """
 
-    def __init__(self, store: GraphStore, *, project_id: str, agent_id: str) -> None:
+    def __init__(
+        self,
+        store: GraphStore,
+        *,
+        project_id: str,
+        agent_id: str,
+        scope: frozenset[str] | None = None,
+    ) -> None:
         """Bind the store to one project and one agent.
 
         Args:
@@ -243,10 +273,13 @@ class ConversationHistory:
             project_id: The project every operation is scoped to. Use a value
                 from trusted configuration.
             agent_id: The author recorded on tasks and events.
+            scope: Document scope for reads and writes. None allows every
+                task, which keeps direct Python callers working.
         """
         self._store = store
         self._project_id = project_id
         self._agent_id = agent_id
+        self._scope = parse_document_scope(scope) if scope is not None else None
         self._schema_ready = False
         self._schema_lock = asyncio.Lock()
 
@@ -282,6 +315,7 @@ class ConversationHistory:
         role: str | None = None,
         name: str | None = None,
         payload: str,
+        read_document_keys: Sequence[str] = (),
         request_id: str | None = None,
     ) -> RecordEventResult:
         """Append one raw event to a task.
@@ -295,6 +329,8 @@ class ConversationHistory:
             role: The speaker role for a message, or None.
             name: The tool or source name for a tool event, or None.
             payload: The event text.
+            read_document_keys: Document keys the caller read to produce this
+                event. They are persisted on the task for scope checks.
             request_id: Optional id of at most 64 characters for a safe retry.
 
         Returns:
@@ -313,6 +349,8 @@ class ConversationHistory:
             arguments=arguments,
             request_id=request_id,
             result_type=RecordEventResult,
+            task_name=task_name,
+            read_document_keys=read_document_keys,
             effect=lambda tx: self._append_event_effect(
                 tx,
                 task_name=task_name,
@@ -322,6 +360,44 @@ class ConversationHistory:
                 bounded=bounded,
             ),
         )
+
+    async def record_read_keys(
+        self, task_name: str, read_document_keys: Sequence[str]
+    ) -> bool:
+        """Persist document keys delivered to a task without writing an event.
+
+        This is the attribution seam used by serving layers that tag a read
+        with a task identity. A task hidden by the scope is not attributed.
+
+        Args:
+            task_name: The task the read contributed to.
+            read_document_keys: Keys of the documents whose text was delivered.
+
+        Returns:
+            True when the keys were recorded, False for a missing or hidden
+            task.
+        """
+        if not read_document_keys:
+            return False
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
+        if task is None:
+            return False
+        await self._ensure_schema()
+
+        async def work(tx: GraphStoreTransaction) -> bool:
+            await tx.execute_write(
+                union_task_read_keys_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_name": task_name,
+                    "keys": sorted(set(read_document_keys)),
+                },
+            )
+            return True
+
+        return bool(await self._store.run_in_transaction(work))
 
     async def set_step(
         self,
@@ -373,6 +449,8 @@ class ConversationHistory:
             arguments=arguments,
             request_id=request_id,
             result_type=SetStepResult,
+            task_name=task_name,
+            read_document_keys=_outcome_keys(fetched_evidence),
             effect=lambda tx: self._set_step_effect(
                 tx,
                 task_name=task_name,
@@ -400,7 +478,9 @@ class ConversationHistory:
             The view when the task exists in this project. Otherwise
             ``found`` is false.
         """
-        task = await _find_task(self._store, self._project_id, task_name)
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
         if task is None:
             return TaskLookup(found=False)
         params = {"project_id": self._project_id, "task_id": str(task.id)}
@@ -416,43 +496,31 @@ class ConversationHistory:
             for row in page_rows
         ]
         steps = [await self._validate_step_result(step) for step in steps]
+        scoped = {**params, **scope_parameters(self._scope)}
         decision_rows = await self._store.execute_read(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id, id: $task_id})"
-            f"-[:MADE]->(d:Decision {{{HISTORY_RECORD_PROPERTY}: true, "
-            "status: 'active'}) "
-            f"MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id}) "
-            f"OPTIONAL MATCH (d)-[:HAS_SUPPORT]->(s:DecisionSupport "
-            f"{{{HISTORY_RECORD_PROPERTY}: true, current: true}}) "
-            "WITH t, d, p, s ORDER BY s.current DESC, s.ordinal "
-            "WITH t, d, p, collect(s) AS supports "
-            "RETURN d AS decision, supports, t.name AS task_name, "
-            "p.review_incomplete AS review_incomplete "
-            "ORDER BY d.created_at DESC LIMIT 21",
-            params,
+            task_decision_page_query(), {**scoped, "limit": 21}
         )
         decisions = [_decision_from_row(row) for row in decision_rows[:20]]
         decision_count = await self._store.execute_read(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project_id, id: $task_id})"
-            f"-[:MADE]->(d:Decision {{{HISTORY_RECORD_PROPERTY}: true, "
-            "status: 'active'}) "
-            "RETURN count(d) AS count",
-            params,
+            task_decision_count_query(), scoped
         )
         review_rows = await self._store.execute_read(
-            task_review_decisions_query(), {**params, "limit": 21}
+            task_review_decisions_query(), {**scoped, "limit": 21}
         )
         review_decisions = [_decision_from_row(row) for row in review_rows[:20]]
         conflict_keys = await self._store.execute_read(
-            task_conflict_keys_query(), {**params, "limit": 11}
+            task_conflict_keys_query(), {**scoped, "limit": 11}
         )
         keys = [row["choice_key"] for row in conflict_keys[:10]]
         conflict_rows = (
             await self._store.execute_read(
                 task_conflict_decisions_query(),
-                {"project_id": self._project_id, "choice_keys": keys, "limit": 101},
+                {
+                    "project_id": self._project_id,
+                    "choice_keys": keys,
+                    "limit": 101,
+                    **scope_parameters(self._scope),
+                },
             )
             if keys
             else []
@@ -493,7 +561,9 @@ class ConversationHistory:
         limit: int = 50,
     ) -> StepPage:
         """Read one bounded page of steps, with a name cursor for continuation."""
-        task = await _find_task(self._store, self._project_id, task_name)
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
         if task is None:
             return StepPage()
         size = max(1, min(limit, STEP_PAGE_LIMIT))
@@ -578,7 +648,9 @@ class ConversationHistory:
             The page. When the task does not exist, ``found`` is false and the
             page is empty.
         """
-        task = await _find_task(self._store, self._project_id, task_name)
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
         if task is None:
             return EventPage(found=False, events=[], truncated=False)
         size = max(1, min(limit, EVENT_PAGE_LIMIT))
@@ -602,7 +674,9 @@ class ConversationHistory:
 
     async def fetch_event(self, task_name: str, seq: int) -> EventLookup:
         """Read one exact event and its redaction state from this project."""
-        task = await _find_task(self._store, self._project_id, task_name)
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
         if task is None:
             return EventLookup(found=False)
         rows = await self._store.execute_read(
@@ -621,6 +695,8 @@ class ConversationHistory:
         request_id: str | None,
         result_type: type[_ResultT],
         effect: Callable[[GraphStoreTransaction], Awaitable[_ResultT]],
+        task_name: str = "",
+        read_document_keys: Sequence[str] = (),
     ) -> _ResultT:
         """Run one write in a transaction and convert refusals to results.
 
@@ -635,6 +711,15 @@ class ConversationHistory:
         digest = _digest(operation, arguments)
 
         async def work(tx: GraphStoreTransaction) -> _ResultT:
+            if task_name and read_document_keys:
+                await tx.execute_write(
+                    union_task_read_keys_query(),
+                    {
+                        "project_id": self._project_id,
+                        "task_name": task_name,
+                        "keys": sorted(set(read_document_keys)),
+                    },
+                )
             if request_id is None:
                 return await effect(tx)
             return await self._claim_and_run(
@@ -723,7 +808,7 @@ class ConversationHistory:
         self, tx: GraphStoreTransaction, task_name: str, goal: str
     ) -> CreateTaskResult:
         """Create the task, or return the existing one when the goal matches."""
-        existing = await _find_task(tx, self._project_id, task_name)
+        existing = await _find_task(tx, self._project_id, task_name, visible_only=False)
         if existing is not None:
             if existing.goal != goal:
                 raise _WriteRefusedError(WriteErrorCode.TASK_EXISTS)
@@ -765,7 +850,7 @@ class ConversationHistory:
         bounded: BoundedPayload,
     ) -> RecordEventResult:
         """Append the event with the next sequence number."""
-        task = await _find_task(tx, self._project_id, task_name)
+        task = await _find_task(tx, self._project_id, task_name, scope=self._scope)
         if task is None:
             raise _WriteRefusedError(WriteErrorCode.TASK_NOT_FOUND)
         recorded_at = datetime.now(UTC)
@@ -819,7 +904,7 @@ class ConversationHistory:
         fetched_evidence: Sequence[FetchOutcome],
     ) -> SetStepResult:
         """Create or update the step, checking the result event first."""
-        task = await _find_task(tx, self._project_id, task_name)
+        task = await _find_task(tx, self._project_id, task_name, scope=self._scope)
         if task is None:
             raise _WriteRefusedError(WriteErrorCode.TASK_NOT_FOUND)
         if state is StepState.COMPLETED and result_event_seq is None:

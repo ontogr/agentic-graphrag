@@ -52,13 +52,14 @@ from agrag.embedding.base import Embedder
 from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     IndexSpec,
+    ResolvedScope,
     chunk_location,
     chunk_reference,
     embedding_matches,
     indexes_ready,
     lucene_terms,
+    resolve_document_scope,
     run_with_timeout,
-    scope_node_ids,
     stored_chunk,
     stores_ready,
 )
@@ -139,7 +140,7 @@ class _Ranked:
     ceiling: bool
 
 
-async def entity_search(
+async def entity_search(  # noqa: PLR0911
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -199,6 +200,13 @@ async def entity_search(
     if not scope:
         return EntityResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
+    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    unmatched = list(resolved.unmatched)
+    if not resolved.all_documents and not resolved.node_ids:
+        return EntityResult(
+            status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
+        )
+
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
@@ -206,7 +214,9 @@ async def entity_search(
         return EntityResult(status=EvidenceSearchStatus.FAILED)
     entity_labels = _entity_labels(indexes, labels, vector_store=vector_store)
     if not entity_labels:
-        return EntityResult(status=EvidenceSearchStatus.NO_MATCH)
+        return EntityResult(
+            status=EvidenceSearchStatus.NO_MATCH, unmatched_scope=unmatched
+        )
 
     legs = _search_legs(mode, vector_store)
     legs, guard_failure, index_state, error = await _semantic_fallback(
@@ -238,7 +248,7 @@ async def entity_search(
         retrieval=retrieval,
         limit=limit,
         candidate_cap=candidate_cap,
-        scope=scope,
+        resolved=resolved,
         support_limit=support_limit,
         timeout=timeout,
     )
@@ -267,6 +277,7 @@ async def entity_search(
         truncated=truncated and len(hits) < limit,
         index_state=index_state,
         failures=([guard_failure] if guard_failure else []) + outcome.leg_failures,
+        unmatched_scope=unmatched,
     )
 
 
@@ -300,7 +311,7 @@ async def _leg_outcome(
     retrieval: RetrievalSettings,
     limit: int,
     candidate_cap: int,
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     support_limit: int,
     timeout: float | None,
 ) -> _LegOutcome:
@@ -348,7 +359,7 @@ async def _leg_outcome(
         }
         try:
             visible = await _load_visible(
-                store, candidate_ids, scope, support_limit, timeout=timeout
+                store, candidate_ids, resolved, support_limit, timeout=timeout
             )
         except Exception:
             _LOGGER.exception("Entity support query failed")
@@ -539,7 +550,7 @@ def _result_status(
     return EvidenceSearchStatus.NO_MATCH
 
 
-async def explore_relationships(
+async def explore_relationships(  # noqa: PLR0911
     store: GraphStore,
     entity_id: str,
     *,
@@ -599,8 +610,12 @@ async def explore_relationships(
     if not scope:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
+    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    if not resolved.all_documents and not resolved.node_ids:
+        return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
+
     try:
-        visible = await _load_visible(store, {entity_id}, scope, 1, timeout=timeout)
+        visible = await _load_visible(store, {entity_id}, resolved, 1, timeout=timeout)
     except Exception:
         _LOGGER.exception("Entity support query failed for an exploration")
         return ExplorationResult(
@@ -613,7 +628,7 @@ async def explore_relationships(
         nodes, edges, bounds = await _walk(
             store,
             entity_id,
-            scope=scope,
+            resolved=resolved,
             relation_types=relation_types,
             depth=depth,
             max_nodes=max_nodes,
@@ -804,7 +819,7 @@ def _ranked(candidates: list[_Candidate], *, ceiling: bool) -> _Ranked:
 async def _load_visible(
     store: GraphStore,
     entity_ids: Iterable[str],
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     support_limit: int,
     timeout: float | None = None,
 ) -> dict[str, _Visible]:
@@ -820,7 +835,8 @@ async def _load_visible(
         entity_mentions_query(),
         {
             "entity_ids": ids,
-            "scope_ids": sorted(scope_node_ids(scope)),
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": resolved.all_documents,
             "support_limit": support_limit,
         },
         timeout=timeout,
@@ -916,7 +932,7 @@ async def _walk(
     store: GraphStore,
     start: str,
     *,
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     relation_types: Sequence[str] | None,
     depth: int,
     max_nodes: int,
@@ -928,7 +944,8 @@ async def _walk(
     One extra step after ``depth`` looks for connections from the last entities
     to entities not yet reached. It only sets the depth bound, and it adds nothing.
     """
-    scope_ids = sorted(scope_node_ids(scope))
+    scope_ids = sorted(resolved.node_ids)
+    all_documents = resolved.all_documents
     types = list(relation_types or [])
     system_types = sorted(RESERVED_RELATION_TYPES)
     visited = {start}
@@ -945,6 +962,7 @@ async def _walk(
                 "relation_types": types,
                 "system_types": system_types,
                 "scope_ids": scope_ids,
+                "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
                 "row_limit": _EXPLORE_ROW_LIMIT + 1,
             },

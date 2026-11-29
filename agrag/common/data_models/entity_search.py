@@ -85,6 +85,8 @@ class EntityResult(BaseModel):
         index_state: Whether the needed indexes were ready. None when no index
             was checked.
         failures: The legs that failed. Empty when every leg ran.
+        unmatched_scope: Scope keys and prefixes that matched no stored
+            document.
     """
 
     status: EvidenceSearchStatus
@@ -92,6 +94,7 @@ class EntityResult(BaseModel):
     truncated: bool = False
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
+    unmatched_scope: list[str] = Field(default_factory=list)
 
 
 class ExplorationStatus(StrEnum):

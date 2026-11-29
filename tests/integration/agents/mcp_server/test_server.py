@@ -7,6 +7,7 @@ functions and from the authored text, never from the server code.
 """
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -415,7 +416,7 @@ class TestEquivalenceWithDirectCalls:
                 client, "check_citations", {"evidence_ids": cited}
             )
 
-        direct = await check_citations(cited, [gold], scope=scope)
+        direct = await check_citations(env.store, cited, [gold], scope=scope)
         verdicts = CitationResult.model_validate(structured).checks
         assert verdicts == direct.checks
         assert [check.verdict for check in verdicts] == [
@@ -816,6 +817,43 @@ def _without_id(outcome: FetchOutcome) -> dict[str, Any]:
 def _text(result: Any) -> str:
     """Return the text of the first content block of a tool result."""
     return result.content[0].text
+
+
+class TestScopeDiagnostics:
+    """The server tells the caller when a scope entry matches no document."""
+
+    async def test_startup_warns_about_a_scope_key_that_matches_no_document(
+        self, evidence_env: EvidenceEnv, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Startup warns about a wrong key but still serves the valid one."""
+        wrong = evidence_env.key("missing")
+        settings = McpServerSettings(
+            scope_document_keys=f"{evidence_env.keep},{wrong}", _env_file=None
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        with caplog.at_level(logging.WARNING):
+            async with Client(server) as client:
+                await client.list_tools()
+
+        assert wrong in caplog.text
+
+    async def test_search_result_lists_unmatched_scope_entries(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A search through the server carries the unmatched scope key."""
+        wrong = evidence_env.key("missing")
+        settings = McpServerSettings(
+            scope_document_keys=f"{evidence_env.keep},{wrong}", _env_file=None
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            structured = await _structured(
+                client, "search_evidence", {"query": _LEXICAL_QUERY}
+            )
+
+        assert EvidenceSearchResult.model_validate(structured).unmatched_scope == [
+            wrong
+        ]
 
 
 __all__ = ["EvidenceSearchHit"]

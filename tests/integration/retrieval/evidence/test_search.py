@@ -788,3 +788,49 @@ class TestStaleHitsFillTheWindow:
         assert result.truncated is False
         assert result.hits
         assert {hit.document_key for hit in result.hits} == {live}
+
+
+class TestDocumentScopeGrammar:
+    """Folder prefixes and ``*`` select documents, and wrong keys are listed."""
+
+    async def test_folder_prefix_and_star_entries_search_matching_documents(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A prefix selects every document under it, and ``*`` selects all."""
+        prefix = evidence_env.key("")
+        prefixed = await search_evidence(
+            evidence_env.store,
+            embedder,
+            _QUERY,
+            scope=frozenset({prefix}),
+        )
+        starred = await search_evidence(
+            evidence_env.store,
+            embedder,
+            _QUERY,
+            scope=frozenset({"*"}),
+        )
+
+        assert prefixed.status is EvidenceSearchStatus.OK
+        assert starred.status is EvidenceSearchStatus.OK
+        assert prefixed.hits
+        assert starred.hits
+        assert {hit.document_key for hit in prefixed.hits} <= {
+            evidence_env.keep,
+            evidence_env.viber,
+            evidence_env.harbor,
+        }
+
+    async def test_unmatched_scope_entry_is_listed_on_the_result(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A scope key that matches no stored document is reported to the caller."""
+        wrong = evidence_env.key("does-not-exist")
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            _QUERY,
+            scope=frozenset({wrong}),
+        )
+
+        assert result.unmatched_scope == [wrong]

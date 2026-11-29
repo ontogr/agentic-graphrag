@@ -14,6 +14,7 @@ from agrag.common.data_models.task import (
     PROJECT_LABEL,
     TASK_LABEL,
 )
+from agrag.cypher.scope import visible_task_clause
 
 
 REVIEW_CHILD_PAGE_SIZE = 100
@@ -135,13 +136,16 @@ def support_event_query() -> str:
 
 
 def support_history_query() -> str:
-    """Read support history in creation order with a stable ordinal cursor."""
+    """Read support history in creation order with a stable ordinal cursor.
+
+    The task that made the decision must be visible under the current scope.
+    """
     return (
-        f"MATCH (:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id})-[:MADE]->"
         f"(:Decision {{{HISTORY_RECORD_PROPERTY}: true, id: $id}})"
         f"-[:HAS_SUPPORT]->(s:DecisionSupport {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE s.ordinal > $after_ordinal "
+        f"WHERE {visible_task_clause('t')} AND s.ordinal > $after_ordinal "
         "RETURN s AS support ORDER BY s.ordinal LIMIT $limit"
     )
 

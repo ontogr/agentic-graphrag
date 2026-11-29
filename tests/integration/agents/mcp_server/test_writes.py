@@ -657,3 +657,54 @@ class TestMcpHistoryTools:
             assert result.structured_content["recorded"] is False
             assert result.structured_content["error"] == "result_required"
             assert listed.structured_content["steps"] == []
+
+
+class TestMcpScopeAttribution:
+    """Reads attributed to a task survive a reconnect under a narrower scope."""
+
+    async def test_history_written_under_wider_scope_is_hidden_under_narrower_scope(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A task that read an out-of-scope document is hidden by a second server."""
+        project_id, agent_id = history_identity
+        common = {
+            "project_id": project_id,
+            "agent_id": agent_id,
+            "read_only": False,
+        }
+        wide = build_server(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            McpServerSettings(
+                scope_document_keys=f"{evidence_env.keep},{evidence_env.harbor}",
+                **common,
+            ),
+        )
+        narrow = build_server(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            McpServerSettings(scope_document_keys=evidence_env.keep, **common),
+        )
+        async with Client(wide) as client:
+            created = await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "attributed",
+                    "goal": "Read the harbor log",
+                    "request_id": "attributed-create",
+                },
+            )
+            assert created.structured_content["recorded"] is True
+            await client.call_tool(
+                "search_evidence",
+                {
+                    "query": "lighthouse harbor gasket keeper",
+                    "task_name": "attributed",
+                    "mode": "lexical",
+                },
+            )
+
+        async with Client(narrow) as client:
+            hidden = await client.call_tool("get_task", {"task_name": "attributed"})
+
+        assert hidden.structured_content["found"] is False

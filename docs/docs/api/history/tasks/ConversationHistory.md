@@ -6,7 +6,7 @@ sidebar_label: ConversationHistory
 # `agrag.history.tasks.ConversationHistory` \{#agrag-history-tasks-ConversationHistory}
 
 ```python
-ConversationHistory(store:GraphStore, *, project_id:str, agent_id:str) -> None
+ConversationHistory(store:GraphStore, *, project_id:str, agent_id:str, scope:frozenset[str] | None = None) -> None
 ```
 
 Durable task state for one project, written on behalf of one agent.
@@ -24,6 +24,7 @@ returns `request_id_reused`.
 - [**list_events**](#agrag-history-tasks-ConversationHistory-list_events) – Read events of a task in sequence order, one page at a time.
 - [**list_steps**](#agrag-history-tasks-ConversationHistory-list_steps) – Read one bounded page of steps, with a name cursor for continuation.
 - [**record_event**](#agrag-history-tasks-ConversationHistory-record_event) – Append one raw event to a task.
+- [**record_read_keys**](#agrag-history-tasks-ConversationHistory-record_read_keys) – Persist document keys delivered to a task without writing an event.
 - [**set_step**](#agrag-history-tasks-ConversationHistory-set_step) – Create or update a step of a task.
 
 **Parameters:**
@@ -32,6 +33,8 @@ returns `request_id_reused`.
 - **project_id** (<code>str</code>) – The project every operation is scoped to. Use a value
   from trusted configuration.
 - **agent_id** (<code>str</code>) – The author recorded on tasks and events.
+- **scope** (<code>frozenset\[str\] | None</code>) – Document scope for reads and writes. None allows every
+  task, which keeps direct Python callers working.
 
 ## `create_task` \{#agrag-history-tasks-ConversationHistory-create_task}
 
@@ -112,7 +115,7 @@ Read one bounded page of steps, with a name cursor for continuation.
 ## `record_event` \{#agrag-history-tasks-ConversationHistory-record_event}
 
 ```python
-record_event(task_name:str, kind:EventKind, *, role:str | None = None, name:str | None = None, payload:str, request_id:str | None = None) -> RecordEventResult
+record_event(task_name:str, kind:EventKind, *, role:str | None = None, name:str | None = None, payload:str, read_document_keys:Sequence[str] = (), request_id:str | None = None) -> RecordEventResult
 ```
 
 Append one raw event to a task.
@@ -127,11 +130,34 @@ event records the hash of the full text. No model is called.
 - **role** (<code>str | None</code>) – The speaker role for a message, or None.
 - **name** (<code>str | None</code>) – The tool or source name for a tool event, or None.
 - **payload** (<code>str</code>) – The event text.
+- **read_document_keys** (<code>Sequence\[str\]</code>) – Document keys the caller read to produce this
+  event. They are persisted on the task for scope checks.
 - **request_id** (<code>str | None</code>) – Optional id of at most 64 characters for a safe retry.
 
 **Returns:**
 
 - <code>[RecordEventResult](../../common/data_models/task/RecordEventResult.md)</code> – The event when recorded. Otherwise `task_not_found`.
+
+## `record_read_keys` \{#agrag-history-tasks-ConversationHistory-record_read_keys}
+
+```python
+record_read_keys(task_name:str, read_document_keys:Sequence[str]) -> bool
+```
+
+Persist document keys delivered to a task without writing an event.
+
+This is the attribution seam used by serving layers that tag a read
+with a task identity. A task hidden by the scope is not attributed.
+
+**Parameters:**
+
+- **task_name** (<code>str</code>) – The task the read contributed to.
+- **read_document_keys** (<code>Sequence\[str\]</code>) – Keys of the documents whose text was delivered.
+
+**Returns:**
+
+- <code>bool</code> – True when the keys were recorded, False for a missing or hidden
+- <code>bool</code> – task.
 
 ## `set_step` \{#agrag-history-tasks-ConversationHistory-set_step}
 

@@ -320,6 +320,22 @@ def _names(result: EntityResult) -> list[str]:
 class TestFindEntities:
     """Entity search returns entities with their visible supporting passages."""
 
+    async def test_result_lists_an_unmatched_scope_entry(
+        self, entity_env: EntityEnv
+    ) -> None:
+        """A scope key that matches no document is reported on the result."""
+        wrong = entity_env.key("missing")
+        result = await entity_search(
+            entity_env.store,
+            _KeywordEmbedder(),
+            "aspirin headache",
+            scope=frozenset({entity_env.headache_note, wrong}),
+            labels=[entity_env.drug, entity_env.condition],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+
+        assert result.unmatched_scope == [wrong]
+
     async def test_index_listing_names_the_labels_with_a_vector_index(
         self, entity_env: EntityEnv
     ) -> None:

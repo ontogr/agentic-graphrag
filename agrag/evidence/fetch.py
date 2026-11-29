@@ -16,10 +16,11 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.cypher.evidence import evidence_chunks_query
 from agrag.evidence._shared import (
+    ResolvedScope,
     StoredChunk,
     choose_chunk_set,
     chunk_location,
-    scope_node_ids,
+    resolve_document_scope,
     stored_chunk,
     text_range,
 )
@@ -76,9 +77,13 @@ async def fetch_evidence(
         max_chars = DEFAULT_FETCH_MAX_CHARS
     if max_chars <= 0:
         raise ValueError(f"max_chars must be positive, got {max_chars}")
-    allowed = scope_node_ids(scope)
+    resolved = (
+        await resolve_document_scope(store, scope, timeout=timeout)
+        if scope
+        else ResolvedScope(False, frozenset(), ())
+    )
     outcomes = [
-        await _fetch_one(store, evidence_id, allowed, max_chars, timeout)
+        await _fetch_one(store, evidence_id, resolved, max_chars, timeout)
         for evidence_id in evidence_ids
     ]
     return FetchResult(outcomes=outcomes, truncated=False)
@@ -87,7 +92,7 @@ async def fetch_evidence(
 async def _fetch_one(
     store: GraphStore,
     evidence_id: str,
-    allowed: frozenset[str],
+    resolved: ResolvedScope,
     max_chars: int,
     timeout: float | None,
 ) -> FetchOutcome:
@@ -98,7 +103,7 @@ async def _fetch_one(
         return FetchOutcome(
             evidence_id=evidence_id, status=FetchStatus.MALFORMED, detail=str(exc)
         )
-    if str(reference.document_node_id) not in allowed:
+    if not resolved.allows(str(reference.document_node_id)):
         return _unavailable(evidence_id)
 
     by_chunk = reference.kind is EvidenceKind.CHUNK

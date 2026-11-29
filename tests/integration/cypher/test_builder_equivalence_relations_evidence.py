@@ -522,6 +522,7 @@ class TestRelationsEvidenceEquivalence:
             "relation_types": list(relation_types),
             "system_types": sorted(RESERVED_RELATION_TYPES),
             "scope_ids": self._scope_ids(documents),
+            "all_documents": False,
             "support_limit": 5,
             "row_limit": 100,
         }
