@@ -172,7 +172,7 @@ def job_owner_live_query() -> str:
 
 
 def job_status_query() -> str:
-    """Read a job's status, lease token, closed-edge count and commit progress.
+    """Read a job's status, lease token, refused matches and commit progress.
 
     The commit fields tell a retry whether the commit mark persisted and how
     far the commit got. A missing mark reads as false and zero.
@@ -181,6 +181,7 @@ def job_status_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         "RETURN job.status AS status, job.lease_token AS lease_token, "
         "job.parts_closed AS parts_closed, "
+        "coalesce(job.refused_matches, 0) AS refused_matches, "
         "coalesce(job.commit_started, false) AS commit_started, "
         "coalesce(job.commit_replayed, 0) AS commit_replayed, "
         "coalesce(job.commit_docs_applied, false) AS commit_docs_applied"

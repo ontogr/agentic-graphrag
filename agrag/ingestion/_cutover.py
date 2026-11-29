@@ -56,7 +56,11 @@ from agrag.cypher.relations import (
     retract_document_relation_evidence_query,
 )
 from agrag.cypher.resolution_read import fetch_pending_matches_query
-from agrag.cypher.resolution_write import delete_pending_matches_query
+from agrag.cypher.resolution_write import (
+    delete_pending_matches_query,
+    delete_pending_refused_resolved_query,
+    upsert_matches_query,
+)
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID, read_stored_fingerprint_query
 from agrag.cypher.vector_cleanup import document_chunk_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -80,6 +84,7 @@ from agrag.ingestion.match_blocks import (
     admit_decisions,
     fetch_blocked_partners,
 )
+from agrag.ingestion.reports import AddResult
 from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 from agrag.ingestion.resolved_entities import (
     MatchComponent,
@@ -553,39 +558,78 @@ async def apply_plan_after_fold(
     return parts_closed
 
 
-async def _admit_pending_matches(txn: GraphStoreTransaction, *, job_id: UUID) -> int:
-    """Delete pending matches that a committed block or group now forbids.
+async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
+    txn: GraphStoreTransaction,
+    *,
+    job_id: UUID,
+    created_entity_ids: Sequence[UUID],
+    deferred_entries: Sequence[tuple[str, dict[str, Any]]],
+) -> tuple[frozenset[str], int]:
+    """Admit this job's pending and deferred matches against committed rules.
 
     A user can block a pair while a job runs. Running the same admission rule
-    as the write path at commit closes that gap, and crash recovery reaches
-    this check again because it calls the same commit steps.
+    as the write path at commit closes that gap. Deferred rewrites of committed
+    matches are checked too, because replay would otherwise reactivate an edge
+    the user has just undone. New entities are not visible in the committed
+    component read, so each starts as its own group: a chain through a new
+    entity then reaches a block on the far side.
 
     Args:
         txn: The commit transaction.
-        job_id: The job whose pending matches are checked.
+        job_id: The job whose matches are checked.
+        created_entity_ids: Entities this job created, not yet committed.
+        deferred_entries: The job's deferred writes, to find match rewrites.
 
     Returns:
-        The number of pending match edges removed.
+        The ids of deferred match rewrites to skip, and the number of
+        decisions the admission check refused.
     """
+    job_arg = str(job_id)
     rows = await txn.execute_read(
-        fetch_pending_matches_query(), {"pending_job_id": str(job_id)}
+        fetch_pending_matches_query(), {"pending_job_id": job_arg}
     )
-    by_id: dict[UUID, tuple[UUID, UUID]] = {}
-    seed_ids: list[str] = []
+    pending: dict[str, tuple[UUID, UUID]] = {}
     for row in rows:
         try:
-            match_id = UUID(str(row["match_id"]))
+            match_id = str(row["match_id"])
             first = UUID(str(row["first_entity_id"]))
             second = UUID(str(row["second_entity_id"]))
         except (KeyError, TypeError, ValueError):
             continue
-        by_id[match_id] = (first, second)
-        seed_ids.extend((str(first), str(second)))
-    if not by_id:
-        return 0
-    component_rows = await fetch_active_component_members(
-        txn, list(dict.fromkeys(seed_ids)), None
+        pending[match_id] = (first, second)
+
+    match_query = upsert_matches_query()
+    deferred: dict[str, tuple[UUID, UUID]] = {}
+    for query, parameters in deferred_entries:
+        if query != match_query or "records" in parameters:
+            continue
+        try:
+            match_id = str(parameters["match_id"])
+            first = UUID(str(parameters["entity_a_id"]))
+            second = UUID(str(parameters["entity_b_id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        deferred[match_id] = (first, second)
+
+    candidates: list[tuple[str, bool, UUID, UUID]] = [
+        (match_id, True, first, second)
+        for match_id, (first, second) in sorted(pending.items())
+    ]
+    candidates.extend(
+        (match_id, False, first, second)
+        for match_id, (first, second) in sorted(deferred.items())
     )
+    if not candidates:
+        return frozenset(), 0
+
+    seed_ids = list(
+        dict.fromkeys(
+            str(entity_id)
+            for _, _, first, second in candidates
+            for entity_id in (first, second)
+        )
+    )
+    component_rows = await fetch_active_component_members(txn, seed_ids, None)
     entity_by_id: dict[UUID, Any] = {}
     groups: dict[str, set[UUID]] = {}
     for row in component_rows:
@@ -598,7 +642,17 @@ async def _admit_pending_matches(txn: GraphStoreTransaction, *, job_id: UUID) ->
     for group in groups.values():
         for member_id in group:
             group_of[member_id] = group
-    blocked_partners = await fetch_blocked_partners(txn, list(group_of))
+    for entity_id in created_entity_ids:
+        group_of.setdefault(entity_id, {entity_id})
+
+    for row in await fetch_active_component_members(txn, seed_ids, job_arg):
+        entity = parse_entity_node(row.get("member"))
+        if entity is not None:
+            entity_by_id[entity.id] = entity
+
+    blocked_partners = await fetch_blocked_partners(
+        txn, list(group_of), pending_job_id=job_arg
+    )
     digit_tokens: dict[UUID, frozenset[str]] = {
         member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
         for member_id, entity in entity_by_id.items()
@@ -610,7 +664,7 @@ async def _admit_pending_matches(txn: GraphStoreTransaction, *, job_id: UUID) ->
             comparator="commit",
             decided_at=datetime.now(UTC),
         )
-        for first, second in by_id.values()
+        for _, _, first, second in candidates
     ]
     _, refused = admit_decisions(
         decisions,
@@ -619,22 +673,38 @@ async def _admit_pending_matches(txn: GraphStoreTransaction, *, job_id: UUID) ->
         digit_tokens=digit_tokens,
     )
     if not refused:
-        return 0
+        return frozenset(), 0
     refused_pairs = {
-        (decision.entity_a_id, decision.entity_b_id) for decision in refused
+        frozenset((decision.entity_a_id, decision.entity_b_id)) for decision in refused
     }
-    refused_ids = [
-        str(match_id) for match_id, pair in by_id.items() if pair in refused_pairs
+    refused_pending_ids = [
+        match_id
+        for match_id, is_pending, first, second in candidates
+        if is_pending and frozenset((first, second)) in refused_pairs
     ]
-    await txn.execute_write(
-        delete_pending_matches_query(),
-        {"match_ids": refused_ids, "pending_job_id": str(job_id)},
+    skip_ids = frozenset(
+        match_id
+        for match_id, is_pending, first, second in candidates
+        if not is_pending and frozenset((first, second)) in refused_pairs
     )
-    await txn.execute_write(
-        record_refused_matches_query(),
-        {"job_id": str(job_id), "refused_matches": len(refused)},
-    )
-    return len(refused)
+    if refused_pending_ids:
+        await txn.execute_write(
+            delete_pending_matches_query(),
+            {"match_ids": refused_pending_ids, "pending_job_id": job_arg},
+        )
+        member_ids = list(
+            dict.fromkeys(
+                str(entity_id)
+                for _, is_pending, first, second in candidates
+                if is_pending and frozenset((first, second)) in refused_pairs
+                for entity_id in (first, second)
+            )
+        )
+        await txn.execute_write(
+            delete_pending_refused_resolved_query(),
+            {"member_ids": member_ids, "pending_job_id": job_arg},
+        )
+    return skip_ids, len(refused)
 
 
 async def apply_commit_steps(
@@ -651,9 +721,10 @@ async def apply_commit_steps(
     """Run the commit steps that have not run yet, then flip the job to committed.
 
     The live commit and crash recovery both call this, so the step order is
-    defined once. The retraction runs only with the first replay step. Running
-    it again after a replay step had already written evidence would delete
-    that evidence.
+    defined once. Admission runs before the replay so a block that arrived
+    after preparation also refuses a deferred match rewrite. The retraction
+    runs only with the first replay step. Running it again after a replay step
+    had already written evidence would delete that evidence.
 
     Args:
         txn: The transaction the steps run in.
@@ -673,6 +744,17 @@ async def apply_commit_steps(
     Raises:
         CutoverJobLeaseError: The flip found the lease lost.
     """
+    skip_match_ids, refused = await _admit_pending_matches(
+        txn,
+        job_id=job_id,
+        created_entity_ids=created_entity_ids,
+        deferred_entries=plan.deferred if plan is not None else (),
+    )
+    if refused:
+        await txn.execute_write(
+            record_refused_matches_query(),
+            {"job_id": str(job_id), "refused_matches": refused},
+        )
     if plan is not None and not docs_applied:
         if skip == 0:
             # The retraction must precede the replay, which writes back the
@@ -684,8 +766,8 @@ async def apply_commit_steps(
             DeferredWrites(entries=list(plan.deferred)),
             job_id=job_id,
             skip=skip,
+            skip_match_ids=skip_match_ids,
         )
-    await _admit_pending_matches(txn, job_id=job_id)
     await fold_job_relations(txn, job_id=job_id)
     parts_closed = 0
     if plan is not None and not docs_applied:
@@ -1103,6 +1185,9 @@ async def _run_leased(
         if applied is None:
             raise
         parts_closed = applied
+    if isinstance(pending_result, AddResult):
+        row = await _read_job_row(graph_store, job_id=job_id)
+        pending_result.refused_matches += int(row.get("refused_matches") or 0)
     job_arg = str(job_id)
     token_arg = str(token)
     started = await graph_store.execute_write(
