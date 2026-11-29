@@ -90,7 +90,7 @@ class _FailingTransaction(GraphStoreTransaction):
 
 
 class _PausedTransaction(_FailingTransaction):
-    """A transaction handle that waits before its first write."""
+    """A transaction handle that waits before one chosen write."""
 
     def __init__(
         self,
@@ -98,16 +98,20 @@ class _PausedTransaction(_FailingTransaction):
         *,
         reached: asyncio.Event,
         release: asyncio.Event,
+        pause_on_write: int = 1,
     ) -> None:
         super().__init__(tx, fail_on_write=0)
         self._reached = reached
         self._release = release
+        self._pause_on_write = pause_on_write
+        self._writes = 0
         self._paused = False
 
     async def execute_write(
         self, query: str, parameters: Mapping[str, Any] | None = None
     ) -> list[dict[str, Any]]:
-        if not self._paused:
+        self._writes += 1
+        if self._writes == self._pause_on_write and not self._paused:
             self._paused = True
             self._reached.set()
             await self._release.wait()
@@ -697,3 +701,49 @@ class TestHistoryRetention:
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
         assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
+
+    async def test_event_recorded_during_deletion_cannot_be_replayed(
+        self, store: GraphStore, project
+    ):
+        """An event written while a task is deleted replays without its text."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("doomed", "work to remove")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as deletion_store,
+            _wrapped_transactions(
+                deletion_store,
+                lambda tx: _PausedTransaction(
+                    tx, reached=reached, release=release, pause_on_write=2
+                ),
+            ),
+        ):
+            deletion = asyncio.create_task(
+                HistoryRetention(deletion_store, project, "agent").delete_task("doomed")
+            )
+            await reached.wait()
+            added = await tasks.record_event(
+                "doomed",
+                EventKind.NOTE,
+                payload="DOOMED-PAYLOAD",
+                request_id="doomed-ev",
+            )
+            release.set()
+            result = await deletion
+
+        replayed = await tasks.record_event(
+            "doomed", EventKind.NOTE, payload="DOOMED-PAYLOAD", request_id="doomed-ev"
+        )
+        rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert added.recorded
+        assert result.recorded
+        assert not replayed.recorded
+        assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+        assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)

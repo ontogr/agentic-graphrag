@@ -190,6 +190,15 @@ def task_in_project_query() -> str:
     )
 
 
+def task_exists_query() -> str:
+    """Check whether a task id still belongs to the configured project."""
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $task_id}) "
+        "RETURN count(t) > 0 AS exists"
+    )
+
+
 def task_dependent_decisions_query() -> str:
     """List project decision roots that cite task events or its decisions."""
     return (
