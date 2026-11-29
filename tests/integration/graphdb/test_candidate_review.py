@@ -1214,6 +1214,62 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_rename_refuses_destination_rejected_after_it_was_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A destination rejected by another reviewer mid-rename is not written onto."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        source = CandidateRecord(
+            kind="entity",
+            label="Gadget",
+            text="Lamp",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        destination = source.model_copy(update={"id": uuid4(), "label": "Item"})
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([source, destination])
+            run_in_transaction = store.run_in_transaction
+
+            async def reject_after_read(work):
+                async def work_with_concurrent_reject(transaction):
+                    read = transaction.execute_read
+
+                    async def read_then_reject(query, params):
+                        rows = await read(query, params)
+                        await reject_candidates(store, keys=[destination.key])
+                        return rows
+
+                    monkeypatch.setattr(transaction, "execute_read", read_then_reject)
+                    return await work(transaction)
+
+                return await run_in_transaction(work_with_concurrent_reject)
+
+            monkeypatch.setattr(store, "run_in_transaction", reject_after_read)
+
+            outcome = await relabel_candidates(
+                store, kind="entity", from_label="Gadget", to_label="Item"
+            )
+
+            assert outcome.changed == []
+            assert outcome.skipped == {
+                source.key: "destination is approved or rejected"
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.label AS label, "
+                "c.state AS state",
+                {"id": str(source.id)},
+            )
+            assert rows == [{"label": "Gadget", "state": "pending"}]
+        finally:
+            await store.close()
+
     async def test_renamed_candidate_stays_visible_under_declared_type(self) -> None:
         """A proposal renamed to a declared type is listed and approvable."""
         store = build_test_store()

@@ -295,6 +295,29 @@ async def reject_candidates(
     )
 
 
+def _endpoint_moves(
+    records: Sequence[CandidateRecord], moved_ids: set[UUID], from_label: str
+) -> set[tuple[str, str]]:
+    """Return the entity text and label pairs whose renamed group has no twin left.
+
+    An unresolved endpoint follows a rename only when every entity with that
+    text and the old label moved. A twin left under the old label blocks it.
+    """
+    moved = {
+        (normalize_text(record.text), record.label)
+        for record in records
+        if record.id in moved_ids
+    }
+    blocked = {
+        (normalize_text(record.text), record.label)
+        for record in records
+        if record.kind == "entity"
+        and record.label == from_label
+        and record.id not in moved_ids
+    }
+    return moved - blocked
+
+
 def _relabel_endpoint_values(
     record: CandidateRecord,
     endpoint_moves: set[tuple[str, str]],
@@ -377,58 +400,52 @@ async def relabel_candidates(
             and record.label == from_label
             and record.state == "pending"
         ]
-        moved_groups: dict[str, str] = {}
         skipped: dict[str, str] = {}
-        changed: list[str] = []
+        moving: dict[UUID, str] = {}
         for record in sources:
-            key = stored_keys[record.id]
             new_key = record.model_copy(update={"label": to_label}).key
             if destinations.get(new_key, set()) & {"approved", "rejected"}:
-                skipped[key] = "destination is approved or rejected"
+                skipped[stored_keys[record.id]] = "destination is approved or rejected"
                 continue
-            moved_groups[key] = new_key
-            if key not in changed:
-                changed.append(key)
+            moving[record.id] = new_key
 
-        endpoint_moves: set[tuple[str, str]] = set()
-        if kind == "entity":
-            moved_signatures = {
-                (normalize_text(record.text), record.label)
-                for record in sources
-                if stored_keys[record.id] in moved_groups
-            }
-            blocked_signatures = {
-                (normalize_text(record.text), record.label)
-                for record in records
-                if record.kind == "entity"
-                and record.label == from_label
-                and stored_keys[record.id] not in moved_groups
-            }
-            endpoint_moves = moved_signatures - blocked_signatures
-
-        updates: dict[str, dict[str, str]] = {}
-        for record in sources:
-            new_key = moved_groups.get(stored_keys[record.id])
-            if new_key is not None:
-                updates[str(record.id)] = {
-                    "id": str(record.id),
-                    "label": to_label,
-                    "key": new_key,
-                }
-        for record in records:
-            endpoint_values = _relabel_endpoint_values(
-                record, endpoint_moves, from_label, to_label
+        moved_ids: set[UUID] = set()
+        if moving:
+            written = await transaction.execute_write(
+                relabel_candidates_query(),
+                {
+                    "rows": [
+                        {"id": str(record_id), "label": to_label, "key": new_key}
+                        for record_id, new_key in moving.items()
+                    ]
+                },
             )
-            if endpoint_values is not None:
-                update = updates.setdefault(
-                    str(record.id),
-                    {"id": str(record.id), "key": stored_keys[record.id]},
-                )
-                update.update(endpoint_values)
+            moved_ids = {UUID(str(row["id"])) for row in written}
+        changed: list[str] = []
+        for record in sources:
+            if record.id not in moving:
+                continue
+            key = stored_keys[record.id]
+            if record.id in moved_ids:
+                if key not in changed:
+                    changed.append(key)
+            else:
+                skipped[key] = "destination is approved or rejected"
 
-        if updates:
+        endpoint_moves = _endpoint_moves(records, moved_ids, from_label)
+        endpoint_rows = [
+            {"id": str(record.id), "key": stored_keys[record.id], **values}
+            for record in records
+            if (
+                values := _relabel_endpoint_values(
+                    record, endpoint_moves, from_label, to_label
+                )
+            )
+            is not None
+        ]
+        if endpoint_rows:
             await transaction.execute_write(
-                relabel_candidates_query(), {"rows": list(updates.values())}
+                relabel_candidates_query(), {"rows": endpoint_rows}
             )
         return ReviewOutcome(changed=changed, skipped=skipped)
 

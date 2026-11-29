@@ -73,10 +73,18 @@ def load_candidates_query() -> str:
 
 
 def relabel_candidates_query() -> str:
-    """Update candidate labels, keys, and unresolved endpoint types."""
+    """Update candidate labels, keys, and unresolved endpoint types.
+
+    A row is skipped when its key already has an approved or rejected member,
+    so a decision made after the caller read the destination is not overwritten.
+    """
     return (
         f"UNWIND $rows AS row MATCH (c:{CANDIDATE_LABEL} {{id: row.id}}) "
         f"WHERE c.state = 'pending' AND {pending_filter_clause('c')} "
+        f"OPTIONAL MATCH (decided:{CANDIDATE_LABEL} {{key: row.key}}) "
+        "WHERE decided.state IN ['approved', 'rejected'] "
+        f"AND {pending_filter_clause('decided')} "
+        "WITH c, row, count(decided) AS decided_count WHERE decided_count = 0 "
         "SET c.label = coalesce(row.label, c.label), c.key = row.key, "
         "c.source_label = coalesce(row.source_label, c.source_label), "
         "c.target_label = coalesce(row.target_label, c.target_label) "
