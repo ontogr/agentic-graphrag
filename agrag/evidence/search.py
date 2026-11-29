@@ -176,7 +176,9 @@ async def search_evidence(
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
         _LOGGER.exception("Evidence index state read failed")
-        return EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
+        return EvidenceSearchResult(
+            status=EvidenceSearchStatus.FAILED, unmatched_scope=unmatched
+        )
 
     semantic_failure = await _semantic_guard_failure(
         embedder,
@@ -191,14 +193,16 @@ async def search_evidence(
             legs = [EvidenceSearchLeg.LEXICAL]
         else:
             return EvidenceSearchResult(
-                status=EvidenceSearchStatus.FAILED, failures=[semantic_failure]
+                status=EvidenceSearchStatus.FAILED,
+                failures=[semantic_failure],
+                unmatched_scope=unmatched,
             )
 
     index_state, error = await _readiness(
         store, legs, vector_store=vector_store, indexes=indexes, timeout=timeout
     )
     if error is not None:
-        return error
+        return error.model_copy(update={"unmatched_scope": unmatched})
 
     wanted = (
         max(limit, retrieval.rerank_candidates)

@@ -394,18 +394,21 @@ class TestIndexReadiness:
             state=state,
         )
 
+        wrong = evidence_env.key("does-not-exist")
+
         result = await search_evidence(
             store,
             embedder,
             _QUERY,
             mode=EvidenceSearchMode.LEXICAL,
             limit=5,
-            scope=frozenset({evidence_env.keep}),
+            scope=frozenset({evidence_env.keep, wrong}),
         )
 
         assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
         assert result.index_state is IndexState.NOT_READY
         assert result.hits == []
+        assert result.unmatched_scope == [wrong]
 
     @pytest.mark.parametrize(
         ("mode", "index_name"),
