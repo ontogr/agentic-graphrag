@@ -1173,6 +1173,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         failed_chunk_ids = {failure.item_id for failure in extraction_failures}
         if failed_chunk_ids:
             chunks, [document] = _without_extraction_stamps(chunks, [document])
+        if extraction_settings.client_work and not in_place:
+            chunks = attach_llm_work(chunks, extracted.llm_work)
 
         change = (
             None

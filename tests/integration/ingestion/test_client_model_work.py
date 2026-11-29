@@ -422,3 +422,17 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         proposal = {"proposed_entities": [{"label": "Vendor", "text": "Ada"}]}
         assert jsonschema.Draft202012Validator(batch.output_schema).is_valid(proposal)
+
+    async def test_new_version_chunks_are_pending_for_client_review(
+        self, env: _Env
+    ) -> None:
+        """Chunks of a changed document version are listed for client review."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("new-version")
+        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
+        await graph.update(key, text=env.text("Ada met Bob."))
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        texts = [str(item.input["text"]) for item in batch.items]
+        assert any("Bob" in text and env.run in text for text in texts)
