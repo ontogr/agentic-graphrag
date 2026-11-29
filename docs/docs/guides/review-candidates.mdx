@@ -52,17 +52,29 @@ Candidate IDs can change when a source document is re-extracted. Review and appr
 
 Use `relabel_candidates` to move pending groups to a corrected entity or relation label. The function recomputes each group key. If the destination key is already approved or rejected, the group stays unchanged and appears in `skipped`. Pending destination groups merge by sharing the same key. For entity renames, matching unresolved relation and property endpoints follow the rename when their normalized text and old type identify a moved entity group.
 
-```python
-from agrag.candidates import relabel_candidates
+```python notest
+import asyncio
 
-outcome = await relabel_candidates(
-    store,
-    kind="entity",
-    from_label="Component",
-    to_label="Part",
-)
-print(outcome.changed)
-print(outcome.skipped)
+from agrag.candidates import relabel_candidates
+from agrag.graphdb import build_graph_store
+
+
+async def main() -> None:
+    store = build_graph_store("neo4j")
+    try:
+        outcome = await relabel_candidates(
+            store,
+            kind="entity",
+            from_label="Component",
+            to_label="Part",
+        )
+        print(outcome.changed)
+        print(outcome.skipped)
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
 ```
 
 ## Approve candidates and write a patch
