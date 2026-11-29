@@ -44,9 +44,8 @@ def event_in_project_query() -> str:
 def event_supports_query() -> str:
     """List project decisions that cite an event support."""
     return (
-        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}})"
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id})"
         f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         "WHERE s.kind = 'event' AND s.event_id = $event_id "
         "RETURN DISTINCT d.id AS id"
@@ -54,10 +53,11 @@ def event_supports_query() -> str:
 
 
 def begin_redaction_query(*, copy_set: str = "") -> str:
-    """Mark an event redaction and clear the text of every decision on it.
+    """Mark an event redaction, clear its decisions and flag them for review.
 
-    The event payload, decision text and decision markers change in one
-    statement, so a partial statement cannot leave readable source text behind.
+    The event payload, decision text, review state and decision markers change
+    in one statement, so a partial statement cannot leave readable source text
+    behind or a blanked decision that still reads as clear.
 
     Args:
         copy_set: Extra ``SET`` clauses for the decision's full-text copies,
@@ -74,13 +74,15 @@ def begin_redaction_query(*, copy_set: str = "") -> str:
         "SET e.payload = $marker, "
         "e.redacted_at = coalesce(e.redacted_at, $redacted_at), "
         "e.redaction_pending = true "
-        f"WITH e MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WITH e MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
         "WHERE d.id IN $decision_ids "
         "SET d.conclusion = '', d.rationale = '', d.assumptions = [], "
         "d.open_questions = [], d.supersession_explanation = null, "
-        "d.rejection_reason = null, d.redaction_pending = true "
+        "d.rejection_reason = null, d.redaction_pending = true, "
+        "d.redacted_at = coalesce(d.redacted_at, $redacted_at), "
+        "d.review_state = 'needs_review', d.review_reason = 'source_removed', "
+        "d.review_pending = true "
         f"{copy_set + ' ' if copy_set else ''}"
         "WITH e, collect(d) AS decisions "
         "UNWIND decisions AS item "
@@ -112,9 +114,8 @@ def clear_redaction_query() -> str:
     return (
         f"MATCH (e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $event_id}) SET e.redaction_pending = null "
-        f"WITH e MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WITH e MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
         "WHERE d.id IN $decision_ids "
         "SET d.redaction_pending = null "
         "RETURN count(d) AS cleared"
@@ -124,9 +125,8 @@ def clear_redaction_query() -> str:
 def dependent_decisions_query() -> str:
     """List decisions that cite one of the given decisions as a support."""
     return (
-        f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}})"
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id})"
         f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         "WHERE s.kind = 'decision' AND s.target_decision_id IN $decision_ids "
         "RETURN DISTINCT d.id AS id"
@@ -137,8 +137,7 @@ def requests_linked_query(link: str) -> str:
     """Find request records linked to a redacted event or decision.
 
     Args:
-        link: The property that holds the subject id. Either ``event_id`` or
-            ``decision_id``; validated before it is interpolated.
+        link: The property that holds the subject id.
 
     Returns:
         Parameterized Cypher expecting ``$project_id`` and ``$value``.
@@ -147,8 +146,18 @@ def requests_linked_query(link: str) -> str:
     return (
         f"MATCH (r:{_REQUEST} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}}) WHERE r.{safe} = $value "
+        f"OR (r.{safe} IS NULL AND r.result_json CONTAINS $value) "
         "RETURN r.id AS id, r.operation AS operation, "
-        "r.result_json AS result_json"
+        f"r.result_json AS result_json, r.{safe} AS subject_id"
+    )
+
+
+def decision_redaction_query() -> str:
+    """Find the redaction timestamp for a decision in this project."""
+    return (
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $decision_id}) "
+        "RETURN d.redacted_at AS redacted_at"
     )
 
 
@@ -184,10 +193,8 @@ def task_dependent_decisions_query() -> str:
 def flag_decisions_query() -> str:
     """Flag only explicitly matched same-project decisions for review."""
     return (
-        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "id: $decision_id}) "
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $decision_id}) "
         "SET d.review_state = 'needs_review', d.review_reason = 'source_removed', "
         "d.review_pending = true "
         "WITH d "
@@ -240,7 +247,8 @@ def delete_task_requests_query() -> str:
     """Delete the replay records written by one task."""
     return (
         f"MATCH (r:{_REQUEST} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "project_id: $project_id, task_id: $task_id}) "
+        "project_id: $project_id}) "
+        "WHERE r.task_id = $task_id OR r.id IN $unlinked_ids "
         "DETACH DELETE r RETURN count(r) AS deleted"
     )
 

@@ -13,6 +13,7 @@ The ingestion package.
 - [**community**](community/index.md) – Community detection: hierarchical Leiden over the entity graph.
 - [**extract**](extract/index.md) – The Extractor interface: reads one Chunk and produces an ExtractionResult.
 - [**graph**](graph/index.md) – The public Graph API for ingestion.
+- [**match_blocks**](match_blocks/index.md) – Keep apart blocks, admission checks, and their graph writes.
 - [**merge**](merge/index.md) – Merge mechanics: how a resolved group of mentions and entities combine.
 - [**reports**](reports/index.md) – Reports returned by Graph pipeline operations.
 - [**resolve**](resolve/index.md) – Entity resolution public API.

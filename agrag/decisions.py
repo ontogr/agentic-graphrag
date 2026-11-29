@@ -1222,16 +1222,11 @@ class DecisionTraces:
             if claim["payload_sha256"] != digest:
                 raise _DecisionRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
             if claim["result_json"] is not None:
-                result_json = claim["result_json"]
-                if claim["event_pending"] or claim["decision_pending"]:
-                    from agrag.history.retention import (  # noqa: PLC0415
-                        REDACTION_MARKER,
-                        redact_stored_result,
-                    )
+                from agrag.history.retention import _replay_result_json  # noqa: PLC0415
 
-                    result_json = redact_stored_result(
-                        operation, result_json, REDACTION_MARKER
-                    )
+                result_json = await _replay_result_json(
+                    tx, self._project_id, operation, claim
+                )
                 return result_type.model_validate_json(result_json)
             result = await effect(tx)
             links = {"task_id": None, "event_id": None, "decision_id": None}

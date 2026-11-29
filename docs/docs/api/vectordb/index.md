@@ -36,7 +36,7 @@ External vector indexes with graph-owned visibility and placement.
 **Functions:**
 
 - [**build_vector_store**](build_vector_store.md) – Construct a named vector index or return an existing instance unchanged.
-- [**validate_placement**](placement/validate_placement.md) – Compare placement, creating it on first open only when write is true.
+- [**validate_placement**](placement/validate_placement.md) – Compare the graph's placement with the embedder used to open it.
 
 **Attributes:**
 
