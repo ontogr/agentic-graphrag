@@ -56,24 +56,21 @@ jobs:
         # Worker counts bound how many containers a job runs at once.
         # backend sets AGRAG_TEST_BACKENDS for the run. Tests that depend on
         # Neo4j-only behavior carry the neo4j_only marker and skip elsewhere.
-        # dist picks the xdist scheduler per entry. loadgroup is needed where a
-        # test module carries an xdist_group marker: the cypher and retrieval
-        # community tests write and delete Community nodes against the same
-        # shared label (community_label), and the candidate tests share
-        # Candidate rows (candidate_rows). Those groups must stay inside one
-        # entry, so graph-store holds graphdb, cypher and the top-level
-        # retrieval tests together. The evidence entries have no groups.
-        # Ingestion keeps the default loadscope, which groups a test class's
-        # own methods onto one worker: its community detection tests rely on
-        # that, because detect_communities scans the whole entity graph.
-        # The agents and pipeline entries run LLM-backed tests, fed by the
-        # workflow-level LLM_* secrets. Agents runs serially because its MCP
-        # equivalence checks need a stable full-text corpus across two calls;
-        # per-document scopes do not isolate the shared candidate index.
-        # Cutover concurrency tests expire leases deliberately. Their dedicated
-        # serial jobs keep unrelated Graph.open recovery from claiming them.
-        # The embedding, loader and LLM tests do not touch the graph store, so
-        # they run once, in the neo4j pipeline entry.
+        # dist picks the xdist scheduler per entry. loadgroup keeps the cases
+        # that share an xdist_group marker on one worker. The markers no longer
+        # guard shared data, because each case has its own store, so the neo4j
+        # graph tests split by path across two entries.
+        # Ingestion keeps the default loadscope. The neo4j ingestion modules
+        # are divided between the ingestion and ingestion-b entries by measured
+        # run time, so the two finish at about the same time.
+        # The agents and ingestion entries run LLM-backed tests, fed by the
+        # workflow-level LLM_* secrets. Agents runs four workers: each case has
+        # its own store, so cases do not share a full-text corpus or a
+        # candidate index.
+        # Cutover concurrency tests expire leases deliberately, so they keep a
+        # dedicated serial job.
+        # The embedding, loader and LLM tests do not touch the graph store. They
+        # run once, in the neo4j ingestion-b entry.
         suite:
           - name: vector-milvus
             backend: neo4j
@@ -83,9 +80,16 @@ jobs:
             services: milvus
             vector_store: milvus
             timeout: 60
-          - name: graph-store
+          - name: graphdb
             backend: neo4j
-            paths: "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
+            paths: "tests/integration/graphdb"
+            workers: 4
+            dist: loadgroup
+            services: ""
+            timeout: 60
+          - name: cypher-retrieval
+            backend: neo4j
+            paths: "tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
             workers: 4
             dist: loadgroup
             services: ""
@@ -107,13 +111,20 @@ jobs:
           - name: agents
             backend: neo4j
             paths: "tests/integration/agents"
-            workers: 0
+            workers: 4
             dist: loadscope
             services: ""
             timeout: 60
-          - name: pipeline
+          - name: ingestion
             backend: neo4j
-            paths: "tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
+            paths: "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py --ignore=tests/integration/ingestion/test_community_detection_integration.py --ignore=tests/integration/ingestion/test_concurrent_adds.py --ignore=tests/integration/ingestion/test_cutover_crash_recovery.py --ignore=tests/integration/ingestion/test_document_purge_integration.py --ignore=tests/integration/ingestion/test_entity_resolution_e2e.py"
+            workers: 4
+            dist: loadscope
+            services: ""
+            timeout: 60
+          - name: ingestion-b
+            backend: neo4j
+            paths: "tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/ingestion/test_community_detection_integration.py tests/integration/ingestion/test_concurrent_adds.py tests/integration/ingestion/test_cutover_crash_recovery.py tests/integration/ingestion/test_document_purge_integration.py tests/integration/ingestion/test_entity_resolution_e2e.py"
             workers: 4
             dist: loadscope
             services: ""
@@ -190,7 +201,7 @@ jobs:
           - name: agents
             backend: falkordb
             paths: "tests/integration/agents"
-            workers: 0
+            workers: 4
             dist: loadscope
             services: ""
             timeout: 60

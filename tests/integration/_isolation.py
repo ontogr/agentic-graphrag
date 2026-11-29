@@ -201,7 +201,7 @@ class TestIsolation:
             return self.neo4j
         from neo4j import GraphDatabase  # noqa: PLC0415
 
-        password = secrets.token_urlsafe(18)
+        password = secrets.token_hex(16)
         with _provision_container(
             "neo4j", _NEO4J_IMAGE, 7687, {"NEO4J_AUTH": f"neo4j/{password}"}
         ) as container:

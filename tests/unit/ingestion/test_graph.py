@@ -64,6 +64,7 @@ from agrag.common.data_models.resolved_entity import (
 from agrag.common.data_models.structure import version_id
 from agrag.common.data_models.vector_record import Distance, VectorHit
 from agrag.common.schema_fingerprint import RunRecord, run_record
+from agrag.cypher.stored_schema import read_stored_fingerprint_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import Graph
@@ -100,6 +101,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         """Create the store, tracking close() calls for cleanup assertions."""
         self.close_calls = 0
         self.stored_schema_json: str | None = None
+        self.stored_fingerprint: str | None = None
 
     async def connect(self) -> None:
         return None
@@ -130,6 +132,10 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
+        if query == read_stored_fingerprint_query():
+            if self.stored_fingerprint is None:
+                return []
+            return [{"fingerprint": self.stored_fingerprint}]
         if "StoredSchema" in query and self.stored_schema_json is not None:
             return [{"schema_json": self.stored_schema_json}]
         return []
@@ -142,6 +148,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
             return handled
         if "MERGE (node:StoredSchema" in query and parameters is not None:
             self.stored_schema_json = str(parameters["schema_json"])
+            self.stored_fingerprint = str(parameters["fingerprint"])
             return [{"fingerprint": parameters["fingerprint"]}]
         return []
 

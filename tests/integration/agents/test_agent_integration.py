@@ -28,9 +28,9 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion.graph import Graph
 from agrag.llm.client_config import LLMClientConfig
-from agrag.schema.stored import write_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     NoEntityExtractor,
     make_document,
@@ -162,6 +162,22 @@ class TestAgentBuildIntegration:
         await self.store.connect()
         self.label = validate_identifier(f"Person_{uuid4().hex[:8]}")
         self.other_label = validate_identifier(f"Organization_{uuid4().hex[:8]}")
+        self.schema = GraphSchema(
+            name="agent-schema",
+            version="1",
+            entities=[
+                EntityType(label=self.label, description="A person."),
+                EntityType(label=self.other_label, description="An organization."),
+            ],
+            relations=[
+                RelationType(
+                    label="WORKS_FOR",
+                    description="A person works for an organization.",
+                    patterns=[(self.label, self.other_label)],
+                )
+            ],
+        )
+        await publish_fixture_schema(self.store, self.schema)
         self.embedder = _KeywordEmbedder()
         self.document_one = f"agent-integration-one-{uuid4().hex[:8]}"
         self.document_two = f"agent-integration-two-{uuid4().hex[:8]}"
@@ -215,9 +231,7 @@ class TestAgentBuildIntegration:
     async def _seed_chunk(self, text: str) -> None:
         """Add a document holding the text, as ingestion would write it."""
         graph = await Graph.open(
-            schema=GraphSchema(
-                name="agent_seed", version="1", entities=[], relations=[]
-            ),
+            schema=self.schema,
             graph_store=self.store,
             embedder=self.embedder,
             extractor=NoEntityExtractor(),
@@ -269,22 +283,6 @@ class TestAgentBuildIntegration:
     ) -> None:
         """The run prompt lists every declared entity and relation type."""
         await self._seed_chunk("Alice works at Acme.")
-        schema = GraphSchema(
-            name="agent-schema",
-            version="1",
-            entities=[
-                EntityType(label=self.label, description="A person."),
-                EntityType(label=self.other_label, description="An organization."),
-            ],
-            relations=[
-                RelationType(
-                    label="WORKS_FOR",
-                    description="A person works for an organization.",
-                    patterns=[(self.label, self.other_label)],
-                )
-            ],
-        )
-        await write_stored_schema(self.store, schema)
         captured: dict[str, str] = {}
 
         def build_recording_agent(**kwargs: object) -> _RecordingAgent:

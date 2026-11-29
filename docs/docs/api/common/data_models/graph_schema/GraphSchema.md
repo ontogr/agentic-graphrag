@@ -189,14 +189,15 @@ relation's valid patterns, symmetry and cardinality. Use
 ## `type_descriptions` \{#agrag-common-data_models-graph_schema-GraphSchema-type_descriptions}
 
 ```python
-type_descriptions(labels:Iterable[str]) -> list[dict[str, str]]
+type_descriptions(labels:Iterable[str]) -> list[SchemaTypeDescription]
 ```
 
 Return declared types for the given leaf labels, with descriptions.
 
-Each declared leaf contributes itself and its ancestors. Undeclared
-labels are ignored. Results follow entity declaration order and carry
-no duplicates, so a batch describes each type once.
+Each leaf contributes its effective type (see `visible_type`) and that
+type's ancestors. Leaves with no declared type are ignored. Results
+follow entity declaration order and carry no duplicates, so a batch
+describes each type once.
 
 **Parameters:**
 
@@ -204,8 +205,7 @@ no duplicates, so a batch describes each type once.
 
 **Returns:**
 
-- <code>list\[dict\[str, str\]\]</code> – Objects with `name` and `description` keys, in the shape the
-- <code>list\[dict\[str, str\]\]</code> – BAML `SchemaTypeInput` takes.
+- <code>list\[[SchemaTypeDescription](SchemaTypeDescription.md)\]</code> – Entries with `name` and `description` keys, one per declared type.
 
 ## `version` \{#agrag-common-data_models-graph_schema-GraphSchema-version}
 

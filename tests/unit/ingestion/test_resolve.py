@@ -33,6 +33,7 @@ from opentelemetry.trace import StatusCode
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import (
@@ -845,10 +846,17 @@ class TestZoneRouting:
         a = _entity("Ada", chunk_id=chunk.id)
         b = _entity("Ada L.", chunk_id=chunk.id)
         c = _entity("Ada Lovelace", chunk_id=chunk.id)
+        schema = GraphSchema(
+            name="test",
+            version="1",
+            entities=[EntityType(label="Person", description="A person")],
+            relations=[],
+        )
         verifier = LLMVerify(
             chunks_by_id={chunk.id: chunk},
             client=RecordingClient(),
             max_pairs_per_batch=1,
+            schema=schema,
         )
 
         await verifier.compare_batch(
@@ -867,6 +875,8 @@ class TestZoneRouting:
         assert seen[1]["similarity"] == 0.61
         assert all(payload["neighbors_a"] == ["KNOWS Acme"] for payload in seen)
         assert all(payload["neighbors_b"] == ["KNOWS Acme"] for payload in seen)
+        assert all(payload["label_a"] == "Person" for payload in seen)
+        assert all(payload["label_b"] == "Person" for payload in seen)
 
     async def test_seeded_similarity_wins_over_a_later_fuzzy_score(self) -> None:
         """A caller-seeded real score, not FuzzyMatch's, reaches the LLM.

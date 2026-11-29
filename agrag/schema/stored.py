@@ -116,7 +116,9 @@ async def _current_fingerprint(graph_store: GraphStore) -> str | None:
     return stored_schema_fingerprint(stored) if stored is not None else None
 
 
-def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa: PLR0912
+def schema_changes(  # noqa: PLR0912,PLR0915
+    stored: GraphSchema, new: GraphSchema
+) -> list[str]:
     """Return one line per removal or tightening that ``new`` makes to ``stored``.
 
     Additions and description edits are not reported. Type, parent, property,
@@ -153,9 +155,9 @@ def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa:
                 )
             if not spec.required and declared.required:
                 changes.append(f"property '{name}' on '{label}' became required")
-            if spec.enum is not None:
-                if declared.enum is None:
-                    changes.append(f"enum removed from property '{name}' on '{label}'")
+            if declared.enum is not None:
+                if spec.enum is None:
+                    changes.append(f"enum added to property '{name}' on '{label}'")
                 else:
                     removed = [
                         value for value in spec.enum if value not in declared.enum
@@ -165,8 +167,6 @@ def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa:
                             f"enum value(s) {', '.join(removed)} removed from "
                             f"property '{name}' on '{label}'"
                         )
-            elif declared.enum is not None:
-                changes.append(f"enum added to property '{name}' on '{label}'")
         for name, declared in current.properties.items():
             if name not in old.properties and declared.required:
                 changes.append(f"required property '{name}' added to '{label}'")
@@ -184,15 +184,34 @@ def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa:
             changes.append(
                 f"pattern ({source}, {target}) removed from relation '{label}'"
             )
-        for side in ("max_per_source", "max_per_target"):
-            before = getattr(old.cardinality, side)
-            after = getattr(current.cardinality, side)
-            if before is None and after is not None:
-                changes.append(f"cardinality limit {side} set on relation '{label}'")
-            elif before is not None and after is not None and after < before:
-                changes.append(
-                    f"cardinality limit {side} lowered on relation '{label}'"
-                )
+        source_before = old.cardinality.max_per_source
+        source_after = current.cardinality.max_per_source
+        if source_before is None and source_after is not None:
+            changes.append(
+                f"cardinality limit max_per_source set on relation '{label}'"
+            )
+        elif (
+            source_before is not None
+            and source_after is not None
+            and source_after < source_before
+        ):
+            changes.append(
+                f"cardinality limit max_per_source lowered on relation '{label}'"
+            )
+        target_before = old.cardinality.max_per_target
+        target_after = current.cardinality.max_per_target
+        if target_before is None and target_after is not None:
+            changes.append(
+                f"cardinality limit max_per_target set on relation '{label}'"
+            )
+        elif (
+            target_before is not None
+            and target_after is not None
+            and target_after < target_before
+        ):
+            changes.append(
+                f"cardinality limit max_per_target lowered on relation '{label}'"
+            )
         if old.symmetric and not current.symmetric:
             changes.append(f"relation '{label}' is no longer symmetric")
     return changes
