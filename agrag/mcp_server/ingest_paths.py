@@ -14,7 +14,7 @@ from agrag.mcp_server.settings import McpServerSettings
 
 
 MAX_FILE_BYTES = 1_000_000
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_CONFINEMENT_SUPPORTED = hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
 _NOT_READABLE = "the path is not a readable file under a configured root"
 
 
@@ -32,9 +32,12 @@ def read_ingest_file(settings: McpServerSettings, path: str) -> tuple[str, str]:
         The document key and the decoded text.
 
     Raises:
-        ToolError: The path is a glob, leaves every root, names a symbolic link
-            or other non-file, is outside the document scope, or is too large.
+        ToolError: The platform lacks the no-follow open flags, the path is a
+            glob, leaves every root, names a symbolic link or other non-file, is
+            outside the document scope, or is too large.
     """
+    if not _CONFINEMENT_SUPPORTED:
+        raise ToolError("file ingestion needs a platform with O_NOFOLLOW")
     if any(character in path for character in "*?["):
         raise ToolError("glob patterns are not accepted; give one file path")
     if ".." in path.replace("\\", "/").split("/"):
@@ -66,7 +69,11 @@ def _read_beneath(root: str, parts: list[str]) -> str:
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             for name in parts[:-1]:
-                child = os.open(name, _DIRECTORY_FLAGS, dir_fd=directory)
+                child = os.open(
+                    name,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=directory,
+                )
                 os.close(directory)
                 directory = child
             descriptor = os.open(

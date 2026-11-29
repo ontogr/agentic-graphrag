@@ -29,6 +29,28 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TEE = Path(__file__).with_name("_stdio_tee.py")
 _QUERY = "keep upload activity database"
+_WITHOUT_POSIX_FLAGS = """
+import asyncio
+import os
+from unittest.mock import MagicMock
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+for name in ("O_DIRECTORY", "O_NOFOLLOW"):
+    delattr(os, name)
+
+from agrag.mcp_server.ingest_paths import read_ingest_file
+from agrag.mcp_server.server import build_server
+from agrag.mcp_server.settings import McpServerSettings
+
+settings = McpServerSettings()
+server = build_server(MagicMock(), MagicMock(), settings)
+print("listed", len(asyncio.run(server.list_tools())))
+try:
+    read_ingest_file(settings, "notes.txt")
+except ToolError:
+    print("refused")
+"""
 
 
 def _server_environment(
@@ -163,3 +185,25 @@ class TestStdioRefusal:
         assert completed.returncode != 0
         assert completed.stdout == b""
         assert b"at least one document key" in completed.stderr
+
+
+class TestPlatformWithoutPosixFlags:
+    """The server starts where os.O_DIRECTORY and os.O_NOFOLLOW are missing."""
+
+    def test_server_imports_and_refuses_file_ingestion_without_the_flags(
+        self,
+    ) -> None:
+        """Import and list tools, and refuse file reads, without the POSIX flags."""
+        completed = subprocess.run(
+            [sys.executable, "-c", _WITHOUT_POSIX_FLAGS],
+            env=_server_environment("*", {}),
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+        assert completed.returncode == 0, completed.stderr
+        assert "listed 54" in completed.stdout
+        assert "refused" in completed.stdout
