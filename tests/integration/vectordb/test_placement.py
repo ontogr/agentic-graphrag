@@ -12,10 +12,10 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.vector_record import Distance, VectorKind
+from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
-from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID
 from agrag.ingestion.graph import Graph
 from agrag.vectordb.errors import VectorPlacementError
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
