@@ -12,6 +12,7 @@ from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
+from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.ingestion.match_blocks import allow_match, write_keep_apart_blocks
@@ -465,6 +466,8 @@ class TestMatchRebuildIntegration:
         """
         store = build_test_store()
         await store.connect()
+        await store.register_labels([MATCH_LOCK_LABEL])
+        await store.setup_constraints()
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
         schema = _schema(label)
         all_ids: list[str] = []
