@@ -881,6 +881,41 @@ class TestSchemaGrounding:
                 mode=EvidenceSearchMode.LEXICAL,
             )
 
+    async def test_parent_label_skips_entities_unlinked_from_that_parent(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """A removed parent link stops a parent search from finding the child."""
+        schema = _grounding_schema(grounding_env)
+        unlinked = schema.model_copy(
+            update={
+                "entities": [
+                    entity.model_copy(update={"parents": []})
+                    for entity in schema.entities
+                ]
+            }
+        )
+        await Graph.open(
+            schema=unlinked,
+            graph_store=grounding_env.store,
+            embedder=_KeywordEmbedder(),
+            extractor=_KeywordExtractor(
+                _grounding_labels(grounding_env), grounding_env.treats
+            ),
+            chunker=Chunker(size=200),
+            replace_schema=True,
+        )
+
+        result = await entity_search(
+            grounding_env.store,
+            _KeywordEmbedder(),
+            "Ibuprofen",
+            scope=grounding_env.scope,
+            labels=[grounding_env.drug],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+
+        assert [hit.name for hit in result.hits if hit.name == "Ibuprofen"] == []
+
     async def test_relation_type_matches_is_refused(
         self, grounding_env: GroundingEnv
     ) -> None:
