@@ -201,7 +201,15 @@ class TestMcpGraphOperations:
             preview, applied = await confirm(
                 client, "deactivate_match", {"match_id": match_id}
             )
-            rows = await seeded_store.execute_read(list_matches_query(), {})
+            rows = await seeded_store.execute_read(
+                list_matches_query(),
+                {
+                    "entity_id": None,
+                    "after_decided_at": None,
+                    "after_id": None,
+                    "limit": 100,
+                },
+            )
             blocks = await seeded_store.execute_read(
                 fetch_keep_apart_query(),
                 {
@@ -223,7 +231,8 @@ class TestMcpGraphOperations:
             )
 
         assert "match" in preview["preview"]
-        assert applied["result"]
+        # Both endpoints are left alone, so no resolved entity is rebuilt.
+        assert applied["result"] == []
         assert [row for row in rows if str(row["id"]) == match_id][0]["active"] is False
         assert blocks
         assert "block" in lifted_preview["preview"]
