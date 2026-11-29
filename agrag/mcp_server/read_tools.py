@@ -1,6 +1,7 @@
 """Register bounded evidence, history, and decision read tools."""
 
 import asyncio
+import json
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -84,7 +85,7 @@ from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.canonical import dump_schema
 from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.formats.owl import loads_owl
-from agrag.schema.loader import load_schema
+from agrag.schema.loader import SHIPPED_SCHEMA_NAMES, load_schema
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
@@ -415,6 +416,58 @@ def _in_scope(scope: frozenset[str], document_key: str) -> bool:
     )
 
 
+def _check_extends(value: Any) -> None:
+    """Reject extends values that could make the schema loader read a file."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "extends":
+                _check_extends_value(item)
+            else:
+                _check_extends(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_extends(item)
+
+
+def _check_extends_value(value: Any) -> None:
+    """Allow only a shipped name or inline JSON as an extends value."""
+    if value is None:
+        return
+    if isinstance(value, (dict, list)):
+        _check_extends(value)
+        return
+    if isinstance(value, str):
+        text = value.strip()
+        if text in SHIPPED_SCHEMA_NAMES:
+            return
+        if not text.startswith(("{", "[")):
+            raise ToolError("schema extends must be a shipped name or inline JSON")
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ToolError(f"invalid inline schema extends: {exc.msg}") from None
+        _check_extends(parsed)
+        return
+    raise ToolError("schema extends must be a shipped name or inline JSON")
+
+
+def _inline_schema_source(source: str) -> str | dict[str, Any] | list[Any]:
+    """Accept only a shipped schema name or in-memory JSON from a client."""
+    text = source.strip()
+    if text in SHIPPED_SCHEMA_NAMES:
+        return text
+    if not text.startswith(("{", "[")):
+        raise ToolError("schema source must be a shipped name or inline JSON")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"invalid inline schema JSON: {exc.msg}") from None
+    if not isinstance(parsed, (dict, list)):
+        raise ToolError("inline schema JSON must be an object or a list")
+    _check_extends(parsed)
+    return parsed
+
+
 def register_resource_read_tools(
     server: MCPServer,
     store: GraphStore,
@@ -484,7 +537,8 @@ def register_resource_read_tools(
         annotations=_READ_ONLY,
         description=(
             "Preview a schema source without writing it. Accepts a shipped "
-            "schema name, canonical schema text, or OWL/RDFS Turtle text."
+            "schema name, inline canonical JSON, or OWL/RDFS Turtle text. "
+            "Paths are not accepted."
         ),
     )
     async def preview_schema_source(
@@ -492,14 +546,19 @@ def register_resource_read_tools(
         source: Annotated[str, Field(min_length=1, max_length=200_000)],
     ) -> Annotated[CallToolResult, Any]:
         """Return the canonical form and warnings for an in-memory schema source."""
+        source_value = (
+            _inline_schema_source(source) if source_type == "agrag" else source
+        )
         try:
             if source_type == "owl":
                 imported = loads_owl(source)
                 canonical = dump_schema(imported.schema)
                 warnings = list(imported.warnings)
             else:
-                canonical = dump_schema(load_schema(source))
+                canonical = dump_schema(load_schema(source_value))
                 warnings = []
+        except ToolError:
+            raise
         except Exception as error:
             raise ToolError(f"could not preview the schema source: {error}") from None
         return bounded_value(
