@@ -26,6 +26,7 @@ from agrag.cypher.mcp_jobs import (
     mcp_job_progress_query,
     mcp_job_release_lease_query,
     mcp_job_renew_lease_query,
+    mcp_job_steal_expired_lease_query,
     mcp_job_upsert_query,
 )
 from agrag.graphdb.base import GraphStore
@@ -201,6 +202,13 @@ class JobManager:
             )
             if stolen and stolen[0].get("lease_token") == token:
                 return _Lease(job_id, token)
+        if rows and rows[0].get("lease_expired"):
+            parameters["expected_lease_token"] = rows[0].get("lease_token")
+            stolen = await self.store.execute_write(
+                mcp_job_steal_expired_lease_query(), parameters
+            )
+            if stolen and stolen[0].get("lease_token") == token:
+                return _Lease(job_id, token)
         raise ToolError("a graph write job is already running")
 
     async def _run(
@@ -239,6 +247,7 @@ class JobManager:
                 {
                     "scope_key": MCP_GRAPH_SCOPE_KEY,
                     "lease_token": lease.token,
+                    "id": lease.job_id,
                     "lease_expires_at": expires_at,
                 },
             )

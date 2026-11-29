@@ -1,9 +1,22 @@
-"""Integration tests for MCP job status and cancellation tools."""
+"""Integration tests for MCP job status, cancellation and lease handling."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import anyio
 from mcp import Client
 
+from agrag.common.data_models.mcp_job import McpJobState
+from agrag.cypher.cutover_job_write import acquire_lease_query
+from agrag.cypher.mcp_jobs import (
+    MCP_GRAPH_SCOPE_KEY,
+    mcp_job_get_query,
+    mcp_job_renew_lease_query,
+    mcp_job_upsert_query,
+)
+from agrag.ingestion._cutover import lease_expiry_millis
+from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
@@ -15,6 +28,101 @@ _INSERT_JOB = (
     "state: $state, progress: 'working', cancellation_requested: false, "
     "lease_expires_at: $lease_expires_at})"
 )
+
+
+class TestJobLeases:
+    """MCP jobs recover stale leases and keep live leases current."""
+
+    async def test_expired_lock_is_recovered_before_the_next_job(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A crash leaves an expired lock that a later job can take over."""
+        store = evidence_env.store
+        dead_token = uuid4().hex
+        await store.execute_write(
+            "MERGE (lock:CutoverJob {document_key: $scope_key}) "
+            "ON CREATE SET lock.id = $id, lock.status = 'pending', "
+            "lock.verb = $verb, lock.lease_token = $token, "
+            "lock.lease_expires_at = $expired, lock.affected_entity_ids = [], "
+            "lock.created_at = $created",
+            {
+                "scope_key": MCP_GRAPH_SCOPE_KEY,
+                "id": str(uuid4()),
+                "verb": "mcp_job",
+                "token": dead_token,
+                "expired": lease_expiry_millis(
+                    datetime.now(UTC) - timedelta(seconds=120)
+                ),
+                "created": datetime.now(UTC).isoformat(),
+            },
+        )
+        jobs = JobManager(store, frozenset())
+        entered = asyncio.Event()
+
+        async def operation(handle: object) -> dict[str, bool]:
+            entered.set()
+            return {"ok": True}
+
+        async with anyio.create_task_group() as group:
+            jobs.task_group = group
+            started = await jobs.start("probe", operation)
+            await asyncio.wait_for(entered.wait(), timeout=10)
+
+        lock = await store.execute_read(
+            "MATCH (lock:CutoverJob {document_key: $scope_key}) "
+            "RETURN lock.id AS id, lock.lease_token AS token",
+            {"scope_key": MCP_GRAPH_SCOPE_KEY},
+        )
+
+        assert started.state is McpJobState.PENDING
+        assert lock[0]["id"] == started.id
+        assert lock[0]["token"] != dead_token
+
+    async def test_renewal_extends_the_job_lease_with_the_lock(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Renewing the shared lock also extends the job's own deadline."""
+        store = evidence_env.store
+        job_id = str(uuid4())
+        token = uuid4().hex
+        initial = lease_expiry_millis(datetime.now(UTC) + timedelta(seconds=60))
+        renewed = lease_expiry_millis(datetime.now(UTC) + timedelta(seconds=300))
+        await store.execute_write(
+            acquire_lease_query(),
+            {
+                "job_id": job_id,
+                "document_key": MCP_GRAPH_SCOPE_KEY,
+                "verb": "mcp_job",
+                "lease_token": token,
+                "lease_expires_at": initial,
+                "affected_entity_ids": [],
+                "created_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        await store.execute_write(
+            mcp_job_upsert_query(),
+            {
+                "id": job_id,
+                "kind": "probe",
+                "owner_scope": "*",
+                "state": McpJobState.RUNNING.value,
+                "lease_expires_at": initial,
+                "created_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        await store.execute_write(
+            mcp_job_renew_lease_query(),
+            {
+                "scope_key": MCP_GRAPH_SCOPE_KEY,
+                "lease_token": token,
+                "id": job_id,
+                "lease_expires_at": renewed,
+            },
+        )
+        rows = await store.execute_read(
+            mcp_job_get_query(), {"id": job_id, "owner_scope": "*"}
+        )
+        assert rows[0]["lease_expires_at"] == renewed
 
 
 class TestMcpJobTools:

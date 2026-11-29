@@ -59,6 +59,27 @@ def event_supports_query() -> str:
     )
 
 
+def begin_event_redaction_query() -> str:
+    """Mark an event redacted before its decision dependents are collected.
+
+    Setting the timestamp first makes event support checks refuse new decisions
+    that cite the event, so a decision written during redaction is included in
+    the dependents collected afterwards.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$event_id``,
+        ``$marker`` and ``$redacted_at``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"project_id: $project_id}})-[:{_HAS_EVENT}]->"
+        f"(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, id: $event_id}}) "
+        "SET e.payload = $marker, "
+        "e.redacted_at = coalesce(e.redacted_at, $redacted_at), "
+        "e.redaction_pending = true RETURN e.id AS id"
+    )
+
+
 def begin_redaction_query(*, copy_set: str = "") -> str:
     """Mark an event redaction, clear its decisions and flag them for review.
 

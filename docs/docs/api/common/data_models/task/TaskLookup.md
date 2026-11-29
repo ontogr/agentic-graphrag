@@ -13,6 +13,8 @@ The result of reading a task view by name.
 
 - [**found**](#agrag-common-data_models-task-TaskLookup-found) (<code>bool</code>) – Whether a task with that name exists in the project.
 - [**view**](#agrag-common-data_models-task-TaskLookup-view) (<code>[TaskView](TaskView.md) | None</code>) – The resume view, or None when the task is not found.
+- [**task_id**](#agrag-common-data_models-task-TaskLookup-task_id) (<code>str | None</code>) – The stored task id, or None when the task is not found. It
+  identifies the task a deletion approval applies to.
 
 ## `found` \{#agrag-common-data_models-task-TaskLookup-found}
 
@@ -24,6 +26,12 @@ found: bool
 
 ```python
 model_config = ConfigDict(frozen=True)
+```
+
+## `task_id` \{#agrag-common-data_models-task-TaskLookup-task_id}
+
+```python
+task_id: str | None = None
 ```
 
 ## `view` \{#agrag-common-data_models-task-TaskLookup-view}

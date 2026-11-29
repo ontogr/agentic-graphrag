@@ -59,9 +59,12 @@ def install_skills(
         named in a previous install record.
 
     Raises:
-        ValueError: A packaged path, a recorded path or a destination resolves
-            outside its skill folder, or the install record is a symlink.
+        ValueError: A client folder resolves outside the project, a packaged path,
+            a recorded path or a destination resolves outside its skill folder, or
+            the install record is a symlink.
     """
+    for target in INSTALL_TARGETS:
+        _require_inside(project_dir, target)
     plans: list[tuple[Path, _FileAction, bytes | None]] = []
     records: dict[Path, dict[str, str]] = {}
     for folder in sorted(source.iterdir()):
