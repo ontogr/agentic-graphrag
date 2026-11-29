@@ -10,6 +10,7 @@ written to a JSON artifact under ``reports/llm/`` for hand inspection.
 import hashlib
 import importlib.util
 import json
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -241,6 +242,23 @@ class TestExtraction:
             "ExtractEntitiesAndRelations"
         )
         write_span_tree(span_tree_path("extraction.json"), spans)
+
+    async def test_uses_openai_compatible_environment(
+        self, local: LocalLLM, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Direct extraction reaches the configured OpenAI-compatible endpoint."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", local.url("extract"))
+        monkeypatch.setenv("LLM_API_KEY", SECRET)
+        monkeypatch.setenv("LLM_MODEL_ID", "local-model")
+
+        result = await BAMLExtractor().extract(
+            _chunk("Meridian Health Group opened a clinic."), DEFAULT_SCHEMA
+        )
+
+        assert not result.entities
+        assert len(local.received) == 1
 
 
 class TestResolution:

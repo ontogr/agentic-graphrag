@@ -817,8 +817,8 @@ class BAMLExtractor(LLMExtractor):
     extra and a reachable LLM endpoint.
 
     Args:
-        settings: LLM client configuration. Defaults to ``ExtractionLLMSettings()``,
-            loaded from the environment or ``.env``. Ignored when ``client`` is
+        settings: LLM client configuration. Uses the extraction client list or
+            OpenAI-compatible endpoint when omitted. Ignored when ``client`` is
             given. An injected client also disables ``settings.retry`` because
             its caller owns retry behavior.
         client: An already-built BAML client exposing
@@ -892,8 +892,13 @@ class BAMLExtractor(LLMExtractor):
                     build_client_registry,
                 )
 
+                settings = self.settings or load_extraction_llm_settings()
+                if settings is None:
+                    raise RuntimeError(
+                        "Extraction needs LLM settings: set EXTRACTION_LLM_CLIENTS, "
+                        "or LLM_BASE_URL and LLM_MODEL_ID."
+                    )
                 client = self._default_client()
-                settings = self.settings or ExtractionLLMSettings()
                 registry = build_client_registry(
                     settings.clients,
                     strategy=settings.strategy,
