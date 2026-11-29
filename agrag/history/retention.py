@@ -24,6 +24,7 @@ from agrag.cypher.history import (
     store_request_result_query,
 )
 from agrag.cypher.retention import (
+    begin_event_redaction_query,
     begin_redaction_query,
     clear_redaction_query,
     decision_redaction_query,
@@ -39,6 +40,7 @@ from agrag.cypher.retention import (
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
+    task_exists_query,
     task_in_project_query,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -83,6 +85,12 @@ async def _replay_result_json(
     if claim["event_redacted"] or claim["decision_redacted"]:
         return redact_stored_result(operation, result_json, REDACTION_MARKER)
     if claim["task_id"] is not None:
+        rows = await tx.execute_read(
+            task_exists_query(),
+            {"project_id": project_id, "task_id": claim["task_id"]},
+        )
+        if not rows or not rows[0]["exists"]:
+            return redact_stored_result(operation, result_json, REDACTION_MARKER)
         return result_json
     links = _result_links(operation, result_json)
     if "event_id" in links:
@@ -213,6 +221,10 @@ class HistoryRetention:
         if not rows:
             raise _RetentionRefusedError(RetentionErrorCode.EVENT_NOT_FOUND)
         timestamp = rows[0]["redacted_at"] or datetime.now(UTC).isoformat()
+        await tx.execute_write(
+            begin_event_redaction_query(),
+            {**params, "marker": REDACTION_MARKER, "redacted_at": timestamp},
+        )
 
         affected: set[str] = set()
         frontier = {
@@ -228,8 +240,8 @@ class HistoryRetention:
             frontier = {str(row["id"]) for row in dependents} - affected
         decorated = sorted(affected)
 
-        # Blank before collecting replay copies, so every write that committed
-        # earlier is in the scan below.
+        # The event is marked first so new decisions cannot cite it. Blanking
+        # then precedes the replay scan so earlier writes are included there.
         await tx.execute_write(
             begin_redaction_query(
                 copy_set=self._store.fulltext_copy_set(
@@ -290,6 +302,21 @@ class HistoryRetention:
         if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
         task_id = str(task_rows[0]["id"])
+        dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
+        affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
+        for decision_id in affected:
+            await tx.execute_write(
+                flag_decisions_query(),
+                {"project_id": self._project_id, "decision_id": decision_id},
+            )
+        await tx.execute_write(delete_task_children_query(), params)
+        if include_decisions:
+            await tx.execute_write(delete_task_decisions_query(), params)
+        else:
+            await tx.execute_write(detach_task_decisions_query(), params)
+        await tx.execute_write(delete_task_node_query(), params)
+        # Cleaning requests last leaves no window where a writer can add a
+        # replay copy after the task is gone.
         requests = await tx.execute_read(
             requests_linked_query("task_id"),
             {"project_id": self._project_id, "value": task_id},
@@ -309,19 +336,6 @@ class HistoryRetention:
                 "unlinked_ids": unlinked_ids,
             },
         )
-        dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
-        affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
-        for decision_id in affected:
-            await tx.execute_write(
-                flag_decisions_query(),
-                {"project_id": self._project_id, "decision_id": decision_id},
-            )
-        await tx.execute_write(delete_task_children_query(), params)
-        if include_decisions:
-            await tx.execute_write(delete_task_decisions_query(), params)
-        else:
-            await tx.execute_write(detach_task_decisions_query(), params)
-        await tx.execute_write(delete_task_node_query(), params)
         return RetentionResult(recorded=True, affected_decision_ids=affected)
 
     async def _write(
