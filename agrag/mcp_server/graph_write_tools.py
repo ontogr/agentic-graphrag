@@ -1,0 +1,151 @@
+"""Register the graph write tools: the first schema, and document add and update.
+
+Every write runs as a background job. The tool checks the server's read-only
+flag, the document scope, and the stored schema before the job starts.
+"""
+
+from typing import Annotated, Any, Literal
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, ToolAnnotations
+from pydantic import Field
+
+from agrag.common.data_models.document import SourceFormat
+from agrag.loaders.common import build_prose_document, text_sections
+from agrag.loaders.types import ReadOptions, SourceRef
+from agrag.loaders.walk import normalize_inline_text
+from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
+from agrag.mcp_server.jobs import JobHandle, JobManager
+from agrag.mcp_server.results import bounded_value
+from agrag.mcp_server.settings import McpServerSettings
+from agrag.schema.errors import SchemaLoadError
+from agrag.schema.loader import load_schema
+
+
+_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_PRESETS = Literal["default", "operations", "legal"]
+
+
+def register_graph_write_tools(
+    server: MCPServer,
+    settings: McpServerSettings,
+    slot: GraphSlot,
+    jobs: JobManager,
+) -> None:
+    """Register the schema and document write tools.
+
+    Args:
+        server: MCP server that receives the tools.
+        settings: Trusted read-only gate and scope.
+        slot: The graph that writes go through.
+        jobs: The manager that runs writes in the background.
+    """
+
+    async def check_document_write(document_key: str) -> None:
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        if not settings.allows_document(document_key):
+            raise ToolError("the document key is outside the configured scope")
+        if not await slot.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
+
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Publish the first schema of an empty graph, as a background job. "
+            "Pass a shipped preset name or a schema object. The server scope "
+            "must be '*', because the schema applies to every document."
+        ),
+    )
+    async def set_initial_schema(
+        schema: _PRESETS | dict[str, Any],
+    ) -> Annotated[CallToolResult, Any]:
+        """Start a job that publishes the schema, when the graph has none."""
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        if "*" not in settings.scope:
+            raise ToolError("the server scope must be '*' to set the schema")
+        if await slot.has_schema():
+            raise ToolError("the graph already has a schema")
+        try:
+            graph_schema = load_schema(schema)
+        except SchemaLoadError as error:
+            raise ToolError(str(error)) from None
+
+        async def publish(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("publishing schema")
+            await slot.install(graph_schema)
+            return {"schema": graph_schema.name, "version": graph_schema.version}
+
+        job = await jobs.start("set_initial_schema", publish)
+        return bounded_value(settings.max_response_chars, job)
+
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Add one text document under a document key, as a background job. "
+            "Read the job with get_job. Unchanged text is skipped."
+        ),
+    )
+    async def add_document(
+        document_key: Annotated[str, Field(min_length=1, max_length=1000)],
+        text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
+    ) -> Annotated[CallToolResult, Any]:
+        """Start a job that adds or changes one text document."""
+        await check_document_write(document_key)
+        options = ReadOptions()
+        normalized, normalization = normalize_inline_text(text, options)
+        document = build_prose_document(
+            source=SourceRef(uri=document_key, extension=".txt"),
+            text=normalized,
+            encoding="utf-8",
+            source_format=SourceFormat.TXT,
+            loader_name="inline",
+            opts=options,
+            title=document_key,
+            sections=text_sections(normalized),
+        ).model_copy(
+            update={
+                "normalization": normalization,
+                "document_key": document_key,
+            }
+        )
+
+        async def add(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("adding document")
+            await slot.write(lambda graph: graph.add(documents=[document]))
+            return {"document_key": document_key}
+
+        job = await jobs.start("add_document", add)
+        return bounded_value(settings.max_response_chars, job)
+
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Replace the text of one stored document, as a background job. "
+            "Read the job with get_job. force re-stores text that is unchanged."
+        ),
+    )
+    async def update_document(
+        document_key: Annotated[str, Field(min_length=1, max_length=1000)],
+        text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
+        force: bool = False,
+    ) -> Annotated[CallToolResult, Any]:
+        """Start a job that replaces the text of one stored document."""
+        await check_document_write(document_key)
+
+        async def update(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("updating document")
+            result = await slot.write(
+                lambda graph: graph.update(document_key, text=text, force=force)
+            )
+            return {"document_key": document_key, "no_op": result.no_op}
+
+        job = await jobs.start("update_document", update)
+        return bounded_value(settings.max_response_chars, job)

@@ -78,6 +78,7 @@ class TestStdioSession:
             )
 
         assert sorted(tool.name for tool in listing.tools) == [
+            "add_document",
             "cancel_job",
             "check_citations",
             "continue_decision_review",
@@ -109,8 +110,10 @@ class TestStdioSession:
             "search_decisions",
             "search_evidence",
             "search_themes",
+            "set_initial_schema",
             "set_step",
             "supersede_decision",
+            "update_document",
         ]
         assert hits[0].document_key == env.keep
         assert outcome.status is FetchStatus.OK
