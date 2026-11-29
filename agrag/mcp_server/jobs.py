@@ -1,6 +1,7 @@
 """Long-running MCP operations backed by one graph-scope write lease."""
 
 import asyncio
+import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -133,7 +134,10 @@ class JobManager:
         )
         if not rows:
             return None
-        return McpJob.model_validate(rows[0])
+        row = dict(rows[0])
+        if row["result"] is not None:
+            row["result"] = json.loads(row["result"])
+        return McpJob.model_validate(row)
 
     async def cancel(self, job_id: str) -> bool:
         """Ask a running job to stop at its next safe point."""
@@ -300,13 +304,13 @@ def _owner(scope: frozenset[str]) -> str:
     return ",".join(sorted(scope)) or "*"
 
 
-def _result_value(result: Any) -> dict[str, Any] | None:
-    """Keep a bounded JSON object as the durable job result."""
+def _result_value(result: Any) -> str | None:
+    """Store the job result as JSON text, since graph properties cannot hold maps."""
     if result is None:
         return None
     if isinstance(result, dict):
-        return result
-    return {"result": result}
+        return json.dumps(result)
+    return json.dumps({"result": result})
 
 
 def register_job_tools(

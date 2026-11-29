@@ -242,3 +242,26 @@ class TestMcpJobTools:
 
         assert "cancel_job" in {tool.name for tool in listing.tools}
         assert cancelled.is_error is True
+
+
+class TestJobResults:
+    """Finished jobs keep the result their operation returned."""
+
+    async def test_finished_job_returns_its_dict_result(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A dict result is stored with the job and read back unchanged."""
+        jobs = JobManager(evidence_env.store, frozenset())
+
+        async def operation(handle: object) -> dict[str, object]:
+            return {"document_key": "doc-1", "no_op": False}
+
+        async with anyio.create_task_group() as group:
+            jobs.task_group = group
+            started = await jobs.start("probe", operation)
+
+        finished = await jobs.get(started.id)
+
+        assert finished is not None
+        assert finished.state is McpJobState.DONE
+        assert finished.result == {"document_key": "doc-1", "no_op": False}
