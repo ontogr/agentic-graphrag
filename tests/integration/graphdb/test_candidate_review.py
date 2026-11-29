@@ -164,14 +164,17 @@ class TestCandidateReview:
             assert len(visible_page) == 1
             assert visible_page[0].candidate.label == "ReviewNovelEntity"
             approval = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[approved_candidate.id]
+                store,
+                DEFAULT_SCHEMA,
+                ids=[approved_candidate.id],
+                type_descriptions={"entity": {"ReviewNovelEntity": "A review sample."}},
             )
             rejection = await reject_candidates(store, keys=[rejected_candidate.key])
 
             assert approval.outcome.changed == [approved_candidate.key]
             assert approval.patch is not None
             assert approval.patch.additions["entities"] == [
-                {"label": "ReviewNovelEntity", "description": ""}
+                {"label": "ReviewNovelEntity", "description": "A review sample."}
             ]
             assert rejection.changed == [rejected_candidate.key]
             states = await store.execute_read(
@@ -224,7 +227,13 @@ class TestCandidateReview:
             )
             await store.upsert_candidates(records)
             result = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[records[0].id], output=path
+                store,
+                DEFAULT_SCHEMA,
+                ids=[records[0].id],
+                output=path,
+                type_descriptions={
+                    "entity": {"ReviewArtifactEntity": "A sample from a test."}
+                },
             )
 
             assert result.patch is not None
@@ -384,6 +393,7 @@ class TestCandidateReview:
                     ids["rejected"],
                 ],
                 output=patch_path,
+                type_descriptions={"relation": {"MENTORS": "A person mentors another."}},
             )
             assert set(approval.outcome.changed) == {records[0].key, records[1].key}
             assert (
@@ -396,7 +406,7 @@ class TestCandidateReview:
             assert patch.additions["relations"] == [
                 {
                     "label": "MENTORS",
-                    "description": "",
+                    "description": "A person mentors another.",
                     "patterns": [["Person", "Organization"]],
                 }
             ]
@@ -486,6 +496,92 @@ class TestCandidateReview:
                     ]
                 },
             )
+            await store.close()
+
+
+    async def test_new_types_need_descriptions_and_batch_their_relation(self) -> None:
+        """A new type stays pending without a description, and its relation waits."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        component = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([component, supplies])
+
+            undescribed = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[component.id, supplies.id]
+            )
+
+            assert undescribed.outcome.changed == []
+            assert undescribed.outcome.skipped == {
+                str(component.id): "description_required",
+                str(supplies.id): "description_required",
+            }
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[component.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+
+            assert set(approval.outcome.changed) == {component.key, supplies.key}
+            assert approval.outcome.skipped == {}
+            assert approval.patch is not None
+            assert approval.patch.additions == {
+                "entities": [
+                    {
+                        "label": "Component",
+                        "description": "A part that a supplier makes.",
+                    }
+                ],
+                "relations": [
+                    {
+                        "label": "SUPPLIES_PART",
+                        "description": "A supplier provides a part.",
+                        "patterns": [["Organization", "Component"]],
+                    }
+                ],
+            }
+            rows = await store.execute_read(
+                "MATCH (c:Candidate) WHERE c.id IN $ids "
+                "RETURN c.label AS label, c.state AS state, "
+                "c.target_entity_id AS target",
+                {"ids": [str(component.id), str(supplies.id)]},
+            )
+            assert sorted(
+                (row["label"], row["state"], row["target"]) for row in rows
+            ) == [
+                ("Component", "approved", None),
+                ("SUPPLIES_PART", "approved", None),
+            ]
+        finally:
             await store.close()
 
 

@@ -1,6 +1,6 @@
 """List and change the review state of candidate groups."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -292,7 +292,7 @@ async def prune_candidates(
     return PruneReport(matched=matched, deleted=deleted, applied=True)
 
 
-async def approve_candidates(
+async def approve_candidates(  # noqa: PLR0912
     graph_store: GraphStore,
     schema: GraphSchema,
     *,
@@ -301,6 +301,7 @@ async def approve_candidates(
     output: Path | None = None,
     overwrite: bool = False,
     now: datetime | None = None,
+    type_descriptions: Mapping[str, Mapping[str, str]] | None = None,
 ) -> ApprovalResult:
     """Approve resolvable candidates and plan a deterministic schema patch.
 
@@ -316,6 +317,7 @@ async def approve_candidates(
         output: Optional path for the patch JSON file.
         overwrite: Whether to replace an existing output file.
         now: Decision and patch creation time, or current UTC time.
+        type_descriptions: Descriptions for new entity and relation labels.
 
     Returns:
         Approval results and a patch when at least one group changes state.
@@ -354,14 +356,34 @@ async def approve_candidates(
             skipped[str(candidate_id)] = f"state is {loaded_record[0].state}"
         else:
             pending.append(loaded_record[0])
+    descriptions = {
+        kind: {
+            label: description[:500]
+            for label, description in values.items()
+            if description.strip()
+        }
+        for kind, values in (type_descriptions or {}).items()
+    }
+    declared = {
+        "entity": {entity.label for entity in schema.entities},
+        "relation": {relation.label for relation in schema.relations},
+    }
+    eligible: list[CandidateRecord] = []
+    for record in pending:
+        description = descriptions.get(record.kind, {}).get(record.label)
+        if record.label not in declared.get(record.kind, set()) and not description:
+            skipped[str(record.id)] = "description_required"
+        else:
+            eligible.append(record)
     resolved = await _resolve_endpoints(
         graph_store,
         schema,
-        pending,
-        keys={record.id: records[record.id][1] for record in pending},
+        eligible,
+        keys={record.id: records[record.id][1] for record in eligible},
+        batch_entities=eligible,
     )
     rows: list[dict[str, str | None]] = []
-    for record in pending:
+    for record in eligible:
         result = resolved.get(record.id)
         if isinstance(result, str):
             skipped[str(record.id)] = result
@@ -376,20 +398,33 @@ async def approve_candidates(
         approved_group_ids_query(), {"keys": moved.changed}
     )
     approved_ids = [UUID(str(row["id"])) for row in approved_rows]
-    patch = await candidate_patch(graph_store, schema, ids=approved_ids, now=now)
+    patch = await candidate_patch(
+        graph_store,
+        schema,
+        ids=approved_ids,
+        now=now,
+        type_descriptions=descriptions,
+    )
     path = write_patch(patch, output, overwrite=overwrite) if output else None
     return ApprovalResult(
         outcome=outcome, patch=patch, path=str(path) if path else None
     )
 
 
-async def _resolve_endpoints(
+async def _resolve_endpoints(  # noqa: PLR0912
     graph_store: GraphStore,
     schema: GraphSchema,
     records: Sequence[CandidateRecord],
     *,
     keys: dict[UUID, str],
+    batch_entities: Sequence[CandidateRecord] = (),
 ) -> dict[UUID, dict[str, str | None] | str]:
+    proposed: dict[tuple[str, str], list[CandidateRecord]] = {}
+    for candidate in batch_entities:
+        if candidate.kind == "entity":
+            proposed.setdefault(
+                (candidate.label, normalize_text(candidate.text)), []
+            ).append(candidate)
     needs: set[str] = set()
     merge_keys: set[str] = set()
     for record in records:
@@ -438,6 +473,15 @@ async def _resolve_endpoints(
             expected_type = (
                 record.source_label if side == "source" else record.target_label
             )
+            matches = proposed.get(
+                (expected_type or "", normalize_text(text or "")), []
+            )
+            if entity_id is None and matches:
+                if len(matches) != 1:
+                    reason = "endpoint_ambiguous"
+                    break
+                row[f"{side}_entity_id"] = None
+                continue
             owner, reason = _resolve_endpoint(
                 entity_id,
                 text,
