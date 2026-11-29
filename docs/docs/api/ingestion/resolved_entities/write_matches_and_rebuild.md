@@ -6,18 +6,20 @@ sidebar_label: write_matches_and_rebuild
 # `agrag.ingestion.resolved_entities.write_matches_and_rebuild` \{#agrag-ingestion-resolved_entities-write_matches_and_rebuild}
 
 ```python
-write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None) -> RebuildResult
+write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = ()) -> RebuildResult
 ```
 
-Persist matches and rebuild their supplied connected component.
+Persist admitted matches and rebuild each component they change.
 
-Callers fetch the bounded affected component before invoking this function.
-The resolved node is always recomputed from that current membership.
+Decisions that would join a keep apart pair, or groups with different
+number tokens, are refused before any edge is written. The refetch after
+the admitted writes can return parts that are no longer connected, and
+each part gets its own resolved entity.
 
-Outside a job, the matches and the resolved entity are written in one
-transaction. For a job's writes they are written in two transactions, and
-the summary of the resolved entity runs between them, so a slow summary
-does not hold the job's lock.
+Outside a job, the checks, matches and resolved entities are written in
+one transaction. For a job's writes they use two transactions, with the
+resolved-entity summaries between them so a slow summary does not hold
+the job's lock.
 
 **Parameters:**
 
@@ -25,13 +27,19 @@ does not hold the job's lock.
 - **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Where matches and resolved entities are written.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The schema the members belong to.
 - **members** (<code>list\[[Entity](../../common/data_models/entity/Entity-ref.md)\]</code>) – The component members the resolved node is computed from.
-- **pending_job_id** (<code>str | None</code>) – The in-flight Cutover Job's id, tagging the match
-  edges and resolved entity nodes until that job commits. None
-  writes untagged, for callers outside a job.
-- **deferred** (<code>[DeferredWrites](../../common/data_models/graph_record/DeferredWrites.md) | None</code>) – Receives the writes over committed rows, such as a match
-  edge that already exists. Required when `pending_job_id` is set.
+- **pending_job_id** (<code>str | None</code>) – The in-flight Cutover Job's id, tagging the writes
+  until that job commits. None writes untagged rows.
+- **deferred** (<code>[DeferredWrites](../../common/data_models/graph_record/DeferredWrites.md) | None</code>) – Receives writes over committed rows. Required when
+  `pending_job_id` is set.
 - **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
 - **vector_sync** (<code>[VectorSync](../vector_sync/VectorSync.md) | None</code>) – Removes stale resolved-entity vectors when set.
+- **model_blocks** (<code>Sequence\[tuple\[UUID, UUID\]\]</code>) – Fresh no-match pairs to record as model blocks before
+  the admission check runs.
+
+**Returns:**
+
+- <code>[RebuildResult](RebuildResult.md)</code> – The rebuilt resolved entities, the derived ids replaced, and the
+- <code>[RebuildResult](RebuildResult.md)</code> – decisions the admission check refused.
 
 **Raises:**
 
