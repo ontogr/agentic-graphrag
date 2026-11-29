@@ -1,15 +1,19 @@
 """The report: a Markdown table of committed records."""
 
 from pathlib import Path
+from typing import Any
 
 from benchmarks.harness.record import RECORD_NAME, RESULTS_DIR, RunRecord
 
 
 _COLUMNS = (
     "domain",
+    "dataset",
+    "revision",
     "mode",
     "agent model",
     "judge model",
+    "same model",
     "chunking",
     "n",
     "scores",
@@ -18,6 +22,27 @@ _COLUMNS = (
     "code",
     "date",
 )
+
+
+def dataset_revision(upstream: dict[str, Any]) -> str:
+    """Return the pinned revision of a dataset, or ``unpinned``.
+
+    Reads ``revision`` or ``commit`` at the top level, or the ``revision`` of
+    each entry under ``sources``. Values are cut to 12 characters. Distinct
+    values are joined with commas.
+    """
+    values: list[str] = []
+    for key in ("revision", "commit"):
+        if key in upstream:
+            values.append(str(upstream[key]))
+    sources = upstream.get("sources")
+    if isinstance(sources, dict):
+        for source in sources.values():
+            if isinstance(source, dict) and "revision" in source:
+                values.append(str(source["revision"]))
+    if not values:
+        return "unpinned"
+    return ", ".join(dict.fromkeys(value[:12] for value in values))
 
 
 def load_records(results: Path = RESULTS_DIR) -> list[RunRecord]:
@@ -30,9 +55,11 @@ def load_records(results: Path = RESULTS_DIR) -> list[RunRecord]:
 
 
 def _key(record: RunRecord) -> tuple[str, ...]:
-    """Group runs that are comparable: same domain, mode, models and chunking."""
+    """Group runs that are comparable: same dataset, mode, models and chunking."""
     return (
         record.domain,
+        record.dataset.name,
+        dataset_revision(record.dataset.upstream),
         record.mode,
         record.models["agent"]["model_id"],
         record.models["judge"]["model_id"],
@@ -46,11 +73,16 @@ def _row(record: RunRecord) -> list[str]:
         for name, score in sorted(record.scores.aggregate.items())
     )
     usage = record.usage
+    agent = record.models["agent"]["model_id"]
+    judge = record.models["judge"]["model_id"]
     return [
         record.domain,
+        record.dataset.name,
+        dataset_revision(record.dataset.upstream),
         record.mode,
-        record.models["agent"]["model_id"],
-        record.models["judge"]["model_id"],
+        agent,
+        judge,
+        "yes" if agent == judge else "no",
         record.chunking.fingerprint[:8],
         str(record.dataset.n_questions),
         scores,
@@ -69,13 +101,12 @@ def report(
     Args:
         records: The records, oldest first.
         show_all: List every record. Without it, only the newest record of each
-            domain, mode, agent model, judge model and chunking.
+            domain, dataset, revision, mode, model pair and chunking.
         domain: Show only this domain.
 
     Returns:
-        The table, and a warning for each domain with runs on more than one model.
-        Every score comes from the model that judged it, and that model may be the
-        one that answered, which raises scores.
+        The table, with a warning for each domain with runs on more than one
+        model and a footnote when a shown run judged its own model's answers.
     """
     if domain is not None:
         records = [record for record in records if record.domain == domain]
@@ -96,4 +127,12 @@ def report(
         for name, found in sorted(models.items())
         if len(found) > 1
     )
+    if any(
+        record.models["agent"]["model_id"] == record.models["judge"]["model_id"]
+        for record in shown
+    ):
+        lines.append(
+            "\nSame model: the judge grades answers from the model that wrote "
+            "them, so those scores may be high."
+        )
     return "\n".join(lines)
