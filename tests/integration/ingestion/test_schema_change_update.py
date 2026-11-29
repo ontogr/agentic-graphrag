@@ -34,6 +34,7 @@ from agrag.common.data_models.extraction import (
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
+    PropertySpec,
     RelationType,
 )
 from agrag.common.schema_fingerprint import schema_fingerprint
@@ -42,6 +43,7 @@ from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, search_evidence
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion import _cutover
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -275,8 +277,13 @@ async def _open(
     *,
     extraction_settings: ExtractionSettings | None = None,
     replace_schema: bool = False,
+    graph_store: GraphStore | None = None,
 ) -> Graph:
-    """Open a graph on this run's store with local-only extraction settings."""
+    """Open a graph on this run's store with local-only extraction settings.
+
+    A failed open closes the store it was given, so a test that expects a
+    refusal passes its own store and keeps ``env.store`` usable.
+    """
     settings = (
         extraction_settings
         if extraction_settings is not None
@@ -284,7 +291,7 @@ async def _open(
     )
     return await Graph.open(
         schema=schema,
-        graph_store=env.store,
+        graph_store=graph_store if graph_store is not None else env.store,
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings,
@@ -462,6 +469,7 @@ class TestSchemaChangeUpdate:
                 _schema(env, with_place=False),
                 _KeywordExtractor(_people(env)),
                 _RecordingEmbedder(),
+                graph_store=build_test_store(),
             )
 
         assert any(env.place in change for change in caught.value.changes)
@@ -492,16 +500,40 @@ class TestSchemaChangeUpdate:
                 mode=EvidenceSearchMode.LEXICAL,
             )
 
-    async def test_description_only_change_updates_the_stored_copy(
+    async def test_description_and_enum_widening_update_the_stored_copy(
         self, env: _Env
     ) -> None:
-        """A description edit replaces the stored schema without a flag."""
-        await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
-        )
-        changed = _schema(env, person_description="A human being.")
+        """A description edit or an enum widening replaces the stored copy.
 
-        await _open(env, changed, _KeywordExtractor(_full(env)), _RecordingEmbedder())
+        Neither change needs ``replace_schema``.
+        """
+
+        def with_status(enum: list[str] | None, description: str) -> GraphSchema:
+            person = EntityType(
+                label=env.person,
+                description=description,
+                properties={"status": PropertySpec(type="string", enum=enum)},
+            )
+            return GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[person, EntityType(label=env.place, description="A place.")],
+                relations=[],
+            )
+
+        await _open(
+            env,
+            with_status(["active", "retired"], "A person."),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
+
+        await _open(
+            env,
+            with_status(None, "A human being."),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
 
         stored = await read_stored_schema(env.store)
         assert stored is not None
@@ -509,26 +541,112 @@ class TestSchemaChangeUpdate:
             entity for entity in stored.entities if entity.label == env.person
         )
         assert person.description == "A human being."
+        assert person.properties["status"].enum is None
 
     async def test_addition_opens_without_the_flag(self, env: _Env) -> None:
-        """A new type is accepted by a later open without replace_schema."""
-        await _open(
+        """Additions open without the flag, and existing nodes gain new ancestors.
+
+        Place gains the parent Person, which already has the parent Mentor. The
+        Paris node written before the change must carry the Mentor label too.
+        """
+        mentor = EntityType(label=env.mentors, description="A mentor.")
+        person = EntityType(
+            label=env.person, description="A person.", parents=[env.mentors]
+        )
+        graph = await _open(
             env,
-            _schema(env, with_place=False),
-            _KeywordExtractor(_people(env)),
+            GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[
+                    mentor,
+                    person,
+                    EntityType(label=env.place, description="A place."),
+                ],
+                relations=[],
+            ),
+            _KeywordExtractor(_full(env)),
             _RecordingEmbedder(),
         )
+        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
 
         await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+            env,
+            GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[
+                    mentor,
+                    person,
+                    EntityType(
+                        label=env.place,
+                        description="A place.",
+                        parents=[env.person],
+                    ),
+                ],
+                relations=[],
+            ),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
         )
 
         stored = await read_stored_schema(env.store)
         assert stored is not None
         assert {entity.label for entity in stored.entities} == {
+            env.mentors,
             env.person,
             env.place,
         }
+        found = await entity_search(
+            env.store,
+            _RecordingEmbedder(),
+            "Paris",
+            scope=frozenset({env.key("doc")}),
+            labels=[env.mentors],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+        assert [hit.name for hit in found.hits] == ["Paris"]
+
+    async def test_add_held_before_commit_is_refused_after_replacement(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An add that started before a replacement writes no document."""
+        graph = await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        commit = _cutover._commit_pending_writes
+        held = asyncio.Event()
+        released = asyncio.Event()
+
+        async def hold_commit(**kwargs: Any) -> int:
+            held.set()
+            await asyncio.wait_for(released.wait(), timeout=120)
+            return await commit(**kwargs)
+
+        monkeypatch.setattr(_cutover, "_commit_pending_writes", hold_commit)
+        key = env.key("held")
+        add = asyncio.create_task(
+            graph.add(documents=[_document(key, env.text(_BODY))])
+        )
+        try:
+            await asyncio.wait_for(held.wait(), timeout=120)
+            await _open(
+                env,
+                _schema(env, with_place=False),
+                _KeywordExtractor(_people(env)),
+                _RecordingEmbedder(),
+                replace_schema=True,
+            )
+        finally:
+            released.set()
+
+        with pytest.raises(StaleSchemaError, match="Reopen the graph"):
+            await add
+        documents = await env.store.execute_read(
+            "MATCH (d:Document {document_key: $key}) RETURN count(d) AS count",
+            {"key": key},
+        )
+        assert documents == [{"count": 0}]
 
     async def test_stale_graph_refuses_writes_after_replacement(
         self, env: _Env
