@@ -91,7 +91,7 @@ def _note_read_keys(run_state: RunState, keys: Sequence[str | None]) -> None:
     run_state.read_document_keys.update(key for key in keys if key)
 
 
-async def _note_decision_read(
+async def note_decision_read(
     run_state: RunState,
     history: ConversationHistory,
     task_name: str,
@@ -398,6 +398,10 @@ def make_core_tools(  # noqa: PLR0915
     async def get_task() -> str:
         """Read this task's bounded resume view."""
         lookup = await history.get_task(task_name)
+        if lookup.view is not None:
+            await note_decision_read(
+                run_state, history, bound_task_name, lookup.view.decision_ids()
+            )
         return lookup.model_dump_json()
 
     @tool
@@ -538,7 +542,7 @@ def make_core_tools(  # noqa: PLR0915
             if hit.decision.review_state.value == "clear"
             and all(support.current for support in hit.decision.supports)
         ]
-        await _note_decision_read(
+        await note_decision_read(
             run_state,
             history,
             bound_task_name,
@@ -581,7 +585,7 @@ def make_core_tools(  # noqa: PLR0915
             return "decision_id must be a UUID."
         lookup = await decisions.get_decision(parsed_id)
         if lookup.decision is not None:
-            await _note_decision_read(
+            await note_decision_read(
                 run_state, history, bound_task_name, [str(lookup.decision.id)]
             )
         return lookup.model_dump_json()
@@ -610,7 +614,7 @@ def make_core_tools(  # noqa: PLR0915
             task_name, include_history=include_history
         )
         if page.found:
-            await _note_decision_read(
+            await note_decision_read(
                 run_state,
                 history,
                 bound_task_name,
@@ -626,7 +630,7 @@ def make_core_tools(  # noqa: PLR0915
         page = await decisions.list_decisions_for_review(
             task_name=task_name, limit=limit
         )
-        await _note_decision_read(
+        await note_decision_read(
             run_state,
             history,
             bound_task_name,

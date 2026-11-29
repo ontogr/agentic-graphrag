@@ -170,6 +170,7 @@ class _Outcome:
     answer: SystemAnswer | None
     latency_s: float
     flags: list[str] = field(default_factory=list)
+    decisions_read: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -216,6 +217,7 @@ async def _answer_question(
     A failure of the agent or a timeout gives an outcome without an answer.
     """
     started = time.monotonic()
+    decisions_read: list[str] = []
 
     async def call() -> SystemAnswer:
         return await asyncio.wait_for(
@@ -231,11 +233,12 @@ async def _answer_question(
             )
         except TimeoutError:
             flags = ["timeout"]
-        except AgentFailureError:
+        except AgentFailureError as error:
             flags = []
+            decisions_read = error.decisions_read
         else:
             return _Outcome(question, answer, time.monotonic() - started)
-    return _Outcome(question, None, time.monotonic() - started, flags)
+    return _Outcome(question, None, time.monotonic() - started, flags, decisions_read)
 
 
 @dataclass
@@ -396,6 +399,7 @@ async def _grade(
             status="agent_failure",
             flags=outcome.flags,
             scores=dict.fromkeys(grader.metrics, 0.0),
+            decisions_read=outcome.decisions_read,
         )
 
     async def call():
