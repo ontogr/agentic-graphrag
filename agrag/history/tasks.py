@@ -404,6 +404,44 @@ class ConversationHistory:
 
         return bool(await self._store.run_in_transaction(work))
 
+    async def record_source_reads(
+        self, task_name: str, supports: Sequence[SupportInput]
+    ) -> bool:
+        """Persist the documents behind history content delivered to a task.
+
+        The task inherits the documents that the source events and decisions
+        rest on, so copied text stays within their scope. A source without a
+        document list makes this task's list unknown.
+
+        Args:
+            task_name: The task that received the content.
+            supports: The events or decisions whose content was delivered.
+
+        Returns:
+            True when the documents were recorded, False for a missing or
+            hidden task.
+        """
+        if not supports:
+            return False
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
+        if task is None:
+            return False
+        await self._ensure_schema()
+
+        async def work(tx: GraphStoreTransaction) -> bool:
+            await _add_source_provenance(
+                tx,
+                project_id=self._project_id,
+                task_name=task_name,
+                supports=supports,
+                read_keys=set(),
+            )
+            return True
+
+        return bool(await self._store.run_in_transaction(work))
+
     async def set_step(
         self,
         task_name: str,
