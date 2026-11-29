@@ -427,6 +427,59 @@ class TestCandidatesE2E:
             if item.kind == "relation"
         ) == [("off_pattern", 1), ("proposed_type", 1)]
 
+    async def test_endpoint_split_across_lines_stays_linked(self, env: _Env) -> None:
+        """A name the model joins onto one line still links to its entity."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[
+                    (env.person, "Alice"),
+                    (env.organization, "Acme Corp"),
+                ],
+                relations=[(env.relation, "Alice", "Acme Corp")],
+            ),
+        )
+
+        body = "Alice has worked as an engineer at Acme\nCorp for many years."
+
+        await graph.add(documents=[_document(env.key(), env.text(body))])
+
+        assert [(row["source"], row["target"]) for row in await env.rows()] == [
+            ("Alice", "Acme\nCorp")
+        ]
+
+    async def test_symbol_names_are_counted_and_keep_the_chunk(self, env: _Env) -> None:
+        """A name without letters or digits is dropped, not the whole chunk."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[(env.person, "Alice")],
+                relations=[(env.relation, "Alice", "$")],
+                proposed_entities=[("CurrencySymbol", "$")],
+            ),
+        )
+
+        added = await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Alice is paid in $ at the end of every single month."),
+                )
+            ]
+        )
+
+        assert added.extraction.candidates_written == 0
+        assert sorted(
+            (item.kind, item.reason, item.count) for item in added.extraction.dropped
+        ) == [
+            ("entity", "no_word_characters", 1),
+            ("relation", "no_word_characters", 1),
+        ]
+        names = await env.store.execute_read(
+            f"MATCH (n:{env.person}) RETURN n.name AS name"
+        )
+        assert names == [{"name": "Alice"}]
+
     async def test_escalation_keeps_proposals_when_llm_has_no_known_entity(
         self, env: _Env
     ) -> None:

@@ -76,6 +76,7 @@ Each record in `failures` is a `StageFailure`.
 | `schema_validation` | entity, relation | Schema validation removed an undeclared entity or an invalid relation. These counts do not create candidate proposals. |
 | `not_in_text` | entity, relation | The reported name is not in the chunk text, so nothing is stored. |
 | `invalid_label` | entity, relation | A proposed type uses a reserved or malformed label, so nothing is stored. |
+| `no_word_characters` | entity, relation | A reported name has no letters or digits, so it cannot be saved as a candidate. |
 | `proposed_type` | entity, relation | The item uses a type that the schema does not declare, or the relation names such an entity. It is saved as a candidate. |
 | `unmapped_endpoint` | relation | A relation endpoint has no merged entity. This reason appears in `merge.dropped`. |
 | `merged_self_loop` | relation | Both relation endpoints became one entity. This reason appears in `merge.dropped`. |
