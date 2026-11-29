@@ -13,7 +13,7 @@ from agrag.agents.model import build_chat_model, build_model_middleware
 from agrag.agents.prompts import AGENT_SYSTEM
 from agrag.agents.result import AgentRunResult
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
-from agrag.agents.tools.core import make_core_tools
+from agrag.agents.tools.core import make_core_tools, note_decision_read
 from agrag.agents.tracing import require_tracing, run_callbacks
 from agrag.common.data_models.agent_answer import AgentAnswer
 from agrag.common.data_models.decision import (
@@ -180,6 +180,11 @@ class _TaskAgent:
         lookup = await self._history.get_task(task_name)
         view = lookup.view
         view_json = view.model_dump_json() if view is not None else "{}"
+        # The model receives the view's decisions with the question.
+        if view is not None:
+            await note_decision_read(
+                run_state, self._history, task_name, view.decision_ids()
+            )
         await record_event_or_flag(
             self._history,
             task_name,

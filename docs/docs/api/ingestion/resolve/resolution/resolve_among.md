@@ -6,7 +6,7 @@ sidebar_label: resolve_among
 # `agrag.ingestion.resolve.resolution.resolve_among` \{#agrag-ingestion-resolve-resolution-resolve_among}
 
 ```python
-resolve_among(entities:list[Entity], *, embedder:Embedder, tracer:Tracer | None, max_llm_pairs:int, schema:GraphSchema | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY) -> ResolutionResult
+resolve_among(entities:list[Entity], *, embedder:Embedder, tracer:Tracer | None, max_llm_pairs:int, schema:GraphSchema | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, graph_store:GraphStore | None = None) -> ResolutionResult
 ```
 
 Resolve a fixed set of persisted entities by comparing same-label pairs.
@@ -21,6 +21,8 @@ Resolve a fixed set of persisted entities by comparing same-label pairs.
 - **schema** (<code>[GraphSchema](../../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each LLM request describes the types
   present in its pairs, with their descriptions.
 - **llm_concurrency** (<code>int</code>) – Maximum simultaneous verification requests.
+- **graph_store** (<code>[GraphStore](../../../graphdb/base/GraphStore.md) | None</code>) – When set, blocks already stored for a pair keep it out
+  of the comparison.
 
 **Returns:**
 

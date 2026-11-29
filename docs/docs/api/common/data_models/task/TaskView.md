@@ -25,6 +25,10 @@ A bounded resume view of one task. It never includes event bodies.
 - [**review_decisions**](#agrag-common-data_models-task-TaskView-review_decisions) (<code>list\[[Decision](../decision/Decision-ref.md)\]</code>) – Active decisions needing review, capped at 20.
 - [**conflicts**](#agrag-common-data_models-task-TaskView-conflicts) (<code>list\[[ConflictGroup](../decision/ConflictGroup.md)\]</code>) – Conflicting choices that include this task, capped at 10.
 
+**Functions:**
+
+- [**decision_ids**](#agrag-common-data_models-task-TaskView-decision_ids) – Return the distinct ids of every decision the view contains.
+
 ## `conflicts` \{#agrag-common-data_models-task-TaskView-conflicts}
 
 ```python
@@ -42,6 +46,14 @@ conflicts_truncated: bool = False
 ```python
 decision_count: int = 0
 ```
+
+## `decision_ids` \{#agrag-common-data_models-task-TaskView-decision_ids}
+
+```python
+decision_ids() -> list[str]
+```
+
+Return the distinct ids of every decision the view contains.
 
 ## `decisions` \{#agrag-common-data_models-task-TaskView-decisions}
 
