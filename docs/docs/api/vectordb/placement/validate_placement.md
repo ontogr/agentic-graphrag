@@ -16,7 +16,8 @@ name must all match a recorded placement, and the recorded probe vector
 must agree with the embedder's output for `PROBE_TEXT`. A graph that
 holds vectors but has no placement is refused. A graph without vectors may
 claim the identity when `write` is true, including when its record
-predates the embedding identity fields.
+predates the embedding identity fields. A read-only check defers the
+identity comparison until a writer can claim that older record.
 
 **Parameters:**
 
