@@ -346,6 +346,8 @@ The server must read the graph that you built with ingestion, with the same embe
 
 If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server starts read-only and reads only the documents you list. The list also accepts folder prefixes that end in `/` and `*` for all documents. The project and agent IDs enable history and decision tools, but writes remain disabled until you change the server settings. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
 
+The server also gives clients a `guide` tool. Call it with no topic for the index, or with a topic for a workflow: ingestion jobs, client work, retrieval and citations, decisions and history, review, or destructive changes. Clients that support MCP Skills can read the same guides from the server. Other clients can install them with `agrag-mcp install-skills --project-dir /path/to/your/project`. The command writes to `.claude/skills/` and `.agents/skills/` and keeps files you have edited. Add `--force` to replace an edited file.
+
 For FalkorDB, install `agentic-graphrag[falkordb,mcp]` instead. In the client configuration, replace the `NEO4J_*` entries with `"MCP_GRAPH_STORE": "falkordb"`, `"FALKORDB_URL": "redis://localhost:6379"`, and `"FALKORDB_GRAPH": "agrag"`.
 
 ### Write and ingest documents

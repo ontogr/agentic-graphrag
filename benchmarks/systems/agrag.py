@@ -175,9 +175,13 @@ class AgragSystem:
         except (GraphRecursionError, ValueError) as error:
             raise AgentFailureError(str(error)) from error
         if result["status"] in {"budget_exhausted", "recording_failed"}:
-            raise AgentFailureError(result["status"])
+            raise AgentFailureError(
+                result["status"], decisions_read=result["decisions_read"]
+            )
         if not text.strip():
-            raise AgentFailureError("empty answer")
+            raise AgentFailureError(
+                "empty answer", decisions_read=result["decisions_read"]
+            )
         return self._with_citations(text, result)
 
     def _with_citations(self, text: str, result: dict) -> SystemAnswer:

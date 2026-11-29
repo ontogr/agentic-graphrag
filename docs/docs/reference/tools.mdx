@@ -64,7 +64,7 @@ The MCP server starts read-only. It refuses to start when write access is on and
 
 ## MCP server tools
 
-The MCP server registers the tools below. The last column shows whether the built-in agent offers the same tool. Four tools exist only on MCP: `list_conflicts`, `create_task`, `record_event`, and `reject_decision`.
+The MCP server registers the tools below. The last column shows whether the built-in agent offers the same tool. Five tools exist only on MCP: `list_conflicts`, `create_task`, `record_event`, `reject_decision`, and `guide`.
 
 | Tool | Group | On the agent | Notes |
 |---|---|---|---|
@@ -94,6 +94,7 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `reaffirm_decision` | Decision write | Yes | |
 | `continue_decision_review` | Decision write | Yes | |
 | `reject_decision` | Decision write | No, MCP only | Registered only when `MCP_ALLOW_REJECT` is `true`. |
+| `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `get_job` | Job | No | Reads one background job. `wait_seconds` holds the call open for up to 20 seconds. |
 | `cancel_job` | Job | No | Asks a running job to stop at its next safe point. |
 | `set_initial_schema` | Graph write | No | Publishes the first schema on an empty graph. Takes a preset name or a schema object. Needs scope `*`. |

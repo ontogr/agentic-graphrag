@@ -1,5 +1,6 @@
 """The contract between the runner and a system under test."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -11,7 +12,15 @@ class AgentFailureError(Exception):
 
     The runner scores such a question 0 and flags it. An error from the
     infrastructure is any other exception, and it aborts the run.
+
+    Attributes:
+        decisions_read: Ids of decisions the run received before it failed.
     """
+
+    def __init__(self, message: str, *, decisions_read: Sequence[str] = ()) -> None:
+        """Keep the decisions the failed run had already received."""
+        super().__init__(message)
+        self.decisions_read = list(decisions_read)
 
 
 @dataclass(frozen=True)

@@ -233,6 +233,15 @@ class TaskView(BaseModel):
     conflicts: list[ConflictGroup] = Field(default_factory=list)
     conflicts_truncated: bool = False
 
+    def decision_ids(self) -> list[str]:
+        """Return the distinct ids of every decision the view contains."""
+        shown = [
+            *self.decisions,
+            *self.review_decisions,
+            *(decision for group in self.conflicts for decision in group.decisions),
+        ]
+        return sorted({str(decision.id) for decision in shown})
+
 
 class TaskLookup(BaseModel):
     """The result of reading a task view by name.

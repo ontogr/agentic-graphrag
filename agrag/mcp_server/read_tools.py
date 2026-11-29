@@ -540,10 +540,12 @@ async def _bounded_decision_read(
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
+            response = bounded_value(settings.max_response_chars, value)
+            await attribute_decision_read(
+                history, task_name, delivered_decision_ids(value)
+            )
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
-    response = bounded_value(settings.max_response_chars, value)
-    await attribute_decision_read(history, task_name, delivered_decision_ids(value))
     return response
 
 

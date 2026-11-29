@@ -94,6 +94,7 @@ class TestStdioSession:
             "get_job",
             "get_schema",
             "get_task",
+            "guide",
             "list_candidates",
             "list_conflicts",
             "list_decisions",

@@ -94,6 +94,20 @@ With `MCP_READ_ONLY=false`, the server also needs `MCP_PROJECT_ID` and `MCP_AGEN
 
 Document scope applies to evidence reads, and to history and decision reads. A task or decision that read a document outside the scope is hidden. Task and decision tools act on the configured project.
 
+## Give clients the workflow guides
+
+The server sends short instructions when a client connects. They point to `guide`, which returns a workflow guide for a topic. Call `guide` with no topic for the index.
+
+Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`) can list and read the guides from the server. Other clients can install them:
+
+```bash
+agrag-mcp install-skills --project-dir /path/to/your/project
+```
+
+The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files.
+
+`MCP_MAX_RESPONSE_CHARS` also caps a guide. When a guide is too large, the tool returns an error that names smaller reference files. When the guide has no smaller reference, the error points to its resource if the server serves that resource.
+
 ## Tune the limits
 
 The server caps what it returns. A result states when it left items out.
