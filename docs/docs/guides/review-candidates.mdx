@@ -26,6 +26,7 @@ from agrag.graphdb import build_graph_store
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     try:
         groups = await list_candidates(
             store, CandidateQuery(kind="relation", min_count=2)
@@ -61,6 +62,7 @@ from agrag.graphdb import build_graph_store
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     try:
         outcome = await relabel_candidates(
             store,
@@ -92,6 +94,7 @@ from agrag.schema import load_schema
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     schema = load_schema("schema.yaml")
     try:
         result = await approve_candidates(
@@ -140,6 +143,7 @@ from agrag.schema import load_schema
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     graph = await Graph.open(
         schema=load_schema("schema.yaml"),
         graph_store=store,
