@@ -76,6 +76,8 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `navigate_document_tree` | Evidence | Yes | |
 | `search_themes` | Evidence | Yes | |
 | `get_schema` | Evidence | No | Returns the schema the graph was last opened with. |
+| `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions, an output schema, schema types, and items with an id and content version. The kinds are `match_verification`, `description_merge`, and `community_report`. |
+| `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Validates the whole batch before starting a write job, and reports one result per item. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |

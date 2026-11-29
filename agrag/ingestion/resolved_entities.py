@@ -266,6 +266,7 @@ async def compute_resolved_entity(
     schema: GraphSchema,
     *,
     tracer: Tracer | None = None,
+    llm_enabled: bool = True,
 ) -> ResolvedEntity:
     """Compute a resolved entity from its current member data only."""
     if len(members) < 2:
@@ -279,6 +280,7 @@ async def compute_resolved_entity(
         mentions=[],
         schema=schema,
         tracer=tracer,
+        llm_enabled=llm_enabled,
     )
     return ResolvedEntity(
         id=uuid5(
@@ -316,6 +318,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
+    llm_enabled: bool = True,
 ) -> RebuildResult:
     """Persist admitted matches and rebuild each component they change.
 
@@ -342,6 +345,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         vector_sync: Removes stale resolved-entity vectors when set.
         model_blocks: Fresh no-match pairs to record as model blocks before
             the admission check runs.
+        llm_enabled: Whether a model may summarize the derived entity's
+            description. False keeps this operation LLM-free.
 
     Returns:
         The rebuilt resolved entities, the derived ids replaced, and the
@@ -507,7 +512,12 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         ) -> RebuildResult:
             parts, refused = await prepare(transaction, staged)
             computed = [
-                (await compute_resolved_entity(part, schema, tracer=tracer), part)
+                (
+                    await compute_resolved_entity(
+                        part, schema, tracer=tracer, llm_enabled=llm_enabled
+                    ),
+                    part,
+                )
                 for part in parts
                 if len(part) >= 2
             ]
@@ -523,7 +533,12 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         )
         try:
             computed = [
-                (await compute_resolved_entity(part, schema, tracer=tracer), part)
+                (
+                    await compute_resolved_entity(
+                        part, schema, tracer=tracer, llm_enabled=llm_enabled
+                    ),
+                    part,
+                )
                 for part in parts
                 if len(part) >= 2
             ]

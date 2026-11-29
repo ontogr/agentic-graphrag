@@ -134,7 +134,7 @@ def select_canonical(
     return ranked[0], ranked[1:]
 
 
-def _dedupe_preserve_order(candidates: list[object]) -> list[object]:
+def _dedupe_preserve_order(candidates: Sequence[object]) -> list[object]:
     """Deduplicate values by equality, preserving first-occurrence order.
 
     Unlike ``dict.fromkeys``, this accepts unhashable values such as list- or
@@ -189,6 +189,7 @@ async def resolve_description(
     client: Any | None = None,
     tracer: Tracer | None = None,
     type_descriptions: Sequence[SchemaTypeDescription] | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[object, bool, StageFailure | None]:
     """Resolve a description field, trying LLM summarization.
 
@@ -205,6 +206,8 @@ async def resolve_description(
             LLM call spans below it.
         type_descriptions: Declared entity types for this batch, with their
             descriptions. Passed to the model as data.
+        llm_enabled: Whether a model may summarize. False joins the distinct
+            values without loading LLM settings or calling a model.
 
     Returns:
         The resolved value, whether it conflicted, and an optional failure.
@@ -212,6 +215,8 @@ async def resolve_description(
     distinct = _dedupe_preserve_order(candidates)
     if len(distinct) <= 1:
         return (distinct[0] if distinct else None), False, None
+    if not llm_enabled:
+        return " | ".join(str(candidate) for candidate in distinct), True, None
 
     with get_tracer(tracer).start_as_current_span(
         "agrag.merge.resolve_description",
@@ -289,6 +294,7 @@ async def merge_properties(
     description_client: Any | None = None,
     tracer: Tracer | None = None,
     type_descriptions: Sequence[SchemaTypeDescription] | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]:
     """Return field-resolved properties and records of every real conflict.
 
@@ -300,6 +306,7 @@ async def merge_properties(
         tracer: Passed to description summarization.
         type_descriptions: Declared entity types for this batch, with their
             descriptions. Passed to description summarization.
+        llm_enabled: Whether a model may summarize descriptions.
 
     Returns:
         The resolved properties, conflict records, and optional stage failures.
@@ -321,6 +328,7 @@ async def merge_properties(
                 client=description_client,
                 tracer=tracer,
                 type_descriptions=type_descriptions,
+                llm_enabled=llm_enabled,
             )
             resolved[field_name] = value  # type: ignore[assignment]
             if conflicted:
@@ -375,7 +383,7 @@ def _new_survivor_id(label: str, name: str, job_id: UUID | str | None) -> UUID:
     return uuid5(NAMESPACE_OID, f"CutoverJob:{job_id}:{merge_key}")
 
 
-async def compute_merge(  # noqa: PLR0912
+async def compute_merge(  # noqa: PLR0912, PLR0915
     *,
     existing_entities: list[Entity],
     mentions: list[ExtractedEntity],
@@ -385,6 +393,7 @@ async def compute_merge(  # noqa: PLR0912
     description_client: Any | None = None,
     job_id: UUID | str | None = None,
     tracer: Tracer | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[MergePlan, list[StageFailure]]:
     """Compute how existing_entities and mentions combine into one Entity.
 
@@ -408,6 +417,8 @@ async def compute_merge(  # noqa: PLR0912
             replaying the job after a crash reproduces the same id. None
             keeps today's random-id behavior for callers outside a job.
         tracer: Passed to description summarization.
+        llm_enabled: Whether a model may summarize descriptions. False keeps
+            the joined value and records its sources as pending work.
 
     Returns:
         The computed MergePlan and any description-LLM failures.
@@ -435,9 +446,26 @@ async def compute_merge(  # noqa: PLR0912
     else:
         survivor_base = None
 
-    field_sources = [
-        {**entity.properties, "name": entity.name} for entity in existing_entities
-    ] + [{**mention.properties, "name": mention.text} for mention in mentions]
+    field_sources: list[dict[str, object]] = []
+    pending_sources: list[str] = []
+    pending_indices: set[int] = set()
+    for entity in existing_entities:
+        record: dict[str, object] = {**entity.properties, "name": entity.name}
+        if entity.description_state == "pending" and entity.description_sources:
+            pending_indices.add(len(field_sources))
+            record["description"] = entity.description_sources[0]
+            pending_sources.extend(entity.description_sources)
+        field_sources.append(record)
+    field_sources.extend(
+        {**mention.properties, "name": mention.text} for mention in mentions
+    )
+    description_candidates = [*pending_sources]
+    for index, source in enumerate(field_sources):
+        if index in pending_indices:
+            continue
+        candidate = source.get("description")
+        if isinstance(candidate, str) and candidate.strip():
+            description_candidates.append(candidate)
 
     if "name" not in rules.rules and rules.default is PropertyStrategy.MERGE_ALL:
         canonical_name = survivor_base.name if survivor_base is not None else None
@@ -458,9 +486,14 @@ async def compute_merge(  # noqa: PLR0912
         description_client=description_client,
         tracer=tracer,
         type_descriptions=schema.type_descriptions([label]),
+        llm_enabled=llm_enabled,
     )
     name = resolved_fields.pop("name")
     properties = resolved_fields
+    if pending_sources and not llm_enabled:
+        properties["description"] = " | ".join(
+            str(value) for value in _dedupe_preserve_order(description_candidates)
+        )
 
     if not isinstance(name, str):
         raise ValueError(f"Resolved name must be str, got {type(name)}")
@@ -518,6 +551,11 @@ async def compute_merge(  # noqa: PLR0912
             merge_count=merge_count,
             source_chunk_ids=source_chunk_ids,
         )
+
+    distinct_descriptions = _dedupe_preserve_order(description_candidates)
+    if not llm_enabled and len(distinct_descriptions) > 1:
+        survivor.description_sources = [str(value) for value in distinct_descriptions]
+        survivor.description_state = "pending"
 
     plan = MergePlan(
         survivor=survivor,

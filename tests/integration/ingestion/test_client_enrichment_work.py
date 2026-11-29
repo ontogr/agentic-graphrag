@@ -1,0 +1,333 @@
+"""Integration tests for client match, description and report work."""
+
+import importlib.util
+from collections.abc import Sequence
+from uuid import uuid4
+
+import pytest
+
+from agrag.common.data_models.client_enrichment import UnverifiedPair
+from agrag.common.data_models.community import COMMUNITY_LABEL, Community
+from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.extraction import ExtractedEntity
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
+from agrag.cypher.entities import validate_identifier
+from agrag.embedding.base import Embedder
+from agrag.graphdb.entities import load_entities
+from agrag.ingestion.client_work.communities import (
+    apply_community_report,
+    list_pending_communities,
+)
+from agrag.ingestion.client_work.descriptions import (
+    apply_description_summary,
+    list_pending_descriptions,
+)
+from agrag.ingestion.client_work.matches import (
+    apply_match_verdict,
+    list_pending_matches,
+    store_unverified_matches,
+)
+from agrag.ingestion.community import generate_community_reports
+from agrag.ingestion.merge import compute_merge
+from tests.integration._backend import build_test_store
+
+
+neo4j_missing = importlib.util.find_spec("neo4j") is None
+
+FAKE_EMBEDDING_DIMENSIONS = 4
+
+
+class _FixedEmbedder(Embedder):
+    """Deterministic embedder for client work tests."""
+
+    model = "fixed"
+
+    async def dimensions(self) -> int:
+        """Return a small fixed dimension."""
+        return FAKE_EMBEDDING_DIMENSIONS
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return a constant vector for every text."""
+        return [[0.25] * FAKE_EMBEDDING_DIMENSIONS for _ in texts]
+
+
+def _schema(label: str) -> GraphSchema:
+    """Build the schema used by one isolated test graph."""
+    return GraphSchema(
+        name="client-work",
+        version="1",
+        entities=[EntityType(label=label, description="A person")],
+        relations=[
+            RelationType(
+                label="KNOWS",
+                description="A known relation",
+                patterns=[(label, label)],
+            )
+        ],
+    )
+
+
+@pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
+class TestClientEnrichmentWork:
+    """Client work is stored, listed, applied and guarded on a real store."""
+
+    async def test_undecided_pair_listed_and_match_verdict_merges(self) -> None:
+        """A client match writes one MATCHES edge and closes the pending pair."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+
+            items = await list_pending_matches(store, limit=10)
+            assert len(items) == 1
+            assert set(items[0]["input"]["pair"]) == {str(first.id), str(second.id)}
+
+            outcome = await apply_match_verdict(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={"verdict": "match", "reasoning": "same person"},
+                schema=schema,
+            )
+            assert outcome["status"] == "applied"
+
+            rows = await store.execute_read(
+                "MATCH (a)-[m:MATCHES]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN count(m) AS matches",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert rows[0]["matches"] == 1
+            checked = await store.execute_read(
+                "MATCH ()-[u:UNVERIFIED_MATCH]->() "
+                "WHERE u.state = 'checked' RETURN count(u) AS checked",
+                {},
+            )
+            assert checked[0]["checked"] == 1
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_uncertain_pair_not_listed_again(self) -> None:
+        """An uncertain verdict closes the pair so it is no longer listed."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.7)],
+            )
+            items = await list_pending_matches(store, limit=10)
+            outcome = await apply_match_verdict(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={"verdict": "uncertain", "reasoning": "not enough text"},
+                schema=_schema(label),
+            )
+            assert outcome["status"] == "applied"
+            assert await list_pending_matches(store, limit=10) == []
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_joined_description_pending_until_summary_applied(self) -> None:
+        """A joined description stays pending until a client summary is applied."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            items = await list_pending_descriptions(store, limit=10)
+            assert len(items) == 1
+            assert items[0]["input"]["description_sources"] == ["first", "second"]
+
+            outcome = await apply_description_summary(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={"description": "Acme builds things"},
+                embedder=_FixedEmbedder(),
+            )
+            assert outcome["status"] == "applied"
+            rows = await store.execute_read(
+                f"MATCH (e:{label} {{id: $id}}) "
+                "RETURN e.description AS description, "
+                "e.description_state AS state",
+                {"id": str(entity.id)},
+            )
+            assert rows == [
+                {"description": "Acme builds things", "state": "summarized"}
+            ]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_later_mention_extends_sources_not_joined_text(self) -> None:
+        """A later mention extends stored sources instead of nesting joined text."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            existing = (await load_entities(store, [entity.id]))[entity.id]
+            mention = ExtractedEntity(
+                label=label,
+                text="Acme",
+                chunk_id=uuid4(),
+                char_start=0,
+                char_end=4,
+                properties={"description": "third"},
+            )
+            plan, failures = await compute_merge(
+                existing_entities=[existing],
+                mentions=[mention],
+                schema=schema,
+                llm_enabled=False,
+            )
+            assert failures == []
+            assert plan.survivor.description_sources == ["first", "second", "third"]
+            assert plan.survivor.properties["description"] == "first | second | third"
+            await store.upsert_nodes(label, [plan.survivor.to_node_record()])
+            items = await list_pending_descriptions(store, limit=10)
+            assert items[0]["input"]["description_sources"] == [
+                "first",
+                "second",
+                "third",
+            ]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_only_heavy_communities_are_pending_templates(self) -> None:
+        """Only communities at the importance floor are left pending."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        heavy = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=6.0,
+        )
+        light = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=2.0,
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await generate_community_reports(
+                [heavy, light],
+                {member.id: member},
+                schema=schema,
+                llm_enabled=False,
+            )
+            assert heavy.report_source == "pending"
+            assert light.report_source == "template"
+            await store.upsert_nodes(
+                COMMUNITY_LABEL,
+                [heavy.to_node_record(), light.to_node_record()],
+            )
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            assert [item["item_id"] for item in items] == [str(heavy.id)]
+        finally:
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_detection_rerun_makes_listed_community_stale(self) -> None:
+        """An item for a replaced community is reported as not found."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            assert len(items) == 1
+            await store.execute_write(
+                f"MATCH (c:{COMMUNITY_LABEL} {{id: $id}}) DETACH DELETE c",
+                {"id": str(community.id)},
+            )
+            outcome = await apply_community_report(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={
+                    "title": "A new report",
+                    "summary": "Ada works here",
+                    "rating": 5.0,
+                    "rating_explanation": "small group",
+                    "findings": [],
+                },
+                embedder=_FixedEmbedder(),
+                schema=schema,
+            )
+            assert outcome["status"] == "not_found"
+        finally:
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()

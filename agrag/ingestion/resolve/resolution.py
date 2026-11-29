@@ -17,7 +17,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import MEMBER_OF_RELATION
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH, GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
@@ -69,6 +69,7 @@ SYSTEM_RELATION_TYPES = [
     "MATCHES",
     "RESOLVED_AS",
     "KEEP_APART",
+    UNVERIFIED_MATCH,
 ]
 
 

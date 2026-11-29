@@ -40,7 +40,7 @@ The exact tier does the deduplication. Entities with the same label and the same
 6. Cluster tier. Ambiguous pairs are grouped by average similarity. A tight group is a match without an LLM call.
 7. LLM tier. An LLM reads each remaining pair with its context. For an entity that is already in the graph, the context is the entity name and its neighboring relations. It answers match, no match, or uncertain. Only a match merges. A failed request also leaves the pair undecided. The LLM sees at most 500 pairs for each label, most similar first; entity indices break ties. Pairs over the cap stay undecided and are counted in the resolution result.
 
-Without an LLM, the remaining pairs stay undecided too. A resolution call logs one warning, and `reevaluate` keeps existing match edges for those pairs.
+Without an LLM, the remaining pairs stay undecided too. A resolution call logs one warning, and `reevaluate` keeps existing match edges for those pairs. Through MCP, those pairs are stored as pending match checks. A client can list them and answer match, no match, or uncertain. A match still goes through the keep apart checks, and a no match records a model block. An uncertain answer closes the pair until an explicit re-evaluation reopens it.
 
 ## Two scopes
 

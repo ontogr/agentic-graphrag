@@ -41,6 +41,8 @@ _RESERVED_ENTITY_PROPERTY_NAMES = frozenset(
         "source_chunk_ids",
         "created_at",
         "embedding",
+        "description_sources",
+        "description_state",
         PENDING_JOB_ID_PROPERTY,
     }
 )
@@ -70,6 +72,10 @@ RESERVED_ENTITY_LABELS = frozenset(
     }
 )
 
+UNVERIFIED_MATCH = "UNVERIFIED_MATCH"
+"""Relationship type holding a match pair a client has yet to verify."""
+
+
 # Relationship types the graph writes itself. A schema relation with one of
 # these names would be written and then ignored or mistaken for a system edge
 # by traversal, community detection and resolution context.
@@ -85,6 +91,7 @@ RESERVED_RELATION_TYPES = frozenset(
         "MATCHES",
         "RESOLVED_AS",
         "KEEP_APART",
+        UNVERIFIED_MATCH,
         "EVIDENCED_BY",
         "SOURCE",
         "TARGET",
