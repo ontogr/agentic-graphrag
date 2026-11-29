@@ -93,8 +93,8 @@ class _Session:
             read without making them citation-eligible.
         confirmations: Unconsumed approvals for destructive calls, keyed by
             token or call digest. They expire and do not survive a restart.
-        consumed_states: Digests of approvals already used, so they cannot be
-            replayed within the same process.
+        consumed_states: Digests of used approvals with their expiry times, so
+            they cannot be replayed before they expire.
         jobs: The manager for this server's long-running operations.
         task_group: The group that keeps jobs running after a client leaves.
     """
@@ -105,7 +105,7 @@ class _Session:
         default_factory=dict
     )
     confirmations: dict[str, Any] = field(default_factory=dict)
-    consumed_states: set[str] = field(default_factory=set)
+    consumed_states: dict[str, float] = field(default_factory=dict)
     jobs: JobManager | None = None
     task_group: Any = None
 

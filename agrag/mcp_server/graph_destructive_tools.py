@@ -137,9 +137,7 @@ def register_graph_destructive_tools(
         async def preview() -> tuple[str, str]:
             return await delete_preview(document_key)
 
-        async def apply() -> Any:
-            _, revision = await preview()
-
+        async def apply(revision: str) -> Any:
             async def remove(handle: JobHandle) -> dict[str, Any]:
                 await handle.progress("removing document")
                 _, current = await preview()
@@ -206,9 +204,7 @@ def register_graph_destructive_tools(
         async def preview() -> tuple[str, str]:
             return await replace_preview(graph_schema)
 
-        async def apply() -> Any:
-            _, revision = await preview()
-
+        async def apply(revision: str) -> Any:
             async def publish(handle: JobHandle) -> dict[str, Any]:
                 await handle.progress("replacing schema")
                 _, current = await preview()

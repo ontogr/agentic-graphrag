@@ -6,7 +6,7 @@ sidebar_label: search_candidates
 # `agrag.candidates.search.search_candidates` \{#agrag-candidates-search-search_candidates}
 
 ```python
-search_candidates(graph_store:GraphStore, query:str, *, kind:CandidateKind | None = None, limit:int = 10) -> list[CandidateRecord]
+search_candidates(graph_store:GraphStore, query:str, *, kind:CandidateKind | None = None, limit:int = 10, scope_ids:frozenset[str] | None = None) -> list[CandidateRecord]
 ```
 
 Find candidates whose label or text holds any word of the query.
@@ -21,6 +21,8 @@ ignored.
 - **query** (<code>str</code>) – The words to look for.
 - **kind** (<code>[CandidateKind](../../common/data_models/candidate/CandidateKind.md) | None</code>) – Only this kind. None searches every kind.
 - **limit** (<code>int</code>) – The most candidates to return.
+- **scope_ids** (<code>frozenset\[str\] | None</code>) – Document node ids whose evidence may be read. None allows
+  every document.
 
 **Returns:**
 

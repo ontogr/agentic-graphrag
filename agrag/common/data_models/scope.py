@@ -26,16 +26,13 @@ def parse_document_scope(entries: Iterable[str]) -> DocumentScope:
 
     Entries are trimmed. Blank entries are ignored. ``*`` selects all documents,
     an entry ending in ``/`` is a folder prefix, and any other entry is an exact
-    document key.
+    document key. A scope with no entry selects no document.
 
     Args:
         entries: Scope entries as configured by the caller.
 
     Returns:
         The parsed scope.
-
-    Raises:
-        ValueError: No entry remains after blanks are ignored.
     """
     keys: set[str] = set()
     prefixes: set[str] = set()
@@ -50,8 +47,6 @@ def parse_document_scope(entries: Iterable[str]) -> DocumentScope:
             prefixes.add(value)
         else:
             keys.add(value)
-    if not all_documents and not keys and not prefixes:
-        raise ValueError("document scope needs at least one key, prefix or *")
     return DocumentScope(
         all_documents=all_documents,
         keys=frozenset(keys),

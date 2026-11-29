@@ -145,6 +145,7 @@ class TestAgentTracing:
         self.chunk_ids: list = []
         self.document_key = f"agent-tracing-{suffix}"
         self.document_id = str(Document.node_id_for(document_key=self.document_key))
+        await self._open_graph()
         yield
         for label in (self.person_label, self.company_label, self.robot_label):
             await self.store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
@@ -201,9 +202,9 @@ class TestAgentTracing:
             ]
         )
 
-    async def _seed_document(self, text: str) -> None:
-        """Add a document holding the text, as ingestion would write it."""
-        graph = await Graph.open(
+    async def _open_graph(self) -> Graph:
+        """Open the graph, which claims the embedder's placement on an empty store."""
+        return await Graph.open(
             schema=GraphSchema(
                 name="agent_seed", version="1", entities=[], relations=[]
             ),
@@ -212,6 +213,10 @@ class TestAgentTracing:
             extractor=NoEntityExtractor(),
             chunker=Chunker(size=2000),
         )
+
+    async def _seed_document(self, text: str) -> None:
+        """Add a document holding the text, as ingestion would write it."""
+        graph = await self._open_graph()
         await graph.add(documents=[make_document(self.document_key, text)])
         await await_indexes(self.store)
 

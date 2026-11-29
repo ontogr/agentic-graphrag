@@ -33,6 +33,7 @@ from agrag.mcp_server.results import bounded_result, bounded_value
 
 CONFIRMATION_TTL_SECONDS = 600.0
 _MAX_PENDING_CONFIRMATIONS = 256
+_MAX_CONSUMED_STATES = 256
 _INVALID_CONFIRMATION = "confirmation is invalid or has expired"
 
 
@@ -103,13 +104,18 @@ def digest_of(
 
 
 def _prune(session: Any) -> None:
-    """Drop expired and excess approvals so memory stays bounded."""
+    """Drop expired and excess approval records so memory stays bounded."""
     now = time.monotonic()
     pending = session.confirmations
     for key in [key for key, value in pending.items() if value.expires_at <= now]:
         del pending[key]
     while len(pending) > _MAX_PENDING_CONFIRMATIONS:
         pending.pop(next(iter(pending)))
+    consumed = session.consumed_states
+    for key in [key for key, expiry in consumed.items() if expiry <= now]:
+        del consumed[key]
+    while len(consumed) > _MAX_CONSUMED_STATES:
+        consumed.pop(next(iter(consumed)))
 
 
 def _remember(session: Any, key: str, approval: _Approval) -> None:
@@ -163,17 +169,19 @@ async def run_destructive(
     confirmation_token: str | None,
     deadline: float,
     response_limit: int,
-    apply: Callable[[], Awaitable[Any]],
+    apply: Callable[[str], Awaitable[Any]],
 ) -> CallToolResult:
     """Apply a destructive operation only after a valid, current approval.
 
     The preview is recomputed immediately before the action. An approval whose
     revision no longer matches, or which has expired or been consumed, is
-    refused without changing anything.
+    refused without changing anything. The approved revision is passed to the
+    action so it can be checked again inside the same write boundary.
     """
     text, revision = await preview()
     digest = digest_of(operation, arguments, scope, revision)
     session = session_of(ctx)
+    _prune(session)
 
     if confirmation_token is not None:
         approval = session.confirmations.get(confirmation_token)
@@ -185,8 +193,9 @@ async def run_destructive(
             raise ToolError(_INVALID_CONFIRMATION)
         del session.confirmations[confirmation_token]
         session.confirmations.pop(approval.digest, None)
-        session.consumed_states.add(digest)
-        return await bounded_result(deadline, response_limit, apply())
+        session.consumed_states[digest] = approval.expires_at
+        _prune(session)
+        return await bounded_result(deadline, response_limit, apply(revision))
 
     if isinstance(outcome, (DeclinedElicitation, CancelledElicitation)):
         return bounded_value(response_limit, {"operation": operation, "declined": True})
@@ -215,7 +224,8 @@ async def run_destructive(
         ):
             raise ToolError(_INVALID_CONFIRMATION)
         del session.confirmations[digest]
-        session.consumed_states.add(digest)
-        return await bounded_result(deadline, response_limit, apply())
+        session.consumed_states[digest] = approval.expires_at
+        _prune(session)
+        return await bounded_result(deadline, response_limit, apply(revision))
 
     return bounded_value(response_limit, {"operation": operation, "declined": True})

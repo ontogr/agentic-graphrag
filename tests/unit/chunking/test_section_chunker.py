@@ -232,6 +232,29 @@ class TestPacking:
         assert above_limit_chunks[0].text == _words(10)
         assert above_limit_chunks[0].heading_path == [above_limit]
 
+    @pytest.mark.parametrize("omitted", [0, 1])
+    def test_a_heading_left_out_of_the_text_stays_in_the_path(
+        self, omitted: int
+    ) -> None:
+        """A merged chunk never drops the only record of a long heading."""
+        chunker = _chunker(size=40, min_size=30)
+        long_heading = _words(25, "long")
+        headings = ["Short", "Other"]
+        headings[omitted] = long_heading
+        sections = [
+            DocumentSection(
+                heading=heading,
+                depth=1,
+                units=[page_unit(_words(5, f"body{index}"), 1)],
+            )
+            for index, heading in enumerate(headings)
+        ]
+
+        chunks = chunker.chunk(sectioned_document(sections)).chunks
+
+        holding = [c for c in chunks if f"body{omitted}" in c.text]
+        assert [c.heading_path for c in holding] == [[long_heading]]
+
     def test_joined_chunks_hold_to_the_size(self) -> None:
         """Joined chunks hold to the size."""
         section = DocumentSection(

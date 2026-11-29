@@ -1,5 +1,6 @@
 """Retention operations against a real project history graph."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -26,11 +27,12 @@ from agrag.common.data_models.task import (
     StepResultValidity,
     StepState,
 )
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.history.retention import HistoryRetention
 from agrag.history.tasks import ConversationHistory
-from tests.integration._backend import selected_backend
+from tests.integration._backend import build_test_store, selected_backend
 
 
 class _FailingTransaction(GraphStoreTransaction):
@@ -87,25 +89,82 @@ class _FailingTransaction(GraphStoreTransaction):
         )
 
 
+class _PausedTransaction(_FailingTransaction):
+    """A transaction handle that waits before its first write."""
+
+    def __init__(
+        self,
+        tx: GraphStoreTransaction,
+        *,
+        reached: asyncio.Event,
+        release: asyncio.Event,
+    ) -> None:
+        super().__init__(tx, fail_on_write=0)
+        self._reached = reached
+        self._release = release
+        self._paused = False
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        if not self._paused:
+            self._paused = True
+            self._reached.set()
+            await self._release.wait()
+        return await self._tx.execute_write(query, parameters)
+
+
+@asynccontextmanager
+async def _wrapped_transactions(
+    store: GraphStore,
+    wrap: Callable[[GraphStoreTransaction], GraphStoreTransaction],
+):
+    """Pass every transaction of the store instance through ``wrap``."""
+    original = store.run_in_transaction
+
+    async def wrapped_run(
+        work: Callable[[GraphStoreTransaction], Awaitable[Any]],
+    ) -> Any:
+        async def wrapped_work(tx: GraphStoreTransaction) -> Any:
+            return await work(wrap(tx))
+
+        return await original(wrapped_work)
+
+    with patch.object(store, "run_in_transaction", wrapped_run):
+        yield
+
+
 @asynccontextmanager
 async def _failing_writes(store: GraphStore, *, fail_on_write: int):
     """Make one write in each transaction fail on the store instance."""
-    original = store.run_in_transaction
-
-    async def failing_run(
-        work: Callable[[GraphStoreTransaction], Awaitable[Any]],
-    ) -> Any:
-        async def faulty_work(tx: GraphStoreTransaction) -> Any:
-            return await work(_FailingTransaction(tx, fail_on_write=fail_on_write))
-
-        return await original(faulty_work)
-
-    with patch.object(store, "run_in_transaction", failing_run):
+    async with _wrapped_transactions(
+        store, lambda tx: _FailingTransaction(tx, fail_on_write=fail_on_write)
+    ):
         yield
 
 
 class TestHistoryRetention:
     """Project-scoped event and task retention behavior."""
+
+    async def test_redact_event_refuses_a_stale_revision(self, store, project):
+        """A redaction approved for an older event state changes nothing."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("revision", "record a redactable event")
+        event = await tasks.record_event(
+            "revision", EventKind.NOTE, payload="private text", request_id="revision-1"
+        )
+
+        result = await HistoryRetention(store, project, "agent").redact_event(
+            str(event.event.id), expected_revision='{"stale": true}'
+        )
+        rows = await store.execute_read(
+            "MATCH (e:Event {id: $id}) RETURN e.payload AS payload",
+            {"id": str(event.event.id)},
+        )
+
+        assert not result.recorded
+        assert result.error is RetentionErrorCode.REVISION_CHANGED
+        assert rows[0]["payload"] == "private text"
 
     async def test_redact_event_is_idempotent_and_preserves_event_identity(
         self, store, project, other_project
@@ -274,8 +333,11 @@ class TestHistoryRetention:
             assert decision.review_state is ReviewState.NEEDS_REVIEW
         assert explanation_rows[0]["explanation"] is None
 
-    async def test_stored_request_results_hold_no_removed_text(self, store, project):
-        """Replay results are rewritten and task deletion removes linked requests."""
+    @pytest.mark.parametrize("legacy_request", [False, True])
+    async def test_stored_request_results_hold_no_removed_text(
+        self, store, project, legacy_request: bool
+    ):
+        """Redaction and deletion also remove text from unlinked requests."""
         payload = "PRIVATE-PAYLOAD-SENTINEL"
         conclusion = "DECISION-TEXT-SENTINEL"
         tasks = ConversationHistory(store, project_id=project, agent_id="agent")
@@ -295,6 +357,12 @@ class TestHistoryRetention:
             request_id="dec-req",
         )
         assert decision.recorded
+        if legacy_request:
+            await store.execute_write(
+                "MATCH (r:Request {project_id: $project_id}) "
+                "REMOVE r.event_id, r.decision_id, r.task_id",
+                {"project_id": project},
+            )
         retention = HistoryRetention(store, project, "agent")
 
         await retention.redact_event(str(event.event.id), request_id="red-req")
@@ -389,3 +457,201 @@ class TestHistoryRetention:
         assert final[0]["pending"] is None
         assert flagged.decision is not None
         assert flagged.decision.review_state is ReviewState.NEEDS_REVIEW
+
+    @pytest.mark.skipif(
+        selected_backend() != "falkordb",
+        reason="FalkorDB keeps earlier writes when a later statement fails",
+    )
+    async def test_interrupted_redaction_keeps_blanked_decisions_under_review(
+        self, store: GraphStore, project
+    ):
+        """A blanked decision stays under review when its redaction stops early."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="INTERRUPT-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        decision = await history.record_decision(
+            "consumer",
+            "choice",
+            "INTERRUPT-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert decision.recorded
+        retention = HistoryRetention(store, project, "agent")
+
+        with pytest.raises(RuntimeError):
+            async with _failing_writes(store, fail_on_write=2):
+                await retention.redact_event(str(event.event.id))
+
+        partial = await history.get_decision(decision.decision.id)
+        dependent = await history.record_decision(
+            "consumer",
+            "follow-up",
+            "FOLLOW-UP-CONCLUSION",
+            "reason",
+            supports=[DecisionSupportInput(decision_id=str(decision.decision.id))],
+        )
+
+        assert partial.decision is not None
+        assert partial.decision.conclusion == ""
+        assert partial.decision.review_state is ReviewState.NEEDS_REVIEW
+        assert not dependent.recorded
+        assert dependent.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
+
+    async def test_redaction_reaches_decisions_kept_after_their_task_is_deleted(
+        self, store, project
+    ):
+        """Kept decisions are redacted even after their task is deleted."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("kept-owner", "owner work")
+        await tasks.create_task("downstream", "downstream work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="RETAINED-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        kept = await history.record_decision(
+            "kept-owner",
+            "kept",
+            "RETAINED-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        dependent = await history.record_decision(
+            "downstream",
+            "later",
+            "DOWNSTREAM-CONCLUSION",
+            "reason",
+            supports=[DecisionSupportInput(decision_id=str(kept.decision.id))],
+        )
+        assert kept.recorded and dependent.recorded
+        retention = HistoryRetention(store, project, "agent")
+        deleted = await retention.delete_task("kept-owner", include_decisions=False)
+
+        result = await retention.redact_event(str(event.event.id))
+        kept_rows = await store.execute_read(
+            "MATCH (d:Decision {id: $id}) RETURN d.conclusion AS conclusion",
+            {"id": str(kept.decision.id)},
+        )
+        dependent_after = await history.get_decision(dependent.decision.id)
+
+        assert deleted.recorded
+        assert result.recorded
+        assert {str(kept.decision.id), str(dependent.decision.id)} <= set(
+            result.affected_decision_ids
+        )
+        assert kept_rows[0]["conclusion"] == ""
+        assert dependent_after.decision is not None
+        assert dependent_after.decision.conclusion == ""
+
+    async def test_rejection_racing_a_redaction_replays_without_removed_text(
+        self, store: GraphStore, project
+    ):
+        """A rejection stored during a redaction replays with the text removed."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="RACE-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        decision = await history.record_decision(
+            "consumer",
+            "choice",
+            "RACE-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert decision.recorded
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as redaction_store,
+            _wrapped_transactions(
+                redaction_store,
+                lambda tx: _PausedTransaction(tx, reached=reached, release=release),
+            ),
+        ):
+            redaction = asyncio.create_task(
+                HistoryRetention(redaction_store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            await reached.wait()
+            rejected = await history.reject_decision(
+                decision.decision.id, "withdrawn", request_id="reject-1"
+            )
+            release.set()
+            result = await redaction
+
+        replayed = await history.reject_decision(
+            decision.decision.id, "withdrawn", request_id="reject-1"
+        )
+        rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert rejected.recorded
+        assert result.recorded
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""
+        assert all("RACE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
+
+    @pytest.mark.parametrize("legacy_request", [False, True])
+    async def test_replay_hides_removed_text_in_a_result_stored_before_redaction(
+        self, store: GraphStore, project, legacy_request: bool
+    ):
+        """A stored result that still holds the old text replays blanked."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="LATE-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        decision = await history.record_decision(
+            "consumer",
+            "choice",
+            "LATE-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert decision.recorded
+        await history.reject_decision(
+            decision.decision.id, "withdrawn", request_id="reject-1"
+        )
+        stored = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        await HistoryRetention(store, project, "agent").redact_event(
+            str(event.event.id)
+        )
+        # A writer that stored its result before the redaction can leave this
+        # copy behind; the replay must not return the old text from it.
+        await store.execute_write(
+            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "SET r.result_json = $result_json",
+            {"project_id": project, "result_json": stored[0]["result_json"]},
+        )
+        if legacy_request:
+            await store.execute_write(
+                "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+                "REMOVE r.decision_id, r.task_id",
+                {"project_id": project},
+            )
+        replayed = await history.reject_decision(
+            decision.decision.id, "withdrawn", request_id="reject-1"
+        )
+
+        assert replayed.decision is not None
+        assert replayed.decision.conclusion == ""

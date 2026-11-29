@@ -7,13 +7,42 @@ from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 
 
-def list_candidates_query() -> str:
-    """Return candidate groups with summed counts and distinct evidence."""
+def list_candidates_query(*, scoped: bool = False) -> str:
+    """Return candidate groups with summed counts and distinct evidence.
+
+    When ``scoped`` is true, only evidence on documents whose node ids are in
+    ``$scope_ids`` contributes to a group, its count, and its evidence lists.
+    """
+    candidate_scope = ""
+    document_match = (
+        f"OPTIONAL MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
+    )
+    document_where = (
+        f"{pending_filter_clause('part')} AND {pending_filter_clause('doc')} "
+    )
+    chunk_handoff = ""
+    if scoped:
+        candidate_scope = (
+            f"MATCH (c)-[scope_evidence:{EVIDENCED_BY}]->"
+            f"(scope_chunk:{NODE_IDENTITY_LABEL}) "
+            f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->"
+            "(scope_chunk) "
+            "WHERE scope_doc.id IN $scope_ids "
+            f"AND {pending_filter_clause('scope_evidence')} "
+            f"AND {pending_filter_clause('scope_part')} "
+            f"AND {pending_filter_clause('scope_chunk')} "
+            f"AND {pending_filter_clause('scope_doc')} "
+            "WITH DISTINCT c "
+        )
+        chunk_handoff = "WITH n, chunk "
+        document_match = f"MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
+        document_where += "AND doc.id IN $scope_ids "
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
+        f"{candidate_scope}"
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
         "sum(c.count) AS total, max(c.confidence) AS best "
         "WHERE total >= $min_count "
@@ -22,14 +51,16 @@ def list_candidates_query() -> str:
         f"(chunk:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('evidence')} "
         f"AND {pending_filter_clause('chunk')} "
-        f"OPTIONAL MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
-        f"WHERE {pending_filter_clause('part')} "
-        f"AND {pending_filter_clause('doc')} "
+        f"{chunk_handoff}"
+        f"{document_match}"
+        f"WHERE {document_where}"
         "RETURN collect(DISTINCT chunk.id) AS chunk_ids, "
         "collect(DISTINCT doc.id) AS document_ids } "
         "WITH key, state, total, best, nodes, chunk_ids, document_ids, "
-        "reduce(first = head(nodes), n IN nodes | "
-        "CASE WHEN n.id < first.id THEN n ELSE first END) AS first "
+        "reduce(first = head(nodes), n IN nodes | CASE "
+        "WHEN n.reason = 'proposed_type' AND first.reason <> 'proposed_type' THEN n "
+        "WHEN (n.reason = 'proposed_type') = (first.reason = 'proposed_type') "
+        "AND n.id < first.id THEN n ELSE first END) AS first "
         "RETURN key, state, total AS count, [n IN nodes | n.id] AS ids, "
         "properties(first) AS candidate, best AS confidence, chunk_ids, "
         "size(document_ids) AS document_count "
@@ -71,10 +102,18 @@ def load_candidates_query() -> str:
 
 
 def relabel_candidates_query() -> str:
-    """Update candidate labels, keys, and unresolved endpoint types."""
+    """Update candidate labels, keys, and unresolved endpoint types.
+
+    A row is skipped when its key already has an approved or rejected member,
+    so a decision made after the caller read the destination is not overwritten.
+    """
     return (
         f"UNWIND $rows AS row MATCH (c:{CANDIDATE_LABEL} {{id: row.id}}) "
         f"WHERE c.state = 'pending' AND {pending_filter_clause('c')} "
+        f"OPTIONAL MATCH (decided:{CANDIDATE_LABEL} {{key: row.key}}) "
+        "WHERE decided.state IN ['approved', 'rejected'] "
+        f"AND {pending_filter_clause('decided')} "
+        "WITH c, row, count(decided) AS decided_count WHERE decided_count = 0 "
         "SET c.label = coalesce(row.label, c.label), c.key = row.key, "
         "c.source_label = coalesce(row.source_label, c.source_label), "
         "c.target_label = coalesce(row.target_label, c.target_label) "
@@ -87,8 +126,18 @@ def relabel_candidate_records_query() -> str:
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND (c.kind = $kind AND c.label IN [$from_label, $to_label] "
-        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'])) "
+        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'] "
+        "AND (c.source_label = $from_label OR c.target_label = $from_label))) "
         "RETURN properties(c) AS candidate, c.key AS key"
+    )
+
+
+def pending_group_candidates_query() -> str:
+    """Load every pending candidate record in the given group keys."""
+    return (
+        f"MATCH (c:{CANDIDATE_LABEL}) WHERE c.key IN $keys AND c.state = 'pending' "
+        f"AND {pending_filter_clause('c')} "
+        "RETURN properties(c) AS candidate, c.key AS stored_key"
     )
 
 

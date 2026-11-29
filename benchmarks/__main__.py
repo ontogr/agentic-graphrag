@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
+from typing import Any
 
 from agrag.chunking import Chunker
 from agrag.common.data_models.graph_schema import GraphSchema
@@ -137,22 +138,46 @@ def _positive_int(text: str) -> int:
     return value
 
 
+# KPI-EDGAR links a value to its KPI without a direction.
+_KPI_EDGAR_SYMMETRIC_LABELS = frozenset({"RELATED_VALUE"})
+_RECORDED_LLM_OPTIONS = frozenset(
+    {"temperature", "top_p", "max_tokens", "seed", "reasoning_effort"}
+)
+
+
 def _extraction_model(
     args: argparse.Namespace,
-) -> tuple[Extractor | LLMExtractor, ModelInfo]:
-    """Build the extractor and its model identity for the extraction command."""
+) -> tuple[Extractor | LLMExtractor, ModelInfo, dict[str, Any]]:
+    """Build the extractor, its model identity and its recorded settings."""
     if args.extractor == "gliner":
         settings = ExtractionSettings()
         extractor = GlinerExtractor(settings=settings)
-        return extractor, {"model_id": settings.model_name, "provider": "gliner"}
+        model = ModelInfo(model_id=settings.model_name, provider="gliner")
+        return extractor, model, settings.model_dump(mode="json")
     settings_llm = load_extraction_llm_settings()
     if settings_llm is None:
         raise SystemExit("no extraction LLM endpoint is configured")
     client = settings_llm.clients[0]
-    return BAMLExtractor(settings=settings_llm), {
-        "model_id": client.model,
-        "provider": client.provider,
+    model = ModelInfo(model_id=client.model, provider=client.provider)
+    # Provider options can name private resources, so only generation
+    # parameters are recorded, and credentials and endpoints never are.
+    recorded = {
+        "strategy": settings_llm.strategy,
+        "retry": settings_llm.retry.model_dump(mode="json"),
+        "clients": [
+            {
+                "provider": item.provider,
+                "model": item.model,
+                **{
+                    key: value
+                    for key, value in item.options.items()
+                    if key in _RECORDED_LLM_OPTIONS
+                },
+            }
+            for item in settings_llm.clients
+        ],
     }
+    return BAMLExtractor(settings=settings_llm), model, recorded
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -222,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         schema = GraphSchema.model_validate_json(
             (fixture / "schema.json").read_text(encoding="utf-8")
         )
-        extractor, extractor_model = _extraction_model(args)
+        extractor, extractor_model, extractor_settings = _extraction_model(args)
         _, path = asyncio.run(
             run_extraction(
                 fixture.name,
@@ -232,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
                 schema,
                 dataset_sha256=sha256_file(items_path),
                 code=code_identity(),
+                extractor_settings=extractor_settings,
+                symmetric_labels=_KPI_EDGAR_SYMMETRIC_LABELS,
             )
         )
         print(f"wrote {path}")

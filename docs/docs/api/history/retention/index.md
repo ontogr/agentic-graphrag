@@ -13,6 +13,7 @@ Project-scoped redaction and task deletion operations.
 
 **Functions:**
 
+- [**event_revision**](event_revision.md) – Serialize an event so an approval can bind to its exact state.
 - [**redact_stored_result**](redact_stored_result.md) – Remove redacted text from a serialized write result.
 
 **Attributes:**
