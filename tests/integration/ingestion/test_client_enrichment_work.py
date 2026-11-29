@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.client_enrichment import UnverifiedPair
+from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
@@ -28,6 +29,7 @@ from agrag.ingestion.client_work.matches import (
     store_unverified_matches,
 )
 from agrag.ingestion.community import generate_community_reports
+from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge, no_llm_descriptions
 from tests.integration._backend import build_test_store
@@ -710,6 +712,164 @@ class TestClientEnrichmentWork:
                 embedder=embedder,
             )
             assert second["status"] == "applied"
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_graph_lists_match_work_with_remaining_count(self) -> None:
+        """A pending batch lists one page of pairs and counts the rest."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        ada = Entity(id=uuid4(), label=label, name="Ada")
+        grace = Entity(id=uuid4(), label=label, name="Grace")
+        linus = Entity(id=uuid4(), label=label, name="Linus")
+        try:
+            await store.upsert_nodes(
+                label,
+                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
+            )
+            await store_unverified_matches(
+                store,
+                [
+                    UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9),
+                    UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
+                ],
+            )
+            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=1
+            )
+            assert len(batch.items) == 1
+            assert batch.remaining == 1
+            assert batch.instructions
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_graph_applies_a_client_match_verdict(self) -> None:
+        """A submitted verdict is applied through the graph and counted once."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        ada = Entity(id=uuid4(), label=label, name="Ada")
+        grace = Entity(id=uuid4(), label=label, name="Grace")
+        try:
+            await store.upsert_nodes(
+                label, [ada.to_node_record(), grace.to_node_record()]
+            )
+            await store_unverified_matches(
+                store, [UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9)]
+            )
+            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=5
+            )
+            item = batch.items[0]
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=item.item_id,
+                        content_version=item.content_version,
+                        output={"verdict": "no_match", "reasoning": "two people"},
+                    )
+                ],
+            )
+            assert outcome.accepted == 1
+            assert outcome.errors == []
+            assert await list_pending_matches(store, limit=10) == []
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_invalid_output_refuses_the_whole_match_batch(self) -> None:
+        """One invalid verdict refuses the batch, and no pair is checked."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        ada = Entity(id=uuid4(), label=label, name="Ada")
+        grace = Entity(id=uuid4(), label=label, name="Grace")
+        linus = Entity(id=uuid4(), label=label, name="Linus")
+        try:
+            await store.upsert_nodes(
+                label,
+                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
+            )
+            await store_unverified_matches(
+                store,
+                [
+                    UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9),
+                    UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
+                ],
+            )
+            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=5
+            )
+            valid, invalid = batch.items
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=valid.item_id,
+                        content_version=valid.content_version,
+                        output={"verdict": "no_match", "reasoning": "two people"},
+                    ),
+                    WorkResult(
+                        item_id=invalid.item_id,
+                        content_version=invalid.content_version,
+                        output={"verdict": "maybe"},
+                    ),
+                ],
+            )
+            assert outcome.accepted == 0
+            assert [error.item_id for error in outcome.errors] == [invalid.item_id]
+            assert len(await list_pending_matches(store, limit=10)) == 2
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_graph_applies_a_client_description_summary(self) -> None:
+        """A submitted summary is applied through the graph for a joined entity."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            batch = await graph.list_pending_work(
+                PendingWorkKind.DESCRIPTION_MERGE, limit=10
+            )
+            item = batch.items[0]
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.DESCRIPTION_MERGE,
+                [
+                    WorkResult(
+                        item_id=item.item_id,
+                        content_version=item.content_version,
+                        output={"description": "Acme builds things"},
+                    )
+                ],
+            )
+            assert outcome.accepted == 1
+            assert outcome.errors == []
+            assert await list_pending_descriptions(store, limit=10) == []
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()

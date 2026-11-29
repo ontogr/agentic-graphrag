@@ -7,6 +7,8 @@ halves can be combined without changing either handler.
 
 from collections.abc import Mapping
 
+from pydantic import BaseModel, ValidationError
+
 from agrag.common.data_models.client_enrichment import (
     EnrichmentKind,
     ItemOutcome,
@@ -15,19 +17,25 @@ from agrag.common.data_models.client_enrichment import (
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.cypher.client_enrichment import (
     community_source_document_keys_query,
+    count_pending_communities_query,
+    count_pending_descriptions_query,
+    count_pending_match_pairs_query,
     entity_source_document_keys_query,
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.client_work.communities import (
+    CommunityReportResult,
     apply_community_report,
     list_pending_communities,
 )
 from agrag.ingestion.client_work.descriptions import (
+    DescriptionResult,
     apply_description_summary,
     list_pending_descriptions,
 )
 from agrag.ingestion.client_work.matches import (
+    MatchResult,
     apply_match_verdict,
     list_pending_matches,
 )
@@ -85,17 +93,6 @@ ENRICHMENT_OUTPUT_SCHEMA: dict[EnrichmentKind, dict[str, object]] = {
     },
 }
 
-DEFAULT_LIMITS: dict[EnrichmentKind, int] = {
-    EnrichmentKind.MATCH_VERIFICATION: 10,
-    EnrichmentKind.DESCRIPTION_MERGE: 10,
-    EnrichmentKind.COMMUNITY_REPORT: 4,
-}
-MAX_LIMITS: dict[EnrichmentKind, int] = {
-    EnrichmentKind.MATCH_VERIFICATION: 20,
-    EnrichmentKind.DESCRIPTION_MERGE: 20,
-    EnrichmentKind.COMMUNITY_REPORT: 8,
-}
-
 
 def enrichment_kind(value: str) -> EnrichmentKind:
     """Parse one kind, naming the valid kinds when the value is unknown."""
@@ -134,11 +131,52 @@ async def list_enrichment_items(
     return await list_pending_communities(graph_store, limit=limit, schema=schema)
 
 
+_OUTPUT_MODELS: dict[EnrichmentKind, type[BaseModel]] = {
+    EnrichmentKind.MATCH_VERIFICATION: MatchResult,
+    EnrichmentKind.DESCRIPTION_MERGE: DescriptionResult,
+    EnrichmentKind.COMMUNITY_REPORT: CommunityReportResult,
+}
+
+_COUNTS = {
+    EnrichmentKind.MATCH_VERIFICATION: count_pending_match_pairs_query,
+    EnrichmentKind.DESCRIPTION_MERGE: count_pending_descriptions_query,
+    EnrichmentKind.COMMUNITY_REPORT: count_pending_communities_query,
+}
+
+
+def validate_enrichment_output(
+    kind: EnrichmentKind, output: dict[str, object]
+) -> str | None:
+    """Return why a client output is invalid for its kind, or None when valid.
+
+    Args:
+        kind: The enrichment kind the output answers.
+        output: The client's result body.
+    """
+    try:
+        _OUTPUT_MODELS[kind].model_validate(output)
+    except ValidationError as exc:
+        return str(exc)
+    return None
+
+
+async def count_enrichment_items(kind: EnrichmentKind, graph_store: GraphStore) -> int:
+    """Count every pending item of one enrichment kind.
+
+    Args:
+        kind: The enrichment kind to count.
+        graph_store: Store to read.
+    """
+    rows = await graph_store.execute_read(_COUNTS[kind](), {})
+    return int(rows[0]["remaining"]) if rows else 0
+
+
 async def apply_enrichment_item(
     kind: str,
     graph_store: GraphStore,
     *,
-    item: PendingItem,
+    item_id: str,
+    content_version: str,
     output: object,
     schema: GraphSchema | None = None,
     embedder: Embedder | None = None,
@@ -148,7 +186,8 @@ async def apply_enrichment_item(
     Args:
         kind: One of the three enrichment kind names.
         graph_store: Store holding the item.
-        item: The listed item, including its id and content version.
+        item_id: The id the client received in its pending batch.
+        content_version: The version the client received for that item.
         output: The client's result.
         schema: Required for match and community work.
         embedder: Required for description and community work.
@@ -157,8 +196,7 @@ async def apply_enrichment_item(
         The durable outcome for the item.
     """
     parsed = enrichment_kind(kind)
-    item_id = item["item_id"]
-    version = item["content_version"]
+    version = content_version
     if parsed is EnrichmentKind.MATCH_VERIFICATION:
         if schema is None:
             raise ValueError("match verification needs the active schema")

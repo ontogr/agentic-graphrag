@@ -23,6 +23,7 @@ from agrag.common.data_models.chunk import (
     CHUNK_LABEL,
     Chunk,
 )
+from agrag.common.data_models.client_enrichment import EnrichmentKind, ItemStatus
 from agrag.common.data_models.client_work import (
     ChunkLlmWork,
     PendingWorkBatch,
@@ -105,6 +106,14 @@ from agrag.ingestion._resolution_maintenance import (
 )
 from agrag.ingestion._resume import resume_incomplete_jobs
 from agrag.ingestion._walk import SourcesType
+from agrag.ingestion.client_work.enrichment import (
+    ENRICHMENT_INSTRUCTIONS,
+    ENRICHMENT_OUTPUT_SCHEMA,
+    apply_enrichment_item,
+    count_enrichment_items,
+    list_enrichment_items,
+    validate_enrichment_output,
+)
 from agrag.ingestion.client_work.extraction import (
     EXTRACTION_INSTRUCTIONS,
     extraction_content_version,
@@ -222,6 +231,13 @@ class _ResultNotAppliedError(Exception):
         """Record the refusal for the submission that raised it."""
         super().__init__(error.message if error is not None else "unchanged")
         self.error = error
+
+
+_REFUSAL_PATHS: dict[ItemStatus, str] = {
+    ItemStatus.NOT_FOUND: "item_id",
+    ItemStatus.STALE: "content_version",
+    ItemStatus.FAILED: "output",
+}
 
 
 def _item_refusal(
@@ -1611,17 +1627,10 @@ class Graph:
             limit: The largest number of items to return.
 
         Returns:
-            The batch and how many items remain after it. Kinds that have no
-            work in this layer return an empty batch.
+            The batch and how many items remain after it.
         """
         if kind is not PendingWorkKind.EXTRACTION:
-            return PendingWorkBatch(
-                kind=kind,
-                remaining=0,
-                instructions="",
-                output_schema={},
-                schema_types=[],
-            )
+            return await self._list_enrichment_work(kind, limit=limit)
         rows = await self._graph_store.execute_read(
             pending_chunks_query(), {"limit": limit}
         )
@@ -1675,15 +1684,7 @@ class Graph:
         if submission_errors:
             return SubmitOutcome(errors=submission_errors)
         if kind is not PendingWorkKind.EXTRACTION:
-            return SubmitOutcome(
-                errors=[
-                    WorkResultError(
-                        item_id="",
-                        path="kind",
-                        message=f"unknown work kind {kind!s}",
-                    )
-                ]
-            )
+            return await self._submit_enrichment_work(kind, results)
         if not results:
             return SubmitOutcome()
         rows = await self._graph_store.execute_read(
@@ -1732,6 +1733,76 @@ class Graph:
                     errors.append(refusal.error)
                 continue
             accepted += 1
+        return SubmitOutcome(accepted=accepted, errors=errors)
+
+    async def _list_enrichment_work(
+        self, kind: PendingWorkKind, *, limit: int
+    ) -> PendingWorkBatch:
+        """List one page of match, description or community work."""
+        enrichment = EnrichmentKind(kind.value)
+        listed = await list_enrichment_items(
+            enrichment.value, self._graph_store, limit=limit, schema=self._schema
+        )
+        total = await count_enrichment_items(enrichment, self._graph_store)
+        return PendingWorkBatch(
+            kind=kind,
+            remaining=max(0, total - len(listed)),
+            instructions=ENRICHMENT_INSTRUCTIONS[enrichment],
+            output_schema=ENRICHMENT_OUTPUT_SCHEMA[enrichment],
+            schema_types=[],
+            items=[
+                PendingWorkItem(
+                    item_id=item["item_id"],
+                    content_version=item["content_version"],
+                    input=item["input"],
+                )
+                for item in listed
+            ],
+        )
+
+    async def _submit_enrichment_work(
+        self, kind: PendingWorkKind, results: Sequence[WorkResult]
+    ) -> SubmitOutcome:
+        """Check every output, then apply each match, description or community result.
+
+        Outputs are checked against their kind before the first write, so one
+        invalid output refuses the batch. Each applied item then runs its own
+        guarded write, and its outcome becomes a count or a refusal.
+        """
+        enrichment = EnrichmentKind(kind.value)
+        errors: list[WorkResultError] = []
+        for result in results:
+            reason = validate_enrichment_output(enrichment, result.output)
+            if reason is not None:
+                errors.append(
+                    WorkResultError(
+                        item_id=result.item_id, path="output", message=reason
+                    )
+                )
+        if errors:
+            return SubmitOutcome(errors=errors)
+        accepted = 0
+        for result in results:
+            outcome = await apply_enrichment_item(
+                enrichment.value,
+                self._graph_store,
+                item_id=result.item_id,
+                content_version=result.content_version,
+                output=result.output,
+                schema=self._schema,
+                embedder=self._embedder,
+            )
+            status = outcome["status"]
+            if status is ItemStatus.APPLIED:
+                accepted += 1
+            elif status is not ItemStatus.UNCHANGED:
+                errors.append(
+                    WorkResultError(
+                        item_id=result.item_id,
+                        path=_REFUSAL_PATHS[status],
+                        message=outcome["error"],
+                    )
+                )
         return SubmitOutcome(accepted=accepted, errors=errors)
 
     async def _apply_extraction_result(

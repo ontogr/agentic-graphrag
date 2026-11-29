@@ -46,6 +46,44 @@ def pending_match_pairs_query() -> str:
     )
 
 
+def count_pending_match_pairs_query() -> str:
+    """Build Cypher counting pending pairs a client has not yet checked.
+
+    Returns ``remaining``.
+    """
+    return (
+        f"MATCH (a:{NODE_IDENTITY_LABEL})-[u:UNVERIFIED_MATCH]->"
+        f"(b:{NODE_IDENTITY_LABEL}) "
+        f"WHERE u.state = 'pending' AND {pending_filter_clause('u')} "
+        f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
+        "RETURN count(u) AS remaining"
+    )
+
+
+def count_pending_descriptions_query() -> str:
+    """Build Cypher counting entities whose description awaits a summary.
+
+    Returns ``remaining``.
+    """
+    return (
+        f"MATCH (e:{NODE_IDENTITY_LABEL}) "
+        f"WHERE e.description_state = 'pending' AND {pending_filter_clause('e')} "
+        "RETURN count(e) AS remaining"
+    )
+
+
+def count_pending_communities_query() -> str:
+    """Build Cypher counting communities whose report a client should write.
+
+    Returns ``remaining``.
+    """
+    return (
+        f"MATCH (c:{COMMUNITY_LABEL}) "
+        "WHERE c.report_source = 'pending' "
+        "RETURN count(c) AS remaining"
+    )
+
+
 def unverified_match_by_id_query() -> str:
     """Build Cypher reading one pair's current state and endpoints.
 
