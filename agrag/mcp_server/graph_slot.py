@@ -14,7 +14,7 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
-from agrag.schema.stored import read_stored_schema
+from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
 from agrag.vectordb.base import VectorStore
 
 
@@ -62,6 +62,7 @@ class GraphSlot:
         *,
         replace_schema: bool = False,
         expect_absent: bool = False,
+        expected_fingerprint: str | None = None,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
 
@@ -71,6 +72,8 @@ class GraphSlot:
                 schema. False refuses such a change.
             expect_absent: Publish only while the store still has no schema.
                 A schema published by another writer fails the install.
+            expected_fingerprint: Fingerprint the stored schema must still
+                have when the install takes the lock. None skips the check.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
@@ -78,6 +81,15 @@ class GraphSlot:
             StaleSchemaError: expect_absent is true but a schema is stored.
         """
         async with self._lock:
+            if expected_fingerprint is not None:
+                stored = await read_stored_schema(self._store)
+                current = (
+                    stored_schema_fingerprint(stored) if stored is not None else ""
+                )
+                if current != expected_fingerprint:
+                    raise StaleSchemaError(
+                        expected=expected_fingerprint, current=current or None
+                    )
             self._graph = await self._open(
                 schema, replace_schema=replace_schema, expect_absent=expect_absent
             )

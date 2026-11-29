@@ -25,6 +25,7 @@ from agrag.schema.stored import read_stored_schema
 from tests.integration._backend import isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.agents.mcp_server._graph_client import (
+    finish_job,
     graph_server,
     run_job,
     text_of,
@@ -88,7 +89,11 @@ async def seed_match(store: GraphStore) -> str:
 async def seed_candidate(store: GraphStore) -> CandidateRecord:
     """Create one pending candidate with no evidence."""
     record = CandidateRecord(
-        kind="entity", label="Person", text="Gamma", reason="proposed_type"
+        kind="entity",
+        label="Person",
+        text="Gamma",
+        reason="proposed_type",
+        chunk_id=uuid4(),
     )
     await store.execute_write(
         "CREATE (c:Candidate $properties)",
@@ -147,7 +152,8 @@ class TestMcpGraphOperations:
                 {"document_key": "notes/harbor.txt", "text": "The harbor log."},
             )
             repaired = await run_job(client, "repair_vectors", {})
-            _, pruned = await confirm(client, "prune_vectors", {})
+            _, applied = await confirm(client, "prune_vectors", {})
+            pruned = await finish_job(client, applied["id"])
 
         assert repaired["state"] == "done"
         assert VectorKind.CHUNK.value in repaired["result"]["kinds"]
@@ -265,7 +271,7 @@ class TestMcpGraphOperations:
             ("apply_schema_additions", {"schema": _SCHEMA}),
             ("deactivate_match", {"match_id": _ENTITY_A}),
             ("allow_match", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
-            ("review_candidates", {"keys": [], "action": "reject"}),
+            ("review_candidates", {"keys": ["missing"], "action": "reject"}),
             ("prune_candidates", {"rejected": True}),
             ("convert_candidates", {"patch": {}}),
             ("apply_communities", {}),
