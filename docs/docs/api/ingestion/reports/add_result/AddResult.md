@@ -26,6 +26,8 @@ Return type of Graph.add(). One summary per pipeline stage.
   return_chunks=True — holding full chunk text for a large
   corpus is a real memory cost most callers don't need paid
   for.
+- [**refused_matches**](#agrag-ingestion-reports-add_result-AddResult-refused_matches) (<code>int</code>) – Confirmed matches the admission check refused
+  because they would join a blocked pair or numbers that differ.
 
 ## `chunking` \{#agrag-ingestion-reports-add_result-AddResult-chunking}
 
@@ -61,6 +63,12 @@ ingestion: IngestStats = Field(default_factory=IngestStats)
 
 ```python
 merge: MergeStats = Field(default_factory=MergeStats)
+```
+
+## `refused_matches` \{#agrag-ingestion-reports-add_result-AddResult-refused_matches}
+
+```python
+refused_matches: int = 0
 ```
 
 ## `resolution` \{#agrag-ingestion-reports-add_result-AddResult-resolution}
