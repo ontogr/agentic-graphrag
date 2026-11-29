@@ -21,7 +21,7 @@ Passage search finds the chunks of your documents that match a query and returns
 
 ## Overview
 
-Passage search reads the stored chunk text, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a 240-character preview and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the whole passage.
+Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a 240-character preview and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the whole passage.
 
 - `lexical` matches the words of the query. Use it when the query holds an exact word, an identifier, a defined term, or a name.
 - `semantic` compares the meaning of the query with the meaning of each chunk. Use it when the query describes an idea in words the document may not use.
@@ -129,6 +129,7 @@ Each hit has these fields.
 | `title` | The stored document title. |
 | `content_hash` | The content hash of the version the chunk belongs to. |
 | `location` | `page_numbers` for a paged source, and `char_start` and `char_end` when the loader recorded offsets. For the Markdown file in the example they are `null` and an empty list. |
+| `heading_path` | The headings above the chunk, from the outermost to the innermost. Empty when there are none. |
 | `snippet` | The first 240 characters of the chunk. |
 | `score` | An ordering value for this call. It is not a confidence. |
 | `legs` | The searches that found the chunk, `lexical`, `semantic`, or both. |
@@ -161,6 +162,7 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
         "char_end": null,
         "page_numbers": []
       },
+      "heading_path": ["Acme Robotics engineering notes", "Data retention"],
       "snippet": "Data retention\n\nRobot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.",
       "score": 0.03278688524590164,
       "legs": ["lexical", "semantic"]
@@ -175,6 +177,7 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
         "char_end": null,
         "page_numbers": []
       },
+      "heading_path": ["Acme Robotics engineering notes"],
       "snippet": "Acme Robotics engineering notes\n\nRoute planning\n\nMaria Chen works for Acme Robotics and wrote the Orion Planner. The Orion Planner schedules delivery routes for the warehouse robots in the Berlin warehouse. It replans a route within two sec",
       "score": 0.016129032258064516,
       "legs": ["lexical"]
