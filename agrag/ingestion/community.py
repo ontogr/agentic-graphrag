@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from baml_py import ClientRegistry
 
     from agrag.llm.baml_client.runtime import BamlCallOptions
-    from agrag.llm.baml_client.types import CommunityReport
+    from agrag.llm.baml_client.types import CommunityReport, SchemaTypeInput
 
 
 logger = logging.getLogger(__name__)
@@ -379,6 +379,7 @@ async def generate_community_reports(  # noqa: PLR0915
     max_concurrency: int = 4,
     error_policy: ErrorPolicy = ErrorPolicy.SKIP,
     tracer: Tracer | None = None,
+    schema: GraphSchema | None = None,
 ) -> list[StageFailure]:
     """Generate a report for each community, in place.
 
@@ -437,6 +438,8 @@ async def generate_community_reports(  # noqa: PLR0915
             ``llm`` extra, or missing LLM settings; anything else records
             it or falls back and continues.
         tracer: Opens one span per batch.
+        schema: Declared entity types. Each batch describes the member types
+            it contains, with their descriptions.
 
     Returns:
         One StageFailure per community whose batch call failed.
@@ -532,6 +535,16 @@ async def generate_community_reports(  # noqa: PLR0915
                     )
                     for c in batch
                 ]
+                labels = [
+                    entities_by_id[member].label
+                    for community in batch
+                    for member in community.member_ids[:max_members_per_prompt]
+                    if member in entities_by_id
+                ]
+                type_inputs = cast(
+                    "list[SchemaTypeInput]",
+                    schema.type_descriptions(labels) if schema is not None else [],
+                )
                 try:
                     summarize = baml_client.SummarizeCommunities
                     parameters = inspect.signature(summarize).parameters
@@ -543,6 +556,7 @@ async def generate_community_reports(  # noqa: PLR0915
                         reports = await call_with_retry(
                             lambda options: summarize(
                                 communities=inputs,
+                                type_descriptions=type_inputs,
                                 baml_options=cast("BamlCallOptions", options),
                             ),
                             retry,
@@ -557,7 +571,8 @@ async def generate_community_reports(  # noqa: PLR0915
                         )
                         reports = await call_with_retry(
                             lambda options: summarize_without_options(
-                                communities=inputs
+                                communities=inputs,
+                                type_descriptions=type_inputs,
                             ),
                             retry,
                             tracer=tracer,
@@ -818,6 +833,7 @@ async def _write_communities(
     *,
     embedder: Embedder,
     tracer: Tracer | None,
+    schema: GraphSchema,
     vector_sync: VectorSync | None = None,
 ) -> list[StageFailure]:
     """Report, embed and store the communities, replacing earlier ones."""
@@ -830,6 +846,7 @@ async def _write_communities(
         edges=edges,
         error_policy=ErrorPolicy.SKIP,
         tracer=tracer,
+        schema=schema,
     )
     failures += await embed_communities(
         communities,
@@ -912,6 +929,7 @@ async def detect_communities(
             edges,
             embedder=embedder,
             tracer=tracer,
+            schema=schema,
             vector_sync=vector_sync,
         )
         return CommunityDetectionReport(

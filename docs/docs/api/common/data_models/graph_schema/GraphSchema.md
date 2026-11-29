@@ -37,6 +37,7 @@ hierarchy so direct parent edits cannot cause an invalid traversal.
 - [**resolve**](#agrag-common-data_models-graph_schema-GraphSchema-resolve) – Render entity details and relation patterns expanded over child types.
 - [**to_compact_summary**](#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary) – Serialize entity labels, parents and relation patterns for a prompt.
 - [**to_prompt_description**](#agrag-common-data_models-graph_schema-GraphSchema-to_prompt_description) – Serialize this schema in full for an LLM prompt.
+- [**type_descriptions**](#agrag-common-data_models-graph_schema-GraphSchema-type_descriptions) – Return declared types for the given leaf labels, with descriptions.
 - [**visible_type**](#agrag-common-data_models-graph_schema-GraphSchema-visible_type) – Return the declared type an entity shows as, or None when hidden.
 
 ## `allows` \{#agrag-common-data_models-graph_schema-GraphSchema-allows}
@@ -184,6 +185,27 @@ relation's valid patterns, symmetry and cardinality. Use
 **Returns:**
 
 - <code>str</code> – A plain-text schema description, one fact per line.
+
+## `type_descriptions` \{#agrag-common-data_models-graph_schema-GraphSchema-type_descriptions}
+
+```python
+type_descriptions(labels:Iterable[str]) -> list[dict[str, str]]
+```
+
+Return declared types for the given leaf labels, with descriptions.
+
+Each declared leaf contributes itself and its ancestors. Undeclared
+labels are ignored. Results follow entity declaration order and carry
+no duplicates, so a batch describes each type once.
+
+**Parameters:**
+
+- **labels** (<code>Iterable\[str\]</code>) – Leaf labels of the entities present in a model batch.
+
+**Returns:**
+
+- <code>list\[dict\[str, str\]\]</code> – Objects with `name` and `description` keys, in the shape the
+- <code>list\[dict\[str, str\]\]</code> – BAML `SchemaTypeInput` takes.
 
 ## `version` \{#agrag-common-data_models-graph_schema-GraphSchema-version}
 

@@ -6,7 +6,7 @@ sidebar_label: resolve_description
 # `agrag.ingestion.merge.resolve_description` \{#agrag-ingestion-merge-resolve_description}
 
 ```python
-resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None) -> tuple[object, bool, StageFailure | None]
+resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None, type_descriptions:Sequence[dict[str, str]] | None = None) -> tuple[object, bool, StageFailure | None]
 ```
 
 Resolve a description field, trying LLM summarization.
@@ -23,6 +23,8 @@ LLM summarization. On failure, fall back to concatenation.
 - **client** (<code>Any | None</code>) – An already-built BAML client for tests.
 - **tracer** (<code>Tracer | None</code>) – Opens the `agrag.merge.resolve_description` span and the
   LLM call spans below it.
+- **type_descriptions** (<code>Sequence\[dict\[str, str\]\] | None</code>) – Declared entity types for this batch, with their
+  descriptions. Passed to the model as data.
 
 **Returns:**
 

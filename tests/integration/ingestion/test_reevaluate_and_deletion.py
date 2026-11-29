@@ -77,7 +77,7 @@ class _FailingVerifier:
         """Set the response for every requested pair."""
         self.answer = answer
 
-    async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+    async def VerifyEntityMatches(self, pairs, type_descriptions, options):  # noqa: N802
         """Return the configured answer or raise for an unavailable endpoint."""
         if self.answer == "failure":
             raise RuntimeError("LLM endpoint unavailable")

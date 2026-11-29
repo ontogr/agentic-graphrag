@@ -47,7 +47,7 @@ class ExtractedRelationLabel(str, Enum):
     PLACEHOLDER = "PLACEHOLDER"
 
 # #########################################################################
-# Generated classes (8)
+# Generated classes (9)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -95,13 +95,17 @@ class MatchVerdict(BaseModel):
     reasoning: str
     verdict: typing.Union[typing_extensions.Literal['match'], typing_extensions.Literal['no_match'], typing_extensions.Literal['uncertain']]
 
+class SchemaTypeInput(BaseModel):
+    name: str
+    description: str
+
 # #########################################################################
 # Generated type aliases (0)
 # #########################################################################
 
 
 # #########################################################################
-# Model rebuilds (8)
+# Model rebuilds (9)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -115,3 +119,4 @@ CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()
 EntityPairInput.model_rebuild()
 MatchVerdict.model_rebuild()
+SchemaTypeInput.model_rebuild()

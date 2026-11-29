@@ -10,6 +10,7 @@ import pytest
 
 from agrag.common.data_models.community import Community
 from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.ingestion.community import generate_community_reports
 from agrag.loaders.types import ErrorPolicy
 
@@ -201,3 +202,51 @@ class TestGenerateCommunityReports:
             )
             assert failures == []
             assert community.title == "Ada"
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_report_prompt_receives_member_types(self) -> None:
+        """A report batch carries declared member types with descriptions."""
+        eids = [uuid4() for _ in range(2)]
+        entities_by_id = {
+            eid: Entity(id=eid, label="Person", name=f"N{i}", properties={})
+            for i, eid in enumerate(eids)
+        }
+        c1 = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0,
+            rating_explanation="",
+            member_ids=eids,
+            internal_weight=10.0,
+        )
+        schema = GraphSchema(
+            name="test",
+            version="1",
+            entities=[
+                EntityType(label="Agent", description="Any agent"),
+                EntityType(label="Person", description="A person", parents=["Agent"]),
+            ],
+            relations=[],
+        )
+        with patch("agrag.llm.baml_client.b") as mock_b:
+            mock_b.SummarizeCommunities = AsyncMock(
+                return_value=[
+                    MagicMock(
+                        community_number=1,
+                        title="T1",
+                        summary="S1",
+                        rating=5.0,
+                        rating_explanation="e",
+                        findings=[],
+                    )
+                ]
+            )
+            await generate_community_reports([c1], entities_by_id, schema=schema)
+
+            assert mock_b.SummarizeCommunities.call_args.kwargs[
+                "type_descriptions"
+            ] == [
+                {"name": "Agent", "description": "Any agent"},
+                {"name": "Person", "description": "A person"},
+            ]

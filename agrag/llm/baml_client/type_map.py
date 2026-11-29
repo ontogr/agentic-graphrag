@@ -40,6 +40,9 @@ type_map = {
     "types.MatchVerdict": types.MatchVerdict,
     "stream_types.MatchVerdict": stream_types.MatchVerdict,
 
+    "types.SchemaTypeInput": types.SchemaTypeInput,
+    "stream_types.SchemaTypeInput": stream_types.SchemaTypeInput,
+
 
     "types.ExtractedEntityLabel": types.ExtractedEntityLabel,
 

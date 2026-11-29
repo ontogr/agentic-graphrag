@@ -93,7 +93,9 @@ def _mock_match_client_cls() -> type:
     """Fixture providing a BAML client that always returns a match verdict."""
 
     class MockClient:
-        async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+        async def VerifyEntityMatches(  # noqa: N802
+            self, pairs, type_descriptions, options
+        ):
             return [
                 {
                     "pair_id": pairs[0]["pair_id"],
@@ -230,7 +232,9 @@ class TestLLMVerify:
         """An injected client works without EXTRACTION_LLM_CLIENTS env vars."""
 
         class MockClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 return [
                     {
                         "pair_id": pairs[0]["pair_id"],
@@ -283,7 +287,9 @@ class TestLLMVerify:
         call_count = 0
 
         class FlakyClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 nonlocal call_count
                 call_count += 1
                 if call_count < 3:
@@ -423,8 +429,8 @@ class TestResolver:
         class BatchClient:
             """Return intentionally unordered and incomplete batch output."""
 
-            async def VerifyEntityMatches(
-                self, pairs: list[object], options: dict
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs: list[object], type_descriptions: list, options: dict
             ) -> list[dict[str, str]]:
                 """Return verdicts that prove pair identifiers control matching."""
                 assert len(pairs) == 3
@@ -496,7 +502,9 @@ class _CountingClient:
         self.verdict = verdict
         self.calls = 0
 
-    async def VerifyEntityMatches(self, pairs: list, options: dict) -> list:  # noqa: N802
+    async def VerifyEntityMatches(  # noqa: N802
+        self, pairs: list, type_descriptions: list, options: dict
+    ) -> list:
         """Count the request and reply the fixed verdict per pair."""
         self.calls += 1
         return [
@@ -523,7 +531,9 @@ class TestZoneRouting:
         chunk = _llm_chunk()
 
         class Client:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 return [
                     {
                         "pair_id": pair["pair_id"],
@@ -717,7 +727,9 @@ class TestZoneRouting:
         chunk = _llm_chunk()
 
         class _FakeRaisingClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 raise RuntimeError("LLM call failed")
 
         resolver = Resolver(
@@ -794,7 +806,9 @@ class TestZoneRouting:
         seen: list[dict] = []
 
         class RecordingClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 seen.extend(pairs)
                 return []
 
@@ -822,7 +836,9 @@ class TestZoneRouting:
         seen: list[dict] = []
 
         class RecordingClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 seen.extend(pairs)
                 return []
 
@@ -862,7 +878,9 @@ class TestZoneRouting:
         seen: list[dict] = []
 
         class RecordingClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 seen.extend(pairs)
                 return []
 
@@ -917,7 +935,9 @@ class TestResolverLlmBatchSpans:
         class UncertainClient:
             """Return an uncertain verdict for every requested pair."""
 
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 return [
                     {"pair_id": pair["pair_id"], "verdict": "uncertain"}
                     for pair in pairs
@@ -967,7 +987,9 @@ class TestLLMVerifySpans:
         """A raising client maps to UNCERTAIN with request_failed on an UNSET span."""
 
         class RaisingClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 raise RuntimeError("LLM call failed")
 
         exporter = InMemorySpanExporter()
@@ -997,7 +1019,9 @@ class TestLLMVerifySpans:
         """A match verdict records match, uncertain, and request_failed counts."""
 
         class MatchClient:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 return [
                     {
                         "pair_id": pairs[0]["pair_id"],

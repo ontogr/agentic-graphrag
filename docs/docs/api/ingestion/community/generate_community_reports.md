@@ -6,7 +6,7 @@ sidebar_label: generate_community_reports
 # `agrag.ingestion.community.generate_community_reports` \{#agrag-ingestion-community-generate_community_reports}
 
 ```python
-generate_community_reports(communities:list[Community], entities_by_id:dict[UUID, Entity], *, edges:list[WeightedEdge] | None = None, min_importance_for_llm_report:float = _DEFAULT_MIN_IMPORTANCE_FOR_LLM_REPORT, batch_size:int = _DEFAULT_REPORT_BATCH_SIZE, max_members_per_prompt:int = _DEFAULT_MAX_MEMBERS_PER_PROMPT, max_relations_per_prompt:int = _DEFAULT_MAX_RELATIONS_PER_PROMPT, max_concurrency:int = 4, error_policy:ErrorPolicy = ErrorPolicy.SKIP, tracer:Tracer | None = None) -> list[StageFailure]
+generate_community_reports(communities:list[Community], entities_by_id:dict[UUID, Entity], *, edges:list[WeightedEdge] | None = None, min_importance_for_llm_report:float = _DEFAULT_MIN_IMPORTANCE_FOR_LLM_REPORT, batch_size:int = _DEFAULT_REPORT_BATCH_SIZE, max_members_per_prompt:int = _DEFAULT_MAX_MEMBERS_PER_PROMPT, max_relations_per_prompt:int = _DEFAULT_MAX_RELATIONS_PER_PROMPT, max_concurrency:int = 4, error_policy:ErrorPolicy = ErrorPolicy.SKIP, tracer:Tracer | None = None, schema:GraphSchema | None = None) -> list[StageFailure]
 ```
 
 Generate a report for each community, in place.
@@ -67,6 +67,8 @@ and one warning per batch names the communities left out.
   `llm` extra, or missing LLM settings; anything else records
   it or falls back and continues.
 - **tracer** (<code>Tracer | None</code>) – Opens one span per batch.
+- **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each batch describes the member types
+  it contains, with their descriptions.
 
 **Returns:**
 

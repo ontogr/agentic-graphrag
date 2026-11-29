@@ -20,7 +20,7 @@ from .globals import DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIM
 class TypeBuilder(type_builder.TypeBuilder):
     def __init__(self):
         super().__init__(classes=set(
-          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityPairInput","MatchVerdict",]
+          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityPairInput","MatchVerdict","SchemaTypeInput",]
         ), enums=set(
           ["ExtractedEntityLabel","ExtractedRelationLabel",]
         ), runtime=DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIME)
@@ -39,7 +39,7 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
     # #########################################################################
-    # Generated classes 8
+    # Generated classes 9
     # #########################################################################
 
     @property
@@ -73,6 +73,10 @@ class TypeBuilder(type_builder.TypeBuilder):
     @property
     def MatchVerdict(self) -> "MatchVerdictViewer":
         return MatchVerdictViewer(self)
+
+    @property
+    def SchemaTypeInput(self) -> "SchemaTypeInputViewer":
+        return SchemaTypeInputViewer(self)
 
 
 
@@ -178,7 +182,7 @@ class ExtractedRelationLabelValues:
 
 
 # #########################################################################
-# Generated classes 8
+# Generated classes 9
 # #########################################################################
 
 class BAMLExtractedEntityAst:
@@ -599,6 +603,49 @@ class MatchVerdictProperties:
     @property
     def verdict(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("verdict"))
+    
+    
+
+
+class SchemaTypeInputAst:
+    def __init__(self, tb: type_builder.TypeBuilder):
+        _tb = tb._tb # type: ignore (we know how to use this private attribute)
+        self._bldr = _tb.class_("SchemaTypeInput")
+        self._properties: typing.Set[str] = set([  "name",  "description",  ])
+        self._props = SchemaTypeInputProperties(self._bldr, self._properties)
+
+    def type(self) -> baml_py.FieldType:
+        return self._bldr.field()
+
+    @property
+    def props(self) -> "SchemaTypeInputProperties":
+        return self._props
+
+
+class SchemaTypeInputViewer(SchemaTypeInputAst):
+    def __init__(self, tb: type_builder.TypeBuilder):
+        super().__init__(tb)
+
+    
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
+    
+
+
+class SchemaTypeInputProperties:
+    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
+        self.__bldr = bldr
+        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
+
+    
+    
+    @property
+    def name(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("name"))
+    
+    @property
+    def description(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("description"))
     
     
 

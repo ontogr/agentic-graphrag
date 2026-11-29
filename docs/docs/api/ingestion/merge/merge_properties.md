@@ -6,7 +6,7 @@ sidebar_label: merge_properties
 # `agrag.ingestion.merge.merge_properties` \{#agrag-ingestion-merge-merge_properties}
 
 ```python
-merge_properties(property_sources:list[dict[str, object]], rules:PropertyRules, *, description_settings:Any | None = None, description_client:Any | None = None, tracer:Tracer | None = None) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]
+merge_properties(property_sources:list[dict[str, object]], rules:PropertyRules, *, description_settings:Any | None = None, description_client:Any | None = None, tracer:Tracer | None = None, type_descriptions:Sequence[dict[str, str]] | None = None) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]
 ```
 
 Return field-resolved properties and records of every real conflict.
@@ -18,6 +18,8 @@ Return field-resolved properties and records of every real conflict.
 - **description_settings** (<code>Any | None</code>) – LLM settings for description summarization.
 - **description_client** (<code>Any | None</code>) – Injected LLM client for tests.
 - **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
+- **type_descriptions** (<code>Sequence\[dict\[str, str\]\] | None</code>) – Declared entity types for this batch, with their
+  descriptions. Passed to description summarization.
 
 **Returns:**
 

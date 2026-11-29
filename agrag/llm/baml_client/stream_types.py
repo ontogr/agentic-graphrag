@@ -23,7 +23,7 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
     value: StreamStateValueT
     state: typing_extensions.Literal["Pending", "Incomplete", "Complete"]
 # #########################################################################
-# Generated classes (8)
+# Generated classes (9)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -71,13 +71,17 @@ class MatchVerdict(BaseModel):
     reasoning: typing.Optional[str] = None
     verdict: typing.Optional[typing.Union[typing_extensions.Literal['match'], typing_extensions.Literal['no_match'], typing_extensions.Literal['uncertain']]] = None
 
+class SchemaTypeInput(BaseModel):
+    name: typing.Optional[str] = None
+    description: typing.Optional[str] = None
+
 # #########################################################################
 # Generated type aliases (0)
 # #########################################################################
 
 
 # #########################################################################
-# Model rebuilds (8)
+# Model rebuilds (9)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -91,3 +95,4 @@ CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()
 EntityPairInput.model_rebuild()
 MatchVerdict.model_rebuild()
+SchemaTypeInput.model_rebuild()

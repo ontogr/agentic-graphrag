@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.text import normalize_text as _normalize
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import (
@@ -204,6 +205,7 @@ class LLMVerify(Comparator):
         failed_requests: Requests that raised.
         unavailable_pairs: Pairs skipped because no LLM settings were found.
         unavailable_reason: Why the settings were missing, or None.
+        schema: Declared entity types used to describe a batch to the model.
     """
 
     def __init__(
@@ -214,6 +216,7 @@ class LLMVerify(Comparator):
         client: object | None = None,
         max_pairs_per_batch: int = 50,
         tracer: Tracer | None = None,
+        schema: GraphSchema | None = None,
     ) -> None:
         """Create a comparator with chunk lookup for context and an LLM client.
 
@@ -230,6 +233,8 @@ class LLMVerify(Comparator):
                 context limit and silently fail every pair in the batch.
             tracer: Opens the ``agrag.resolution.llm_verify`` span and the
                 LLM call spans below it.
+            schema: Declared entity types. Each request describes the types
+                present in its pairs, with their descriptions.
         """
         if max_pairs_per_batch <= 0:
             raise ValueError("max_pairs_per_batch must be positive")
@@ -242,6 +247,7 @@ class LLMVerify(Comparator):
         self.unavailable_reason: str | None = None
         self._resolved_settings: ExtractionLLMSettings | None = settings
         self._tracer = tracer
+        self.schema = schema
 
     async def compare(
         self, a: ExtractedEntity, b: ExtractedEntity
@@ -370,9 +376,19 @@ class LLMVerify(Comparator):
                         pair_ids, pairs, strict=True
                     )
                 ]
+                labels = [
+                    entity.label
+                    for _, _, first, second in pairs
+                    for entity in (first, second)
+                ]
+                type_descriptions = (
+                    self.schema.type_descriptions(labels)
+                    if self.schema is not None
+                    else []
+                )
                 results = await call_with_retry(
                     lambda options: client.VerifyEntityMatches(  # ty: ignore[unresolved-attribute]
-                        inputs, options
+                        inputs, type_descriptions, options
                     ),
                     retry,
                     options=baml_options,
