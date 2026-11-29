@@ -183,14 +183,39 @@ class TestVectorPlacement:
             await graph_store.close()
             await _clear_placement(graph_store)
 
-    async def test_open_refuses_a_graph_with_content_and_no_placement(self) -> None:
-        """A graph that already holds a node cannot claim an identity on open."""
+    async def test_open_claims_identity_for_a_graph_with_nodes_but_no_vectors(
+        self,
+    ) -> None:
+        """A graph that holds only vector-free nodes claims an identity on open."""
         graph_store = build_test_store()
         await _clear_placement(graph_store)
         await graph_store.connect()
         node_id = str(uuid4())
         await graph_store.execute_write(
             "CREATE (node:_Node {id: $id})", {"id": node_id}
+        )
+        await graph_store.close()
+        try:
+            await _open_graph(graph_store, _FixedEmbedder(), None)
+            with pytest.raises(VectorPlacementError, match="embedding_model"):
+                await _open_graph(graph_store, _DifferentModelEmbedder(), None)
+        finally:
+            await graph_store.connect()
+            await graph_store.execute_write(
+                "MATCH (node:_Node {id: $id}) DETACH DELETE node", {"id": node_id}
+            )
+            await graph_store.close()
+            await _clear_placement(graph_store)
+
+    async def test_open_refuses_a_graph_with_vectors_and_no_placement(self) -> None:
+        """A graph that already holds a vector cannot claim an identity on open."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        await graph_store.connect()
+        node_id = str(uuid4())
+        await graph_store.execute_write(
+            "CREATE (node:_Node {id: $id, embedding: $embedding})",
+            {"id": node_id, "embedding": [0.5] * FAKE_EMBEDDING_DIMENSIONS},
         )
         await graph_store.close()
         try:

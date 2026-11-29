@@ -3,10 +3,10 @@
 import math
 from datetime import UTC, datetime
 
-from agrag.common.data_models.vector_record import Distance
+from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import (
     VECTOR_PLACEMENT_ID,
-    has_content_query,
+    has_graph_vectors_query,
     read_placement_query,
     write_placement_query,
 )
@@ -17,6 +17,21 @@ from agrag.vectordb.errors import VectorPlacementError
 
 PROBE_TEXT = "agrag embedding identity probe"
 PROBE_MIN_COSINE = 0.995
+
+
+async def _holds_vectors(
+    graph_store: GraphStore, vector_store: VectorStore | None
+) -> bool:
+    """Report whether the graph or its external collections hold vectors."""
+    if await graph_store.execute_read(has_graph_vectors_query(), {}):
+        return True
+    if vector_store is None:
+        return False
+    for kind in VectorKind:
+        info = await vector_store.collection_info(kind, exact_count=False)
+        if info is not None and info.count > 0:
+            return True
+    return False
 
 
 def _probe_matches(stored: object, current: list[float]) -> bool:
@@ -45,8 +60,8 @@ async def validate_placement(
     The store, collection prefix, dimensions, distance, and embedding model
     name must all match a recorded placement, and the recorded probe vector
     must agree with the embedder's output for ``PROBE_TEXT``. A graph that
-    holds content but has no placement is refused. An empty graph may claim
-    the identity when ``write`` is true.
+    holds vectors but has no placement is refused. A graph without vectors may
+    claim the identity when ``write`` is true.
 
     Args:
         graph_store: The graph that holds the placement record.
@@ -74,9 +89,9 @@ async def validate_placement(
     params = {"id": str(VECTOR_PLACEMENT_ID)}
     rows = await graph_store.execute_read(read_placement_query(), params)
     if not rows:
-        if await graph_store.execute_read(has_content_query(), {}):
+        if await _holds_vectors(graph_store, vector_store):
             raise VectorPlacementError(
-                "The graph holds content but has no vector placement record; "
+                "The graph holds vectors but has no vector placement record; "
                 "rebuild the graph before using it with this embedder"
             )
         if not write:

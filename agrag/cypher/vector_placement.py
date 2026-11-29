@@ -6,15 +6,6 @@ from uuid import NAMESPACE_OID, uuid5
 VECTOR_PLACEMENT_LABEL = "VectorPlacement"
 VECTOR_PLACEMENT_ID = uuid5(NAMESPACE_OID, VECTOR_PLACEMENT_LABEL)
 
-# Graph-owned records that say nothing about whether a graph holds vectors.
-_NON_CONTENT_LABELS = (
-    VECTOR_PLACEMENT_LABEL,
-    "StoredSchema",
-    "CutoverJob",
-    "McpJob",
-    "DocumentActivation",
-)
-
 _PLACEMENT_RETURN = (
     "RETURN node.store AS store, node.collection_prefix AS collection_prefix, "
     "node.dimensions AS dimensions, node.distance AS distance, "
@@ -39,13 +30,11 @@ def write_placement_query() -> str:
     )
 
 
-def has_content_query() -> str:
-    """Return Cypher reporting one node that is not graph-owned metadata.
+def has_graph_vectors_query() -> str:
+    """Return Cypher reporting one node that stores an embedding.
 
-    The result decides whether a graph may claim a new embedding identity. A
-    placement can only be registered on a graph that holds no vectors, so the
-    check ignores the schema, job, and placement records the graph writes for
-    its own bookkeeping.
+    A graph that holds vectors cannot claim an embedding identity it never
+    recorded. Schema, job, and placement records carry no embedding, so they
+    do not count.
     """
-    excluded = " OR ".join(f"node:{label}" for label in _NON_CONTENT_LABELS)
-    return f"MATCH (node) WHERE NOT ({excluded}) RETURN 1 AS found LIMIT 1"
+    return "MATCH (node) WHERE node.embedding IS NOT NULL RETURN 1 AS found LIMIT 1"
