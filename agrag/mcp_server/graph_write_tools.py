@@ -4,6 +4,7 @@ Every write runs as a background job. The tool checks the server's read-only
 flag, the document scope, and the stored schema before the job starts.
 """
 
+import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
@@ -124,7 +125,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         """Start a job that adds the text of one file under a configured root."""
         if settings.read_only:
             raise ToolError("the server is read-only")
-        document_key, text = read_ingest_file(settings, path)
+        document_key, text = await asyncio.to_thread(read_ingest_file, settings, path)
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
         return await start_add("add_file", document_key, text)

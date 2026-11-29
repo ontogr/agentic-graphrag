@@ -68,7 +68,9 @@ def _read_beneath(root: str, parts: list[str]) -> str:
                 os.close(directory)
                 directory = child
             descriptor = os.open(
-                parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory
+                parts[-1],
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=directory,
             )
         finally:
             os.close(directory)

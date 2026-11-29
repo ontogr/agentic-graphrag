@@ -6,6 +6,8 @@ path cannot reach a file outside them.
 """
 
 import os
+import threading
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -77,6 +79,33 @@ class TestMcpFileIngestion:
         for path, result in zip(refused, results, strict=True):
             assert result.is_error is True, path
         assert listed.structured_content["result"] == []
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+    async def test_fifo_in_a_root_is_refused_without_stalling_the_server(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A named pipe with no writer is refused and does not block the event loop."""
+        root = tmp_path / "roots"
+        root.mkdir()
+        pipe = root / "pipe.txt"
+        os.mkfifo(pipe)
+
+        def open_writer_later() -> None:
+            time.sleep(1.0)
+            with open(pipe, "w", encoding="utf-8"):
+                pass
+
+        settings = {"ingest_roots": str(root)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            threading.Thread(target=open_writer_later, daemon=True).start()
+            started = time.monotonic()
+            result = await client.call_tool("add_file", {"path": str(pipe)})
+            elapsed = time.monotonic() - started
+
+        assert result.is_error is True
+        assert elapsed < 0.5
 
     async def test_refuses_a_file_outside_the_document_scope(
         self, empty_store: GraphStore, tmp_path: Path
