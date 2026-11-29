@@ -23,6 +23,7 @@ One class per module under this package; this init re-exports them so
 **Classes:**
 
 - [**AddResult**](add_result/AddResult.md) – Return type of Graph.add(). One summary per pipeline stage.
+- [**ApplyReport**](conversion_report/ApplyReport.md) – Report schema publication, candidate conversion, and optional export.
 - [**CommunityDetectionReport**](community_detection_report/CommunityDetectionReport.md) – Report from Graph.detect_communities().
 - [**ConsolidationReport**](consolidation_report/ConsolidationReport.md) – Report from Graph.consolidate().
 - [**ConversionReport**](conversion_report/ConversionReport.md) – What a candidate conversion did.

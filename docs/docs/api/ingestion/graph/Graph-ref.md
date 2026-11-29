@@ -11,14 +11,16 @@ Graph(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_
 
 A knowledge graph that a caller can open and add content to.
 
-A graph writes under the schema it was opened with. If another handle
-replaces that schema, writes raise `StaleSchemaError` until the graph is
-reopened against the stored copy.
+A graph writes under the schema it was opened with. Pause writers before
+replacing a schema and reopen their graph handles against the new schema.
+A write whose fingerprint check detects a replacement raises
+`StaleSchemaError`. A write already past that check may still finish.
 
 **Functions:**
 
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
 - [**allow_match**](#agrag-ingestion-graph-Graph-allow_match) – Lift the keep apart block on a pair.
+- [**apply_patch**](#agrag-ingestion-graph-Graph-apply_patch) – Publish an additive schema patch and convert its approved candidates.
 - [**consolidate**](#agrag-ingestion-graph-Graph-consolidate) – Run non-destructive resolution against every persisted raw entity.
 - [**convert_candidates**](#agrag-ingestion-graph-Graph-convert_candidates) – Turn approved candidates into graph data after applying their patch.
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
@@ -192,6 +194,35 @@ consolidation, or re-evaluation.
 - **entity_a_id** (<code>UUID</code>) – One endpoint of the pair.
 - **entity_b_id** (<code>UUID</code>) – The other endpoint.
 
+## `apply_patch` \{#agrag-ingestion-graph-Graph-apply_patch}
+
+```python
+apply_patch(patch:SchemaPatch | Path, *, version:str | None = None, export_to:Path | None = None, overwrite:bool = False, error_policy:ErrorPolicy = ErrorPolicy.RAISE) -> ApplyReport
+```
+
+Publish an additive schema patch and convert its approved candidates.
+
+A retry against the already published schema resumes conversion or
+export without advancing the version.
+
+**Parameters:**
+
+- **patch** (<code>[SchemaPatch](../../common/data_models/candidate_review/SchemaPatch.md) | Path</code>) – The approved schema patch or its JSON file.
+- **version** (<code>str | None</code>) – New schema version. None increments a numeric version.
+- **export_to** (<code>Path | None</code>) – Optional destination for the applied YAML schema.
+- **overwrite** (<code>bool</code>) – Whether to replace an existing export.
+- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – How to handle post-commit vector and embedding failures.
+
+**Returns:**
+
+- <code>[ApplyReport](../reports/conversion_report/ApplyReport.md)</code> – The schema version, publication state, conversion, and export path.
+
+**Raises:**
+
+- <code>ValueError</code> – The patch has a different base or needs an explicit version.
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – The stored schema has changed since this graph opened.
+- <code>OSError</code> – The export destination is invalid or could not be written.
+
 ## `chunker` \{#agrag-ingestion-graph-Graph-chunker}
 
 ```python
@@ -263,7 +294,7 @@ skip candidates already converted.
 
 **Raises:**
 
-- <code>PatchNotAppliedError</code> – The active schema does not include the patch.
+- <code>[PatchNotAppliedError](../../candidates/errors/PatchNotAppliedError.md)</code> – The active schema does not include the patch.
 
 ## `deactivate_match` \{#agrag-ingestion-graph-Graph-deactivate_match}
 
