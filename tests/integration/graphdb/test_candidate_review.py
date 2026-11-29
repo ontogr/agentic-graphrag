@@ -1109,6 +1109,50 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_proposal_merged_into_declared_type_group_stays_visible(
+        self,
+    ) -> None:
+        """A group with a proposal stays listed when a band record sorts first."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        band = CandidateRecord(
+            id=UUID(int=1),
+            kind="entity",
+            label="Organization",
+            text="Acme",
+            reason="entity_band",
+            confidence=0.4,
+            chunk_id=chunk_id,
+        )
+        proposal = CandidateRecord(
+            id=UUID(int=2),
+            kind="entity",
+            label="Company",
+            text="Acme",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([band, proposal])
+            await relabel_candidates(
+                store, kind="entity", from_label="Company", to_label="Organization"
+            )
+
+            listed = await list_candidates(
+                store,
+                CandidateQuery(kind="entity", label="Organization"),
+                schema=DEFAULT_SCHEMA,
+            )
+
+            assert [group.key for group in listed] == ["entity|organization|acme"]
+        finally:
+            await store.close()
+
     async def test_renamed_candidate_stays_visible_under_declared_type(self) -> None:
         """A proposal renamed to a declared type is listed and approvable."""
         store = build_test_store()
