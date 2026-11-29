@@ -1,6 +1,8 @@
 """Graph.open keeps its vector placement fixed for each graph database."""
 
+import json
 from collections.abc import Sequence
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -13,6 +15,7 @@ from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
+from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID
 from agrag.ingestion.graph import Graph
 from agrag.vectordb.errors import VectorPlacementError
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
@@ -205,6 +208,40 @@ class TestVectorPlacement:
                 "MATCH (node:_Node {id: $id}) DETACH DELETE node", {"id": node_id}
             )
             await graph_store.close()
+            await _clear_placement(graph_store)
+
+    async def test_open_claims_identity_on_a_legacy_empty_placement(
+        self, tmp_path: Path
+    ) -> None:
+        """An older empty graph's placement can claim its embedding identity."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        await graph_store.connect()
+        await graph_store.execute_write(
+            "MERGE (node:VectorPlacement {id: $id}) "
+            "SET node.store = 'graph', node.collection_prefix = '', "
+            "node.dimensions = $dimensions, node.distance = $distance",
+            {
+                "id": str(VECTOR_PLACEMENT_ID),
+                "dimensions": FAKE_EMBEDDING_DIMENSIONS,
+                "distance": Distance.COSINE.value,
+            },
+        )
+        await graph_store.close()
+        try:
+            await _open_graph(graph_store, _FixedEmbedder(), None)
+            with pytest.raises(VectorPlacementError, match="embedding_model"):
+                await _open_graph(graph_store, _DifferentModelEmbedder(), None)
+            await graph_store.connect()
+            rows = await graph_store.execute_read(
+                "MATCH (node:VectorPlacement) "
+                "RETURN node.embedding_model AS embedding_model"
+            )
+            assert rows == [{"embedding_model": "placement-test"}]
+            (tmp_path / "legacy-placement.json").write_text(
+                json.dumps({"embedding_model": rows[0]["embedding_model"]})
+            )
+        finally:
             await _clear_placement(graph_store)
 
     async def test_open_refuses_a_graph_with_vectors_and_no_placement(self) -> None:
