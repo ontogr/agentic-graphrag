@@ -1,5 +1,7 @@
 """Cypher builders for keep apart blocks between entities."""
 
+from uuid import NAMESPACE_OID, uuid5
+
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
     KEEP_APART_RELATION,
@@ -7,15 +9,21 @@ from agrag.common.data_models.resolved_entity import (
 )
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
+
+
+MATCH_LOCK_LABEL = "MatchLock"
+MATCH_LOCK_ID = uuid5(NAMESPACE_OID, MATCH_LOCK_LABEL)
 
 
 def acquire_match_write_lock_query() -> str:
-    """Build a write that serializes match decisions on the schema record."""
+    """Build a write that serializes match decisions on one shared record.
+
+    ``MERGE`` creates the record on first use. The uniqueness constraint that
+    ``Graph.open`` sets up keeps two first writers from creating it twice.
+    """
     return (
-        f"MATCH (node:{STORED_SCHEMA_LABEL} {{id: $id}}) "
-        "SET node.match_write_revision = coalesce(node.match_write_revision, 0) + 1 "
-        "RETURN node.id AS id"
+        f"MERGE (node:{MATCH_LOCK_LABEL} {{id: $id}}) "
+        "SET node.revision = coalesce(node.revision, 0) + 1"
     )
 
 

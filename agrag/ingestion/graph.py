@@ -41,6 +41,7 @@ from agrag.common.schema_fingerprint import (
     RunRecord,
     run_record,
 )
+from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
     add_parent_label_query,
@@ -484,6 +485,7 @@ class Graph:
                         TABLE_LABEL,
                         VECTOR_PLACEMENT_LABEL,
                         STORED_SCHEMA_LABEL,
+                        MATCH_LOCK_LABEL,
                     ]
                 )
                 await graph_store.register_relation_types(

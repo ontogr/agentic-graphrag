@@ -59,6 +59,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         "Candidate",
         "VectorPlacement",
         "StoredSchema",
+        "MatchLock",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are
         # not imported because agrag.cypher.entities loads this package, so
         # the import would be circular. A unit test keeps the copies equal.

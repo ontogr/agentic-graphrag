@@ -9,12 +9,12 @@ from uuid import NAMESPACE_OID, UUID, uuid5
 
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.match_blocks import (
+    MATCH_LOCK_ID,
     acquire_match_write_lock_query,
     delete_keep_apart_query,
     fetch_keep_apart_query,
     upsert_keep_apart_query,
 )
-from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 
 
@@ -25,16 +25,14 @@ if TYPE_CHECKING:
 async def acquire_match_write_lock(transaction: GraphStoreTransaction) -> None:
     """Acquire the graph's shared lock before reading or changing matches.
 
-    Neo4j holds the schema-record write lock until the transaction commits.
-    FalkorDB serializes each transaction callback in its store before running
-    this first statement. Call this before a Cutover Job fence; the lock order
-    is the match lock followed by the job lock.
+    Neo4j holds the lock record's write lock until the transaction commits.
+    FalkorDB runs one transaction at a time within a store instance, so this
+    lock does not order writers in separate processes there. Take this lock
+    before a job fence: the lock order is the match lock, then the job lock.
     """
-    rows = await transaction.execute_write(
-        acquire_match_write_lock_query(), {"id": str(STORED_SCHEMA_ID)}
+    await transaction.execute_write(
+        acquire_match_write_lock_query(), {"id": str(MATCH_LOCK_ID)}
     )
-    if not rows:
-        raise RuntimeError("The stored schema record is required to lock match writes")
 
 
 def keep_apart_id(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
