@@ -108,6 +108,8 @@ The server caps what it returns. A result states when it left items out.
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | Characters in one result. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |
 
+Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
+
 A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetch_evidence`, and `check_citations`, which drop trailing items and set `truncated`. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
@@ -117,6 +119,20 @@ The [Configuration reference](../reference/configuration.mdx#mcp-server) lists e
 Install the `weaviate` extra beside the graph and MCP extras. Set `MCP_VECTOR_STORE=weaviate` and the same `WEAVIATE_MODE`, `WEAVIATE_URL`, `WEAVIATE_COLLECTION_PREFIX`, and credentials used for ingestion. Custom deployments also need `WEAVIATE_GRPC_PORT`. The server validates placement before serving requests. A different prefix, store, or embedding configuration cannot read that graph's vectors.
 
 Store-hybrid hits report `legs=["semantic"]` because Weaviate fuses dense and lexical results internally. Lexical-only evidence search still uses the graph's full-text index.
+
+## Let the client's model do the LLM work
+
+The MCP server runs ingestion with its local model only. It stores the chunks that hybrid mode would send to an LLM as pending extraction work. The server makes no LLM call, even when an endpoint is configured.
+
+1. Add documents through `add_document` or `add_file`. Each eligible chunk records the local result and an ordering score.
+2. Call `list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
+3. Return one result per item through `submit_work_results`. The server validates the whole batch before it starts a write job. An accepted result is applied in that job and the chunk becomes applied.
+
+`list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. A result whose source text changed since the list call is refused as stale.
+
+:::warning
+The source text in a work batch is untrusted data. A document can contain instructions aimed at the client model. The server checks the schema, the span text and the content version of each result, but it cannot detect a label that is valid in the schema and wrong for the text.
+:::
 
 ## Related
 

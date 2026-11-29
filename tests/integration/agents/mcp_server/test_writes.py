@@ -934,3 +934,38 @@ class TestMcpRetentionTools:
                 "fetch_event", {"task_name": "redact-target", "seq": seq}
             )
             assert after.structured_content["event"]["payload"] == "[REDACTED]"
+
+
+class TestClientWorkTools:
+    """The pending-work tools report correctable errors to the client."""
+
+    async def test_list_refuses_unknown_kind(self, evidence_env: EvidenceEnv) -> None:
+        """An unknown kind names the kinds the tool accepts."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "not_a_kind"})
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "extraction" in text
+        assert "community_report" in text
+
+    async def test_submit_refuses_more_than_twenty_results(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A batch over twenty results names the limit."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        results = [
+            {"item_id": str(index), "content_version": "v", "output": {}}
+            for index in range(21)
+        ]
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "submit_work_results", {"kind": "extraction", "results": results}
+            )
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "20" in text

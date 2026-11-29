@@ -100,6 +100,8 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `add_document` | Graph write | No | Adds or changes one text document under a key. Runs as a job. |
 | `add_file` | Graph write | No | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
 | `update_document` | Graph write | No | Replaces the text of a stored document. Runs as a job. |
+| `list_pending_work` | Client work read | No | Takes `kind` and `limit`. Returns instructions, an output schema, schema types and pending items. Extraction allows 5 items by default and 10 at most. |
+| `submit_work_results` | Client work write | No | Takes `kind` and up to 20 `results`. Validates the batch, then applies accepted results in a job. |
 | `delete_document` | Destructive | No | Removes a document. `purge` also deletes every stored version. Asks for confirmation. |
 | `replace_schema` | Destructive | No | Replaces the stored schema. Asks for confirmation. |
 

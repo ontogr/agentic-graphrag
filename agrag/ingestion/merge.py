@@ -189,6 +189,7 @@ async def resolve_description(
     client: Any | None = None,
     tracer: Tracer | None = None,
     type_descriptions: Sequence[SchemaTypeDescription] | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[object, bool, StageFailure | None]:
     """Resolve a description field, trying LLM summarization.
 
@@ -205,6 +206,8 @@ async def resolve_description(
             LLM call spans below it.
         type_descriptions: Declared entity types for this batch, with their
             descriptions. Passed to the model as data.
+        llm_enabled: Whether a server-side LLM may summarize. False joins the
+            values and never reads LLM settings.
 
     Returns:
         The resolved value, whether it conflicted, and an optional failure.
@@ -212,6 +215,8 @@ async def resolve_description(
     distinct = _dedupe_preserve_order(candidates)
     if len(distinct) <= 1:
         return (distinct[0] if distinct else None), False, None
+    if not llm_enabled:
+        return " | ".join(str(value) for value in distinct), True, None
 
     with get_tracer(tracer).start_as_current_span(
         "agrag.merge.resolve_description",
@@ -289,6 +294,7 @@ async def merge_properties(
     description_client: Any | None = None,
     tracer: Tracer | None = None,
     type_descriptions: Sequence[SchemaTypeDescription] | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]:
     """Return field-resolved properties and records of every real conflict.
 
@@ -300,6 +306,7 @@ async def merge_properties(
         tracer: Passed to description summarization.
         type_descriptions: Declared entity types for this batch, with their
             descriptions. Passed to description summarization.
+        llm_enabled: Whether a server-side LLM may summarize descriptions.
 
     Returns:
         The resolved properties, conflict records, and optional stage failures.
@@ -321,6 +328,7 @@ async def merge_properties(
                 client=description_client,
                 tracer=tracer,
                 type_descriptions=type_descriptions,
+                llm_enabled=llm_enabled,
             )
             resolved[field_name] = value  # type: ignore[assignment]
             if conflicted:
@@ -385,6 +393,7 @@ async def compute_merge(  # noqa: PLR0912
     description_client: Any | None = None,
     job_id: UUID | str | None = None,
     tracer: Tracer | None = None,
+    llm_enabled: bool = True,
 ) -> tuple[MergePlan, list[StageFailure]]:
     """Compute how existing_entities and mentions combine into one Entity.
 
@@ -408,6 +417,8 @@ async def compute_merge(  # noqa: PLR0912
             replaying the job after a crash reproduces the same id. None
             keeps today's random-id behavior for callers outside a job.
         tracer: Passed to description summarization.
+        llm_enabled: Whether description conflicts may use a server-side LLM.
+            False keeps the joined value without loading LLM settings.
 
     Returns:
         The computed MergePlan and any description-LLM failures.
@@ -458,6 +469,7 @@ async def compute_merge(  # noqa: PLR0912
         description_client=description_client,
         tracer=tracer,
         type_descriptions=schema.type_descriptions([label]),
+        llm_enabled=llm_enabled,
     )
     name = resolved_fields.pop("name")
     properties = resolved_fields

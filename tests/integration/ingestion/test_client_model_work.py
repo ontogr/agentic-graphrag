@@ -1,0 +1,329 @@
+"""Integration tests for extraction work an MCP client's model performs.
+
+The graph runs only the local extractor in client mode. It stores the chunks
+that hybrid mode would escalate as pending work, validates submitted results
+against the schema and the chunk text, and applies an accepted result in a
+write job. Each test uses unique labels and document keys so it can share a
+database with other cases.
+
+The final test writes ``reports/e2e/client_model_work.json`` as a repeatable
+record of the scenario.
+"""
+
+import importlib.util
+from collections.abc import AsyncGenerator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from agrag.common.data_models.client_work import (
+    PendingWorkKind,
+    WorkResult,
+)
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.ingestion.extract import LLMExtractor
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
+from tests.integration._backend import build_test_store
+from tests.integration.e2e._artifact import write_artifact
+from tests.integration.ingestion.test_schema_change_update import (
+    _cleanup,
+    _document,
+    _Env,
+    _KeywordExtractor,
+    _RecordingEmbedder,
+)
+
+
+neo4j_missing = importlib.util.find_spec("neo4j") is None
+
+_BODY = "Ada met Bob in Paris."
+
+
+class _FakeLLMExtractor(LLMExtractor):
+    """LLM slot that fails if client mode ever calls it."""
+
+    async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
+        """Refuse the call, because client mode must not use this slot."""
+        raise AssertionError("client mode must not call the LLM extractor")
+
+
+def _schema(env: _Env) -> GraphSchema:
+    """Return a schema with one entity label and one relation type."""
+    return GraphSchema(
+        name="client_work",
+        version="1",
+        entities=[EntityType(label=env.person, description="A person.")],
+        relations=[],
+    )
+
+
+async def _open(
+    env: _Env,
+    embedder: _RecordingEmbedder,
+    extractor: _KeywordExtractor,
+    *,
+    graph_store: Any = None,
+    settings: ExtractionSettings | None = None,
+    llm_extractor: LLMExtractor | None = None,
+) -> Graph:
+    """Open a graph in client mode on the run's store."""
+    return await Graph.open(
+        schema=_schema(env),
+        graph_store=graph_store if graph_store is not None else env.store,
+        embedder=embedder,
+        extractor=extractor,
+        extraction_settings=settings
+        or ExtractionSettings(mode="gliner", client_work=True),
+        llm_extractor=llm_extractor,
+        max_llm_pairs=0,
+    )
+
+
+async def _states(env: _Env) -> list[dict[str, Any]]:
+    """Return the text and language work state of this run's open chunks."""
+    rows = await env.store.execute_read(
+        "MATCH (:Document)-[p:HAS_PART]->(c:Chunk) "
+        "WHERE p.invalid_at IS NULL AND c.text CONTAINS $run "
+        "RETURN c.text AS text, c.llm_state AS state, "
+        "c.llm_rank_score AS score, c.client_result AS client_result "
+        "ORDER BY c.text",
+        {"run": env.run},
+    )
+    return [dict(row) for row in rows]
+
+
+async def _names(env: _Env) -> list[str]:
+    """Return every entity name this run wrote."""
+    rows = await env.store.execute_read(
+        "MATCH (n) WHERE $label IN labels(n) RETURN n.name AS name",
+        {"label": env.person},
+    )
+    return sorted(str(row["name"]) for row in rows)
+
+
+@pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
+class TestClientModelWork:
+    """Client-mode pending extraction and submission."""
+
+    @pytest.fixture
+    async def env(self) -> AsyncGenerator[_Env, None]:
+        """Connect a store and give it labels unique to this test."""
+        run = uuid4().hex[:12]
+        store = build_test_store()
+        await store.connect()
+        env = _Env(
+            run=run,
+            store=store,
+            person=f"ClientPerson_{run}",
+            place=f"ClientPlace_{run}",
+            knows=f"CLIENT_KNOWS_{run}",
+            mentors=f"CLIENT_MENTORS_{run}",
+        )
+        try:
+            yield env
+        finally:
+            await _cleanup(env)
+            await store.close()
+
+    async def test_weak_chunks_are_pending_weakest_first(self, env: _Env) -> None:
+        """Two weak chunks are pending in score order; a strong one is not."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(
+            documents=[
+                _document(env.key("weak-low"), f"Ada. {env.run}"),
+            ]
+        )
+        extractor._confidence = 0.9
+        await graph.add(
+            documents=[_document(env.key("strong"), f"Ada. Strong {env.run}")]
+        )
+        extractor._confidence = 0.6
+        await graph.add(
+            documents=[_document(env.key("weak-high"), f"Ada. Higher {env.run}")]
+        )
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        texts = [str(item.input["text"]) for item in batch.items]
+        assert len(texts) == 2
+        assert "Higher" not in texts[0]
+        assert "Higher" in texts[1]
+        assert all("Ada." in text for text in texts)
+        states = {str(row["text"]): row for row in await _states(env)}
+        assert all(states[text]["state"] == "pending" for text in texts)
+        assert any(
+            row["state"] is None and "Strong" in str(row["text"])
+            for row in await _states(env)
+        )
+
+    async def test_list_pending_work_returns_schema_and_versions(
+        self, env: _Env
+    ) -> None:
+        """The batch carries instructions, a schema, types and versions."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("list"), f"Ada. {env.run}")])
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        assert "untrusted data" in batch.instructions
+        properties = batch.output_schema["properties"]
+        assert "entities" in properties
+        labels = [
+            item["label"]
+            for item in properties["entities"]["items"]["properties"]["label"]["enum"]
+        ]
+        assert env.person in labels
+        assert any(entry.get("label") == env.person for entry in batch.schema_types)
+        assert all(item.content_version for item in batch.items)
+
+    async def test_applied_result_keeps_local_span_and_adds_llm_entity(
+        self, env: _Env
+    ) -> None:
+        """An accepted result is written and the chunk becomes applied."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("apply"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        output = {
+            "entities": [{"label": env.person, "text": "Ada"}],
+            "client_model": "client-test-model",
+        }
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output=output,
+                )
+            ],
+        )
+        assert outcome.errors == []
+        assert outcome.accepted == 1
+        states = await _states(env)
+        applied = [row for row in states if row["state"] == "applied"]
+        assert len(applied) == 1
+        assert applied[0]["client_result"] is not None
+        assert "Ada" in await _names(env)
+
+        repeated = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output=output,
+                )
+            ],
+        )
+        record = write_artifact(
+            "client_model_work",
+            {
+                "accepted": outcome.accepted,
+                "repeated_accepted": repeated.accepted,
+                "errors": len(repeated.errors),
+                "applied_chunks": len(applied),
+                "entity_count": len(await _names(env)),
+            },
+        )
+        assert record["accepted"] == 1
+        assert record["repeated_accepted"] == 0
+        assert record["entity_count"] >= 1
+
+    async def test_unknown_label_and_text_outside_chunk_are_refused(
+        self, env: _Env
+    ) -> None:
+        """A bad label and text outside the chunk are refused before writing."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("bad"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [
+                            {"label": "Vendr", "text": "Not in the chunk"},
+                        ]
+                    },
+                )
+            ],
+        )
+        assert len(outcome.errors) == 2
+        assert any("Vendr" in error.message for error in outcome.errors)
+        assert any("Copy the exact text" in error.message for error in outcome.errors)
+        assert outcome.accepted == 0
+        assert all(row["state"] == "pending" for row in await _states(env))
+
+    async def test_result_for_updated_document_is_stale(self, env: _Env) -> None:
+        """A result built before an update is refused as stale."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("stale")
+        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        await graph.update(key, text=env.text("Ada met Bob."))
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 0
+        assert any("stale" in error.message for error in outcome.errors)
+
+    async def test_no_op_update_keeps_applied_entities(self, env: _Env) -> None:
+        """An unchanged update is a no-op and keeps applied entities."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("noop")
+        text = f"Ada. {env.run}"
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        before = await _names(env)
+        result = await graph.update(key, text=text)
+        assert result.no_op is True
+        assert await _names(env) == before
+
+    async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
+        """Opening in client mode with an LLM slot raises ValueError."""
+        store = build_test_store()
+        await store.connect()
+        with pytest.raises(ValueError, match="does not accept an llm_extractor"):
+            await _open(
+                env,
+                _RecordingEmbedder(),
+                _KeywordExtractor({"ada": (env.person, "Ada")}),
+                graph_store=store,
+                llm_extractor=_FakeLLMExtractor(),
+            )
+        await store.close()

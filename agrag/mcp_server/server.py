@@ -48,6 +48,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
+from agrag.mcp_server.client_work_tools import register_client_work_tools
 from agrag.mcp_server.graph_destructive_tools import register_graph_destructive_tools
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import register_graph_write_tools
@@ -300,6 +301,7 @@ def build_server(  # noqa: PLR0915
         attribution_history=attribution_history,
     )
     register_graph_write_tools(server, settings, graph_slot, jobs)
+    register_client_work_tools(server, settings, graph_slot, jobs)
     register_graph_destructive_tools(server, store, settings, graph_slot, jobs)
     register_guide_tool(server, skills, response_limit=settings.max_response_chars)
 

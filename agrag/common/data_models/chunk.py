@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from agrag.common.data_models.client_work import ChunkLlmWork
 from agrag.common.data_models.data_point import DataPoint
 from agrag.common.data_models.graph_record import NodeRecord
 from agrag.common.data_models.provenance import PageProvenance, TextProvenance
@@ -24,6 +25,23 @@ CHUNK_FULLTEXT_PROPERTIES: tuple[str, ...] = ("text", "heading_text")
 def _clean_heading(heading: str) -> str:
     """Make a heading safe to place in a prompt line."""
     return re.sub(r"-{3,}", "-", " ".join(heading.split()))
+
+
+def _llm_work_properties(work: ChunkLlmWork) -> dict[str, object]:
+    """Return the flat node properties of one chunk's language work."""
+    properties: dict[str, object] = {"llm_state": work.state}
+    optional = {
+        "llm_rank_group": work.rank_group,
+        "llm_rank_score": work.rank_score,
+        "local_result": work.local_result,
+        "client_result": work.client_result,
+        "client_model": work.client_model,
+        "client_prompt": work.client_prompt,
+    }
+    for name, value in optional.items():
+        if value is not None:
+            properties[name] = value
+    return properties
 
 
 class Chunk(DataPoint):
@@ -60,6 +78,8 @@ class Chunk(DataPoint):
             and model name of that run. ``None`` for the same chunks.
         section_ids: The node ids of the sections whose text the chunk holds, in
             reading order. Empty for a document with no sections.
+        llm_work: The language work recorded on the chunk in client mode.
+            ``None`` for a chunk written in another mode or one with no work.
     """
 
     id: UUID | None = None
@@ -77,6 +97,7 @@ class Chunk(DataPoint):
     extraction_fingerprint: str | None = None
     embedding: list[float] | None = None
     section_ids: list[UUID] = Field(default_factory=list)
+    llm_work: ChunkLlmWork | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -84,6 +105,24 @@ class Chunk(DataPoint):
         if isinstance(data, dict) and not data.get("body_text"):
             return {**data, "body_text": data.get("text", "")}
         return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _restore_llm_work(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "llm_state" not in data:
+            return data
+        return {
+            **data,
+            "llm_work": {
+                "state": data.get("llm_state"),
+                "rank_group": data.get("llm_rank_group"),
+                "rank_score": data.get("llm_rank_score"),
+                "local_result": data.get("local_result"),
+                "client_result": data.get("client_result"),
+                "client_model": data.get("client_model"),
+                "client_prompt": data.get("client_prompt"),
+            },
+        }
 
     @model_validator(mode="after")
     def _check_section_refs(self) -> "Chunk":
@@ -215,4 +254,6 @@ class Chunk(DataPoint):
             properties["heading_text"] = label
         if self.embedding is not None:
             properties["embedding"] = self.embedding
+        if self.llm_work is not None:
+            properties.update(_llm_work_properties(self.llm_work))
         return NodeRecord(id=self.id, labels=[CHUNK_LABEL], properties=properties)

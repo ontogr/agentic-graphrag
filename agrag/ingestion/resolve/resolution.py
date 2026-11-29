@@ -295,6 +295,7 @@ async def resolve_batch(  # noqa: PLR0915
     job_id: UUID | str | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
+    llm_enabled: bool = True,
 ) -> BatchResolution:
     """Resolve one extraction batch against itself and the persisted graph.
 
@@ -321,6 +322,8 @@ async def resolve_batch(  # noqa: PLR0915
             Other policies record candidate-read failures and leave those
             mentions unresolved. Telemetry reads never change the result.
         job_id: The in-flight Cutover Job's id for the exact-match read.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
+            False leaves them undecided without reading LLM settings.
 
     Returns:
         The exact matches, exact groups, resolver result, persisted
@@ -434,6 +437,7 @@ async def resolve_batch(  # noqa: PLR0915
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
         on_progress=on_progress,
+        llm_enabled=llm_enabled,
     )
     chunk_ids_by_index = {
         index: {mention.chunk_id} for index, mention in enumerate(mentions)
@@ -789,12 +793,18 @@ def _build_resolver(
     schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
+    llm_enabled: bool = True,
 ) -> Resolver:
     """Build the zone-routed resolver: ExactMatch, FuzzyMatch, then LLMVerify."""
     comparators: list[Comparator] = [
         ExactMatch(),
         FuzzyMatch(),
-        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer, schema=schema),
+        LLMVerify(
+            chunks_by_id=chunks_by_id,
+            tracer=tracer,
+            schema=schema,
+            enabled=llm_enabled,
+        ),
     ]
     return Resolver(
         comparators=comparators,

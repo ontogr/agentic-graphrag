@@ -209,6 +209,7 @@ class LLMVerify(Comparator):
         unavailable_pairs: Pairs skipped because no LLM settings were found.
         unavailable_reason: Why the settings were missing, or None.
         schema: Declared entity types used to describe a batch to the model.
+        enabled: Whether an LLM call may be made. False leaves pairs undecided.
     """
 
     def __init__(
@@ -220,6 +221,7 @@ class LLMVerify(Comparator):
         max_pairs_per_batch: int = 50,
         tracer: Tracer | None = None,
         schema: GraphSchema | None = None,
+        enabled: bool = True,
     ) -> None:
         """Create a comparator with chunk lookup for context and an LLM client.
 
@@ -238,6 +240,8 @@ class LLMVerify(Comparator):
                 LLM call spans below it.
             schema: Declared entity types. Each request describes the types
                 present in its pairs, with their descriptions.
+            enabled: Whether the comparator may call an LLM. False leaves every
+                pair undecided without reading LLM settings.
         """
         if max_pairs_per_batch <= 0:
             raise ValueError("max_pairs_per_batch must be positive")
@@ -251,6 +255,7 @@ class LLMVerify(Comparator):
         self._resolved_settings: ExtractionLLMSettings | None = settings
         self._tracer = tracer
         self.schema = schema
+        self.enabled = enabled
 
     async def compare(
         self, a: ExtractedEntity, b: ExtractedEntity
@@ -337,6 +342,8 @@ class LLMVerify(Comparator):
         neighbors_by_index: dict[int, list[str]] | None = None,
     ) -> tuple[dict[tuple[int, int], ComparisonResult], int]:
         """Verify one bounded chunk of ambiguous candidate pairs in one LLM request."""
+        if not self.enabled:
+            return _undecided(pairs), 0
         with get_tracer(self._tracer).start_as_current_span(
             "agrag.resolution.llm_verify",
             attributes={"agrag.pair_count": len(pairs)},

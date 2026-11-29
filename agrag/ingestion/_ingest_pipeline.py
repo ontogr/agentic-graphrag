@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agrag.chunking.chunker import ChunkPlacement
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.client_work import ChunkLlmWork
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.dropped import DroppedCount, sum_dropped
 from agrag.common.data_models.entity import Entity
@@ -71,7 +72,11 @@ from agrag.ingestion.resolve.zone_classifier import (
     MAX_LLM_PAIRS,
 )
 from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS, MatchComponent
-from agrag.ingestion.settings import ExtractionSettings, effective_mode
+from agrag.ingestion.settings import (
+    CLIENT_EXTRACTION_PROMPT_ID,
+    ExtractionSettings,
+    effective_mode,
+)
 from agrag.ingestion.stats import (
     ExtractionStats,
     IngestStats,
@@ -347,6 +352,8 @@ class ExtractionBatch(BaseModel):
         report: How the escalation tier treated the batch.
         candidates: The items the extractors discarded, in chunk order.
         dropped: Discards kept for statistics without candidate proposals.
+        llm_work: Client-mode work keyed by chunk id, in the order chunks are
+            listed back to the client. Empty in other modes.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -357,9 +364,10 @@ class ExtractionBatch(BaseModel):
     report: EscalationReport
     candidates: list[CandidateRecord] = Field(default_factory=list)
     dropped: list[DroppedCount] = Field(default_factory=list)
+    llm_work: dict[UUID, ChunkLlmWork] = Field(default_factory=dict)
 
 
-async def extract_chunks(
+async def extract_chunks(  # noqa: PLR0912, PLR0915
     chunks: list[Chunk],
     *,
     start_index: int,
@@ -368,6 +376,7 @@ async def extract_chunks(
     error_policy: ErrorPolicy,
     settings: ExtractionSettings,
     llm_extractor: LLMExtractor | None = None,
+    client_results: Mapping[UUID, ExtractionResult] | None = None,
     tracer: Tracer | None = None,
 ) -> ExtractionBatch:
     """Extract a batch in the mode that the settings and the LLM slot resolve to.
@@ -397,6 +406,9 @@ async def extract_chunks(
             runs first (the first extractor, or the LLM extractor in ``llm``).
         settings: The mode, the escalation thresholds and the budget.
         llm_extractor: The LLM extractor, or ``None`` when the mode has no LLM.
+        client_results: Previously accepted results keyed by chunk id. In
+            client mode these are combined with the fresh local results so an
+            in-place update keeps work the client already returned.
         tracer: The tracer for the extraction spans.
 
     Returns:
@@ -411,6 +423,7 @@ async def extract_chunks(
     resolved_tracer = get_tracer(tracer)
     mode = effective_mode(settings, llm_available=llm_extractor is not None)
     escalation_failures: list[StageFailure] = []
+    llm_work: dict[UUID, ChunkLlmWork] = {}
     if mode == "llm":
         if llm_extractor is None:
             raise ValueError("extraction mode 'llm' needs an llm_extractor")
@@ -444,6 +457,43 @@ async def extract_chunks(
                 settings=settings,
                 tracer=resolved_tracer,
             )
+        elif mode == "client":
+            client_settings = settings.model_copy(update={"escalation_budget": "all"})
+            plan = plan_escalation(
+                [o if isinstance(o, ExtractionResult) else None for o in outcomes],
+                client_settings,
+                chunks=chunks,
+                property_labels=labels_with_properties(schema),
+            )
+            report = plan.report(len(chunks))
+            for position in plan.ranked:
+                chunk = chunks[position]
+                if chunk.id is None:
+                    continue
+                outcome = outcomes[position]
+                if not isinstance(outcome, ExtractionResult):
+                    continue
+                group, score = plan.rank[position]
+                llm_work[chunk.id] = ChunkLlmWork(
+                    chunk_id=chunk.id,
+                    state="pending",
+                    rank_group=group,
+                    rank_score=score,
+                    local_result=outcome.model_dump_json(),
+                    client_prompt=CLIENT_EXTRACTION_PROMPT_ID,
+                )
+            if client_results:
+                for position, chunk in enumerate(chunks):
+                    if chunk.id is None or chunk.id not in client_results:
+                        continue
+                    first = outcomes[position]
+                    if not isinstance(first, ExtractionResult):
+                        continue
+                    escalated = client_results[chunk.id]
+                    if accept_escalated(first, escalated):
+                        outcomes[position] = validate_extraction(
+                            combine_results(first, escalated), schema
+                        )
     report = report.model_copy(
         update={"mode": mode, "primary_seconds": primary_seconds}
     )
@@ -497,6 +547,7 @@ async def extract_chunks(
         report=report,
         candidates=candidates,
         dropped=dropped,
+        llm_work=llm_work,
     )
 
 
@@ -627,6 +678,7 @@ async def _resolve_and_merge(
     max_llm_pairs: int,
     llm_concurrency: int,
     on_progress: Callable[[AddResult], None] | None,
+    llm_enabled: bool = True,
 ) -> tuple[ResolutionStats, MergeStageResult]:
     """Resolve and merge the mentions of a batch.
 
@@ -652,6 +704,7 @@ async def _resolve_and_merge(
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
         on_progress=on_progress,
+        llm_enabled=llm_enabled,
     )
     merge = await merge_stage(
         entities,
@@ -660,6 +713,7 @@ async def _resolve_and_merge(
         ctx,
         graph_schema=graph_schema,
         rebuilt_components=rebuilt_components,
+        llm_enabled=llm_enabled,
     )
     return resolution.stats, merge
 
@@ -692,6 +746,7 @@ async def ingest_chunks(
     reuse_chunks: bool = False,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> BatchResult:
     """Resolve, merge, write and embed one batch of extracted chunks.
 
@@ -729,6 +784,8 @@ async def ingest_chunks(
             it in the job's commit transaction.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Mirrors graph-owned vectors to an external store when set.
+        llm_enabled: Whether resolution and description merging may call a
+            server-side LLM. Client mode sets this to False.
         reuse_chunks: Whether the chunks already exist in the graph and keep
             their current nodes. The chunk and structure nodes are not written
             and the chunks are not embedded.
@@ -766,6 +823,7 @@ async def ingest_chunks(
             max_llm_pairs=max_llm_pairs,
             llm_concurrency=llm_concurrency,
             on_progress=on_progress,
+            llm_enabled=llm_enabled,
         )
         nodes = await write_nodes_stage(
             chunks, documents, placements, ctx, document_only=reuse_chunks

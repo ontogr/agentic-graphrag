@@ -7,6 +7,7 @@ definition.
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -25,7 +26,11 @@ from agrag.common.data_models.document import (
     SourceFormat,
 )
 from agrag.common.data_models.dropped import DroppedCount
-from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
+from agrag.common.data_models.extraction import (
+    ExtractedEntity,
+    ExtractedRelation,
+    ExtractionResult,
+)
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.stage_failure import StageFailure, cap_failures
@@ -33,6 +38,7 @@ from agrag.common.data_models.structure import version_id
 from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.common.schema_fingerprint import RunRecord
+from agrag.cypher.client_work import chunk_client_results_query
 from agrag.cypher.cutover_job_write import job_owner_live_query
 from agrag.cypher.documents import (
     document_cited_relation_endpoints_query,
@@ -58,6 +64,7 @@ from agrag.ingestion._ingest_pipeline import (
 )
 from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
+from agrag.ingestion.client_work.extraction import attach_llm_work
 from agrag.ingestion.extract import Extractor, LLMExtractor
 from agrag.ingestion.reports import AddResult, EscalationReport, UpdateResult
 from agrag.ingestion.resolved_entities import MatchComponent
@@ -583,6 +590,7 @@ async def _commit_batch(  # noqa: PLR0913
     previous_hashes: Mapping[str, str | None],
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[AddResult]:
     """Write one extracted walk batch as one Cutover Job per document.
 
@@ -605,6 +613,8 @@ async def _commit_batch(  # noqa: PLR0913
         on_progress: Receives resolver progress as partial AddResults.
         write_candidates: Whether candidates are written to the graph.
         cleanup: The post-commit cleanup step of each Cutover Job.
+        llm_enabled: Whether resolution and description merging may call a
+            server-side LLM.
         previous_hashes: The content hash each key held before this call, for
             keys that have a stored Document node. Keys missing from the
             mapping are first adds.
@@ -668,6 +678,7 @@ async def _commit_batch(  # noqa: PLR0913
                 deferred=deferred,
                 vector_store=vector_store,
                 vector_sync=vector_sync,
+                llm_enabled=llm_enabled,
             )
             created_entity_ids.extend(ingested.created_entity_ids)
             return ingested.add_result
@@ -782,6 +793,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
     tracer: Tracer,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> AddResult:
     """Add content to the graph. ``Graph.add`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.add"):
@@ -925,6 +937,8 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 tracer=tracer,
             )
             escalation_reports.append(extracted.report)
+            if extracted.llm_work:
+                flat_batch[:] = attach_llm_work(flat_batch, extracted.llm_work)
             # Each walk batch commits before the next one is extracted, so a
             # failure late in a large call keeps the work already written. Each
             # document's slice is its own Cutover Job with its own lease; a lease
@@ -952,6 +966,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     previous_hashes=previous_hashes,
                     vector_store=vector_store,
                     vector_sync=vector_sync,
+                    llm_enabled=llm_enabled,
                 )
             )
             if on_progress is not None:
@@ -1009,6 +1024,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
     tracer: Tracer,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> UpdateResult:
     """Replace one document version. ``Graph.update`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.update"):
@@ -1122,6 +1138,16 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         )
         chunks = [chunk for cd in chunked for chunk in cd.chunks]
         placements = _placements_of(chunked)
+        client_results: dict[UUID, ExtractionResult] = {}
+        if in_place and found is not None and extraction_settings.client_work:
+            rows = await graph_store.execute_read(
+                chunk_client_results_query(),
+                {"document_node_id": str(found.document_node_id)},
+            )
+            for row in rows:
+                client_results[UUID(str(row["chunk_id"]))] = (
+                    ExtractionResult.model_validate(json.loads(row["client_result"]))
+                )
         extracted = await extract_chunks(
             chunks,
             start_index=0,
@@ -1130,6 +1156,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             error_policy=error_policy,
             settings=extraction_settings,
             llm_extractor=llm_extractor,
+            client_results=client_results,
             tracer=tracer,
         )
         entities = extracted.entities
@@ -1166,6 +1193,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 ],
                 extraction_fingerprint=(
                     run.extraction_fingerprint if not failed_chunk_ids else None
+                ),
+                llm_work=(
+                    list(extracted.llm_work.values())
+                    if extraction_settings.client_work
+                    else []
                 ),
             )
             if in_place and found is not None
@@ -1208,6 +1240,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     reuse_chunks=in_place,
                     vector_store=vector_store,
                     vector_sync=vector_sync,
+                    llm_enabled=llm_enabled,
                 )
                 keep_node_ids.extend(batch.structure_node_ids)
                 return batch.add_result
