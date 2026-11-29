@@ -59,9 +59,11 @@ class CommunityReport(BaseModel):
 class EntityPairInput(BaseModel):
     pair_id: typing.Optional[str] = None
     entity_a: typing.Optional[str] = None
+    label_a: typing.Optional[str] = None
     context_a: typing.Optional[str] = None
     neighbors_a: typing.List[str]
     entity_b: typing.Optional[str] = None
+    label_b: typing.Optional[str] = None
     context_b: typing.Optional[str] = None
     neighbors_b: typing.List[str]
     similarity: typing.Optional[float] = None

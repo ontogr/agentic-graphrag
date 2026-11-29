@@ -497,7 +497,7 @@ class EntityPairInputAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("EntityPairInput")
-        self._properties: typing.Set[str] = set([  "pair_id",  "entity_a",  "context_a",  "neighbors_a",  "entity_b",  "context_b",  "neighbors_b",  "similarity",  ])
+        self._properties: typing.Set[str] = set([  "pair_id",  "entity_a",  "label_a",  "context_a",  "neighbors_a",  "entity_b",  "label_b",  "context_b",  "neighbors_b",  "similarity",  ])
         self._props = EntityPairInputProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -534,6 +534,10 @@ class EntityPairInputProperties:
         return type_builder.ClassPropertyViewer(self.__bldr.property("entity_a"))
     
     @property
+    def label_a(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("label_a"))
+    
+    @property
     def context_a(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("context_a"))
     
@@ -544,6 +548,10 @@ class EntityPairInputProperties:
     @property
     def entity_b(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("entity_b"))
+    
+    @property
+    def label_b(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("label_b"))
     
     @property
     def context_b(self) -> type_builder.ClassPropertyViewer:

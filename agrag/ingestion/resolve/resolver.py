@@ -365,9 +365,11 @@ class LLMVerify(Comparator):
                     {
                         "pair_id": pair_id,
                         "entity_a": first.text,
+                        "label_a": self._effective_type(first.label),
                         "context_a": self._context_for(first),
                         "neighbors_a": (neighbors_by_index or {}).get(left, []),
                         "entity_b": second.text,
+                        "label_b": self._effective_type(second.label),
                         "context_b": self._context_for(second),
                         "neighbors_b": (neighbors_by_index or {}).get(right, []),
                         "similarity": known.get((left, right), 0.0),
@@ -450,6 +452,12 @@ class LLMVerify(Comparator):
     def _context_for(self, entity: ExtractedEntity) -> str:
         """Return the mention's source chunk text as comparison context."""
         return self.chunks_by_id[entity.chunk_id].text
+
+    def _effective_type(self, label: str) -> str | None:
+        """Return the declared type a label shows as, or None without a schema."""
+        if self.schema is None:
+            return None
+        return self.schema.visible_type(label)
 
 
 def _group_matches(entity_count: int, edges: list[tuple[int, int]]) -> list[list[int]]:

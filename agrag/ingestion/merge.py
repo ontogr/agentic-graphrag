@@ -18,7 +18,11 @@ from pydantic import BaseModel
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.graph_schema import (
+    EntityType,
+    GraphSchema,
+    SchemaTypeDescription,
+)
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import HAS_PART
 from agrag.common.text import normalize_text
@@ -184,7 +188,7 @@ async def resolve_description(
     settings: Any | None = None,
     client: Any | None = None,
     tracer: Tracer | None = None,
-    type_descriptions: Sequence[dict[str, str]] | None = None,
+    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
 ) -> tuple[object, bool, StageFailure | None]:
     """Resolve a description field, trying LLM summarization.
 
@@ -284,7 +288,7 @@ async def merge_properties(
     description_settings: Any | None = None,
     description_client: Any | None = None,
     tracer: Tracer | None = None,
-    type_descriptions: Sequence[dict[str, str]] | None = None,
+    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
 ) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]:
     """Return field-resolved properties and records of every real conflict.
 

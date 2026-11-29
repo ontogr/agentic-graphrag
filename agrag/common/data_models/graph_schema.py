@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterable
 from datetime import date
 from difflib import get_close_matches
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -387,6 +387,13 @@ def _validate_hierarchy(entities: list[EntityType]) -> None:
         )
 
 
+class SchemaTypeDescription(TypedDict):
+    """A declared entity type's name and description, as prompts receive it."""
+
+    name: str
+    description: str
+
+
 class GraphSchema(BaseModel):
     """A versioned contract of entity and relation types.
 
@@ -561,25 +568,26 @@ class GraphSchema(BaseModel):
             default=None,
         )
 
-    def type_descriptions(self, labels: Iterable[str]) -> list[dict[str, str]]:
+    def type_descriptions(self, labels: Iterable[str]) -> list[SchemaTypeDescription]:
         """Return declared types for the given leaf labels, with descriptions.
 
-        Each declared leaf contributes itself and its ancestors. Undeclared
-        labels are ignored. Results follow entity declaration order and carry
-        no duplicates, so a batch describes each type once.
+        Each leaf contributes its effective type (see ``visible_type``) and that
+        type's ancestors. Leaves with no declared type are ignored. Results
+        follow entity declaration order and carry no duplicates, so a batch
+        describes each type once.
 
         Args:
             labels: Leaf labels of the entities present in a model batch.
 
         Returns:
-            Objects with ``name`` and ``description`` keys, in the shape the
-            BAML ``SchemaTypeInput`` takes.
+            Entries with ``name`` and ``description`` keys, one per declared type.
         """
         wanted: set[str] = set()
         for label in labels:
-            if any(entity.label == label for entity in self.entities):
-                wanted.add(label)
-                wanted.update(self.ancestors(label))
+            effective = self.visible_type(label)
+            if effective is not None:
+                wanted.add(effective)
+                wanted.update(self.ancestors(effective))
         return [
             {"name": entity.label, "description": entity.description}
             for entity in self.entities

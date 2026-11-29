@@ -339,6 +339,17 @@ def _relation_summaries_for(
     return [text for _, text in summaries[:max_relations]]
 
 
+def _entity_summary(entity: Entity, schema: GraphSchema | None) -> str:
+    """Return an entity's embedding text with its effective declared type appended.
+
+    The type is what the entity shows as under the schema, so a removed type
+    reports its nearest declared ancestor. "none" marks an entity with no
+    declared type.
+    """
+    declared = schema.visible_type(entity.label) if schema is not None else None
+    return f"{entity.embedding_text} (type: {declared or 'none'})"
+
+
 def _apply_heuristic_report(
     community: Community, entities_by_id: dict[UUID, Entity]
 ) -> None:
@@ -527,7 +538,7 @@ async def generate_community_reports(  # noqa: PLR0915
                 inputs = [
                     CommunityInput(
                         entity_summaries=[
-                            entities_by_id[m].embedding_text
+                            _entity_summary(entities_by_id[m], schema)
                             for m in c.member_ids[:max_members_per_prompt]
                             if m in entities_by_id
                         ],
