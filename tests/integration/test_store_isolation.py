@@ -1,7 +1,6 @@
 """Observe per-case store isolation from parallel and successive cases.
 
-Run this module with two workers and ``AGRAG_TEST_ISOLATION_RUN`` set to a token
-that both workers share, as the dedicated CI entry does. The alpha and beta
+Run with two xdist workers and the loadgroup scheduler. The alpha and beta
 cases write the same singleton label and vector records with different payloads,
 signal after their writes, wait for each other, and then read only their own
 data. The gamma and delta cases write the same label without waiting, so a case
@@ -14,7 +13,6 @@ import asyncio
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from uuid import UUID
@@ -24,7 +22,7 @@ import pytest
 from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
-from tests.integration._backend import build_test_store, selected_backend
+from tests.integration._backend import build_test_store
 from tests.integration._isolation import current_isolation
 from tests.integration._vector_backend import (
     build_vector_store,
@@ -35,8 +33,14 @@ from tests.integration._vector_backend import (
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SINGLETON_ID = "isolation-probe-singleton"
 _VECTOR_PREFIX = "isolation_probe"
-_PARALLEL_CASES = ("alpha", "beta")
-_SEQUENTIAL_CASES = ("gamma", "delta")
+_PARALLEL_CASES = (
+    pytest.param("alpha", marks=pytest.mark.xdist_group("isolation-a")),
+    pytest.param("beta", marks=pytest.mark.xdist_group("isolation-b")),
+)
+_SEQUENTIAL_CASES = (
+    pytest.param("gamma", marks=pytest.mark.xdist_group("isolation-a")),
+    pytest.param("delta", marks=pytest.mark.xdist_group("isolation-b")),
+)
 _BARRIER_TIMEOUT = 60.0
 
 _SUBPROCESS_SCRIPT = """
@@ -59,12 +63,14 @@ asyncio.run(main())
 """
 
 
-def _coordination_dir() -> Path | None:
-    """Return a run-unique barrier directory when the run token is set."""
-    token = os.environ.get("AGRAG_TEST_ISOLATION_RUN", "")
-    if not token:
-        return None
-    return Path(tempfile.gettempdir()) / f"agrag-isolation-{token}-{selected_backend()}"
+@pytest.fixture
+def coordination_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Return a coordination directory shared only by workers of this run."""
+    if os.environ.get("PYTEST_XDIST_WORKER_COUNT") != "2":
+        pytest.skip("requires two grouped xdist workers")
+    directory = tmp_path_factory.getbasetemp().parent / "store-isolation"
+    directory.mkdir(exist_ok=True)
+    return directory
 
 
 def _case_id(case: str) -> UUID:
@@ -136,7 +142,7 @@ async def _wait_for(marker: Path, case: str, phase: str) -> None:
         if time.monotonic() >= deadline:
             pytest.fail(
                 f"case {case} never reached {phase}; "
-                f"probe requires -n 2 --dist load with a shared run token"
+                f"probe requires -n 2 --dist loadgroup"
             )
         await asyncio.sleep(0.1)
 
@@ -146,13 +152,10 @@ class TestParallelStoreIsolation:
 
     @pytest.mark.parametrize("case", _PARALLEL_CASES)
     async def test_cases_keep_their_own_store_and_subprocess_route(
-        self, case: str
+        self, case: str, coordination_dir: Path
     ) -> None:
         """Read only this case's data after both cases have written theirs."""
-        directory = _coordination_dir()
-        if directory is None:
-            pytest.skip("requires -n 2 and AGRAG_TEST_ISOLATION_RUN")
-        directory.mkdir(parents=True, exist_ok=True)
+        directory = coordination_dir
         other = "beta" if case == "alpha" else "alpha"
         written = directory / f"{case}.written"
         written.unlink(missing_ok=True)
@@ -194,8 +197,6 @@ class TestSequentialStoreIsolation:
     @pytest.mark.parametrize("case", _SEQUENTIAL_CASES)
     async def test_case_sees_only_its_own_data(self, case: str) -> None:
         """Read a clean store after writing this case's data."""
-        if _coordination_dir() is None:
-            pytest.skip("requires -n 2 and AGRAG_TEST_ISOLATION_RUN")
         store = build_test_store()
         await store.connect()
         vector_store = build_vector_store(

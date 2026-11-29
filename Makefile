@@ -83,10 +83,9 @@ test-integration: test-isolation
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-integration-results-graph.xml
 
-# The probe's two barrier cases must land on different workers, so this module
-# uses load rather than the loadscope the other suites use.
+# The probe assigns one barrier case and one sequential case to each worker.
 test-isolation:
-	uv run pytest tests/integration/test_store_isolation.py -v -n 2 --dist load \
+	uv run pytest tests/integration/test_store_isolation.py -v -n 2 --dist loadgroup \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-isolation-results.xml
 

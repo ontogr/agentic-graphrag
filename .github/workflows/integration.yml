@@ -122,21 +122,21 @@ jobs:
             timeout: 60
           # The probe uses a barrier between two cases, so those cases must run
           # on different workers. loadscope would put the whole module on one
-          # worker; load spreads its cases over the two workers. Two extra cases
+          # worker. Loadgroup keeps each pair on its assigned worker. Two extra cases
           # have no barrier and prove that successive cases on one worker get
           # fresh stores too.
           - name: store-isolation
             backend: neo4j
             paths: "tests/integration/test_store_isolation.py"
             workers: 2
-            dist: load
+            dist: loadgroup
             services: ""
             timeout: 60
           - name: store-isolation
             backend: falkordb
             paths: "tests/integration/test_store_isolation.py"
             workers: 2
-            dist: load
+            dist: loadgroup
             services: falkordb
             timeout: 60
           - name: cutover-concurrency
