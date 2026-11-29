@@ -65,6 +65,8 @@ class ExtractionSettings(BaseSettings):
         min_escalation_words: Minimum words for a chunk with no entities to
             use the LLM.
         candidates_enabled: Whether discarded items are kept as candidates.
+        client_work: Internal switch used when MCP opens its graph. It is not
+            read from the environment and does not change the public modes.
 
     Env prefix: ``EXTRACTION_``. ``label_thresholds`` uses one JSON object,
     such as ``EXTRACTION_LABEL_THRESHOLDS='{"Person": 0.7}'``.
@@ -91,6 +93,7 @@ class ExtractionSettings(BaseSettings):
     escalation_budget: _Score | Literal["all"] = 0.2
     min_escalation_words: int = Field(default=8, ge=0)
     candidates_enabled: bool = True
+    client_work: bool = Field(default=False, exclude=True)
 
     @model_validator(mode="after")
     def _validate_floors(self) -> "ExtractionSettings":
@@ -111,11 +114,17 @@ class ExtractionSettings(BaseSettings):
 # The prompt id is included in extraction fingerprints; prompt edits must bump it.
 EXTRACTION_PROMPT_ID = "llm-prompt-2"
 
+# Identity of the instructions a client model follows in client work mode.
+CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-1"
+
 
 def effective_mode(
     settings: ExtractionSettings, llm_available: bool
-) -> Literal["gliner", "hybrid", "llm"]:
-    """Return the run mode, degrading hybrid to GLiNER when no LLM is available.
+) -> Literal["gliner", "hybrid", "llm", "client"]:
+    """Return the run mode for one extraction run.
+
+    Client work stays active whether or not a server LLM is configured, so the
+    graph never degrades it. Hybrid degrades to GLiNER when no LLM is available.
 
     Args:
         settings: Settings for the run.
@@ -124,6 +133,8 @@ def effective_mode(
     Returns:
         The mode the run uses.
     """
+    if settings.client_work:
+        return "client"
     if settings.mode == "hybrid" and not llm_available:
         return "gliner"
     return settings.mode

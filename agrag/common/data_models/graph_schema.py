@@ -25,6 +25,10 @@ from agrag.common.data_models.structure import (
 )
 
 
+_TYPE_CONTEXT_CHARS = 4096
+_TYPE_DESCRIPTION_CHARS = 500
+
+
 # Property names an entity type may not declare. These are keys that
 # Entity.to_node_record and the merge write set themselves, so a schema
 # property with the same name would be replaced or dropped when the node is
@@ -584,8 +588,9 @@ class GraphSchema(BaseModel):
 
         Each leaf contributes its effective type (see ``visible_type``) and that
         type's ancestors. Leaves with no declared type are ignored. Results
-        follow entity declaration order and carry no duplicates, so a batch
-        describes each type once.
+        follow entity declaration order and carry no duplicates. Descriptions
+        are limited to 500 characters, with a 4,096-character budget for the
+        type context in one batch. The stored schema keeps its full descriptions.
 
         Args:
             labels: Leaf labels of the entities present in a model batch.
@@ -599,11 +604,19 @@ class GraphSchema(BaseModel):
             if effective is not None:
                 wanted.add(effective)
                 wanted.update(self.ancestors(effective))
-        return [
-            {"name": entity.label, "description": entity.description}
-            for entity in self.entities
-            if entity.label in wanted
-        ]
+        entries: list[SchemaTypeDescription] = []
+        remaining = _TYPE_CONTEXT_CHARS
+        for entity in self.entities:
+            if entity.label not in wanted:
+                continue
+            # Count the list marker, separator and newline around each entry.
+            remaining -= len(entity.label) + len("- : \n")
+            if remaining <= 0:
+                break
+            description = entity.description[: min(remaining, _TYPE_DESCRIPTION_CHARS)]
+            entries.append({"name": entity.label, "description": description})
+            remaining -= len(description)
+        return entries
 
     def resolve(self) -> str:
         """Render entity details and relation patterns expanded over child types.

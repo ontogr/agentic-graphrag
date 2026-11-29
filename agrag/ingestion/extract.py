@@ -43,7 +43,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.cypher.entities import is_safe_identifier
 from agrag.ingestion._gliner_decode import decode_gliner
-from agrag.ingestion._mentions import endpoint_key, locate_mentions
+from agrag.ingestion._mentions import endpoint_key, locate_mentions, mention_key
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm.client_config import LLMClientConfig, RetryConfig
 from agrag.llm.retry import NO_RETRY, call_with_retry
@@ -567,11 +567,10 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         text_index.setdefault(endpoint_key(entity.text), []).append(index)
 
     seen_proposals: set[tuple[str, str]] = set()
-    proposal_spans: dict[str, tuple[int, int]] = {}
-    proposal_labels: dict[str, set[str]] = {}
+    proposed_mentions: dict[str, list[tuple[ReplyEntity, str]]] = {}
     for proposal in reply.proposed_entities:
         key = endpoint_key(proposal.text)
-        identity = (proposal.label, key)
+        identity = (proposal.label, mention_key(proposal.text))
         if identity in seen_proposals:
             continue
         seen_proposals.add(identity)
@@ -582,9 +581,12 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if span is None:
             dropped[("entity", proposal.label, "not_in_text")] += 1
             continue
-        proposal_spans.setdefault(key, span)
-        proposal_labels.setdefault(key, set()).add(proposal.label)
         proposed_text = chunk.text[span[0] : span[1]]
+        matches = proposed_mentions.setdefault(key, [])
+        already_listed = any(entity.label == proposal.label for entity, _ in matches)
+        matches.append((proposal, proposed_text))
+        if already_listed:
+            continue
         if not normalize_candidate_text(proposed_text):
             dropped[("entity", proposal.label, "no_word_characters")] += 1
             continue
@@ -606,16 +608,30 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         """
         key = endpoint_key(name)
         kept = text_index.get(key, [])
-        if kept:
-            # The mention the model spelled exactly wins over a normalized match.
-            index = min(kept, key=lambda index: located[index][0].text != name)
+        spelling = mention_key(name)
+        exact_kept = next(
+            (
+                index
+                for index in kept
+                if mention_key(located[index][0].text) == spelling
+            ),
+            None,
+        )
+        proposals = proposed_mentions.get(key, [])
+        exact_proposals = [
+            (proposal, text)
+            for proposal, text in proposals
+            if mention_key(proposal.text) == spelling
+        ]
+        if exact_kept is not None or (kept and not exact_proposals):
+            index = exact_kept if exact_kept is not None else kept[0]
             return located[index][0].label, True, entities[index].text
-        span = proposal_spans.get(key)
-        if span is None:
+        options = exact_proposals or proposals
+        if not options:
             return None, False, None
-        labels = proposal_labels[key]
+        labels = {proposal.label for proposal, _ in options}
         label = next(iter(labels)) if len(labels) == 1 else None
-        return label, False, chunk.text[span[0] : span[1]]
+        return label, False, options[0][1]
 
     relations: list[ExtractedRelation] = []
     seen_relations: set[tuple[str, str, str]] = set()
@@ -635,7 +651,11 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if is_proposed and not _is_proposable_label(relation.label, "relation", schema):
             dropped[("relation", relation.label, "invalid_label")] += 1
             continue
-        if not is_proposed:
+        source = resolve(relation.source_text)
+        target = resolve(relation.target_text)
+        source_label, source_kept, source_text = source
+        target_label, target_kept, target_text = target
+        if not is_proposed and source_kept and target_kept:
             chosen = _first_pair_matching(
                 relation,
                 text_index,
@@ -661,10 +681,12 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                 continue
         source_key = endpoint_key(relation.source_text)
         target_key = endpoint_key(relation.target_text)
-        if source_key == target_key and len(text_index.get(source_key, [])) == 1:
+        if (
+            source == target
+            and source_key == target_key
+            and len(text_index.get(source_key, [])) == 1
+        ):
             continue
-        source_label, source_kept, source_text = resolve(relation.source_text)
-        target_label, target_kept, target_text = resolve(relation.target_text)
         if source_text is None or target_text is None:
             dropped[("relation", relation.label, "not_in_text")] += 1
             continue

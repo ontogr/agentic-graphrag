@@ -118,7 +118,10 @@ class FakeSystem:
         self.behaviour.asked.append(question)
         self.behaviour.attempts += 1
         if question.id in self.behaviour.agent_failures:
-            raise AgentFailureError("recursion limit")
+            raise AgentFailureError(
+                "recursion limit",
+                decisions_read=list(self.behaviour.decisions_read),
+            )
         if question.id in self.behaviour.slow:
             await asyncio.sleep(5)
         if self.behaviour.infra_error is not None:

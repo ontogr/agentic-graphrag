@@ -790,10 +790,10 @@ class TestMcpDestructiveConfirmation:
             )
             assert persisted.structured_content["decision"]["status"] == "rejected"
 
-    async def test_token_is_single_use_and_bound_to_the_arguments(
+    async def test_token_is_single_use(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
-        """A used token, or the same token with different arguments, is refused."""
+        """A consumed token cannot perform the same action a second time."""
         project_id, agent_id = history_identity
         settings = McpServerSettings(
             project_id=project_id, agent_id=agent_id, read_only=False
@@ -808,21 +808,50 @@ class TestMcpDestructiveConfirmation:
             }
             preview = await client.call_tool("reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
-            changed = await client.call_tool(
-                "reject_decision", {**arguments, "reason": "A different reason"}
-            )
-            assert changed.is_error is True
-            assert (
-                await client.call_tool("get_decision", {"decision_id": decision_id})
-            ).structured_content["decision"]["status"] == "active"
-
-            await client.call_tool(
+            applied = await client.call_tool(
                 "reject_decision", {**arguments, "confirmation_token": token}
             )
+            assert applied.structured_content["recorded"] is True
             replay = await client.call_tool(
                 "reject_decision", {**arguments, "confirmation_token": token}
             )
             assert replay.is_error is True
+            persisted = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["status"] == "rejected"
+
+    async def test_token_is_bound_to_the_arguments(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """The original token is refused when a call changes the arguments."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            decision_id = await self._decision_id(client, "bound-reject")
+            arguments = {
+                "decision_id": decision_id,
+                "reason": "No longer accepted.",
+                "request_id": "bound-once",
+            }
+            preview = await client.call_tool("reject_decision", arguments)
+            token = preview.structured_content["confirmation_token"]
+            changed = await client.call_tool(
+                "reject_decision",
+                {
+                    **arguments,
+                    "reason": "A different reason",
+                    "confirmation_token": token,
+                },
+            )
+            assert changed.is_error is True
+            still_active = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert still_active.structured_content["decision"]["status"] == "active"
 
     async def test_token_is_refused_after_ten_minutes(
         self,
@@ -830,15 +859,15 @@ class TestMcpDestructiveConfirmation:
         history_identity: tuple[str, str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """An expired approval cannot perform the action."""
+        """An approval older than ten minutes cannot perform the action."""
         project_id, agent_id = history_identity
         settings = McpServerSettings(
             project_id=project_id, agent_id=agent_id, read_only=False
         )
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
-        clock = iter([1000.0, 1000.0, 1000.0 + 601.0])
+        clock = SimpleNamespace(now=1000.0)
         monkeypatch.setattr(
-            confirm_module, "time", SimpleNamespace(monotonic=lambda: next(clock))
+            confirm_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
         )
         async with Client(server) as client:
             decision_id = await self._decision_id(client, "expired-reject")
@@ -849,6 +878,7 @@ class TestMcpDestructiveConfirmation:
             }
             preview = await client.call_tool("reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
+            clock.now += confirm_module.CONFIRMATION_TTL_SECONDS + 1.0
             expired = await client.call_tool(
                 "reject_decision", {**arguments, "confirmation_token": token}
             )
@@ -881,6 +911,105 @@ class TestMcpDestructiveConfirmation:
                 },
             )
             assert rejected.structured_content["recorded"] is True
+
+    async def test_elicitation_decline_changes_nothing(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A client that declines the prompt leaves the decision active."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+
+        async def decline(_context: Any, _params: Any) -> ElicitResult:
+            return ElicitResult(action="decline")
+
+        async with Client(server, elicitation_callback=decline) as client:
+            decision_id = await self._decision_id(client, "declined-reject")
+            declined = await client.call_tool(
+                "reject_decision",
+                {
+                    "decision_id": decision_id,
+                    "reason": "No longer accepted.",
+                    "request_id": "declined-reject-once",
+                },
+            )
+            assert declined.structured_content["declined"] is True
+            persisted = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["status"] == "active"
+
+    async def test_legacy_elicitation_accept_performs_the_action(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A legacy client accepting through ctx.elicit performs the action."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+
+        async def accept(_context: Any, _params: Any) -> ElicitResult:
+            return ElicitResult(action="accept", content={"confirm": True})
+
+        async with Client(server, elicitation_callback=accept, mode="legacy") as client:
+            decision_id = await self._decision_id(client, "legacy-reject")
+            rejected = await client.call_tool(
+                "reject_decision",
+                {
+                    "decision_id": decision_id,
+                    "reason": "No longer accepted.",
+                    "request_id": "legacy-reject-once",
+                },
+            )
+            assert rejected.structured_content["recorded"] is True
+            persisted = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["status"] == "rejected"
+
+    async def test_token_is_refused_when_previewed_state_changes(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A token is refused after the previewed decision changes."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            decision_id = await self._decision_id(client, "changed-reject")
+            arguments = {
+                "decision_id": decision_id,
+                "reason": "No longer accepted.",
+                "request_id": "changed-reject-once",
+            }
+            preview = await client.call_tool("reject_decision", arguments)
+            token = preview.structured_content["confirmation_token"]
+            superseded = await client.call_tool(
+                "supersede_decision",
+                {
+                    "decision_id": decision_id,
+                    "conclusion": "Keep the note after review",
+                    "rationale": "The note remains relevant.",
+                    "explanation": "Clarified the decision.",
+                    "supports": [{"task_name": "changed-reject", "seq": 1}],
+                    "assumptions": [],
+                    "open_questions": [],
+                    "request_id": "supersede-before-reject",
+                },
+            )
+            assert superseded.structured_content["recorded"] is True
+            changed = await client.call_tool(
+                "reject_decision", {**arguments, "confirmation_token": token}
+            )
+            assert changed.is_error is True
+            persisted = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["status"] == "superseded"
 
 
 class TestMcpRetentionTools:
@@ -934,3 +1063,85 @@ class TestMcpRetentionTools:
                 "fetch_event", {"task_name": "redact-target", "seq": seq}
             )
             assert after.structured_content["event"]["payload"] == "[REDACTED]"
+
+    async def test_delete_task_previews_then_applies_with_a_token(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """The preview leaves the task intact and the tokened call deletes it."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "delete-target",
+                    "goal": "Hold an event to delete",
+                    "request_id": "delete-create",
+                },
+            )
+            await client.call_tool(
+                "record_event",
+                {
+                    "task_name": "delete-target",
+                    "kind": "note",
+                    "payload": "A note to delete",
+                    "request_id": "delete-event",
+                },
+            )
+            arguments = {
+                "task_name": "delete-target",
+                "request_id": "delete-once",
+            }
+            preview = await client.call_tool("delete_task", arguments)
+            token = preview.structured_content["confirmation_token"]
+            before = await client.call_tool("get_task", {"task_name": "delete-target"})
+            assert before.structured_content["found"] is True
+
+            applied = await client.call_tool(
+                "delete_task", {**arguments, "confirmation_token": token}
+            )
+            assert applied.structured_content["recorded"] is True
+            after = await client.call_tool("get_task", {"task_name": "delete-target"})
+            assert after.structured_content["found"] is False
+            events = await client.call_tool(
+                "list_events", {"task_name": "delete-target"}
+            )
+            assert events.structured_content["found"] is False
+
+
+class TestClientWorkTools:
+    """The pending-work tools report correctable errors to the client."""
+
+    async def test_list_refuses_unknown_kind(self, evidence_env: EvidenceEnv) -> None:
+        """An unknown kind names the kinds the tool accepts."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "not_a_kind"})
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "extraction" in text
+        assert "community_report" in text
+
+    async def test_submit_refuses_more_than_twenty_results(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A batch over twenty results names the limit."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        results = [
+            {"item_id": str(index), "content_version": "v", "output": {}}
+            for index in range(21)
+        ]
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "submit_work_results", {"kind": "extraction", "results": results}
+            )
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "20" in text

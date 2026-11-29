@@ -41,6 +41,8 @@ One retrieval-sized piece of a Document.
   and model name of that run. `None` for the same chunks.
 - [**section_ids**](#agrag-common-data_models-chunk-Chunk-section_ids) (<code>list\[UUID\]</code>) – The node ids of the sections whose text the chunk holds, in
   reading order. Empty for a document with no sections.
+- [**llm_work**](#agrag-common-data_models-chunk-Chunk-llm_work) (<code>[ChunkLlmWork](../client_work/ChunkLlmWork.md) | None</code>) – The language work recorded on the chunk in client mode.
+  `None` for a chunk written in another mode or one with no work.
 
 **Functions:**
 
@@ -158,6 +160,12 @@ id: UUID | None = None
 
 ```python
 index: int = 0
+```
+
+## `llm_work` \{#agrag-common-data_models-chunk-Chunk-llm_work}
+
+```python
+llm_work: ChunkLlmWork | None = None
 ```
 
 ## `metadata` \{#agrag-common-data_models-chunk-Chunk-metadata}

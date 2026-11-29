@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
+from typing import Any
 
 from agrag.chunking import Chunker
 from agrag.common.data_models.graph_schema import GraphSchema
@@ -21,6 +22,11 @@ from benchmarks.datasets.healthcare_index import INDEX_PATH, build_index, check_
 from benchmarks.harness.config import BENCH_CHUNKING, COST_MODEL, RUN_LIMITS
 from benchmarks.harness.dry_run import DryRun, SpendCapError
 from benchmarks.harness.extraction import run_extraction
+from benchmarks.harness.planted_error import (
+    PLANTED_FIXTURE,
+    PlantedFixture,
+    run_planted_error,
+)
 from benchmarks.harness.record import ModelInfo, code_identity, sha256_file
 from benchmarks.harness.report import load_records, report
 from benchmarks.harness.runner import (
@@ -137,22 +143,46 @@ def _positive_int(text: str) -> int:
     return value
 
 
+# KPI-EDGAR links a value to its KPI without a direction.
+_KPI_EDGAR_SYMMETRIC_LABELS = frozenset({"RELATED_VALUE"})
+_RECORDED_LLM_OPTIONS = frozenset(
+    {"temperature", "top_p", "max_tokens", "seed", "reasoning_effort"}
+)
+
+
 def _extraction_model(
     args: argparse.Namespace,
-) -> tuple[Extractor | LLMExtractor, ModelInfo]:
-    """Build the extractor and its model identity for the extraction command."""
+) -> tuple[Extractor | LLMExtractor, ModelInfo, dict[str, Any]]:
+    """Build the extractor, its model identity and its recorded settings."""
     if args.extractor == "gliner":
         settings = ExtractionSettings()
         extractor = GlinerExtractor(settings=settings)
-        return extractor, {"model_id": settings.model_name, "provider": "gliner"}
+        model = ModelInfo(model_id=settings.model_name, provider="gliner")
+        return extractor, model, settings.model_dump(mode="json")
     settings_llm = load_extraction_llm_settings()
     if settings_llm is None:
         raise SystemExit("no extraction LLM endpoint is configured")
     client = settings_llm.clients[0]
-    return BAMLExtractor(settings=settings_llm), {
-        "model_id": client.model,
-        "provider": client.provider,
+    model = ModelInfo(model_id=client.model, provider=client.provider)
+    # Provider options can name private resources, so only generation
+    # parameters are recorded, and credentials and endpoints never are.
+    recorded = {
+        "strategy": settings_llm.strategy,
+        "retry": settings_llm.retry.model_dump(mode="json"),
+        "clients": [
+            {
+                "provider": item.provider,
+                "model": item.model,
+                **{
+                    key: value
+                    for key, value in item.options.items()
+                    if key in _RECORDED_LLM_OPTIONS
+                },
+            }
+            for item in settings_llm.clients
+        ],
     }
+    return BAMLExtractor(settings=settings_llm), model, recorded
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -194,10 +224,27 @@ def _parser() -> argparse.ArgumentParser:
     )
     extraction.add_argument("fixture", help="Directory with the jsonl and schema.")
     extraction.add_argument("--extractor", choices=("gliner", "llm"), required=True)
+    planted = commands.add_parser(
+        "planted-error", help="Compare runs with and without a planted decision."
+    )
+    planted.add_argument(
+        "fixture",
+        nargs="?",
+        default=str(PLANTED_FIXTURE),
+        help="Directory or JSON file with the planted cases.",
+    )
+    planted.add_argument("--repeats", type=_positive_int, default=1)
+    planted.add_argument("--max-llm-calls", type=int)
+    planted.add_argument("--max-tokens", type=int)
+    planted.add_argument(
+        "--chunk-size",
+        type=_positive_int,
+        help="Chunk size in tokens. The default is 1000 tokens.",
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     """Run the command line and return the exit code."""
     args = _parser().parse_args(argv)
     if args.command in ("report", "clean"):
@@ -212,6 +259,34 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "healthcare":
         return _build_index(check=args.check)
 
+    if args.command == "planted-error":
+        path = Path(args.fixture)
+        fixture_path = path / "full-subset.json" if path.is_dir() else path
+        planted = PlantedFixture.model_validate_json(
+            fixture_path.read_text(encoding="utf-8")
+        )
+        domain = _domain(planted.domain)
+        try:
+            _, output = asyncio.run(
+                run_planted_error(
+                    planted.name,
+                    domain,
+                    planted.mode,
+                    planted.cases,
+                    RunOptions(
+                        max_llm_calls=args.max_llm_calls, max_tokens=args.max_tokens
+                    ),
+                    _environment(_chunking(args), planted.domain, planted.mode),
+                    repeats=args.repeats,
+                    fixture=fixture_path,
+                )
+            )
+        except (SpendCapError, RunRefusedError) as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return 1
+        print(f"wrote {output}")
+        return 0
+
     if args.command == "extraction":
         fixture = Path(args.fixture)
         items_path = fixture / "kpi_edgar_test_slice.jsonl"
@@ -222,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         schema = GraphSchema.model_validate_json(
             (fixture / "schema.json").read_text(encoding="utf-8")
         )
-        extractor, extractor_model = _extraction_model(args)
+        extractor, extractor_model, extractor_settings = _extraction_model(args)
         _, path = asyncio.run(
             run_extraction(
                 fixture.name,
@@ -232,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
                 schema,
                 dataset_sha256=sha256_file(items_path),
                 code=code_identity(),
+                extractor_settings=extractor_settings,
+                symmetric_labels=_KPI_EDGAR_SYMMETRIC_LABELS,
             )
         )
         print(f"wrote {path}")

@@ -24,6 +24,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import (
@@ -37,6 +38,7 @@ from agrag.common.data_models.graph_schema import (
     PropertySpec,
     RelationType,
 )
+from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.schema_fingerprint import schema_fingerprint
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
@@ -106,6 +108,7 @@ class _KeywordExtractor(Extractor):
         self,
         mentions: dict[str, tuple[str, str]],
         relations: Sequence[tuple[str, str, str]] = (),
+        confidence: float | None = None,
     ) -> None:
         """Map each keyword to the (label, name) it produces.
 
@@ -113,9 +116,12 @@ class _KeywordExtractor(Extractor):
             mentions: Lowercase keyword to the entity label and name it yields.
             relations: (relation label, source keyword, target keyword) triples.
                 A relation is emitted for a chunk where both keywords occur.
+            confidence: Score attached to every emitted entity. None leaves the
+                mentions unscored, as in the original fixture.
         """
         self._mentions = mentions
         self._relations = tuple(relations)
+        self._confidence = confidence
         self.fail_marker: str | None = None
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
@@ -136,6 +142,7 @@ class _KeywordExtractor(Extractor):
                     text=name,
                     char_start=match.start(),
                     char_end=match.end(),
+                    confidence=self._confidence,
                 )
             )
         relations = [
@@ -892,6 +899,50 @@ class TestSchemaChangeUpdate:
         }
         written = write_artifact("schema_change_extraction_settings", artifact)
         assert written == artifact
+
+    async def test_settings_change_reapplies_applied_result(self, env: _Env) -> None:
+        """A changed client threshold re-extracts in place and keeps applied work."""
+        key = env.key("client_reapply")
+        text = env.text(_BODY)
+        schema = _schema(env)
+        first = await _open(
+            env,
+            schema,
+            _KeywordExtractor(_people(env), confidence=0.5),
+            _RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+        )
+        await first.add(documents=[_document(key, text)])
+        batch = await first.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        assert len(batch.items) == 1
+        item = batch.items[0]
+        outcome = await first.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        assert await _entity_names(env.store, env.person) == ["Ada", "Bob"]
+
+        second = await _open(
+            env,
+            schema,
+            _KeywordExtractor(_people(env), confidence=0.85),
+            _RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(
+                mode="gliner", client_work=True, escalation_threshold=0.5
+            ),
+        )
+        result = await second.update(key, text=text)
+
+        assert result.no_op is False
+        assert result.decision is UpdateDecision.IN_PLACE
+        assert "Ada" in await _entity_names(env.store, env.person)
 
     async def test_in_place_update_keeps_relation_evidenced_by_other_document(
         self, env: _Env

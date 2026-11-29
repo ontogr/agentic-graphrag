@@ -334,6 +334,7 @@ async def consolidate(
     """Run resolution against every persisted entity. See ``Graph.consolidate``."""
     with tracer.start_as_current_span("agrag.ingestion.consolidate"):
         would_match: list[MatchDecision] = []
+        no_match_pairs: list[tuple[UUID, UUID]] = []
         ambiguous_count = 0
         failed_llm_requests = 0
         cap_truncated_pairs = 0
@@ -364,6 +365,11 @@ async def consolidate(
             cap_truncated_pairs += resolution_result.cap_truncated_pairs
             llm_unavailable_pairs += resolution_result.llm_unavailable_pairs
             entities_by_id.update({entity.id: entity for entity in all_entities})
+            no_match_pairs.extend(
+                (all_entities[left].id, all_entities[right].id)
+                for left, right in resolution_result.no_match_pairs
+                if left < len(all_entities) and right < len(all_entities)
+            )
             for match in resolution_result.matches:
                 would_match.append(
                     MatchDecision(
@@ -405,6 +411,7 @@ async def consolidate(
                 tracer=tracer,
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
+                no_match_pairs=no_match_pairs,
             )
             consolidation_failures.extend(rebuild_failures)
 
@@ -420,7 +427,7 @@ async def consolidate(
         )
 
 
-async def reevaluate(
+async def reevaluate(  # noqa: PLR0915
     entity_ids: list[UUID],
     *,
     schema: GraphSchema,
@@ -533,7 +540,16 @@ async def reevaluate(
                 )
             rebuilt.extend(rebuild.resolved_entities)
             refused_matches += len(rebuild.refused_decisions)
-            matches_added.extend(component)
+            refused_pairs = {
+                frozenset((decision.entity_a_id, decision.entity_b_id))
+                for decision in rebuild.refused_decisions
+            }
+            matches_added.extend(
+                decision
+                for decision in component
+                if frozenset((decision.entity_a_id, decision.entity_b_id))
+                not in refused_pairs
+            )
         matches_removed: list[UUID] = []
         matches_unverified: list[UUID] = []
         removed_pairs: set[frozenset[UUID]] = set()

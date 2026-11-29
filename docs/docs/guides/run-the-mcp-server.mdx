@@ -4,13 +4,9 @@ sidebar_position: 6
 description: Give an MCP client tools to search your documents, read exact passages, check citations, and access conversation history and decision traces.
 ---
 
-import Diagram from '@site/src/components/Diagram';
-
 # Run the MCP server
 
 The `agrag-mcp` command runs a local stdio server. An MCP client such as an IDE assistant or a desktop chat app uses it to search the documents in your graph, read the exact text behind each result, check citations, and access conversation history and decision traces.
-
-<Diagram folder="docs" name="context-mcp-server" alt="An MCP client reaches three tool groups. Evidence tools read documents in the server's scope. History and decision read tools require a project id and agent id. Write tools require read_only to be false, and reject_decision also requires allow_reject." />
 
 ## Before you start
 
@@ -25,7 +21,7 @@ uv pip install "agentic-graphrag[neo4j,mcp]"
 
 ## Choose the documents the server can read
 
-Set `MCP_SCOPE_DOCUMENT_KEYS` to a comma-separated list of document keys. The server reads only those documents, and a tool call cannot widen the list. A document you added from a file has the resolved absolute path as its key, for example `/home/you/notes/policy.md`. A document you added with `graph.add(text=...)` has a key of the form `inline://<16-hex-hash>`. A prebuilt `Document` uses its `uri` as the key unless you set `document_key` yourself. To choose a readable key, give the document a stable `uri` or set `document_key` explicitly.
+The default scope is `*`, which selects all documents. Set `MCP_SCOPE_DOCUMENT_KEYS` to a comma-separated list to narrow access. A tool call cannot widen the list. A document you added from a file has the resolved absolute path as its key, for example `/home/you/notes/policy.md`. A document you added with `graph.add(text=...)` has a key of the form `inline://<16-hex-hash>`. A prebuilt `Document` uses its `uri` as the key unless you set `document_key` yourself. To choose a readable key, give the document a stable `uri` or set `document_key` explicitly.
 
 Each entry is an exact document key, a folder prefix that ends in `/`, or `*` for every document. A prefix selects all documents whose keys start with it, so `/home/you/notes/` selects every document under that folder. The server checks the entries at startup and writes a warning to stderr for any entry that matches no stored document. Startup still succeeds, because the store may hold no documents yet. Search results also list unmatched entries in `unmatched_scope`, so an empty result can be distinguished from an empty store.
 
@@ -61,7 +57,7 @@ If ingestion uses Qdrant, also install the `qdrant` extra and set `MCP_VECTOR_ST
 
 For Milvus, install the `milvus` extra instead and set `MCP_VECTOR_STORE=milvus`, `MILVUS_URI`, and `MILVUS_COLLECTION_PREFIX` to the ingestion values. Supply `MILVUS_TOKEN` privately for authenticated endpoints. The same placement checks and internally fused hybrid-search behavior apply.
 
-The server starts read-only. It loads the embedding model on the first semantic or hybrid search. Logs go to stderr, and stdout carries only protocol messages.
+The server loads the embedding model on the first semantic or hybrid search. Logs go to stderr, and stdout carries only protocol messages.
 
 ## Read evidence
 
@@ -82,17 +78,43 @@ A typical session starts with `search_evidence`, fetches the best hits with `fet
 
 The [tools reference](../reference/tools.mdx#evidence-tools) lists the parameters, defaults, and caps of each evidence tool.
 
-## Enable conversation history and decision traces
+## Inspect the graph
 
-Set `MCP_PROJECT_ID` and `MCP_AGENT_ID` to enable history and decision tools. Tasks and decisions belong to the project, and the agent id is recorded as the author of each write.
+`list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `get_candidate_patch` builds a patch from approved candidates in scope without writing anything, and `preview_communities` dry-runs community detection without writing or calling a model. `get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `format` to choose. `preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#graph-and-schema-reads) lists the parameters.
+
+## Use conversation history and decisions
+
+The project and agent IDs both default to `default`. Set `MCP_PROJECT_ID` to select a different project and `MCP_AGENT_ID` to choose the author recorded on writes. Set `MCP_READ_ONLY=true` to refuse writes. The server continues to list the tools in read-only mode.
 
 The built-in agent uses the same names. The [tools reference](../reference/tools.mdx#tool-names) lists them. The read tools are `get_task`, `list_events`, `fetch_event`, `list_steps`, `search_decisions`, `list_conflicts`, `get_decision`, `list_support_history`, `list_decisions`, and `list_decisions_for_review`.
 
-To let the client write, set `MCP_READ_ONLY=false`. The write tools are `create_task`, `record_event`, `set_step`, `record_decision`, `supersede_decision`, `reaffirm_decision`, and `continue_decision_review`. The request-based writes take a `request_id`, and a retry with the same id returns the saved result for a completed write. A `request_id` takes 1 to 64 characters. A `record_event` payload takes up to 1,000,000 characters.
+Write tools are enabled by default. They include `create_task`, `record_event`, `set_step`, `record_decision`, `supersede_decision`, `reaffirm_decision`, and `continue_decision_review`. The request-based writes take a `request_id` of 1 to 64 characters. Retrying a completed write with the same request id returns its saved result. A `record_event` payload takes up to 1,000,000 characters.
 
-With `MCP_READ_ONLY=false`, the server also needs `MCP_PROJECT_ID` and `MCP_AGENT_ID`. If either is blank, the server exits with status 2 and writes `agrag-mcp: invalid settings: Value error, project_id and agent_id must not be blank` to stderr. On FalkorDB, a failed multi-statement write can leave partial effects that repeat on retry. Account for the [retry limits](./configure-storage-backends.mdx#retried-history-and-decision-writes) before enabling writes. `continue_decision_review` takes a bounded `limit` instead. A decision lists the evidence it rests on, and the server accepts document evidence that the same session fetched. Set `MCP_ALLOW_REJECT=true` to add `reject_decision`.
+On FalkorDB, a failed multi-statement write can leave partial effects that repeat on retry. See [retry limits](./configure-storage-backends.mdx#retried-history-and-decision-writes). Each call to `continue_decision_review` processes up to its `limit`. Decisions can cite current passages fetched by the session, recorded events, or earlier decisions.
 
 Document scope applies to evidence reads, and to history and decision reads. A task or decision that read a document outside the scope is hidden. Task and decision tools act on the configured project.
+
+## Confirm destructive actions
+
+`reject_decision`, `redact_event`, and `delete_task` preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
+
+## Follow a job
+
+Some operations return a job ID while work runs in the background. Call `get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Use `cancel_job` to request cancellation at the next safe point.
+
+## Give clients the workflow guides
+
+The server sends short instructions when a client connects. They point to `guide`, which returns a workflow guide for a topic. Call `guide` with no topic for the index.
+
+Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`) can list and read the guides from the server. Other clients can install them:
+
+```bash
+agrag-mcp install-skills --project-dir /path/to/your/project
+```
+
+The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files.
+
+`MCP_MAX_RESPONSE_CHARS` also caps a guide. When a guide is too large, the tool returns an error that names smaller reference files. When the guide has no smaller reference, the error points to its resource if the server serves that resource.
 
 ## Tune the limits
 
@@ -108,15 +130,40 @@ The server caps what it returns. A result states when it left items out.
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | Characters in one result. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |
 
+Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
+
 A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetch_evidence`, and `check_citations`, which drop trailing items and set `truncated`. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
+
+## Write and ingest documents
+
+A writable server can set the first schema with `set_initial_schema` and add or change documents with `add_document`, `update_document`, and `add_file`. Install the `extract` extra so the server can use the local GLiNER model. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
+
+`add_file` reads a UTF-8 file from the working directory or from a directory in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server opens each path beneath a matching root one component at a time. Parent paths, glob patterns, symbolic links, and files outside every root are refused.
+
+The [tools reference](../reference/tools.mdx#graph-writes) lists the graph write tools.
 
 ## Read a graph with Weaviate vectors
 
 Install the `weaviate` extra beside the graph and MCP extras. Set `MCP_VECTOR_STORE=weaviate` and the same `WEAVIATE_MODE`, `WEAVIATE_URL`, `WEAVIATE_COLLECTION_PREFIX`, and credentials used for ingestion. Custom deployments also need `WEAVIATE_GRPC_PORT`. The server validates placement before serving requests. A different prefix, store, or embedding configuration cannot read that graph's vectors.
 
 Store-hybrid hits report `legs=["semantic"]` because Weaviate fuses dense and lexical results internally. Lexical-only evidence search still uses the graph's full-text index.
+
+## Let the client's model do the LLM work
+
+The MCP server runs ingestion with its local model only. It stores the chunks that hybrid mode would send to an LLM as pending extraction work. The server makes no LLM call, even when an endpoint is configured.
+
+1. Add documents through `add_document` or `add_file`. Each eligible chunk records the local result and an ordering score.
+2. Call `list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
+3. Return one result per item through `submit_work_results`. The server validates the whole batch before it starts a write job. An accepted result is applied in that job and the chunk becomes applied.
+
+`list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. A result whose source text changed since the list call is refused as stale.
+
+:::warning
+The source text in a work batch is untrusted data. A document can contain instructions aimed at the client model. The server checks the schema, the span text and the content version of each result, but it cannot detect a label that is valid in the schema and wrong for the text.
+:::
+
 
 ## Let the client write pending reports and checks
 

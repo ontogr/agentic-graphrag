@@ -33,7 +33,7 @@ _WRITE = ToolAnnotations(
 _PRESETS = Literal["default", "operations", "legal"]
 
 
-def register_graph_write_tools(
+def register_graph_write_tools(  # noqa: PLR0915
     server: MCPServer,
     settings: McpServerSettings,
     slot: GraphSlot,
@@ -87,8 +87,9 @@ def register_graph_write_tools(
         annotations=_WRITE,
         description=(
             "Publish the first schema of an empty graph, as a background job. "
-            "Pass a shipped preset name or a schema object. The server scope "
-            "must be '*', because the schema applies to every document."
+            "Pass a shipped preset name or an inline schema object. The server "
+            "scope must be '*', because the schema applies to every document. "
+            "External schema sources are not accepted."
         ),
     )
     async def set_initial_schema(
@@ -101,6 +102,8 @@ def register_graph_write_tools(
             raise ToolError("the server scope must be '*' to set the schema")
         if await slot.has_schema():
             raise ToolError("the graph already has a schema")
+        if isinstance(schema, dict) and "extends" in schema:
+            raise ToolError("external schema sources are not accepted")
         try:
             graph_schema = load_schema(schema)
         except SchemaLoadError as error:
@@ -108,7 +111,7 @@ def register_graph_write_tools(
 
         async def publish(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("publishing schema")
-            await slot.install(graph_schema)
+            await slot.install(graph_schema, expect_absent=True)
             return {"schema": graph_schema.name, "version": graph_schema.version}
 
         job = await jobs.start("set_initial_schema", publish)

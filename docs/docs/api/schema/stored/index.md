@@ -14,3 +14,7 @@ Read, write, and compare the schema stored in a graph.
 - [**schema_changes**](schema_changes.md) – Return one line per removal or tightening that `new` makes to `stored`.
 - [**stored_schema_fingerprint**](stored_schema_fingerprint.md) – Hash the published schema, including descriptions and declaration order.
 - [**write_stored_schema**](write_stored_schema.md) – Publish `schema` as the graph's current schema.
+
+**Attributes:**
+
+- [**NO_SCHEMA_FINGERPRINT**](NO_SCHEMA_FINGERPRINT.md) – Expected fingerprint for a publication that requires no stored schema.

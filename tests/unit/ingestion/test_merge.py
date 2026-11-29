@@ -38,6 +38,7 @@ from agrag.ingestion.merge import (
     mentioned_in_id,
     merge_properties,
     next_chunk_id,
+    no_llm_descriptions,
     relation_id,
     resolve_description,
     select_canonical,
@@ -234,6 +235,21 @@ class TestResolveDescription:
         )
         assert value == "only one"
         assert conflicted is False
+        assert failure is None
+
+    async def test_no_llm_setting_skips_the_provider_without_a_failure(self) -> None:
+        """The no-LLM setting concatenates conflicts without calling a provider."""
+
+        class _FailClient:
+            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
+                raise AssertionError("provider must not be called")
+
+        with no_llm_descriptions():
+            value, conflicted, failure = await resolve_description(
+                ["d1", "d2"], client=_FailClient()
+            )
+        assert value == "d1 | d2"
+        assert conflicted is True
         assert failure is None
 
     async def test_multiple_distinct_with_mock_client_success(self) -> None:

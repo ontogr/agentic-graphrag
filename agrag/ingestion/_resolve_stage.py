@@ -45,6 +45,7 @@ async def resolve_stage(
     max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[AddResult], None] | None = None,
+    llm_enabled: bool = True,
 ) -> ResolveStageResult:
     """Resolve the batch's mentions and count what the resolver decided.
 
@@ -58,6 +59,7 @@ async def resolve_stage(
         max_llm_pairs: The cap on LLM verifications for this batch.
         llm_concurrency: Maximum concurrent LLM verification requests.
         on_progress: Receives resolver progress as partial AddResults.
+        llm_enabled: Whether ambiguous pairs may use a server-side LLM.
 
     Returns:
         The resolver output and its counts.
@@ -95,6 +97,7 @@ async def resolve_stage(
         error_policy=ctx.error_policy,
         job_id=ctx.job_id,
         on_progress=_report_progress,
+        llm_enabled=llm_enabled,
     )
     result = batch.result
     in_batch_groups = (

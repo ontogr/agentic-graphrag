@@ -51,20 +51,20 @@ The Python functions, the built-in agent, and the MCP server use the same name f
 
 The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `fetch_evidence` takes `max_chars`, and `set_step` takes `result_event_seq`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
-## Settings that turn tools on
+## Tool access
 
 | Tool group | Built-in agent | MCP server |
 |---|---|---|
 | Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. Each entry is an exact key, a folder prefix ending in `/`, or `*` for all documents. |
-| Task and decision read tools | On. `build_agent` sets the project and the agent. | On when both `MCP_PROJECT_ID` and `MCP_AGENT_ID` are set. |
-| Task and decision write tools | On. | On when the read conditions hold and `MCP_READ_ONLY` is `false`. |
-| `reject_decision` | Not offered. | On when the write conditions hold and `MCP_ALLOW_REJECT` is `true`. |
+| Task and decision read tools | On. `build_agent` sets the project and the agent. | On. `MCP_PROJECT_ID` and `MCP_AGENT_ID` default to `default`. |
+| Task and decision write tools | On. | Write calls are refused when `MCP_READ_ONLY` is `true`. |
+| `reject_decision` | Unavailable. | Requires confirmation. |
 
-The MCP server starts read-only. It refuses to start when write access is on and the project or the agent is missing. A tool call cannot widen the document scope or change the project.
+The MCP server registers every tool. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
 
 ## MCP server tools
 
-The MCP server registers the tools below. The last column shows whether the built-in agent offers the same tool. Four tools exist only on MCP: `list_conflicts`, `create_task`, `record_event`, and `reject_decision`.
+The **On the agent** column shows which MCP tools the built-in agent also offers.
 
 | Tool | Group | On the agent | Notes |
 |---|---|---|---|
@@ -75,8 +75,8 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `explore_relationships` | Evidence | Yes | |
 | `navigate_document_tree` | Evidence | Yes | |
 | `search_themes` | Evidence | Yes | |
-| `get_schema` | Evidence | No | Returns the schema the graph was last opened with. |
-| `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions, an output schema, schema types, and items with an id and content version. The kinds are `match_verification`, `description_merge`, and `community_report`. |
+| `get_schema` | Evidence | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
+| `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions, an output schema, schema types, and items with an id and content version. The kinds are `extraction`, `match_verification`, `description_merge`, and `community_report`. |
 | `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Validates the whole batch before starting a write job, and reports one result per item. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
@@ -95,25 +95,42 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `supersede_decision` | Decision write | Yes | |
 | `reaffirm_decision` | Decision write | Yes | |
 | `continue_decision_review` | Decision write | Yes | |
-| `reject_decision` | Decision write | No, MCP only | Registered only when `MCP_ALLOW_REJECT` is `true`. |
+| `reject_decision` | Decision write | No, MCP only | Requires confirmation. |
+| `redact_event` | Task write | No, MCP only | Removes event content and requires confirmation. |
+| `delete_task` | Task write | No, MCP only | Deletes task history and requires confirmation. |
+| `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. |
+| `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
+| `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
+| `get_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
+| `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
+| `preview_schema_source` | Schema read | No, MCP only | Checks an inline or built-in schema. |
+| `get_job` | Job read | No, MCP only | Reports status and progress. |
+| `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
+| `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `get_job` | Job | No | Reads one background job. `wait_seconds` holds the call open for up to 20 seconds. |
 | `cancel_job` | Job | No | Asks a running job to stop at its next safe point. |
 | `set_initial_schema` | Graph write | No | Publishes the first schema on an empty graph. Takes a preset name or a schema object. Needs scope `*`. |
 | `add_document` | Graph write | No | Adds or changes one text document under a key. Runs as a job. |
 | `add_file` | Graph write | No | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
 | `update_document` | Graph write | No | Replaces the text of a stored document. Runs as a job. |
+| `list_pending_work` | Client work read | No | Takes `kind` and `limit`. Returns instructions, an output schema, schema types and pending items. Extraction allows 5 items by default and 10 at most. |
+| `submit_work_results` | Client work write | No | Takes `kind` and up to 20 `results`. Validates the batch, then applies accepted results in a job. |
 | `delete_document` | Destructive | No | Removes a document. `purge` also deletes every stored version. Asks for confirmation. |
 | `replace_schema` | Destructive | No | Replaces the stored schema. Asks for confirmation. |
 
-## Graph writes and confirmation
+## Graph writes
 
-Graph writes need a server with `MCP_READ_ONLY` set to `false`. The server refuses a write before it starts a job when the server is read-only, when the document key is outside the scope, or when the graph has no schema.
+`set_initial_schema` publishes the first schema on an empty graph. It requires scope `*` because the schema applies to every document. The server refuses a schema that names an external base. `add_document` and `update_document` take text under a document key. `delete_document` and `replace_schema` change the graph and ask the client to confirm.
 
-A write returns a job id at once. Read the job with `get_job` until its state is `done`, `failed`, `cancelled`, or `interrupted`. One write job runs at a time, and a job keeps running after the client disconnects.
+A graph write needs a writable server, a document key inside the configured scope, and a stored schema. The server checks these before it starts the write. A write that finds another schema published first fails instead of replacing that schema.
 
-A destructive tool does not change anything on its first call. A client that supports form elicitation receives a prompt. Any other client receives the preview and a `confirmation_token`. A second call with that token runs the change. A token works once, expires after ten minutes, and stops working when the previewed state changes. The job checks the state again before it changes the graph.
+Graph writes run without a provider call. Extraction uses the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 
-Graph writes do not call an LLM. Extraction uses the local GLiNER model, which needs the `extract` extra.
+## File ingestion roots
+
+`add_file` reads one UTF-8 file and stores it under its resolved absolute path. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
+
+The file is opened one path component at a time beneath a matching root. Parent paths, glob patterns, symbolic links, and files outside the roots are refused. The resolved path becomes the document key, and the server checks the document scope before it opens the file. The file text is ingested locally with the same extraction model as other writes, so adding a file makes no provider call.
 
 ## Evidence tools
 
@@ -206,7 +223,7 @@ Python takes the cited ids, the fetched ids, and the scope. It returns one verdi
 
 ### Source status
 
-Source status is not a tool on either surface. The Python function `source_status` in `agrag.evidence` reads it, and `Graph.source_status(document_key)` in `agrag/ingestion/graph.py` calls the same function with the graph's stores.
+On MCP, `list_documents` returns the status of one document when you pass `document_key`. The built-in agent does not expose source status as a tool. The Python function `source_status` in `agrag.evidence` reads it, and `Graph.source_status(document_key)` in `agrag/ingestion/graph.py` calls the same function with the graph's stores.
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
@@ -225,6 +242,24 @@ Returns a `SourceStatus` with `document_key`, `state`, `content_hash`, `activati
 | `unknown` | The store has no record of this key. |
 
 An index `state` is the database state, such as `ONLINE`. It is `MISSING` when the store does not list the index.
+
+### Graph and schema reads
+
+These MCP tools read graph state without writing or calling a model. They take no `scope` argument; the server applies its configured document scope to every result.
+
+| Tool | Parameter | Type | Default | Range and notes |
+|---|---|---|---|---|
+| `list_documents` | `document_key` | string | None | Lists all visible documents, or reads the status of one visible key. Out-of-scope keys are refused. |
+| `list_matches` | `kind` | `active` or `blocks` | `active` | `blocks` lists keep apart records and does not accept `entity_id`. |
+| `list_matches` | `entity_id` | UUID | None | Limits active matches to one entity. |
+| `list_matches` | `limit` | integer | 100 | 1 to 500. |
+| `list_matches` | `after` | two strings | None | Keyset cursor from a previous page. |
+| `get_candidate_patch` | none | | | Builds the patch from approved candidates in scope. |
+| `preview_communities` | `max_cluster_size` | integer | 10 | 2 to 50. |
+| `preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
+| `get_schema` | `format` | `agrag`, `json_schema`, `jsonld`, `shacl` | `agrag` | Returns `format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
+
+`get_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
 
 ## Task and decision tools
 
@@ -256,7 +291,7 @@ The task and decision tools act on the configured project, and the document scop
 | `supersede_decision` | Replaces a decision with a new conclusion and keeps the history. | New evidence changes a conclusion. |
 | `reaffirm_decision` | Reaffirms an active decision using current fetched document evidence. | A flagged decision still holds after you read the current text. |
 | `continue_decision_review` | Advances queued review propagation by a bounded amount. The MCP tool takes `limit` from 1 to 100, default 20. | Review flags are still reaching dependent decisions. |
-| `reject_decision` | Rejects a decision and keeps the history. The MCP server offers it only when `MCP_ALLOW_REJECT` is `true`. | A human reviewer overturns a decision. |
+| `reject_decision` | Rejects a decision and keeps the history. The MCP server asks for confirmation. | A human reviewer overturns a decision. |
 
 The request-based MCP writes take a `request_id` of 1 to 64 characters, and a retry with the same id returns the saved result. The agent cannot rely on a decision marked `needs_review` or `unknown`.
 
@@ -333,7 +368,7 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | `reaffirm_decision` | `explanation` | string | required on MCP, default text on the agent | 1 to 4000 characters on MCP. The agent default is `Reaffirmed after current evidence review.` |
 | `reaffirm_decision` | `request_id` | string | required | MCP only. 1 to 64 characters. |
 | `continue_decision_review` | `limit` | integer | 20 | 1 to 100. The agent allows 0 to 50. |
-| `reject_decision` | `decision_id` | UUID | required | MCP only, and only when `MCP_ALLOW_REJECT` is `true`. |
+| `reject_decision` | `decision_id` | UUID | required | MCP only. Requires confirmation. |
 | `reject_decision` | `reason` | string | required | 1 to 4000 characters. |
 | `reject_decision` | `request_id` | string | required | 1 to 64 characters. |
 

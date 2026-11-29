@@ -14,6 +14,7 @@ async def search_candidates(
     *,
     kind: CandidateKind | None = None,
     limit: int = 10,
+    scope_ids: frozenset[str] | None = None,
 ) -> list[CandidateRecord]:
     """Find candidates whose label or text holds any word of the query.
 
@@ -26,6 +27,8 @@ async def search_candidates(
         query: The words to look for.
         kind: Only this kind. None searches every kind.
         limit: The most candidates to return.
+        scope_ids: Document node ids whose evidence may be read. None allows
+            every document.
 
     Returns:
         Candidates ranked by matching-word count, then frequency.
@@ -35,7 +38,10 @@ async def search_candidates(
     )
     if not terms or limit < 1:
         return []
+    params: dict[str, object] = {"terms": terms, "kind": kind, "limit": limit}
+    if scope_ids is not None:
+        params["scope_ids"] = sorted(scope_ids)
     rows = await graph_store.execute_read(
-        search_candidates_query(), {"terms": terms, "kind": kind, "limit": limit}
+        search_candidates_query(scoped=scope_ids is not None), params
     )
     return [CandidateRecord.model_validate(row["candidate"]) for row in rows]

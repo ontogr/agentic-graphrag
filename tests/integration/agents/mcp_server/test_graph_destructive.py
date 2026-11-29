@@ -109,9 +109,15 @@ class TestMcpDestructiveGraphTools:
             job = await finish_job(client, applied.structured_content["id"])
             replaced = await client.call_tool("get_schema", {})
 
-        assert unchanged.structured_content["name"] == stored.structured_content["name"]
+        assert (
+            unchanged.structured_content["schema"]["name"]
+            == stored.structured_content["schema"]["name"]
+        )
         assert job["state"] == "done"
-        assert replaced.structured_content["name"] != stored.structured_content["name"]
+        assert (
+            replaced.structured_content["schema"]["name"]
+            != stored.structured_content["schema"]["name"]
+        )
 
     async def test_read_only_server_refuses_before_any_preview(
         self, seeded_store: GraphStore

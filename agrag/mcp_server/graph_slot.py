@@ -1,7 +1,6 @@
 """The graph that MCP writes go through, opened once per server process."""
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
@@ -12,6 +11,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
 from agrag.schema.stored import read_stored_schema
@@ -57,7 +57,11 @@ class GraphSlot:
         return await read_stored_schema(self._store) is not None
 
     async def install(
-        self, schema: GraphSchema, *, replace_schema: bool = False
+        self,
+        schema: GraphSchema,
+        *,
+        replace_schema: bool = False,
+        expect_absent: bool = False,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
 
@@ -65,13 +69,18 @@ class GraphSlot:
             schema: The schema to publish.
             replace_schema: Accept a change that removes or tightens the stored
                 schema. False refuses such a change.
+            expect_absent: Publish only while the store still has no schema.
+                A schema published by another writer fails the install.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
                 and replace_schema is false.
+            StaleSchemaError: expect_absent is true but a schema is stored.
         """
         async with self._lock:
-            self._graph = await self._open(schema, replace_schema=replace_schema)
+            self._graph = await self._open(
+                schema, replace_schema=replace_schema, expect_absent=expect_absent
+            )
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -96,7 +105,8 @@ class GraphSlot:
                 self._graph = await self._open(stored)
             graph = self._graph
         try:
-            return await action(graph)
+            with no_llm_descriptions():
+                return await action(graph)
         except StaleSchemaError:
             async with self._lock:
                 if self._graph is graph:
@@ -104,25 +114,27 @@ class GraphSlot:
             raise
 
     async def _open(
-        self, schema: GraphSchema, *, replace_schema: bool = False
+        self,
+        schema: GraphSchema,
+        *,
+        replace_schema: bool = False,
+        expect_absent: bool = False,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
-        Graph.open closes the store it was given when it fails. The read tools
-        share that store, so the slot connects it again before re-raising.
+        The read tools share the stores the slot was given, so a failed open
+        leaves them connected. Description merges stay local to this process.
         """
-        try:
+        with no_llm_descriptions():
             return await Graph.open(
                 schema=schema,
                 graph_store=self._store,
                 embedder=self._embedder,
                 vector_store=self._vector_store,
                 extractor=self._extractor,
-                extraction_settings=ExtractionSettings(mode="gliner"),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
+                expect_absent=expect_absent,
+                close_stores_on_error=False,
             )
-        except Exception:
-            with contextlib.suppress(Exception):
-                await self._store.connect()
-            raise

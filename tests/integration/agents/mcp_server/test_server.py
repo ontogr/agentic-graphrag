@@ -8,7 +8,7 @@ functions and from the authored text, never from the server code.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -70,8 +70,9 @@ _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
 class _HookedStore(Neo4jGraphStore):
     """A Neo4j store whose reads can be delayed, failed or filtered.
 
-    Reads and connections go through the wrapped store, which the test corpus
-    was written with. These evidence tests do not wrap task or decision writes.
+    Reads, writes and connections go through the wrapped store, which the test
+    corpus was written with. The server's startup job recovery writes through
+    this store, so it must reach the same live driver as the reads.
 
     Args:
         inner: The store that answers the reads.
@@ -105,6 +106,12 @@ class _HookedStore(Neo4jGraphStore):
     async def connect(self) -> None:
         """Connect the wrapped store."""
         await self._inner.connect()
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Run writes on the wrapped store, which owns the live driver."""
+        return await self._inner.execute_write(query, parameters)
 
     async def execute_read(
         self,
@@ -182,23 +189,6 @@ def _server(
     )
 
 
-class _FiveDimensionEmbedder(BagOfWordsEmbedder):
-    """The bag-of-words fake with one extra dimension than the Chunk index.
-
-    Vectors of this embedder cannot match the stored vectors, so a server that
-    checks the dimension must refuse the semantic leg before any search runs.
-    """
-
-    async def dimensions(self) -> int:
-        """Return five, one more than the index."""
-        return VECTOR_DIMENSIONS + 1
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return the bag-of-words vectors with one zero padded dimension."""
-        vectors = await super().embed(texts)
-        return [[*vector, 0.0] for vector in vectors]
-
-
 class _OtherModelEmbedder(BagOfWordsEmbedder):
     """The corpus embedder's shape with a different model name."""
 
@@ -259,6 +249,22 @@ class TestToolListing:
                 assert tool.annotations.read_only_hint is True
             assert "scope" not in tool.input_schema["properties"]
 
+    async def test_list_documents_returns_scoped_documents_and_status(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """The document tool validates both its list and its status result."""
+        async with Client(_server(evidence_env.store, evidence_env)) as client:
+            listed = await _structured(client, "list_documents", {})
+            status = await _structured(
+                client, "list_documents", {"document_key": evidence_env.keep}
+            )
+
+        keys = [document["document_key"] for document in listed["result"]]
+        assert evidence_env.keep in keys
+        assert evidence_env.harbor in keys
+        assert evidence_env.viber not in keys
+        assert status["document_key"] == evidence_env.keep
+
     async def test_get_schema_returns_the_stored_schema(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -275,7 +281,10 @@ class TestToolListing:
             result = await _structured(client, "get_schema", {})
 
         assert result is not None
-        assert [entity["label"] for entity in result["entities"]] == ["Company"]
+        assert result["format"] == "agrag"
+        assert [entity["label"] for entity in result["schema"]["entities"]] == [
+            "Company"
+        ]
 
     async def test_unknown_label_is_reported_as_a_tool_error(
         self, evidence_env: EvidenceEnv
@@ -314,6 +323,7 @@ class TestToolListing:
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
+            "get_candidate_patch",
             "get_decision",
             "get_job",
             "get_schema",
@@ -325,9 +335,12 @@ class TestToolListing:
             "list_decisions_for_review",
             "list_documents",
             "list_events",
+            "list_matches",
+            "list_pending_work",
             "list_steps",
             "list_support_history",
             "navigate_document_tree",
+            "preview_communities",
             "preview_schema_source",
             "reaffirm_decision",
             "record_decision",
@@ -340,6 +353,7 @@ class TestToolListing:
             "search_themes",
             "set_initial_schema",
             "set_step",
+            "submit_work_results",
             "supersede_decision",
             "update_document",
         ]
@@ -668,7 +682,7 @@ class TestStoreFailures:
             raise RuntimeError("bolt password leaked in the driver message")
 
         store = _HookedStore(env.store)
-        async with Client(_server(store, env)) as client:
+        async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = fail
             result = await client.call_tool(
                 "search_evidence", {"query": _LEXICAL_QUERY, "mode": "lexical"}
@@ -700,7 +714,7 @@ class TestStoreFailures:
 
 @pytest.mark.neo4j_only
 class TestEmbeddingModelMismatch:
-    """A query embedder that differs from the stored vectors never searches them."""
+    """Placement and index mismatches are refused before vectors are searched."""
 
     async def test_startup_refuses_a_graph_native_store_built_with_another_model(
         self, evidence_env: EvidenceEnv
@@ -761,12 +775,13 @@ class TestEmbeddingModelMismatch:
             assert result.hits
             assert all(hit.legs == [EvidenceSearchLeg.SEMANTIC] for hit in result.hits)
 
-    async def test_semantic_search_refuses_the_mismatched_embedder(
+    async def test_semantic_search_refuses_a_mismatched_index(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """Refuse a semantic search with a fixed tool error."""
         env = evidence_env
-        server = _server(env.store, env, embedder=_FiveDimensionEmbedder())
+        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
+        server = _server(store, env, embedder=BagOfWordsEmbedder())
         async with Client(server) as client:
             result = await client.call_tool(
                 "search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
@@ -782,7 +797,8 @@ class TestEmbeddingModelMismatch:
     ) -> None:
         """Return the lexical hits with the semantic leg reported as a failure."""
         env = evidence_env
-        server = _server(env.store, env, embedder=_FiveDimensionEmbedder())
+        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
+        server = _server(store, env, embedder=BagOfWordsEmbedder())
         async with Client(server) as client:
             structured = await _structured(
                 client,
@@ -791,7 +807,7 @@ class TestEmbeddingModelMismatch:
             )
         lexical = await search_evidence(
             env.store,
-            _FiveDimensionEmbedder(),
+            BagOfWordsEmbedder(),
             _LEXICAL_QUERY,
             mode=EvidenceSearchMode.LEXICAL,
             limit=5,
@@ -809,12 +825,13 @@ class TestEmbeddingModelMismatch:
         ]
         assert all(hit.legs == [EvidenceSearchLeg.LEXICAL] for hit in result.hits)
 
-    async def test_lexical_search_is_unaffected_by_the_mismatched_embedder(
+    async def test_lexical_search_is_unaffected_by_a_mismatched_index(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """Answer a lexical search the same as a direct lexical search."""
         env = evidence_env
-        server = _server(env.store, env, embedder=_FiveDimensionEmbedder())
+        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
+        server = _server(store, env, embedder=BagOfWordsEmbedder())
         async with Client(server) as client:
             structured = await _structured(
                 client,
@@ -823,7 +840,7 @@ class TestEmbeddingModelMismatch:
             )
         direct = await search_evidence(
             env.store,
-            _FiveDimensionEmbedder(),
+            BagOfWordsEmbedder(),
             _LEXICAL_QUERY,
             mode=EvidenceSearchMode.LEXICAL,
             limit=5,
@@ -900,7 +917,7 @@ class TestCancellation:
         arguments = {"query": _LEXICAL_QUERY, "mode": "lexical"}
         before = await _counts(env)
 
-        async with Client(_server(store, env)) as client:
+        async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = block
             call = asyncio.create_task(client.call_tool("search_evidence", arguments))
             await asyncio.wait_for(block.entered.wait(), timeout=30)
