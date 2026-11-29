@@ -157,5 +157,6 @@ Create or update a step of a task.
 
 **Returns:**
 
-- <code>[SetStepResult](../../common/data_models/task/SetStepResult.md)</code> – The step when recorded. Otherwise `task_not_found` or
+- <code>[SetStepResult](../../common/data_models/task/SetStepResult.md)</code> – The step when recorded. A completed step without a result event
+- <code>[SetStepResult](../../common/data_models/task/SetStepResult.md)</code> – gives `result_required`. Otherwise `task_not_found` or
 - <code>[SetStepResult](../../common/data_models/task/SetStepResult.md)</code> – `event_not_found` when `result_event_seq` names no event.

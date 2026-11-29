@@ -18,7 +18,8 @@ One raw event appended to a task.
 - [**role**](#agrag-common-data_models-task-Event-role) (<code>str | None</code>) – Speaker role for a message, or None.
 - [**name**](#agrag-common-data_models-task-Event-name) (<code>str | None</code>) – Tool or source name for a tool event, or None.
 - [**payload**](#agrag-common-data_models-task-Event-payload) (<code>str</code>) – Stored event text. Cut to the payload limit when
-  `truncated` is true.
+  `truncated` is true, and replaced with the redaction marker
+  after redaction.
 - [**payload_sha256**](#agrag-common-data_models-task-Event-payload_sha256) (<code>str</code>) – SHA-256 of the full text, before any cut.
 - [**truncated**](#agrag-common-data_models-task-Event-truncated) (<code>bool</code>) – Whether the stored payload is shorter than the full text.
 - [**author**](#agrag-common-data_models-task-Event-author) (<code>str</code>) – The agent that recorded the event.

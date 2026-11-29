@@ -20,7 +20,7 @@ Write and search durable decisions for one configured project.
 - [**list_decisions_for_review**](#agrag-decisions-DecisionTraces-list_decisions_for_review) – List active decisions that need a look, within this project's bounds.
 - [**list_support_history**](#agrag-decisions-DecisionTraces-list_support_history) – Read exact historical support associations and who reviewed them.
 - [**reaffirm_decision**](#agrag-decisions-DecisionTraces-reaffirm_decision) – Confirm a decision still stands on the current version of its documents.
-- [**record_decision**](#agrag-decisions-DecisionTraces-record_decision) – Record a decision only when every support is valid and in scope.
+- [**record_decision**](#agrag-decisions-DecisionTraces-record_decision) – Record a decision when every support is valid, current and clear.
 - [**reject_decision**](#agrag-decisions-DecisionTraces-reject_decision) – Mark a decision rejected without changing its recorded conclusion.
 - [**resolve_supports**](#agrag-decisions-DecisionTraces-resolve_supports) – Resolve typed supports in a caller-owned transaction.
 - [**search_decisions**](#agrag-decisions-DecisionTraces-search_decisions) – Find same-project decisions as precedents, with their task context.
@@ -130,12 +130,13 @@ still needing review.
 record_decision(task_name:str, choice_key:str, conclusion:str, rationale:str, *, supports:Sequence[SupportInput], fetched_evidence:Sequence[FetchOutcome] = (), consulted:Sequence[FetchOutcome] = (), assumptions:Sequence[str] = (), open_questions:Sequence[str] = (), request_id:str | None = None) -> RecordDecisionResult
 ```
 
-Record a decision only when every support is valid and in scope.
+Record a decision when every support is valid, current and clear.
 
-Document evidence must appear in `fetched_evidence` with status
-`ok`. `consulted` contains text returned to the caller, including
-outcomes that are not complete current fetches. All checks and writes
-share one graph transaction.
+A document support must appear in `fetched_evidence` with status
+`ok` and must name the current version of its document. A decision
+support must be active and must not need review. `consulted` holds
+text returned to the caller, including outcomes that are not complete
+current fetches. All checks and writes share one graph transaction.
 
 ## `reject_decision` \{#agrag-decisions-DecisionTraces-reject_decision}
 

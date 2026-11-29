@@ -439,8 +439,9 @@ def claim_request_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$request_id``, ``$id``,
-        ``$operation`` and ``$payload_sha256``. Returns the stored digest and
-        ``result_json``, which is null when this call created the claim.
+        ``$operation`` and ``$payload_sha256``. Returns the stored digest,
+        ``result_json`` (null when this call created the claim), and whether the
+        linked event or decision has a redaction in progress.
     """
     return (
         f"MERGE (r:{_REQUEST} "
@@ -448,20 +449,32 @@ def claim_request_query() -> str:
         "project_id: $project_id, request_id: $request_id}) "
         "ON CREATE SET r.id = $id, r.operation = $operation, "
         "r.payload_sha256 = $payload_sha256 "
-        "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json"
+        f"WITH r OPTIONAL MATCH (e:{_EVENT} "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.event_id}}) "
+        f"OPTIONAL MATCH (d:{_DECISION} "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.decision_id}}) "
+        "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json, "
+        "coalesce(e.redaction_pending, false) AS event_pending, "
+        "coalesce(d.redaction_pending, false) AS decision_pending"
     )
 
 
 def store_request_result_query() -> str:
-    """Build Cypher storing the serialized result on a request claim.
+    """Build Cypher storing a serialized result and its subject ids.
+
+    The links let redaction find replay copies of an event or decision, and let
+    task deletion remove the requests that a task wrote. Each link is null when
+    it does not apply to the operation.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$request_id`` and
-        ``$result_json``.
+        Parameterized Cypher expecting ``$project_id``, ``$request_id``,
+        ``$result_json``, ``$task_id``, ``$event_id`` and ``$decision_id``.
     """
     return (
         f"MATCH (r:{_REQUEST} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, request_id: $request_id}) "
-        "SET r.result_json = $result_json RETURN count(r) AS stored"
+        "SET r.result_json = $result_json, r.task_id = $task_id, "
+        "r.event_id = $event_id, r.decision_id = $decision_id "
+        "RETURN count(r) AS stored"
     )

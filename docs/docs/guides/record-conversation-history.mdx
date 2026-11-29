@@ -104,7 +104,7 @@ A payload longer than 32,000 characters is cut to that length in storage. The ev
 
 ## Record steps
 
-Set a step to `in_progress` before the work starts, and set it to `completed` with the event that holds its result when the work ends.
+Set a step to `in_progress` before the work starts, and set it to `completed` with the event that holds its result when the work ends. A completed step needs that event. The write is refused without it.
 
 ```python notest
 async def record_steps(history: ConversationHistory, result_seq: int) -> None:
@@ -214,7 +214,7 @@ if __name__ == "__main__":
 `HistoryRetention` changes history that is already stored. It takes the store, the project id, and the agent id as positional arguments.
 
 :::warning[Deleting a task removes its events and steps]
-`delete_task` removes the task, its events, and its steps. It cannot be undone. With the default `include_decisions=True`, it also removes the task's decisions.
+`delete_task` removes the task, its events, and its steps. It cannot be undone. With the default `include_decisions=True`, it also removes the task's decisions. It also removes the stored request results of the task's writes.
 :::
 
 ```python notest
@@ -227,7 +227,7 @@ async def remove_task(store) -> None:
     print(deleted.affected_decision_ids)
 ```
 
-`redact_event` takes the event's UUID as a string. Use the `id` field of an event from `list_events`. Redaction keeps the event in sequence and keeps its hash. Decisions that cite the event are flagged for review. With `include_decisions=False`, `delete_task` keeps the task's decisions and detaches them from the deleted task.
+`redact_event` takes the event's UUID as a string. Use the `id` field of an event from `list_events`. Redaction keeps the event in sequence and keeps its hash. Decisions that rest on the event have their conclusion, rationale, assumptions, and open questions blanked, and are flagged for review. Stored results of earlier writes replay without the removed text. With `include_decisions=False`, `delete_task` keeps the task's decisions and detaches them from the deleted task.
 
 ## Check the failure cases
 
