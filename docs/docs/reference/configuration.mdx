@@ -245,6 +245,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MCP_SCOPE_DOCUMENT_KEYS` | none | Required. A comma-separated list with at least one document key that the server may read. Blank entries are ignored. With no key left, the server refuses to start. A file document's key is its resolved absolute path. |
+| `MCP_INGEST_ROOTS` | none | Comma-separated directories, besides the working directory, that file ingestion may read. A file is read only when its resolved path lies under one of these directories, and a symbolic link cannot lead out of one. |
 | `MCP_READ_ONLY` | `true` | When `true`, the server registers no write tools. Set it to `false` to enable conversation-history and decision writes. |
 | `MCP_PROJECT_ID` | none | The project that conversation-history and decision tools read and write. Required when `MCP_READ_ONLY` is `false`. |
 | `MCP_AGENT_ID` | none | The author recorded on writes. Required when `MCP_READ_ONLY` is `false`. |

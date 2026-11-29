@@ -94,6 +94,24 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `reaffirm_decision` | Decision write | Yes | |
 | `continue_decision_review` | Decision write | Yes | |
 | `reject_decision` | Decision write | No, MCP only | Registered only when `MCP_ALLOW_REJECT` is `true`. |
+| `get_job` | Job | No | Reads one background job. `wait_seconds` holds the call open for up to 20 seconds. |
+| `cancel_job` | Job | No | Asks a running job to stop at its next safe point. |
+| `set_initial_schema` | Graph write | No | Publishes the first schema on an empty graph. Takes a preset name or a schema object. Needs scope `*`. |
+| `add_document` | Graph write | No | Adds or changes one text document under a key. Runs as a job. |
+| `add_file` | Graph write | No | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
+| `update_document` | Graph write | No | Replaces the text of a stored document. Runs as a job. |
+| `delete_document` | Destructive | No | Removes a document. `purge` also deletes every stored version. Asks for confirmation. |
+| `replace_schema` | Destructive | No | Replaces the stored schema. Asks for confirmation. |
+
+## Graph writes and confirmation
+
+Graph writes need a server with `MCP_READ_ONLY` set to `false`. The server refuses a write before it starts a job when the server is read-only, when the document key is outside the scope, or when the graph has no schema.
+
+A write returns a job id at once. Read the job with `get_job` until its state is `done`, `failed`, `cancelled`, or `interrupted`. One write job runs at a time, and a job keeps running after the client disconnects.
+
+A destructive tool does not change anything on its first call. A client that supports form elicitation receives a prompt. Any other client receives the preview and a `confirmation_token`. A second call with that token runs the change. A token works once, expires after ten minutes, and stops working when the previewed state changes. The job checks the state again before it changes the graph.
+
+Graph writes do not call an LLM. Extraction uses the local GLiNER model, which needs the `extract` extra.
 
 ## Evidence tools
 
