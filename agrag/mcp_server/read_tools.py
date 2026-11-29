@@ -623,8 +623,8 @@ async def _bounded_attributed(
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
+            response = bounded_value(settings.max_response_chars, value)
+            await attribute_read(history, task_name, delivered_document_keys(value))
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
-    response = bounded_value(settings.max_response_chars, value)
-    await attribute_read(history, task_name, delivered_document_keys(value))
     return response
