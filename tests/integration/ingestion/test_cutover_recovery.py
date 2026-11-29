@@ -27,6 +27,7 @@ from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     begin_rollback_query,
     record_parts_closed_query,
+    record_refused_matches_query,
     rollback_job_query,
 )
 from agrag.cypher.entities import upsert_survivor_query
@@ -39,6 +40,7 @@ from agrag.ingestion._cutover import CommitPlan, apply_plan_after_fold, run_cuto
 from agrag.ingestion._document_lifecycle import DocumentChange
 from agrag.ingestion._pending_rows import clear_job_tags
 from agrag.ingestion._resume import resume_incomplete_jobs
+from agrag.ingestion.reports import AddResult
 from agrag.ingestion.settings import CutoverJobSettings
 from tests.integration._backend import build_test_store, selected_backend
 
@@ -824,5 +826,66 @@ class TestCutoverRecovery:
                 "MATCH (n) WHERE n.probe = $probe OR n.document_key = $probe "
                 "DETACH DELETE n",
                 {"probe": probe},
+            )
+            await store.close()
+
+    async def test_reused_job_does_not_report_the_previous_refusals(
+        self, tmp_path: Path
+    ) -> None:
+        """A stolen terminal job starts with a clean refusal count."""
+        store = build_test_store()
+        await store.connect()
+        probe = uuid4().hex
+
+        async def pending(_: UUID) -> AddResult:
+            return AddResult()
+
+        async def cleanup(
+            _: list[UUID],
+            __: list[UUID],
+            ___: list[UUID],
+            _vector_work: VectorWork,
+        ) -> str:
+            return "cleaned"
+
+        try:
+            await run_cutover_job(
+                verb="add",
+                document_key=probe,
+                affected_entity_ids=[],
+                graph_store=store,
+                settings=CutoverJobSettings(),
+                pending_write=pending,
+                cleanup=cleanup,
+                deferred=DeferredWrites(),
+            )
+            rows = await store.execute_read(
+                f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $key}}) "
+                "RETURN job.id AS id",
+                {"key": probe},
+            )
+            await store.execute_write(
+                record_refused_matches_query(),
+                {"job_id": str(rows[0]["id"]), "refused_matches": 3},
+            )
+            second = await run_cutover_job(
+                verb="add",
+                document_key=probe,
+                affected_entity_ids=[],
+                graph_store=store,
+                settings=CutoverJobSettings(),
+                pending_write=pending,
+                cleanup=cleanup,
+                deferred=DeferredWrites(),
+            )
+            assert second[0].refused_matches == 0
+            (tmp_path / "reused-job-refusals.json").write_text(
+                json.dumps({"refused_matches": second[0].refused_matches})
+            )
+        finally:
+            await store.execute_write(
+                f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $key}}) "
+                "DETACH DELETE job",
+                {"key": probe},
             )
             await store.close()
