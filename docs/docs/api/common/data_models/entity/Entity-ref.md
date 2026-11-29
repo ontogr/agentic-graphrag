@@ -34,6 +34,10 @@ records and their relationships survive resolution.
 - [**source_chunk_ids**](#agrag-common-data_models-entity-Entity-source_chunk_ids) (<code>list\[UUID\]</code>) – Ids of every Chunk a mention contributing to this
   entity's data came from. Each also backs one MENTIONED_IN edge
   from that Chunk to this Entity.
+- [**description_sources**](#agrag-common-data_models-entity-Entity-description_sources) (<code>list\[str\]</code>) – Distinct source descriptions behind a pending
+  summary. Empty for an entity with no joined description.
+- [**description_state**](#agrag-common-data_models-entity-Entity-description_state) (<code>Literal['pending', 'summarized'] | None</code>) – Whether the joined description is waiting for a
+  client summary or has been summarized. None needs no work.
 
 **Functions:**
 
@@ -43,6 +47,18 @@ records and their relationships survive resolution.
 
 ```python
 created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+```
+
+## `description_sources` \{#agrag-common-data_models-entity-Entity-description_sources}
+
+```python
+description_sources: list[str] = Field(default_factory=list)
+```
+
+## `description_state` \{#agrag-common-data_models-entity-Entity-description_state}
+
+```python
+description_state: Literal['pending', 'summarized'] | None = None
 ```
 
 ## `embedding` \{#agrag-common-data_models-entity-Entity-embedding}

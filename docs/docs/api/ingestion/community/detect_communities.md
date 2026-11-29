@@ -30,7 +30,8 @@ the new ones.
 - **max_cluster_size** (<code>int</code>) – Forwarded to `compute_communities`.
 - **resolution** (<code>float</code>) – Forwarded to `compute_communities`.
 - **seed** (<code>int | None</code>) – Forwarded to `compute_communities`.
-- **llm_enabled** (<code>bool</code>) – Whether a server-side LLM may write community reports.
+- **llm_enabled** (<code>bool</code>) – Whether a model may write reports. False leaves the heavy
+  communities pending for a client and calls no model.
 
 **Returns:**
 

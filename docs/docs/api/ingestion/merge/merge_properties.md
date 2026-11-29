@@ -20,7 +20,7 @@ Return field-resolved properties and records of every real conflict.
 - **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
 - **type_descriptions** (<code>Sequence\[[SchemaTypeDescription](../../common/data_models/graph_schema/SchemaTypeDescription.md)\] | None</code>) – Declared entity types for this batch, with their
   descriptions. Passed to description summarization.
-- **llm_enabled** (<code>bool</code>) – Whether a server-side LLM may summarize descriptions.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize descriptions.
 
 **Returns:**
 

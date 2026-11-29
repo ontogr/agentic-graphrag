@@ -69,8 +69,9 @@ and one warning per batch names the communities left out.
 - **tracer** (<code>Tracer | None</code>) – Opens one span per batch.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each batch describes the member types
   it contains, with their descriptions.
-- **llm_enabled** (<code>bool</code>) – Whether a server-side LLM may write reports. False gives
-  every community the deterministic report without loading settings.
+- **llm_enabled** (<code>bool</code>) – Whether a model may write reports. False gives every
+  community a template and leaves the heavy ones pending for a
+  client, without loading LLM settings.
 
 **Returns:**
 
