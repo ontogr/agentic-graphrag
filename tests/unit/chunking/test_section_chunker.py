@@ -275,6 +275,21 @@ class TestMerging:
         assert len(chunks) == 1
         assert chunks[0].heading_path == ["Top"]
 
+    def test_empty_sibling_heading_does_not_enter_next_section(self) -> None:
+        """Only the current section and its ancestors contribute headings."""
+        sections = [
+            DocumentSection(heading="Parent", depth=1),
+            DocumentSection(heading="Empty sibling", depth=2, parent=0),
+            DocumentSection(
+                heading="Current", depth=2, parent=0, units=[page_unit("body", 1)]
+            ),
+        ]
+
+        chunks = _chunker().chunk(sectioned_document(sections)).chunks
+
+        assert [chunk.text for chunk in chunks] == ["Parent\n\nCurrent\n\nbody"]
+        assert chunks[0].heading_path == ["Parent", "Current"]
+
     def test_a_chunk_inside_one_section_has_that_section_path(self) -> None:
         """A chunk inside one section has that section path."""
         sections = [

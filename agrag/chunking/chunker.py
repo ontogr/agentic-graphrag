@@ -25,6 +25,7 @@ from agrag.common.data_models.provenance import (
     TextProvenance,
 )
 from agrag.common.data_models.structure import (
+    ancestors,
     chunk_id,
     common_ancestor,
     heading_paths,
@@ -315,6 +316,13 @@ class _Run:
     def run(self) -> ChunkedDocument:
         chunker = self._chunker
         for i, section in enumerate(self._sections):
+            if self._pending:
+                ancestor_sections = set(ancestors(self._sections, i))
+                self._pending = [
+                    piece
+                    for piece in self._pending
+                    if piece.section in ancestor_sections
+                ]
             if self._open and self._used >= chunker.effective_min_size:
                 self._flush()
             if section.heading:
