@@ -48,6 +48,7 @@ from agrag.evidence import (
 from agrag.evidence import (
     search_themes as search_themes_evidence,
 )
+from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
     DEFAULT_MAX_EDGES,
     DEFAULT_MAX_NODES,
@@ -454,8 +455,9 @@ def register_resource_read_tools(
     @server.tool(
         annotations=_READ_ONLY,
         description=(
-            "List candidate groups, optionally filtered by a word query. "
-            "The result is bounded by the configured response limit."
+            "List candidate groups from documents in scope, optionally "
+            "filtered by a word query. The result is bounded by the "
+            "configured response limit."
         ),
     )
     async def list_candidates(
@@ -464,12 +466,18 @@ def register_resource_read_tools(
         skip: Annotated[int, Field(ge=0)] = 0,
     ) -> Annotated[CallToolResult, Any]:
         """List candidates without letting the caller widen document scope."""
+        resolved = await resolve_document_scope(
+            store, settings.scope, timeout=settings.request_deadline_seconds
+        )
+        scope_ids = None if resolved.all_documents else resolved.node_ids
         if query:
             operation = search_candidates(
-                store, query, limit=min(limit, settings.max_hits)
+                store, query, limit=min(limit, settings.max_hits), scope_ids=scope_ids
             )
         else:
-            operation = list_candidate_groups(store, limit=limit, skip=skip)
+            operation = list_candidate_groups(
+                store, limit=limit, skip=skip, scope_ids=scope_ids
+            )
         return await _bounded(settings, operation)
 
     @server.tool(

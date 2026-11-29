@@ -130,6 +130,7 @@ async def list_candidates(
     skip: int = 0,
     schema: GraphSchema | None = None,
     include_covered: bool = False,
+    scope_ids: frozenset[str] | None = None,
 ) -> list[CandidateGroup]:
     """List candidate groups, ordered and paged by aggregate sightings.
 
@@ -143,6 +144,8 @@ async def list_candidates(
         skip: Number of groups to skip.
         schema: Schema used to identify already-covered candidates.
         include_covered: Whether to retain candidates covered by the schema.
+        scope_ids: Document node ids whose evidence may be read. None allows
+            every document.
 
     Returns:
         Matching candidate groups.
@@ -152,15 +155,18 @@ async def list_candidates(
     """
     if limit < 0 or skip < 0:
         raise ValueError("limit and skip must not be negative.")
+    params: dict[str, object] = {
+        **_filter_params(query or CandidateQuery()),
+        "limit": (
+            _UNBOUNDED_LIMIT if schema is not None and not include_covered else limit
+        ),
+        "skip": 0 if schema is not None and not include_covered else skip,
+    }
+    if scope_ids is not None:
+        params["scope_ids"] = sorted(scope_ids)
     rows = await graph_store.execute_read(
-        list_candidates_query(),
-        {
-            **_filter_params(query or CandidateQuery()),
-            "limit": _UNBOUNDED_LIMIT
-            if schema is not None and not include_covered
-            else limit,
-            "skip": 0 if schema is not None and not include_covered else skip,
-        },
+        list_candidates_query(scoped=scope_ids is not None),
+        params,
     )
     groups = [CandidateGroup.from_row(row) for row in rows]
     if schema is None or include_covered:

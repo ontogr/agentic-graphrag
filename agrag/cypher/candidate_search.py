@@ -1,12 +1,27 @@
 """Cypher builders for lexical candidate search."""
 
 from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
+from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
+from agrag.common.data_models.structure import HAS_PART
+from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 
 
-def search_candidates_query() -> str:
-    """Build a committed-evidence search grouped by candidate key and state."""
+def search_candidates_query(*, scoped: bool = False) -> str:
+    """Build a committed-evidence search grouped by candidate key and state.
+
+    When ``scoped`` is true, a candidate is visible only through evidence on a
+    document whose node id is in ``$scope_ids``.
+    """
+    document_match = ""
+    if scoped:
+        document_match = (
+            f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->(chunk) "
+            "WHERE scope_doc.id IN $scope_ids "
+            f"AND {pending_filter_clause('scope_doc')} "
+            f"AND {pending_filter_clause('scope_part')} "
+        )
     return (
         f"MATCH (candidate:{CANDIDATE_LABEL}) "
         "WHERE candidate.state IN ['pending', 'approved'] "
@@ -15,6 +30,7 @@ def search_candidates_query() -> str:
         f"(chunk:{NODE_IDENTITY_LABEL}) "
         f"WHERE evidence.{PENDING_JOB_ID_PROPERTY} IS NULL "
         f"AND chunk.{PENDING_JOB_ID_PROPERTY} IS NULL "
+        f"{document_match}"
         "WITH DISTINCT candidate "
         "WITH candidate.key AS key, candidate.state AS state, "
         "collect(candidate) AS nodes, sum(candidate.count) AS total "

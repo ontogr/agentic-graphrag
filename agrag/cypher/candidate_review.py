@@ -7,13 +7,42 @@ from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 
 
-def list_candidates_query() -> str:
-    """Return candidate groups with summed counts and distinct evidence."""
+def list_candidates_query(*, scoped: bool = False) -> str:
+    """Return candidate groups with summed counts and distinct evidence.
+
+    When ``scoped`` is true, only evidence on documents whose node ids are in
+    ``$scope_ids`` contributes to a group, its count, and its evidence lists.
+    """
+    candidate_scope = ""
+    chunk_scope = ""
+    document_scope = ""
+    if scoped:
+        candidate_scope = (
+            "AND EXISTS { "
+            f"MATCH (c)-[scope_evidence:{EVIDENCED_BY}]->"
+            f"(scope_chunk:{NODE_IDENTITY_LABEL}) "
+            f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->"
+            "(scope_chunk) "
+            "WHERE scope_doc.id IN $scope_ids "
+            f"AND {pending_filter_clause('scope_evidence')} "
+            f"AND {pending_filter_clause('scope_part')} "
+            f"AND {pending_filter_clause('scope_chunk')} "
+            f"AND {pending_filter_clause('scope_doc')} }} "
+        )
+        chunk_scope = (
+            "AND EXISTS { "
+            f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->(chunk) "
+            "WHERE scope_doc.id IN $scope_ids "
+            f"AND {pending_filter_clause('scope_part')} "
+            f"AND {pending_filter_clause('scope_doc')} }} "
+        )
+        document_scope = "AND doc.id IN $scope_ids "
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
+        f"{candidate_scope}"
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
         "sum(c.count) AS total, max(c.confidence) AS best "
         "WHERE total >= $min_count "
@@ -22,9 +51,11 @@ def list_candidates_query() -> str:
         f"(chunk:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('evidence')} "
         f"AND {pending_filter_clause('chunk')} "
+        f"{chunk_scope}"
         f"OPTIONAL MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
         f"WHERE {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('doc')} "
+        f"{document_scope}"
         "RETURN collect(DISTINCT chunk.id) AS chunk_ids, "
         "collect(DISTINCT doc.id) AS document_ids } "
         "WITH key, state, total, best, nodes, chunk_ids, document_ids, "
