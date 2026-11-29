@@ -21,6 +21,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from agrag.common.data_models.candidate import (
     CandidateReason,
     CandidateRecord,
+    normalize_candidate_text,
 )
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
@@ -513,7 +514,9 @@ def convert_reply(  # noqa: PLR0912, PLR0915
 
     Known entities keep the spans ``locate_mentions`` finds in ``chunk.text``.
     A proposed type is saved as a candidate only when its label is valid and
-    its text is in the chunk. A declared relation whose endpoint pair the
+    its text is in the chunk. Candidates store names as the chunk spells them,
+    and a name without letters or digits is dropped. A declared relation whose
+    endpoint pair the
     schema rejects becomes an ``off_pattern`` candidate. A relation touching a
     proposed entity becomes a ``proposed_type`` candidate and converts after
     that type is approved. Every item not kept produces one counted drop. LLM
@@ -581,40 +584,50 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             continue
         proposal_spans.setdefault(key, span)
         proposal_labels.setdefault(key, set()).add(proposal.label)
+        proposed_text = chunk.text[span[0] : span[1]]
+        if not normalize_candidate_text(proposed_text):
+            dropped[("entity", proposal.label, "no_word_characters")] += 1
+            continue
         candidates.append(
             CandidateRecord(
                 kind="entity",
                 label=proposal.label,
-                text=chunk.text[span[0] : span[1]],
+                text=proposed_text,
                 reason="proposed_type",
                 chunk_id=chunk_id,
             )
         )
 
-    def resolve(text: str) -> tuple[str | None, bool, bool]:
-        """Return the endpoint label, whether it is kept and whether it is located."""
-        key = endpoint_key(text)
+    def resolve(name: str) -> tuple[str | None, bool, str | None]:
+        """Return an endpoint's label, whether it is kept and its chunk text.
+
+        The text is None when the name was not located in the chunk. Candidates
+        store the chunk's spelling, so they match the entity's stored name.
+        """
+        key = endpoint_key(name)
         kept = text_index.get(key, [])
         if kept:
-            return located[kept[0]][0].label, True, True
-        labels = proposal_labels.get(key, set())
-        if len(labels) == 1:
-            return next(iter(labels)), False, True
-        if labels:
-            return None, False, True
-        return None, False, key in proposal_spans
+            # The mention the model spelled exactly wins over a normalized match.
+            index = min(kept, key=lambda index: located[index][0].text != name)
+            return located[index][0].label, True, entities[index].text
+        span = proposal_spans.get(key)
+        if span is None:
+            return None, False, None
+        labels = proposal_labels[key]
+        label = next(iter(labels)) if len(labels) == 1 else None
+        return label, False, chunk.text[span[0] : span[1]]
 
     relations: list[ExtractedRelation] = []
     seen_relations: set[tuple[str, str, str]] = set()
+    seen_edges: set[tuple[str, int, int]] = set()
+    seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
     declared = {relation.label for relation in schema.relations}
     reply_relations = [
         *reply.relations,
         *reply.proposed_relations,
     ]
     for relation in reply_relations:
-        source_key = endpoint_key(relation.source_text)
-        target_key = endpoint_key(relation.target_text)
-        identity = (relation.label, source_key, target_key)
+        identity = (relation.label, relation.source_text, relation.target_text)
         if identity in seen_relations:
             continue
         seen_relations.add(identity)
@@ -632,6 +645,10 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                 ),
             )
             if chosen is not None:
+                edge = (relation.label, *chosen)
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
                 relations.append(
                     ExtractedRelation(
                         chunk_id=chunk_id,
@@ -642,12 +659,20 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                     )
                 )
                 continue
+        source_key = endpoint_key(relation.source_text)
+        target_key = endpoint_key(relation.target_text)
         if source_key == target_key and len(text_index.get(source_key, [])) == 1:
             continue
-        source_label, source_kept, source_located = resolve(relation.source_text)
-        target_label, target_kept, target_located = resolve(relation.target_text)
-        if not source_located or not target_located:
+        source_label, source_kept, source_text = resolve(relation.source_text)
+        target_label, target_kept, target_text = resolve(relation.target_text)
+        if source_text is None or target_text is None:
             dropped[("relation", relation.label, "not_in_text")] += 1
+            continue
+        if not (
+            normalize_candidate_text(source_text)
+            and normalize_candidate_text(target_text)
+        ):
+            dropped[("relation", relation.label, "no_word_characters")] += 1
             continue
         reason: CandidateReason = "off_pattern"
         drop_reason: DroppedReason | None = "off_pattern"
@@ -656,13 +681,23 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         elif is_proposed:
             reason, drop_reason = "proposed_type", None
         elif not source_kept or not target_kept:
-            reason = "proposed_type"
+            reason, drop_reason = "proposed_type", "proposed_type"
+        rejection = (
+            relation.label,
+            source_label,
+            source_text,
+            target_label,
+            target_text,
+        )
+        if rejection in seen_rejections:
+            continue
+        seen_rejections.add(rejection)
         candidates.append(
             CandidateRecord(
                 kind="relation",
                 label=relation.label,
-                source_text=relation.source_text,
-                target_text=relation.target_text,
+                source_text=source_text,
+                target_text=target_text,
                 source_label=source_label,
                 target_label=target_label,
                 reason=reason,
