@@ -281,7 +281,10 @@ class TestToolListing:
             result = await _structured(client, "get_schema", {})
 
         assert result is not None
-        assert [entity["label"] for entity in result["entities"]] == ["Company"]
+        assert result["format"] == "agrag"
+        assert [entity["label"] for entity in result["schema"]["entities"]] == [
+            "Company"
+        ]
 
     async def test_unknown_label_is_reported_as_a_tool_error(
         self, evidence_env: EvidenceEnv
@@ -317,6 +320,7 @@ class TestToolListing:
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
+            "get_candidate_patch",
             "get_decision",
             "get_job",
             "get_schema",
@@ -327,9 +331,11 @@ class TestToolListing:
             "list_decisions_for_review",
             "list_documents",
             "list_events",
+            "list_matches",
             "list_steps",
             "list_support_history",
             "navigate_document_tree",
+            "preview_communities",
             "preview_schema_source",
             "reaffirm_decision",
             "record_decision",
