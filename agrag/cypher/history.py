@@ -332,15 +332,20 @@ def set_event_id_query() -> str:
 def event_by_seq_query() -> str:
     """Build Cypher finding one event of a task by its sequence number.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$seq``. Returns no row when the event does not exist in that project.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$seq``
+        and the scope parameters. Returns no row when the event does not exist
+        in that project or its task is outside the scope.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: $seq}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -351,16 +356,19 @@ def event_by_seq_query() -> str:
 def events_page_query() -> str:
     """Build Cypher reading one page of a task's events in sequence order.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``,
-        ``$after_seq`` and ``$limit``. Returns the event fields in sequence
-        order, starting after ``$after_seq``.
+        ``$after_seq``, ``$limit`` and the scope parameters. Returns the event
+        fields in sequence order, starting after ``$after_seq``.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE e.seq > $after_seq "
+        f"WHERE e.seq > $after_seq AND {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -542,6 +550,21 @@ def union_task_read_keys_query() -> str:
         "UNWIND ($keys + t.read_document_keys) AS k "
         "WITH t, collect(DISTINCT k) AS keys "
         "SET t.read_document_keys = keys"
+    )
+
+
+def visible_task_by_id_query() -> str:
+    """Build a read that reports whether one task is visible by its id.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns ``visible``, or no row when the task is
+        absent.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "id: $task_id, project_id: $project_id}) "
+        f"RETURN {visible_task_clause('t')} AS visible"
     )
 
 

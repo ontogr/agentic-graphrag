@@ -77,6 +77,7 @@ from agrag.cypher.history import (
     task_review_decisions_query,
     union_task_read_keys_query,
     upsert_step_query,
+    visible_task_by_id_query,
 )
 from agrag.cypher.scope import scope_parameters
 from agrag.decisions import (
@@ -688,8 +689,8 @@ class ConversationHistory:
             limit: Maximum events in the page, between 1 and 200.
 
         Returns:
-            The page. When the task does not exist, ``found`` is false and the
-            page is empty.
+            The page. When the task is absent or hidden by the scope, ``found``
+            is false and the page is empty.
         """
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -704,9 +705,21 @@ class ConversationHistory:
                 "task_id": str(task.id),
                 "after_seq": max(0, after_seq),
                 "limit": size + 1,
+                **scope_parameters(self._scope),
             },
         )
         events = [Event.model_validate(row) for row in rows[:size]]
+        if not events:
+            visible = await self._store.execute_read(
+                visible_task_by_id_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_id": str(task.id),
+                    **scope_parameters(self._scope),
+                },
+            )
+            if not visible or not visible[0]["visible"]:
+                return EventPage(found=False, events=[], truncated=False)
         truncated = len(rows) > size
         return EventPage(
             found=True,
@@ -724,7 +737,12 @@ class ConversationHistory:
             return EventLookup(found=False)
         rows = await self._store.execute_read(
             event_by_seq_query(),
-            {"project_id": self._project_id, "task_id": str(task.id), "seq": seq},
+            {
+                "project_id": self._project_id,
+                "task_id": str(task.id),
+                "seq": seq,
+                **scope_parameters(self._scope),
+            },
         )
         return EventLookup(
             found=bool(rows), event=Event.model_validate(rows[0]) if rows else None
