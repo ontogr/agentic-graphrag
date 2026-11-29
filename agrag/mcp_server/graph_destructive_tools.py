@@ -26,7 +26,13 @@ from agrag.candidates.review import (
 from agrag.candidates.review import (
     prune_candidates as prune_candidate_groups,
 )
-from agrag.common.data_models.candidate_review import SchemaPatch
+from agrag.common.data_models.candidate import CandidateState
+from agrag.common.data_models.candidate_review import (
+    CandidateGroup,
+    CandidateQuery,
+    SchemaPatch,
+    states_that_reach,
+)
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.mcp_job import McpJobState
 from agrag.cypher.community_read import community_count_query
@@ -228,20 +234,36 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
         return f"Lift the keep apart block between {ids[0]} and {ids[1]}.", state
 
-    async def scoped_candidate_rows(keys: list[str]) -> list[dict[str, str | None]]:
+    async def review_groups(
+        keys: list[str], to_state: CandidateState, scope_ids: frozenset[str] | None
+    ) -> list[CandidateGroup]:
+        """List candidate groups in a state that can enter to_state."""
+        groups: list[CandidateGroup] = []
+        for state in states_that_reach(to_state):
+            groups.extend(
+                await list_candidate_groups(
+                    store,
+                    CandidateQuery(state=state),
+                    limit=len(keys),
+                    scope_ids=scope_ids,
+                    keys=frozenset(keys),
+                )
+            )
+        return groups
+
+    async def scoped_candidate_rows(
+        keys: list[str], action: str
+    ) -> list[dict[str, str | None]]:
         """Resolve candidate keys to visible groups under the document scope."""
+        to_state: CandidateState = "approved" if action == "move" else "rejected"
         resolved = await resolve_document_scope(
             store, settings.scope, timeout=settings.request_deadline_seconds
         )
         scope_ids = None if resolved.all_documents else resolved.node_ids
-        groups = await list_candidate_groups(
-            store, limit=len(keys), scope_ids=scope_ids, keys=frozenset(keys)
-        )
+        groups = await review_groups(keys, to_state, scope_ids)
         visible = {group.key: group for group in groups}
         if scope_ids is not None:
-            unscoped = await list_candidate_groups(
-                store, limit=len(keys), keys=frozenset(keys)
-            )
+            unscoped = await review_groups(keys, to_state, None)
             for group in unscoped:
                 visible_group = visible.get(group.key)
                 if visible_group is not None and set(group.ids) != set(
@@ -261,7 +283,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def candidate_preview(keys: list[str], action: str) -> tuple[str, str]:
         """Describe the candidate groups an approved call would review."""
         await require_writable()
-        rows = await scoped_candidate_rows(keys)
+        rows = await scoped_candidate_rows(keys, action)
         state = _digest(*(f"{row['key']}:{row['state']}" for row in rows))
         return f"{action} {len(rows)} candidate group(s).", state
 
@@ -623,7 +645,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
         async def apply(revision: str) -> Any:
             async def review(_graph: Graph) -> dict[str, Any]:
-                rows = await scoped_candidate_rows(keys)
+                rows = await scoped_candidate_rows(keys, action)
                 if action == "move":
                     outcome = await move_candidates(store, rows, to_state="approved")
                 else:

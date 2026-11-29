@@ -235,6 +235,24 @@ class TestMcpGraphOperations:
         assert pruned["deleted"] == 1
         assert after == []
 
+    async def test_reject_undoes_an_approved_candidate_group(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """Rejecting an approved candidate group moves it to rejected."""
+        async with Client(graph_server(seeded_store)) as client:
+            record = await seed_candidate(client, seeded_store, state="approved")
+            _, rejected = await confirm(
+                client,
+                "review_candidates",
+                {"keys": [record.key], "action": "reject"},
+            )
+            groups = await list_candidates(
+                seeded_store, CandidateQuery(state="rejected")
+            )
+
+        assert rejected["changed"] == [record.key]
+        assert [group.key for group in groups] == [record.key]
+
     async def test_review_reaches_a_key_below_the_first_page_of_groups(
         self, seeded_store: GraphStore
     ) -> None:
