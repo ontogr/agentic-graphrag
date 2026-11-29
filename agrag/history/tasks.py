@@ -1001,7 +1001,12 @@ class ConversationHistory:
         task_params = {"project_id": self._project_id, "task_id": str(task.id)}
         if result_event_seq is not None:
             found = await tx.execute_read(
-                event_by_seq_query(), {**task_params, "seq": result_event_seq}
+                event_by_seq_query(),
+                {
+                    **task_params,
+                    "seq": result_event_seq,
+                    **scope_parameters(self._scope),
+                },
             )
             if not found:
                 raise _WriteRefusedError(WriteErrorCode.EVENT_NOT_FOUND)
