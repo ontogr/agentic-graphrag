@@ -22,6 +22,8 @@ DroppedReason = Literal[
     "unmapped_endpoint",
     "merged_self_loop",
     "schema_validation",
+    "not_in_text",
+    "invalid_label",
 ]
 _DropKey = tuple[DroppedKind, str, DroppedReason]
 

@@ -806,13 +806,29 @@ class TestCombineResults:
         ]
         assert triples == [("WORKS_AT", 1, 0), ("LOCATED_IN", 0, 2)]
 
-    def test_empty_answer_keeps_the_first_result_entirely(self) -> None:
-        """An empty LLM answer returns GLiNER's result unchanged."""
+    def test_empty_answer_keeps_the_first_result_and_llm_proposals(self) -> None:
+        """An empty LLM answer keeps the first entities and both results' proposals."""
         chunk = _chunk()
+        proposal = CandidateRecord(
+            kind="entity",
+            label="Product",
+            text="Widget",
+            reason="proposed_type",
+            chunk_id=chunk.id,
+        )
         primary = _result(chunk, 0.6, name="gliner")
-        llm = ExtractionResult(entities=[], relations=[], extractor_name="baml")
+        llm = ExtractionResult(
+            entities=[],
+            relations=[],
+            candidates=[proposal],
+            extractor_name="baml",
+        )
 
-        assert combine_results(primary, llm) is primary
+        combined = combine_results(primary, llm)
+
+        assert combined.entities == primary.entities
+        assert combined.relations == primary.relations
+        assert combined.candidates == [proposal]
 
     def test_candidates_of_both_results_are_kept(self) -> None:
         """Band spans from GLiNER survive the merge."""

@@ -8,6 +8,12 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, Field, model_validator
 
+from agrag.common.data_models.graph_schema import (
+    RESERVED_ENTITY_LABELS,
+    RESERVED_RELATION_TYPES,
+    GraphSchema,
+)
+
 
 CANDIDATE_LABEL = "Candidate"
 EVIDENCED_BY = "EVIDENCED_BY"
@@ -22,6 +28,7 @@ CandidateReason = Literal[
     "unresolved_endpoint",
     "entity_band",
     "property",
+    "proposed_type",
 ]
 CandidateState = Literal["pending", "approved", "rejected"]
 _MAX_TEXT_CHARS = 200
@@ -55,6 +62,37 @@ def candidate_key(
     return f"{kind}|{label_part}|{'|'.join(parts)}"
 
 
+def is_proposable_label(
+    label: str, kind: Literal["entity", "relation"], schema: GraphSchema
+) -> bool:
+    """Return whether a new type label can be saved as a candidate.
+
+    The check reuses the identifier validation applied to Cypher labels and
+    relationship types, then rejects labels the graph writes itself and labels
+    the schema already declares. The import is local because the validator
+    module imports ``CANDIDATE_LABEL`` from this one.
+
+    Args:
+        label: The type label the model proposed.
+        kind: Whether the label names an entity type or a relation type.
+        schema: The schema whose declared labels are excluded.
+
+    Returns:
+        ``True`` when the label may name a proposed type.
+    """
+    from agrag.cypher.entities import is_safe_identifier  # noqa: PLC0415
+
+    if not is_safe_identifier(label):
+        return False
+    if kind == "entity":
+        return label not in RESERVED_ENTITY_LABELS and label not in {
+            entity.label for entity in schema.entities
+        }
+    return label not in RESERVED_RELATION_TYPES and label not in {
+        relation.label for relation in schema.relations
+    }
+
+
 def _end_reference(entity_id: UUID | None, text: str | None) -> str:
     if entity_id is not None:
         return str(entity_id)
@@ -75,7 +113,7 @@ class CandidateRecord(BaseModel):
         text: Entity surface text or property value. Empty for relations.
         source_text: Unresolved source endpoint or property holder text.
         target_text: Unresolved target endpoint text.
-        confidence: Extractor score from 0 to 1. Use 0 for an unscored item.
+        confidence: Extractor score from 0 to 1, or None when none exists.
         reason: Why the extractor rejected the item.
         chunk_id: Evidence chunk id.
         source_entity_id: Source endpoint or property holder, when resolved.
@@ -93,7 +131,7 @@ class CandidateRecord(BaseModel):
     text: str = ""
     source_text: str | None = None
     target_text: str | None = None
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     reason: CandidateReason
     chunk_id: UUID
     source_entity_id: UUID | None = None

@@ -7,13 +7,13 @@ import Diagram from '@site/src/components/Diagram';
 
 # Candidates
 
-Candidates preserve extraction results that do not qualify as trusted graph facts. A result can miss a confidence threshold, fall outside the schema, or refer to an unresolved endpoint. Keeping it separate lets you review useful schema gaps without allowing unreviewed data into ordinary entity search or graph traversal.
+Candidates preserve extraction results that do not qualify as trusted graph facts. A result can miss a confidence threshold, fall outside the schema, refer to an unresolved endpoint, or propose a type that the schema does not declare. Keeping it separate lets you review useful schema gaps without allowing unreviewed data into ordinary entity search or graph traversal.
 
-<Diagram folder="docs" name="candidates" alt="An extraction result that misses a threshold or falls outside the schema is saved as a pending candidate. You approve or reject it. Approval returns a schema patch that you apply. Conversion then turns the approved candidate into an entity, a relation, or a property. A rejected candidate stays, so later runs do not create it again." />
+<Diagram folder="docs" name="candidates" alt="An extraction result that misses a threshold, falls outside the schema, or proposes a new type is saved as a pending candidate. You approve or reject it. Approval returns a schema patch that you apply. Conversion then turns the approved candidate into an entity, a relation, or a property. A rejected candidate stays, so later runs do not create it again." />
 
-Each candidate records its kind, label, confidence, rejection reason, and source chunk. An `EVIDENCED_BY` edge links it to the source chunk. Relation candidates link to resolved endpoints through `SOURCE` and `TARGET`. Property candidates link to their entity through `SOURCE`. An unresolved endpoint retains its text without an entity link.
+Each candidate records its kind, label, confidence when the extractor gives one, rejection reason, and source chunk. An `EVIDENCED_BY` edge links it to the source chunk. Relation candidates link to resolved endpoints through `SOURCE` and `TARGET`. Property candidates link to their entity through `SOURCE`. An unresolved endpoint retains its text without an entity link.
 
-Equal candidates in one document run become one record. Its `count` records the number of sightings in that run, and its confidence is the highest score. The record retains one source chunk. Candidate IDs change when a document is re-extracted. The content `key` groups equal candidates across runs.
+Equal candidates in one document run become one record. Its `count` records the number of sightings in that run, and its confidence is the highest score, or none when no score exists. The record retains one source chunk. Candidate IDs change when a document is re-extracted. The content `key` groups equal candidates across runs.
 
 Candidate lists group records by content key and review state. A group's count adds the sighting counts from its records across runs. Review actions do not increase it.
 

@@ -47,7 +47,7 @@ class ExtractedRelationLabel(str, Enum):
     PLACEHOLDER = "PLACEHOLDER"
 
 # #########################################################################
-# Generated classes (9)
+# Generated classes (11)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -63,6 +63,17 @@ class BAMLExtractedRelation(BaseModel):
 class BAMLExtractionResult(BaseModel):
     model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
+    proposed_entities: typing.List["BAMLProposedEntity"]
+    proposed_relations: typing.List["BAMLProposedRelation"]
+
+class BAMLProposedEntity(BaseModel):
+    label: str
+    text: str
+
+class BAMLProposedRelation(BaseModel):
+    label: str
+    source_text: str
+    target_text: str
 
 class CandidateEntity(BaseModel):
     label: str
@@ -105,7 +116,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (9)
+# Model rebuilds (11)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -114,6 +125,8 @@ class SchemaTypeInput(BaseModel):
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()
+BAMLProposedEntity.model_rebuild()
+BAMLProposedRelation.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()

@@ -25,6 +25,12 @@ type_map = {
     "types.BAMLExtractionResult": types.BAMLExtractionResult,
     "stream_types.BAMLExtractionResult": stream_types.BAMLExtractionResult,
 
+    "types.BAMLProposedEntity": types.BAMLProposedEntity,
+    "stream_types.BAMLProposedEntity": stream_types.BAMLProposedEntity,
+
+    "types.BAMLProposedRelation": types.BAMLProposedRelation,
+    "stream_types.BAMLProposedRelation": stream_types.BAMLProposedRelation,
+
     "types.CandidateEntity": types.CandidateEntity,
     "stream_types.CandidateEntity": stream_types.CandidateEntity,
 
