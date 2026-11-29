@@ -6,10 +6,10 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -208,6 +208,72 @@ _MSG_SETTINGS_MISMATCH = (
 def _canonical_json(value: object) -> str:
     """Return a stable JSON string for comparing a submitted result."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+class _ResultNotAppliedError(Exception):
+    """Raised under the document lease when the item's state blocks the result.
+
+    Attributes:
+        error: The refusal to report, or None when the item already holds this
+            output and nothing changes.
+    """
+
+    def __init__(self, error: WorkResultError | None) -> None:
+        """Record the refusal for the submission that raised it."""
+        super().__init__(error.message if error is not None else "unchanged")
+        self.error = error
+
+
+def _item_refusal(
+    result: WorkResult, row: Mapping[str, Any] | None
+) -> WorkResultError | None:
+    """Return why the item's current state blocks ``result``, or None.
+
+    An applied item with the same output is not a refusal. Callers skip it.
+
+    Args:
+        result: The submitted result.
+        row: The item's current state from ``chunk_work_query``, or None when
+            the item is missing or its document link is closed.
+
+    Returns:
+        The error to report, or None when the result may apply or repeats an
+        applied output.
+    """
+    if row is None:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is stale or no longer pending; list again",
+        )
+    version = extraction_content_version(
+        UUID(str(row["chunk_id"])),
+        str(row["content_hash"]),
+        row["extraction_fingerprint"],
+        row["schema_fingerprint"],
+    )
+    if version != result.content_version:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="content_version",
+            message="the source changed; list the work again",
+        )
+    if row["llm_state"] == "applied":
+        previous = json.loads(str(row.get("client_result") or "{}"))
+        if _canonical_json(previous) == _canonical_json(result.output):
+            return None
+        return WorkResultError(
+            item_id=result.item_id,
+            path="output",
+            message="this item was applied with a different output",
+        )
+    if row["llm_state"] != "pending":
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is not pending",
+        )
+    return None
 
 
 def _collapse_submission(
@@ -1630,50 +1696,11 @@ class Graph:
         ] = []
         for result in results:
             row = by_id.get(result.item_id)
-            if row is None:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="item_id",
-                        message="the item is stale or no longer pending; list again",
-                    )
-                )
+            refusal = _item_refusal(result, row)
+            if refusal is not None:
+                errors.append(refusal)
                 continue
-            version = extraction_content_version(
-                UUID(str(row["chunk_id"])),
-                str(row["content_hash"]),
-                row["extraction_fingerprint"],
-                row["schema_fingerprint"],
-            )
-            if version != result.content_version:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="content_version",
-                        message="the source changed; list the work again",
-                    )
-                )
-                continue
-            if row["llm_state"] == "applied":
-                previous = json.loads(row.get("client_result") or "{}")
-                if _canonical_json(previous) == _canonical_json(result.output):
-                    continue
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="output",
-                        message="this item was applied with a different output",
-                    )
-                )
-                continue
-            if row["llm_state"] != "pending":
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path="item_id",
-                        message="the item is not pending",
-                    )
-                )
+            if row is None or row["llm_state"] == "applied":
                 continue
             chunk = Chunk.from_node(
                 {
@@ -1698,9 +1725,14 @@ class Graph:
             return SubmitOutcome(errors=errors)
         accepted = 0
         for result, row, chunk, reply in accepted_items:
-            await self._apply_extraction_result(result, row, chunk, reply)
+            try:
+                await self._apply_extraction_result(result, row, chunk, reply)
+            except _ResultNotAppliedError as refusal:
+                if refusal.error is not None:
+                    errors.append(refusal.error)
+                continue
             accepted += 1
-        return SubmitOutcome(accepted=accepted)
+        return SubmitOutcome(accepted=accepted, errors=errors)
 
     async def _apply_extraction_result(
         self,
@@ -1709,7 +1741,12 @@ class Graph:
         chunk: Chunk,
         reply: ExtractionReply,
     ) -> None:
-        """Apply one validated extraction result in its own write job."""
+        """Apply one validated extraction result in its own write job.
+
+        Raises:
+            _ResultNotAppliedError: The item changed after the submission read it,
+                so the job wrote nothing.
+        """
         if chunk.id is None:
             raise ValueError("a pending chunk must have an id")
         local = row.get("local_result")
@@ -1746,6 +1783,15 @@ class Graph:
         components: list[MatchComponent] = []
 
         async def pending_write(job_id: UUID) -> object:
+            current_rows = await self._graph_store.execute_read(
+                chunk_work_query(), {"chunk_ids": [str(chunk.id)]}
+            )
+            current = current_rows[0] if current_rows else None
+            refusal = _item_refusal(result, current)
+            if refusal is not None:
+                raise _ResultNotAppliedError(refusal)
+            if current is not None and current["llm_state"] == "applied":
+                raise _ResultNotAppliedError(None)
             batch = await ingest_chunks(
                 [chunk],
                 [],

@@ -10,6 +10,7 @@ The final test writes ``reports/e2e/client_model_work.json`` as a repeatable
 record of the scenario.
 """
 
+import asyncio
 import importlib.util
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -24,6 +25,8 @@ from agrag.common.data_models.client_work import (
     WorkResult,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.cypher.client_work import chunk_work_query
+from agrag.cypher.cutover_job_write import acquire_lease_query
 from agrag.ingestion.extract import LLMExtractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -49,6 +52,50 @@ class _FakeLLMExtractor(LLMExtractor):
     async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
+
+
+class _GatedLeaseStore:
+    """Holds the second lease acquisition until the test releases it.
+
+    Both submissions read their chunk before either takes the document lease,
+    so the first acquisition waits until both reads have happened. The second
+    acquisition waits for the test, which releases it after the first finishes.
+    """
+
+    def __init__(self, store: Any) -> None:
+        """Wrap a connected store. The gate is off until ``armed`` is set."""
+        self.store = store
+        self.armed = False
+        self.reads = 0
+        self.acquisitions = 0
+        self.both_read = asyncio.Event()
+        self.second_released = asyncio.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate everything this wrapper does not override."""
+        return getattr(self.store, name)
+
+    async def execute_read(
+        self, query: str, parameters: dict[str, Any] | None = None, **options: Any
+    ) -> list[dict[str, Any]]:
+        """Count the chunk reads that submissions make before the lease."""
+        if self.armed and query == chunk_work_query():
+            self.reads += 1
+            if self.reads == 2:
+                self.both_read.set()
+        return await self.store.execute_read(query, parameters, **options)
+
+    async def execute_write(
+        self, query: str, parameters: dict[str, Any] | None = None, **options: Any
+    ) -> list[dict[str, Any]]:
+        """Hold lease acquisitions to force the race."""
+        if self.armed and query == acquire_lease_query():
+            self.acquisitions += 1
+            if self.acquisitions == 1:
+                await self.both_read.wait()
+            else:
+                await self.second_released.wait()
+        return await self.store.execute_write(query, parameters, **options)
 
 
 def _schema(env: _Env) -> GraphSchema:
@@ -479,3 +526,46 @@ class TestClientModelWork:
             {"run": env.run},
         )
         assert int(rows[0]["total"]) >= 1
+
+    async def test_competing_answers_for_one_chunk_apply_once(self, env: _Env) -> None:
+        """Two answers read as pending together: only one is applied."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        gated = _GatedLeaseStore(env.store)
+        graph = await _open(env, embedder, extractor, graph_store=gated)
+        await graph.add(documents=[_document(env.key("race"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        gated.armed = True
+        first = graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        second = graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                )
+            ],
+        )
+        async with asyncio.timeout(120):
+            first_task = asyncio.ensure_future(first)
+            second_task = asyncio.ensure_future(second)
+            await asyncio.wait(
+                {first_task, second_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            gated.second_released.set()
+            outcomes = await asyncio.gather(first_task, second_task)
+        assert sum(outcome.accepted for outcome in outcomes) == 1
+        refusals = [error for outcome in outcomes for error in outcome.errors]
+        assert len(refusals) == 1
+        assert refusals[0].item_id == item.item_id
