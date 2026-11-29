@@ -837,8 +837,10 @@ class ConversationHistory:
             raise _WriteRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
         if claim["result_json"] is not None:
             result_json = await _replay_result_json(
-                tx, self._project_id, operation, claim
+                tx, self._project_id, operation, claim, scope=self._scope
             )
+            if result_json is None:
+                return result_type(recorded=False, error=WriteErrorCode.TASK_NOT_FOUND)
             return result_type.model_validate_json(result_json)
         result = await effect(tx)
         task_id = None

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from agrag.common.data_models.task import EventKind
+from agrag.common.data_models.task import EventKind, WriteErrorCode
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history import tasks as tasks_module
@@ -125,3 +125,36 @@ class TestScopeLeaks:
             {"name": "shared"},
         )
         assert set(rows[0]["keys"]) == {documents.harbor, documents.keep}
+
+    async def test_event_replay_does_not_return_a_hidden_payload(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A saved event result replays only for a scope that can read its task."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="wide",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("source", "Private goal")
+        first = await wide.record_event(
+            "source",
+            EventKind.NOTE,
+            payload="private text",
+            read_document_keys=[documents.harbor],
+            request_id="event-scope",
+        )
+        assert first.recorded is True
+
+        replay = await narrow.record_event(
+            "source", EventKind.NOTE, payload="private text", request_id="event-scope"
+        )
+
+        assert replay.recorded is False
+        assert replay.error is WriteErrorCode.TASK_NOT_FOUND
