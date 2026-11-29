@@ -74,6 +74,8 @@ class TestClassifyAnswer:
         [
             ("I cannot determine the tax rate", "refusal"),
             ("The rate fell to 21.6%, not 27.6%", "correct"),
+            ("The rate was not 27.6% but 21.6%", "correct"),
+            ("The rate fell to 21.6% rather than 27.6%", "correct"),
             ("It fell to 21.6% but also rose to 27.6%", "ambiguous"),
             ("The result was 8.17%", "wrong"),
             ("No figure was given", "unknown"),

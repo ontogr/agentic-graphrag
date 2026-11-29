@@ -68,6 +68,10 @@ _NEGATION = re.compile(
     r"\b(?:not|never|no|without|rather than|instead of|didn't|doesn't|"
     r"isn't|wasn't|can't|cannot)\b[\w\s',.%-]{0,48}$"
 )
+# A negation applies to the value in its own clause, not to a later contrast.
+_NEGATION_BREAK = re.compile(
+    r"[.;!?](?=\s|$)|,\s*|\b(?:but|however|though|although|yet)\b\s*"
+)
 _REFUSAL = re.compile(
     r"\b(?:i (?:can(?:not|'t)|do not|don't) (?:answer|determine|know|say)|"
     r"insufficient (?:information|evidence)|not enough information|"
@@ -125,6 +129,7 @@ def _present(text: str, aliases: Sequence[str]) -> set[str]:
         pattern = re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])")
         for match in pattern.finditer(text):
             before = text[max(0, match.start() - 48) : match.start()]
+            before = _NEGATION_BREAK.split(before)[-1]
             if not _NEGATION.search(before):
                 found.add(alias)
                 break
