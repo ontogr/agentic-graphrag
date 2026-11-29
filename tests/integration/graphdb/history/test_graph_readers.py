@@ -2,10 +2,16 @@
 
 from uuid import uuid4
 
-from agrag.common.data_models.decision import EventSupportInput
+import pytest
+
+from agrag.common.data_models.decision import (
+    DecisionSupportInput,
+    EventSupportInput,
+)
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.evidence import EvidenceSearchMode
-from agrag.common.data_models.task import EventKind, StepState
+from agrag.common.data_models.task import EventKind, StepResultBasis, StepState
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.cypher.relations import bfs_expand_query, relationship_types_from_query
 from agrag.decisions import DecisionTraces
 from agrag.evidence import entity_search
@@ -15,8 +21,320 @@ from tests.integration._backend import await_indexes
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
+async def _hidden_source(
+    store: GraphStore, project: str, documents
+) -> tuple[ConversationHistory, DecisionTraces, str]:
+    """Record a task that read the harbor log, with one event and one decision."""
+    scope = frozenset({documents.keep, documents.harbor})
+    history = ConversationHistory(
+        store, project_id=project, agent_id="agent", scope=scope
+    )
+    decisions = DecisionTraces(store, project_id=project, agent_id="agent", scope=scope)
+    await history.create_task("source", "Read a document")
+    await history.record_event(
+        "source",
+        EventKind.MESSAGE,
+        payload="read the harbor log",
+        read_document_keys=[documents.harbor],
+    )
+    source = await decisions.record_decision(
+        "source",
+        "choice",
+        "the harbor log was read",
+        "It was read in the source task.",
+        supports=[EventSupportInput(task_name="source", seq=1)],
+    )
+    assert source.decision is not None
+    return history, decisions, str(source.decision.id)
+
+
 class TestGraphReaders:
     """Entity readers distinguish history records from knowledge entities."""
+
+    async def test_reads_hide_a_task_that_read_an_out_of_scope_document(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A task that read a document outside the scope is hidden by readers.
+
+        The same task stays visible when it was created with a wider scope and
+        when the reader selects every document with ``*``.
+        """
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep}),
+        )
+        star = ConversationHistory(
+            store, project_id=project, agent_id="agent", scope=frozenset({"*"})
+        )
+        created = await wide.create_task("scoped", "Read a document")
+        assert created.task is not None
+
+        event = await wide.record_event(
+            "scoped",
+            EventKind.MESSAGE,
+            payload="read the harbor log",
+            read_document_keys=[documents.harbor],
+        )
+        assert event.event is not None
+
+        assert (await narrow.get_task("scoped")).found is False
+        assert (await narrow.list_events("scoped")).found is False
+        assert (await narrow.fetch_event("scoped", event.event.seq)).found is False
+        assert (await narrow.list_steps("scoped", StepState.NOT_STARTED)).steps == []
+        assert (await star.get_task("scoped")).found is True
+
+    async def test_decision_reads_leave_out_a_hidden_task(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """No decision read shows the decisions of a task outside the scope."""
+        scope = frozenset({documents.keep, documents.harbor})
+        wide = ConversationHistory(
+            store, project_id=project, agent_id="agent", scope=scope
+        )
+        wide_decisions = DecisionTraces(
+            store, project_id=project, agent_id="agent", scope=scope
+        )
+        narrow = DecisionTraces(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep}),
+        )
+        recorded = []
+        for task, conclusion in (
+            ("harbor-one", "the harbor closes"),
+            ("harbor-two", "the harbor stays open"),
+        ):
+            await wide.create_task(task, "Read a document")
+            await wide.record_event(
+                task,
+                EventKind.MESSAGE,
+                payload="read the harbor log",
+                read_document_keys=[documents.harbor],
+            )
+            result = await wide_decisions.record_decision(
+                task,
+                "harbor",
+                conclusion,
+                "From the harbor log.",
+                supports=[EventSupportInput(task_name=task, seq=1)],
+            )
+            assert result.decision is not None
+            recorded.append(result.decision.id)
+        await store.execute_write(
+            "MATCH (d:Decision {id: $id}) SET d.review_state = 'needs_review'",
+            {"id": str(recorded[0])},
+        )
+        await await_indexes(store)
+
+        assert (await wide_decisions.list_decisions("harbor-one")).found is True
+        assert await wide_decisions.search_decisions("harbor")
+        assert (await wide_decisions.list_conflicts()).groups
+        assert (await wide_decisions.list_decisions_for_review()).count == 1
+        assert (await wide_decisions.list_support_history(recorded[0])).supports
+
+        assert (await narrow.get_decision(recorded[0])).found is False
+        assert (await narrow.list_decisions("harbor-one")).found is False
+        assert await narrow.search_decisions("harbor") == []
+        assert (await narrow.list_conflicts()).groups == []
+        review = await narrow.list_decisions_for_review()
+        assert (review.decisions, review.count) == ([], 0)
+        assert (await narrow.list_support_history(recorded[0])).supports == []
+
+    async def test_narrow_scope_refuses_hidden_supports(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A narrow scope cannot attach a hidden task or decision to its own task."""
+        history, decisions, source_id = await _hidden_source(store, project, documents)
+        narrow_scope = frozenset({documents.keep})
+        narrow = ConversationHistory(
+            store, project_id=project, agent_id="agent", scope=narrow_scope
+        )
+        narrow_decisions = DecisionTraces(
+            store, project_id=project, agent_id="agent", scope=narrow_scope
+        )
+        await narrow.create_task("citing", "Cite hidden work")
+        await narrow.record_event("citing", EventKind.MESSAGE, payload="a result")
+
+        for support in (
+            DecisionSupportInput(decision_id=source_id),
+            EventSupportInput(task_name="source", seq=1),
+        ):
+            step = await narrow.set_step(
+                "citing",
+                "step",
+                StepState.COMPLETED,
+                result_event_seq=1,
+                result_basis=StepResultBasis.SUPPORTED,
+                supports=[support],
+            )
+            assert step.recorded is False
+        refused = await narrow_decisions.record_decision(
+            "citing",
+            "choice",
+            "the source stands",
+            "It cites hidden work.",
+            supports=[EventSupportInput(task_name="source", seq=1)],
+        )
+
+        assert refused.error is WriteErrorCode.SUPPORT_EVENT_NOT_FOUND
+        assert (await narrow.get_task("citing")).found is True
+        assert (await narrow.list_steps("citing", StepState.COMPLETED)).steps == []
+
+    @pytest.mark.parametrize("kind", ["decision", "event"])
+    async def test_step_citing_hidden_work_hides_the_citing_task(
+        self, store: GraphStore, project: str, documents, kind: str
+    ) -> None:
+        """A step that rests on an out-of-scope read hides its task."""
+        history, _, source_id = await _hidden_source(store, project, documents)
+        support = (
+            DecisionSupportInput(decision_id=source_id)
+            if kind == "decision"
+            else EventSupportInput(task_name="source", seq=1)
+        )
+        await history.create_task("citing", "Cite the source")
+        await history.record_event("citing", EventKind.MESSAGE, payload="a result")
+
+        step = await history.set_step(
+            "citing",
+            "step",
+            StepState.COMPLETED,
+            result_event_seq=1,
+            result_basis=StepResultBasis.SUPPORTED,
+            supports=[support],
+        )
+
+        assert step.recorded is True
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep}),
+        )
+        assert (await narrow.get_task("citing")).found is False
+
+    @pytest.mark.parametrize("write", ["decision", "step"])
+    async def test_citing_a_task_without_a_document_list_stays_hidden(
+        self, store: GraphStore, project: str, documents, write: str
+    ) -> None:
+        """Unknown provenance carries over to the task that cites it."""
+        await _hidden_source(store, project, documents)
+        history = ConversationHistory(store, project_id=project, agent_id="agent")
+        decisions = DecisionTraces(store, project_id=project, agent_id="agent")
+        await store.execute_write(
+            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "name: 'source'}) REMOVE t.read_document_keys",
+            {"project_id": project},
+        )
+        await history.create_task("citing", "Cite old work")
+        await history.record_event("citing", EventKind.MESSAGE, payload="a result")
+        support = EventSupportInput(task_name="source", seq=1)
+
+        if write == "decision":
+            recorded = await decisions.record_decision(
+                "citing", "choice", "it stands", "Old work.", supports=[support]
+            )
+            assert recorded.recorded is True
+        else:
+            step = await history.set_step(
+                "citing",
+                "step",
+                StepState.COMPLETED,
+                result_event_seq=1,
+                result_basis=StepResultBasis.SUPPORTED,
+                supports=[support],
+            )
+            assert step.recorded is True
+
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        assert (await narrow.get_task("citing")).found is False
+
+    async def test_decision_resting_on_hidden_task_is_hidden_in_another_task(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """Citing a decision closes over the read keys of its owning task."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        decisions = DecisionTraces(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = DecisionTraces(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("source", "Read a document")
+        await wide.record_event(
+            "source",
+            EventKind.MESSAGE,
+            payload="read the harbor log",
+            read_document_keys=[documents.harbor],
+        )
+        source = await decisions.record_decision(
+            "source",
+            "choice",
+            "the harbor log was read",
+            "It was read in the source task.",
+            supports=[EventSupportInput(task_name="source", seq=1)],
+        )
+        assert source.decision is not None
+
+        await wide.create_task("citing", "Cite the source decision")
+        citing = await decisions.record_decision(
+            "citing",
+            "choice",
+            "the source decision stands",
+            "It cites the source task.",
+            supports=[DecisionSupportInput(decision_id=str(source.decision.id))],
+        )
+        assert citing.decision is not None
+
+        assert (await narrow.get_decision(citing.decision.id)).found is False
+
+    async def test_task_without_document_list_shows_only_under_star(
+        self, store: GraphStore, project: str
+    ) -> None:
+        """A task written without a document list is hidden under a narrow scope."""
+        history = ConversationHistory(store, project_id=project, agent_id="agent")
+        created = await history.create_task("legacy", "No document list")
+        assert created.task is not None
+        await store.execute_write(
+            "MATCH (t:Task {_agrag_history_record: true, id: $task_id}) "
+            "REMOVE t.read_document_keys",
+            {"task_id": str(created.task.id)},
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({"some-unmatched-key"}),
+        )
+        star = ConversationHistory(
+            store, project_id=project, agent_id="agent", scope=frozenset({"*"})
+        )
+        assert (await narrow.get_task("legacy")).found is False
+        assert (await star.get_task("legacy")).found is True
 
     async def test_readers_seeded_from_history_nodes_return_nothing(
         self, store: GraphStore, project: str

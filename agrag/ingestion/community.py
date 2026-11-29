@@ -2,9 +2,10 @@
 
 import asyncio
 import inspect
+import json
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
@@ -15,7 +16,7 @@ from agrag.common.data_models.community import (
     MEMBER_OF_RELATION,
     Community,
 )
-from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.entity import Entity, leaf_label_of_merge_key
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.relation import Relation
 from agrag.common.data_models.stage_failure import StageFailure
@@ -24,7 +25,10 @@ from agrag.common.validation import (
     require_positive_batch_size,
     require_positive_max_concurrency,
 )
-from agrag.cypher.community_write import delete_communities_batch_query
+from agrag.cypher.community_write import (
+    delete_communities_batch_query,
+    member_merge_keys_query,
+)
 from agrag.cypher.relations import fetch_all_relations_query_cursor
 from agrag.cypher.vector_targets import community_ids_query
 from agrag.embedding.base import Embedder
@@ -40,13 +44,48 @@ if TYPE_CHECKING:
     from baml_py import ClientRegistry
 
     from agrag.llm.baml_client.runtime import BamlCallOptions
-    from agrag.llm.baml_client.types import CommunityReport
+    from agrag.llm.baml_client.types import CommunityReport, SchemaTypeInput
 
 
 logger = logging.getLogger(__name__)
 
 WeightedEdge = tuple[str, str, float, str]
 """One domain relation as (source_id, target_id, weight, relation_type)."""
+
+
+def _stamp_report_inputs(
+    communities: list[Community],
+    labels_by_id: Mapping[UUID, str],
+    edges: list[WeightedEdge],
+) -> None:
+    """Record the entity and relation types used to build each report.
+
+    Theme search uses this record to hide a report after a relation type is
+    removed or an endpoint pair is no longer allowed by the schema.
+
+    Args:
+        communities: The communities to stamp, mutated in place.
+        labels_by_id: The entity type of each known member, keyed by id.
+        edges: The current-schema edges used for detection.
+    """
+    for community in communities:
+        members = {str(member_id) for member_id in community.member_ids}
+        community.member_types = sorted(
+            {
+                labels_by_id[member_id]
+                for member_id in community.member_ids
+                if member_id in labels_by_id
+            }
+        )
+        internal = [edge for edge in edges if edge[0] in members and edge[1] in members]
+        community.relation_types = sorted({edge[3] for edge in internal})
+        triples: set[str] = set()
+        for source, target, _weight, relation in internal:
+            source_label = labels_by_id.get(UUID(source))
+            target_label = labels_by_id.get(UUID(target))
+            if source_label is not None and target_label is not None:
+                triples.add(json.dumps([source_label, relation, target_label]))
+        community.endpoint_triples = sorted(triples)
 
 
 class CommunityDetectionMissingExtraError(Exception):
@@ -301,6 +340,17 @@ def _relation_summaries_for(
     return [text for _, text in summaries[:max_relations]]
 
 
+def _entity_summary(entity: Entity, schema: GraphSchema | None) -> str:
+    """Return an entity's embedding text with its effective declared type appended.
+
+    The type is what the entity shows as under the schema, so a removed type
+    reports its nearest declared ancestor. "none" marks an entity with no
+    declared type.
+    """
+    declared = schema.visible_type(entity.label) if schema is not None else None
+    return f"{entity.embedding_text} (type: {declared or 'none'})"
+
+
 def _apply_heuristic_report(
     community: Community, entities_by_id: dict[UUID, Entity]
 ) -> None:
@@ -341,6 +391,7 @@ async def generate_community_reports(  # noqa: PLR0915
     max_concurrency: int = 4,
     error_policy: ErrorPolicy = ErrorPolicy.SKIP,
     tracer: Tracer | None = None,
+    schema: GraphSchema | None = None,
 ) -> list[StageFailure]:
     """Generate a report for each community, in place.
 
@@ -399,6 +450,8 @@ async def generate_community_reports(  # noqa: PLR0915
             ``llm`` extra, or missing LLM settings; anything else records
             it or falls back and continues.
         tracer: Opens one span per batch.
+        schema: Declared entity types. Each batch describes the member types
+            it contains, with their descriptions.
 
     Returns:
         One StageFailure per community whose batch call failed.
@@ -406,6 +459,11 @@ async def generate_community_reports(  # noqa: PLR0915
     resolved_tracer = get_tracer(tracer)
     require_positive_batch_size(batch_size)
     require_positive_max_concurrency(max_concurrency)
+    _stamp_report_inputs(
+        communities,
+        {entity_id: entity.label for entity_id, entity in entities_by_id.items()},
+        edges or [],
+    )
 
     llm_candidates = []
     for community in communities:
@@ -485,7 +543,7 @@ async def generate_community_reports(  # noqa: PLR0915
                 inputs = [
                     CommunityInput(
                         entity_summaries=[
-                            entities_by_id[m].embedding_text
+                            _entity_summary(entities_by_id[m], schema)
                             for m in c.member_ids[:max_members_per_prompt]
                             if m in entities_by_id
                         ],
@@ -493,6 +551,16 @@ async def generate_community_reports(  # noqa: PLR0915
                     )
                     for c in batch
                 ]
+                labels = [
+                    entities_by_id[member].label
+                    for community in batch
+                    for member in community.member_ids[:max_members_per_prompt]
+                    if member in entities_by_id
+                ]
+                type_inputs = cast(
+                    "list[SchemaTypeInput]",
+                    schema.type_descriptions(labels) if schema is not None else [],
+                )
                 try:
                     summarize = baml_client.SummarizeCommunities
                     parameters = inspect.signature(summarize).parameters
@@ -504,6 +572,7 @@ async def generate_community_reports(  # noqa: PLR0915
                         reports = await call_with_retry(
                             lambda options: summarize(
                                 communities=inputs,
+                                type_descriptions=type_inputs,
                                 baml_options=cast("BamlCallOptions", options),
                             ),
                             retry,
@@ -518,7 +587,8 @@ async def generate_community_reports(  # noqa: PLR0915
                         )
                         reports = await call_with_retry(
                             lambda options: summarize_without_options(
-                                communities=inputs
+                                communities=inputs,
+                                type_descriptions=type_inputs,
                             ),
                             retry,
                             tracer=tracer,
@@ -779,6 +849,7 @@ async def _write_communities(
     *,
     embedder: Embedder,
     tracer: Tracer | None,
+    schema: GraphSchema,
     vector_sync: VectorSync | None = None,
 ) -> list[StageFailure]:
     """Report, embed and store the communities, replacing earlier ones."""
@@ -791,7 +862,26 @@ async def _write_communities(
         edges=edges,
         error_policy=ErrorPolicy.SKIP,
         tracer=tracer,
+        schema=schema,
     )
+    # The report reads only some members, but theme search must know the type of
+    # every member and relation to hide a report after the schema changes.
+    member_ids = [
+        str(member_id)
+        for community in communities
+        for member_id in community.member_ids
+    ]
+    labels_by_id: dict[UUID, str] = {}
+    for start in range(0, len(member_ids), _WRITE_BATCH_SIZE):
+        rows = await graph_store.execute_read(
+            member_merge_keys_query(),
+            {"member_ids": member_ids[start : start + _WRITE_BATCH_SIZE]},
+        )
+        for row in rows:
+            labels_by_id[UUID(str(row["id"]))] = leaf_label_of_merge_key(
+                str(row["merge_key"])
+            )
+    _stamp_report_inputs(communities, labels_by_id, edges)
     failures += await embed_communities(
         communities,
         embedder=embedder,
@@ -873,6 +963,7 @@ async def detect_communities(
             edges,
             embedder=embedder,
             tracer=tracer,
+            schema=schema,
             vector_sync=vector_sync,
         )
         return CommunityDetectionReport(

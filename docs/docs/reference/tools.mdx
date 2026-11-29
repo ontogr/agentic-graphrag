@@ -55,7 +55,7 @@ The agent works on one task in one project, and the caller fixes both. Its task 
 
 | Tool group | Built-in agent | MCP server |
 |---|---|---|
-| Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. |
+| Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. Each entry is an exact key, a folder prefix ending in `/`, or `*` for all documents. |
 | Task and decision read tools | On. `build_agent` sets the project and the agent. | On when both `MCP_PROJECT_ID` and `MCP_AGENT_ID` are set. |
 | Task and decision write tools | On. | On when the read conditions hold and `MCP_READ_ONLY` is `false`. |
 | `reject_decision` | Not offered. | On when the write conditions hold and `MCP_ALLOW_REJECT` is `true`. |
@@ -75,6 +75,7 @@ The MCP server registers the tools below. The last column shows whether the buil
 | `explore_relationships` | Evidence | Yes | |
 | `navigate_document_tree` | Evidence | Yes | |
 | `search_themes` | Evidence | Yes | |
+| `get_schema` | Evidence | No | Returns the schema the graph was last opened with. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |
@@ -171,7 +172,7 @@ Finds themes, which are clusters of related entities from the last community det
 | `limit` | integer | 5 | 1 to 10. MCP also caps it at `MCP_MAX_HITS`. Python any positive integer. |
 | `support_limit` | integer | 3 | 1 to 10. The most passages listed for each theme. Python any positive integer. |
 
-Python takes these as keyword arguments of `search_themes`, and raises `ValueError` when `limit` or `support_limit` is not positive. Returns a `ThemeResult` with `status`, `themes`, `truncated`, `index_state`, and `failures`. A theme has `theme_id`, `score`, `entities`, which holds up to five member names, and `passages`.
+Python takes these as keyword arguments of `search_themes`, and raises `ValueError` when `limit` or `support_limit` is not positive. Returns a `ThemeResult` with `status`, `themes`, `truncated`, `index_state`, and `failures`. A theme has `theme_id`, `score`, `entities`, which holds up to five members with a `name` and a `type`, and `passages`.
 
 ### Citation check
 

@@ -98,7 +98,7 @@ _PYTHON_CONTRACT: dict[str, tuple[dict[str, Any], set[str]]] = {
     ),
     "check_citations": (
         {"evidence_ids": inspect.Parameter.empty},
-        {"fetched_ids", "scope"},
+        {"store", "fetched_ids", "scope", "timeout"},
     ),
 }
 
@@ -297,7 +297,9 @@ class TestParity:
             for outcome in python_fetch.outcomes
             if outcome.status.value == "ok"
         ]
-        python_checks = await check_citations(ids, fetched_ok, scope=scope)
+        python_checks = await check_citations(
+            evidence_env.store, ids, fetched_ok, scope=scope
+        )
 
         agent_tools = _agent_tools(evidence_env)
         agent_fetch = FetchResult.model_validate_json(
@@ -331,3 +333,26 @@ class TestParity:
             assert [check.model_dump(mode="json") for check in checks.checks] == [
                 check.model_dump(mode="json") for check in python_checks.checks
             ]
+
+    async def test_unknown_label_gets_the_same_error_on_both_surfaces(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """The agent and MCP carry the same schema argument error to the client."""
+        agent_tools = _agent_tools(evidence_env)
+        agent_output = await agent_tools["entity_search"].ainvoke(
+            {"query": _QUERY, "labels": ["Company"]}
+        )
+        server = build_server(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            _mcp_settings(evidence_env),
+        )
+        async with Client(server) as client:
+            call = await client.call_tool(
+                "entity_search", {"query": _QUERY, "labels": ["Company"]}
+            )
+
+        assert call.is_error
+        expected = "Unknown entity label 'Company'."
+        assert expected in agent_output
+        assert expected in str(call.content)

@@ -6,7 +6,7 @@ sidebar_label: check_citations
 # `agrag.evidence.citation.check_citations` \{#agrag-evidence-citation-check_citations}
 
 ```python
-check_citations(evidence_ids:Sequence[str], fetched_ids:Iterable[str], *, scope:frozenset[str]) -> CitationResult
+check_citations(store:GraphStore, evidence_ids:Sequence[str], fetched_ids:Iterable[str], *, scope:frozenset[str], timeout:float | None = None) -> CitationResult
 ```
 
 Return one verdict for each cited evidence id, in the order given.
@@ -23,10 +23,13 @@ Pass only the ids whose fetch returned `ok`. An id from a `truncated` or
 
 **Parameters:**
 
+- **store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – The graph store holding the documents in scope.
 - **evidence_ids** (<code>Sequence\[str\]</code>) – Evidence ids the answer cites.
 - **fetched_ids** (<code>Iterable\[str\]</code>) – Evidence ids the caller fetched. A malformed entry is
   ignored.
 - **scope** (<code>frozenset\[str\]</code>) – Keys of the documents the caller may read.
+- **timeout** (<code>float | None</code>) – Server-side transaction timeout in seconds. None uses the
+  server's default.
 
 **Returns:**
 

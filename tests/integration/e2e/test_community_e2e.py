@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from dotenv import load_dotenv
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
@@ -29,6 +29,7 @@ from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import make_document
 
@@ -266,8 +267,11 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
         )
     for lbl in (person_label, org_label):
         await store.ensure_fulltext_index(label=lbl, properties=["name"])
-    await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+    await store.ensure_fulltext_index(
+        label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+    )
     await await_indexes(store)
+    await publish_fixture_schema(store, schema)
     # Seed two 3-node stars (2 persons + 1 org each), 4 relations.
     p1 = Entity(id=uuid4(), label=person_label, name="Alice")
     p2 = Entity(id=uuid4(), label=person_label, name="Bob")

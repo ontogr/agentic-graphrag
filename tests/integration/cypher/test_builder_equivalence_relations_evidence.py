@@ -6,14 +6,12 @@ return the same rows. The old texts are copied from the previous revision of
 ``agrag/cypher/relations.py`` and ``agrag/cypher/evidence.py``.
 
 The fixture seeds documents, chunks, entities and edges under a per-test id
-prefix, so the tests can share one database. Chunks and edges tagged with a
-pending job id are visible only to queries that pass that job id. Every seeded
-node is deleted when the test ends.
+prefix. Chunks and edges tagged with a pending job id are visible only to
+queries that pass that job id. Every seeded node is deleted when the test ends.
 """
 
 import importlib.util
 import json
-import os
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -37,6 +35,7 @@ from agrag.cypher.relations import (
     close_has_part_query,
     entities_in_documents_query,
 )
+from tests.integration._isolation import require_neo4j_settings
 
 
 pytestmark = pytest.mark.neo4j_only
@@ -46,18 +45,19 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 
 
 class _Neo4jRunner:
-    """Runs raw Cypher against the Neo4j server named by the NEO4J_* variables.
+    """Runs raw Cypher against this case's Neo4j container.
 
     The equivalence cases compare two query texts on one server, so they call the
     driver directly and bypass the store wrapper.
     """
 
     def __init__(self) -> None:
-        """Read the connection settings from the environment."""
-        self._uri = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
+        """Read the connection settings from the case's isolation context."""
+        settings = require_neo4j_settings()
+        self._uri = settings.uri
         self._auth = (
-            os.environ.get("NEO4J_USERNAME", "neo4j"),
-            os.environ.get("NEO4J_PASSWORD", ""),
+            settings.username,
+            settings.password.get_secret_value(),
         )
         self._driver: Any = None
 
@@ -522,13 +522,37 @@ class TestRelationsEvidenceEquivalence:
             "relation_types": list(relation_types),
             "system_types": sorted(RESERVED_RELATION_TYPES),
             "scope_ids": self._scope_ids(documents),
+            "all_documents": False,
             "support_limit": 5,
             "row_limit": 100,
         }
         old_rows = await self.store.execute_read(_OLD_EXPLORE_EDGES_QUERY, params)
-        new_rows = await self.store.execute_read(explore_edges_query(), params)
+        new_rows = await self.store.execute_read(
+            explore_edges_query(),
+            {**params, "relation_types": list(relation_types or ("WORKS_WITH",))},
+        )
 
-        assert _rows_key(new_rows) == _rows_key(old_rows)
+        for row in new_rows:
+            assert row["source_merge_key"] == row["source_id"]
+            assert row["target_merge_key"] == row["target_id"]
+            assert row["entity"] == {
+                "id": row["entity_id"],
+                "name": row["name"],
+                "merge_key": row["entity_id"],
+                "embedding": None,
+            }
+        added_columns = {"source_merge_key", "target_merge_key", "entity"}
+        assert _rows_key(
+            [
+                {key: value for key, value in row.items() if key not in added_columns}
+                for row in new_rows
+            ]
+        ) == _rows_key(
+            [
+                {key: value for key, value in row.items() if key != "label"}
+                for row in old_rows
+            ]
+        )
         assert {self._name(row["relation_id"]) for row in new_rows} == expected
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

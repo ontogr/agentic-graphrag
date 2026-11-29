@@ -40,11 +40,14 @@ class SupportingPassage(BaseModel):
         evidence_id: The evidence id of the passage. Fetch it to read the text.
         document_key: The key of the document the passage belongs to.
         location: The offsets or pages of the passage.
+        heading_path: The headings above the passage, from the outermost to the
+            innermost. Empty when the passage has none.
     """
 
     evidence_id: str
     document_key: str
     location: EvidenceLocation
+    heading_path: list[str] = Field(default_factory=list)
 
 
 class EntityHit(BaseModel):
@@ -85,6 +88,8 @@ class EntityResult(BaseModel):
         index_state: Whether the needed indexes were ready. None when no index
             was checked.
         failures: The legs that failed. Empty when every leg ran.
+        unmatched_scope: Scope keys and prefixes that matched no stored
+            document.
     """
 
     status: EvidenceSearchStatus
@@ -92,6 +97,7 @@ class EntityResult(BaseModel):
     truncated: bool = False
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
+    unmatched_scope: list[str] = Field(default_factory=list)
 
 
 class ExplorationStatus(StrEnum):
@@ -148,15 +154,17 @@ class ExplorationNode(BaseModel):
 
     Attributes:
         entity_id: The id of the entity node.
-        label: The entity label.
+        label: The entity's effective schema type.
         name: The entity name.
         depth: The number of relations from the start entity, at least one.
+        properties: The entity's declared properties, without internal fields.
     """
 
     entity_id: str
     label: str
     name: str
     depth: int
+    properties: dict[str, object] = Field(default_factory=dict)
 
 
 class ExplorationEdge(BaseModel):

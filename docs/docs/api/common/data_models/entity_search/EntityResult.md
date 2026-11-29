@@ -18,6 +18,8 @@ The result of one entity search call.
 - [**index_state**](#agrag-common-data_models-entity_search-EntityResult-index_state) (<code>[IndexState](../evidence/IndexState.md) | None</code>) – Whether the needed indexes were ready. None when no index
   was checked.
 - [**failures**](#agrag-common-data_models-entity_search-EntityResult-failures) (<code>list\[[LegFailure](../evidence/LegFailure.md)\]</code>) – The legs that failed. Empty when every leg ran.
+- [**unmatched_scope**](#agrag-common-data_models-entity_search-EntityResult-unmatched_scope) (<code>list\[str\]</code>) – Scope keys and prefixes that matched no stored
+  document.
 
 ## `failures` \{#agrag-common-data_models-entity_search-EntityResult-failures}
 
@@ -47,4 +49,10 @@ status: EvidenceSearchStatus
 
 ```python
 truncated: bool = False
+```
+
+## `unmatched_scope` \{#agrag-common-data_models-entity_search-EntityResult-unmatched_scope}
+
+```python
+unmatched_scope: list[str] = Field(default_factory=list)
 ```

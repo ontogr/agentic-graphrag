@@ -14,7 +14,7 @@ Search themes finds the themes that match a query. A theme is a community of rel
 | MCP tool | `search_themes` |
 | Required inputs | `query`. Python also needs `store`, `embedder`, and `scope`. |
 | Optional inputs | `limit` (default 5) and `support_limit` (default 3). Python also takes `vector_store`, `settings`, and `timeout`. |
-| Returns | A `ThemeResult` with ranked `themes`. Each theme has `entities` and `passages`. |
+| Returns | A `ThemeResult` with ranked `themes`. Each theme has `entities`, each with a `name` and a `type`, and `passages`. |
 | Needs | A community detection run, and the vector index on community embeddings. An embedder for the query. |
 | Reads | Visible passages of the documents in scope that mention the members of a community |
 | API reference | [`agrag.evidence.themes.search_themes`](../api/evidence/themes/search_themes.md) |
@@ -29,7 +29,7 @@ A theme comes from the last [community detection](../concepts/communities.mdx) r
 - Use [passage search](./passage-search.mdx) when the answer is a fact in one passage.
 - Use [entity search](./entity-search.mdx) when the question names a thing.
 
-Membership is only as current as the last run. A document added after that run is absent until you run detection again. A passage that is deleted, superseded, or hidden stops appearing at once, without a new run.
+Membership is only as current as the last run. A document added after that run is absent until you run detection again. A passage that is deleted, superseded, or hidden stops appearing at once, without a new run. A theme is hidden after a schema change until community detection runs again.
 
 ## Example
 
@@ -53,7 +53,7 @@ for theme in themes.themes:
         print("   ", short(passage.evidence_id))
 ```
 
-The themes come back best first. `theme.entities` lists up to five member names that a visible passage mentions. Each passage is an evidence id, so fetch it to read the text. Your output depends on your documents and on the detection run.
+The themes come back best first. `theme.entities` lists up to five members, each with a `name` and its effective `type`, that a visible passage mentions. Each passage is an evidence id, so fetch it to read the text. Your output depends on your documents and on the detection run.
 
 ## Usage
 
@@ -103,6 +103,7 @@ A call returns a `ThemeResult`.
 | `truncated` | True when fewer than `limit` themes remained and the candidate read filled its window, so more themes may exist. |
 | `index_state` | `ready`, `not_ready`, or `null` when no index was checked. |
 | `failures` | The legs that failed. Each one has the leg and a message. |
+| `unmatched_scope` | Scope keys and folder prefixes that matched no stored document. |
 
 Each theme has these fields.
 

@@ -9,6 +9,8 @@ description: Fields, types, defaults, limits, state values, error codes, and exc
 
 ## Tasks and events
 
+Each task records the keys of the documents it read. A task that read a document outside the configured scope is hidden from history and decision reads, and so is every decision it made. Tasks written before this release have no document list. They show only when scope is `*`.
+
 ### Task
 
 | Field | Type | Meaning |
@@ -124,7 +126,7 @@ Every history write returns one of these models. Each one has `recorded: bool` a
 | `task_name` | `str` | none | The name of that task. |
 | `choice_key` | `str` | none | The choice inside the task that the decision settles. |
 | `revision` | `int` | none | `1` for the first decision of a choice, then one more for each supersession. |
-| `conclusion` | `str` | none | The conclusion. Never changed after recording. |
+| `conclusion` | `str` | none | The conclusion. Changed only by redaction, which blanks it. |
 | `rationale` | `str` | none | The stated reasoning. |
 | `assumptions` | `list[str]` | none | The assumptions the decision relies on. |
 | `open_questions` | `list[str]` | none | The questions left open. |
@@ -344,6 +346,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `event_not_found` | `result_event_seq` names no event in the task. |
 | `support_required` | A supported result has no supports. |
 | `support_invalid` | A support does not match an event or document in the project. |
+| `result_required` | A completed step has no result event. |
 | `request_id_reused` | The request id was used with different arguments. |
 | `invalid_request_id` | The request id is empty or longer than 64 characters. |
 
@@ -364,7 +367,8 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `support_required` | The write has no supports, or more than 20. |
 | `support_malformed` | A support or evidence id does not decode or has an invalid form. |
 | `support_not_fetched` | A document support has no fetch outcome with status `ok`. |
-| `support_out_of_scope` | Defined in the enum. Decision writes do not return it in this version. |
+| `support_not_current` | A document support cites a passage that is no longer current. |
+| `support_needs_review` | A decision support names a decision that needs review. |
 | `support_document_not_found` | The cited document is not in the graph. |
 | `support_event_not_found` | The cited event is not in the project. |
 | `support_decision_not_found` | The cited decision is not in the project. |

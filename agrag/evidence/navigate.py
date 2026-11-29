@@ -37,9 +37,9 @@ from agrag.evidence._shared import (
     choose_chunk_set,
     chunk_location,
     chunk_reference,
-    scope_node_ids,
+    resolve_document_scope,
+    source_range,
     stored_chunk,
-    text_range,
 )
 from agrag.evidence.contract import (
     DEFAULT_NAV_LIMIT,
@@ -124,7 +124,10 @@ async def navigate_document_tree(
         reference = decode_evidence_id(evidence_id)
     except MalformedEvidenceIdError as exc:
         return NavigationResult(status=NavigationStatus.MALFORMED, detail=str(exc))
-    if str(reference.document_node_id) not in scope_node_ids(scope):
+    resolved = (
+        await resolve_document_scope(store, scope, timeout=timeout) if scope else None
+    )
+    if resolved is None or not resolved.allows(str(reference.document_node_id)):
         return _unavailable()
 
     is_chunk = reference.kind is EvidenceKind.CHUNK
@@ -228,12 +231,12 @@ def _anchor(
     if start is None:
         raise ValueError("a span reference needs char_start")
     chunk_set = choose_chunk_set(
-        [row for row in rows if text_range(row.chunk) is not None]
+        [row for row in rows if source_range(row.chunk) is not None]
     )
     if chunk_set is None:
         return None
     for row in chunk_set:
-        bounds = text_range(row.chunk)
+        bounds = source_range(row.chunk)
         if bounds is not None and bounds[0] <= start < bounds[1]:
             return row
     return None

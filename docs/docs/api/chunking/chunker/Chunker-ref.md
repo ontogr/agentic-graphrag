@@ -14,7 +14,10 @@ Packs the sections of a Document into chunks.
 The chunker walks the sections in reading order. It packs the units of a
 section into a chunk until the next unit would pass `size` tokens. It splits a
 unit that is over `size` on its own, at paragraph, sentence, clause or word
-boundaries. When a section ends and the open chunk holds fewer than `min_size`
+boundaries. A heading waits for the first text of its section and joins that
+text when the headings above it take no more than half of `size` tokens.
+A longer heading stays out of the body and reaches search through its heading
+path. When a section ends and the open chunk holds fewer than `min_size`
 tokens, the chunk goes on into the next section. A table never mixes with text:
 it becomes one chunk, or row groups that each repeat the header row.
 
@@ -108,7 +111,7 @@ size: int = DEFAULT_SIZE
 ## `split` \{#agrag-chunking-chunker-Chunker-split}
 
 ```python
-split(text:str) -> list[TextPiece]
+split(text:str, *, size:int | None = None) -> list[TextPiece]
 ```
 
 Split a text into pieces of at most `size` tokens.
@@ -116,6 +119,7 @@ Split a text into pieces of at most `size` tokens.
 **Parameters:**
 
 - **text** (<code>str</code>) – The text to split.
+- **size** (<code>int | None</code>) – The token budget for this split. None uses `self.size`.
 
 **Returns:**
 

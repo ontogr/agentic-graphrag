@@ -251,6 +251,8 @@ class EvidenceSearchHit(BaseModel):
         content_hash: The full sha256 content hash of the current version.
         location: The offsets or pages of the passage. The passage is a whole
             chunk, so the range can be wider than the text that matched.
+        heading_path: The headings above the passage, from the outermost to the
+            innermost. Empty when the passage has none.
         snippet: The first characters of the passage text.
         score: An ordering value. Higher scores rank first within one result. A
             score is not a confidence, and it is not a probability that the
@@ -264,6 +266,7 @@ class EvidenceSearchHit(BaseModel):
     title: str
     content_hash: str
     location: EvidenceLocation
+    heading_path: list[str] = Field(default_factory=list)
     snippet: str
     score: float
     legs: list[EvidenceSearchLeg]
@@ -297,6 +300,8 @@ class EvidenceSearchResult(BaseModel):
         reranked: True when a reranker reordered the hits. Each hit's score is
             then the cross-encoder score, whose scale differs from the fused
             score.
+        unmatched_scope: Scope keys and prefixes that matched no stored
+            document. It explains an empty result that is caused by a wrong key.
     """
 
     status: EvidenceSearchStatus
@@ -305,6 +310,7 @@ class EvidenceSearchResult(BaseModel):
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
     reranked: bool = False
+    unmatched_scope: list[str] = Field(default_factory=list)
 
 
 class FetchStatus(StrEnum):
@@ -358,6 +364,9 @@ class FetchOutcome(BaseModel):
         title: Stored document title, when readable.
         uri: Valid HTTP(S) source URL, when available.
         location: Passage location, including page provenance when available.
+        heading_path: The headings above the passage, from the outermost to the
+            innermost. For a span, the headings of the chunk where the range
+            starts. Empty when there are none.
         content_hash: The full content hash of the version the text came from.
         status_of_version: Whether that version is current, when text is
             returned.
@@ -380,6 +389,7 @@ class FetchOutcome(BaseModel):
     title: str | None = None
     uri: str | None = None
     location: EvidenceLocation | None = None
+    heading_path: list[str] = Field(default_factory=list)
     content_hash: str | None = None
     status_of_version: VersionStatus | None = None
     observed_activation_seq: int | None = None

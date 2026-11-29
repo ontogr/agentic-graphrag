@@ -273,7 +273,9 @@ class TestBoundedVerification:
             progress = []
 
             class Client:
-                async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+                async def VerifyEntityMatches(  # noqa: N802
+                    self, pairs, type_descriptions, options
+                ):
                     nonlocal active, peak
                     active += 1
                     peak = max(peak, active)
@@ -305,7 +307,9 @@ class TestBoundedVerification:
         )
 
         class Client:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 if pairs[0]["pair_id"] == "0:2":
                     raise RuntimeError("endpoint failed")
                 return [{"pair_id": pairs[0]["pair_id"], "verdict": "match"}]
@@ -331,7 +335,9 @@ class TestBoundedVerification:
         )
 
         class Client:
-            async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+            async def VerifyEntityMatches(  # noqa: N802
+                self, pairs, type_descriptions, options
+            ):
                 return [
                     {
                         "pair_id": pair["pair_id"],

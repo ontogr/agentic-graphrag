@@ -17,8 +17,9 @@ from agrag.common.data_models.evidence import (
     EvidenceKind,
     EvidenceReference,
 )
-from agrag.evidence._shared import scope_node_ids
+from agrag.evidence._shared import ResolvedScope, resolve_document_scope
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
+from agrag.graphdb.base import GraphStore
 
 
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
@@ -65,10 +66,12 @@ def parse_citations(text: str) -> ParsedCitations:
 
 
 async def check_citations(
+    store: GraphStore,
     evidence_ids: Sequence[str],
     fetched_ids: Iterable[str],
     *,
     scope: frozenset[str],
+    timeout: float | None = None,
 ) -> CitationResult:
     """Return one verdict for each cited evidence id, in the order given.
 
@@ -83,15 +86,20 @@ async def check_citations(
     ``partial`` outcome names more text than the caller received.
 
     Args:
+        store: The graph store holding the documents in scope.
         evidence_ids: Evidence ids the answer cites.
         fetched_ids: Evidence ids the caller fetched. A malformed entry is
             ignored.
         scope: Keys of the documents the caller may read.
+        timeout: Server-side transaction timeout in seconds. None uses the
+            server's default.
 
     Returns:
         One check for each cited id, in the same order.
     """
-    allowed = scope_node_ids(scope)
+    resolved = (
+        await resolve_document_scope(store, scope, timeout=timeout) if scope else None
+    )
     fetched_exact: set[str] = set()
     fetched_spans: dict[tuple[UUID, str], list[tuple[int, int]]] = defaultdict(list)
     for evidence_id in fetched_ids:
@@ -108,7 +116,7 @@ async def check_citations(
     checks = [
         CitationCheck(
             cited_id=cited_id,
-            verdict=_verdict(cited_id, allowed, fetched_exact, fetched_spans),
+            verdict=_verdict(cited_id, resolved, fetched_exact, fetched_spans),
         )
         for cited_id in evidence_ids
     ]
@@ -124,7 +132,7 @@ def _span_bounds(reference: EvidenceReference) -> tuple[int, int]:
 
 def _verdict(
     cited_id: str,
-    allowed: frozenset[str],
+    resolved: ResolvedScope | None,
     fetched_exact: set[str],
     fetched_spans: dict[tuple[UUID, str], list[tuple[int, int]]],
 ) -> CitationVerdict:
@@ -133,7 +141,7 @@ def _verdict(
         reference = decode_evidence_id(cited_id)
     except MalformedEvidenceIdError:
         return CitationVerdict.MALFORMED
-    if str(reference.document_node_id) not in allowed:
+    if resolved is None or not resolved.allows(str(reference.document_node_id)):
         return CitationVerdict.UNAVAILABLE
     if cited_id in fetched_exact:
         return CitationVerdict.VALID

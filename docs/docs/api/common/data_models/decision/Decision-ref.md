@@ -17,7 +17,7 @@ One recorded decision of a task.
 - [**choice_key**](#agrag-common-data_models-decision-Decision-choice_key) (<code>str</code>) – The choice inside the task that this decision settles.
 - [**revision**](#agrag-common-data_models-decision-Decision-revision) (<code>int</code>) – 1 for the first decision of a choice, and one more for each
   supersession.
-- [**conclusion**](#agrag-common-data_models-decision-Decision-conclusion) (<code>str</code>) – The conclusion. Never changed after recording.
+- [**conclusion**](#agrag-common-data_models-decision-Decision-conclusion) (<code>str</code>) – The conclusion. Cleared only by redaction.
 - [**rationale**](#agrag-common-data_models-decision-Decision-rationale) (<code>str</code>) – The stated reasoning.
 - [**assumptions**](#agrag-common-data_models-decision-Decision-assumptions) (<code>list\[str\]</code>) – Assumptions the decision relies on.
 - [**open_questions**](#agrag-common-data_models-decision-Decision-open_questions) (<code>list\[str\]</code>) – Questions left open.

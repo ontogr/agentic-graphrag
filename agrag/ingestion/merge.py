@@ -7,7 +7,7 @@ separate step.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
@@ -18,7 +18,11 @@ from pydantic import BaseModel
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.graph_schema import (
+    EntityType,
+    GraphSchema,
+    SchemaTypeDescription,
+)
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import HAS_PART
 from agrag.common.text import normalize_text
@@ -31,6 +35,7 @@ if TYPE_CHECKING:
     from agrag.common.data_models.graph_record import DeferredWrites
     from agrag.graphdb.base import GraphStore, GraphStoreTransaction
     from agrag.llm.baml_client.runtime import BamlCallOptions
+    from agrag.llm.baml_client.types import SchemaTypeInput
 
 
 class PropertyStrategy(StrEnum):
@@ -183,6 +188,7 @@ async def resolve_description(
     settings: Any | None = None,
     client: Any | None = None,
     tracer: Tracer | None = None,
+    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
 ) -> tuple[object, bool, StageFailure | None]:
     """Resolve a description field, trying LLM summarization.
 
@@ -197,6 +203,8 @@ async def resolve_description(
         client: An already-built BAML client for tests.
         tracer: Opens the ``agrag.merge.resolve_description`` span and the
             LLM call spans below it.
+        type_descriptions: Declared entity types for this batch, with their
+            descriptions. Passed to the model as data.
 
     Returns:
         The resolved value, whether it conflicted, and an optional failure.
@@ -245,10 +253,12 @@ async def resolve_description(
                 retry = retry_obj if retry_obj is not None else NO_RETRY
 
             descriptions = [str(candidate) for candidate in distinct]
+            type_inputs = cast("list[SchemaTypeInput]", list(type_descriptions or []))
             result = await call_with_retry(
                 lambda options: active_client.SummarizeDescriptions(
-                    descriptions=descriptions,
-                    baml_options=cast("BamlCallOptions", options),
+                    descriptions,
+                    type_inputs,
+                    cast("BamlCallOptions", options),
                 ),
                 retry,  # type: ignore[misc]
                 options=baml_options,
@@ -278,6 +288,7 @@ async def merge_properties(
     description_settings: Any | None = None,
     description_client: Any | None = None,
     tracer: Tracer | None = None,
+    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
 ) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]:
     """Return field-resolved properties and records of every real conflict.
 
@@ -287,6 +298,8 @@ async def merge_properties(
         description_settings: LLM settings for description summarization.
         description_client: Injected LLM client for tests.
         tracer: Passed to description summarization.
+        type_descriptions: Declared entity types for this batch, with their
+            descriptions. Passed to description summarization.
 
     Returns:
         The resolved properties, conflict records, and optional stage failures.
@@ -307,6 +320,7 @@ async def merge_properties(
                 settings=description_settings,
                 client=description_client,
                 tracer=tracer,
+                type_descriptions=type_descriptions,
             )
             resolved[field_name] = value  # type: ignore[assignment]
             if conflicted:
@@ -443,6 +457,7 @@ async def compute_merge(  # noqa: PLR0912
         description_settings=description_settings,
         description_client=description_client,
         tracer=tracer,
+        type_descriptions=schema.type_descriptions([label]),
     )
     name = resolved_fields.pop("name")
     properties = resolved_fields

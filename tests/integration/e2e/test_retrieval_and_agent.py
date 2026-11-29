@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from dotenv import load_dotenv
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -28,6 +28,7 @@ from agrag.ingestion.graph import Graph
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import make_document
 
@@ -164,6 +165,7 @@ class TestRetrievalE2E:
             ],
             relations=[],
         )
+        await publish_fixture_schema(self.store, self.schema)
         try:
             yield
         finally:
@@ -244,7 +246,9 @@ class TestRetrievalE2E:
             )
         for label in (self.drug_label, self.condition_label):
             await self.store.ensure_fulltext_index(label=label, properties=["name"])
-        await self.store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+        await self.store.ensure_fulltext_index(
+            label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+        )
         # New indexes populate asynchronously; search reports
         # INDEX_NOT_READY until they are ONLINE.
         await await_indexes(self.store)

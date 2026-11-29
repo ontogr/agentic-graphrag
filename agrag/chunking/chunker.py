@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from importlib.metadata import version
 from typing import Any, Literal
 from uuid import UUID
@@ -25,6 +25,7 @@ from agrag.common.data_models.provenance import (
     TextProvenance,
 )
 from agrag.common.data_models.structure import (
+    ancestors,
     chunk_id,
     common_ancestor,
     heading_paths,
@@ -45,6 +46,8 @@ SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # hash of the module source would catch every edit, but it would also change
 # for edits that leave the output alone.
 TABLE_RENDERING_VERSION = 1
+# Bump this number by hand whenever the packing rules change.
+PACKING_VERSION = 2
 CHUNKER_NAME = "section"
 _SEPARATOR = "\n\n"
 _MIN_CHARACTERS_PER_PIECE = 24
@@ -97,8 +100,14 @@ class _Piece:
     is_heading: bool = False
 
 
-def _only_headings(pieces: list[_Piece]) -> bool:
-    return all(piece.is_heading for piece in pieces)
+@lru_cache(maxsize=64)
+def _recursive_splitter(tokenizer: str, size: int) -> Callable[[str], list[Any]]:
+    """Return a cached splitter for one tokenizer and token budget."""
+    return RecursiveChunker(
+        tokenizer=tokenizer,
+        chunk_size=size,
+        min_characters_per_chunk=_MIN_CHARACTERS_PER_PIECE,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +148,10 @@ class Chunker:
     The chunker walks the sections in reading order. It packs the units of a
     section into a chunk until the next unit would pass ``size`` tokens. It splits a
     unit that is over ``size`` on its own, at paragraph, sentence, clause or word
-    boundaries. When a section ends and the open chunk holds fewer than ``min_size``
+    boundaries. A heading waits for the first text of its section and joins that
+    text when the headings above it take no more than half of ``size`` tokens.
+    A longer heading stays out of the body and reaches search through its heading
+    path. When a section ends and the open chunk holds fewer than ``min_size``
     tokens, the chunk goes on into the next section. A table never mixes with text:
     it becomes one chunk, or row groups that each repeat the header row.
 
@@ -172,14 +184,6 @@ class Chunker:
     def _count(self) -> Callable[[str], int]:
         return AutoTokenizer(self.tokenizer).count_tokens
 
-    @cached_property
-    def _splitter(self) -> Callable[[str], list[Any]]:
-        return RecursiveChunker(
-            tokenizer=self.tokenizer,
-            chunk_size=self.size,
-            min_characters_per_chunk=_MIN_CHARACTERS_PER_PIECE,
-        )
-
     @property
     def effective_min_size(self) -> int:
         """Return the merge threshold: ``min_size``, or a quarter of ``size``."""
@@ -197,6 +201,7 @@ class Chunker:
             "tokenizer": self.tokenizer,
             "splitter": SPLITTER_VERSION,
             "tables": TABLE_RENDERING_VERSION,
+            "packing": PACKING_VERSION,
         }
 
     @cached_property
@@ -208,11 +213,12 @@ class Chunker:
         """Return the number of tokens in a text, counted with ``tokenizer``."""
         return self._count(text)
 
-    def split(self, text: str) -> list[TextPiece]:
+    def split(self, text: str, *, size: int | None = None) -> list[TextPiece]:
         """Split a text into pieces of at most ``size`` tokens.
 
         Args:
             text: The text to split.
+            size: The token budget for this split. None uses ``self.size``.
 
         Returns:
             The pieces in order. Each piece's text is a slice of the input text.
@@ -221,6 +227,7 @@ class Chunker:
             ChunkingError: A piece does not match its slice, or the pieces do not
                 join back into the text.
         """
+        budget = self.size if size is None else size
         parts = [
             TextPiece(
                 text=part.text,
@@ -228,7 +235,7 @@ class Chunker:
                 end_index=part.end_index,
                 token_count=part.token_count,
             )
-            for part in self._splitter(text)
+            for part in _recursive_splitter(self.tokenizer, budget)(text)
         ]
         if any(part.text != text[part.start_index : part.end_index] for part in parts):
             raise ChunkingError("the splitter moved text away from its offsets")
@@ -302,39 +309,34 @@ class _Run:
         self._chunks: list[Chunk] = []
         self._placements: list[ChunkPlacement] = []
         self._open: list[_Piece] = []
+        self._pending: list[_Piece] = []
         self._used = 0
         self._orders = EdgeOrders()
 
     def run(self) -> ChunkedDocument:
         chunker = self._chunker
         for i, section in enumerate(self._sections):
+            if self._pending:
+                ancestor_sections = set(ancestors(self._sections, i))
+                self._pending = [
+                    piece
+                    for piece in self._pending
+                    if piece.section in ancestor_sections
+                ]
             if self._open and self._used >= chunker.effective_min_size:
                 self._flush()
             if section.heading:
-                heading = self._split_text(
-                    section.heading,
-                    i,
-                    self._heading_positions[i],
-                    is_heading=True,
-                )
-                for piece in heading:
-                    self._add(piece)
+                self._add_heading(section.heading, i, self._heading_positions[i])
             for j, unit in enumerate(section.units):
                 position = self._unit_positions[i][j]
                 if unit.kind == UnitKind.TABLE:
                     self._flush()
+                    self._pending.clear()
                     self._table(unit, i, j, position)
                 elif unit.text.strip():
-                    pieces = self._split_text(
-                        unit.text,
-                        i,
-                        position,
-                        base=unit.char_start,
-                        pages=unit.pages,
-                    )
-                    for piece in pieces:
-                        self._add(piece)
+                    self._add_text_unit(unit, i, position)
         self._flush()
+        self._pending.clear()
         return ChunkedDocument(chunks=self._chunks, placements=self._placements)
 
     def _split_text(
@@ -343,15 +345,15 @@ class _Run:
         section: int,
         position: int,
         *,
+        size: int,
         base: int | None = None,
         pages: list[PageSpan] | None = None,
-        is_heading: bool = False,
     ) -> list[_Piece]:
         tokens = self._chunker.count_tokens(text)
-        if tokens <= self._chunker.size:
+        if tokens <= size:
             parts = [TextPiece(text, 0, len(text), tokens)]
         else:
-            parts = self._chunker.split(text)
+            parts = self._chunker.split(text, size=size)
         return [
             _Piece(
                 text=part.text,
@@ -361,10 +363,92 @@ class _Run:
                 section=section,
                 position=position,
                 tokens=part.token_count,
-                is_heading=is_heading,
             )
             for part in parts
         ]
+
+    def _add_heading(self, heading: str, section: int, position: int) -> None:
+        """Hold a heading in pending when its lead fits in half a chunk."""
+        tokens = self._chunker.count_tokens(heading)
+        lead = self._lead()
+        if lead + tokens + self._separator_cost <= self._chunker.size // 2:
+            self._pending.append(
+                _Piece(
+                    text=heading,
+                    start=None,
+                    end=None,
+                    pages=[],
+                    section=section,
+                    position=position,
+                    tokens=tokens,
+                    is_heading=True,
+                )
+            )
+
+    def _lead(self) -> int:
+        """Return the token cost of the pending headings before the next text."""
+        return sum(piece.tokens + self._separator_cost for piece in self._pending)
+
+    def _release_pending(self) -> None:
+        """Add held headings to the open chunk, in reading order."""
+        for piece in self._pending:
+            self._add(piece)
+        self._pending.clear()
+
+    def _add_text_unit(self, unit: Unit, section: int, position: int) -> None:
+        """Pack one text unit beside the headings that lead it."""
+        chunker = self._chunker
+        size = chunker.size
+        lead = self._lead()
+        tokens = chunker.count_tokens(unit.text)
+        if self._open and not would_exceed(
+            self._used, lead + tokens + self._separator_cost, size
+        ):
+            self._release_pending()
+            pieces = self._split_text(
+                unit.text,
+                section,
+                position,
+                size=size,
+                base=unit.char_start,
+                pages=unit.pages,
+            )
+        else:
+            if self._open:
+                self._flush()
+            if lead + tokens <= size:
+                self._release_pending()
+                pieces = self._split_text(
+                    unit.text,
+                    section,
+                    position,
+                    size=size,
+                    base=unit.char_start,
+                    pages=unit.pages,
+                )
+            else:
+                pieces = self._split_text(
+                    unit.text,
+                    section,
+                    position,
+                    size=size - lead,
+                    base=unit.char_start,
+                    pages=unit.pages,
+                )
+                if pieces[0].tokens <= size - lead:
+                    self._release_pending()
+                else:
+                    self._pending.clear()
+                    pieces = self._split_text(
+                        unit.text,
+                        section,
+                        position,
+                        size=size,
+                        base=unit.char_start,
+                        pages=unit.pages,
+                    )
+        for piece in pieces:
+            self._add(piece)
 
     def _add(self, piece: _Piece) -> None:
         cost = piece.tokens + (self._separator_cost if self._open else 0)
@@ -392,12 +476,10 @@ class _Run:
         pieces = self._open
         if not pieces:
             return
-        if _only_headings(pieces):
-            # A heading reaches later chunks through their heading path, so a
-            # chunk that holds only headings is dropped rather than emitted.
-            self._open, self._used = [], 0
-            return
         text = _SEPARATOR.join(piece.text for piece in pieces)
+        body_text = _SEPARATOR.join(
+            piece.text for piece in pieces if not piece.is_heading
+        )
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
@@ -410,7 +492,7 @@ class _Run:
                 page_spans=_by_page([span for piece in pieces for span in piece.pages])
             )
         covered = sorted({piece.section for piece in pieces if not piece.is_heading})
-        self._emit(text, provenance, covered, pieces[0].position)
+        self._emit(text, provenance, covered, pieces[0].position, body_text=body_text)
         self._open, self._used = [], 0
 
     def _covered_section_ids(self, covered: list[int]) -> list[UUID]:
@@ -440,6 +522,7 @@ class _Run:
         kind: Literal["text", "table"] = "text",
         *,
         table: UUID | None = None,
+        body_text: str | None = None,
     ) -> None:
         ancestor = None if not covered else common_ancestor(self._sections, covered)
         index = len(self._chunks)
@@ -454,6 +537,7 @@ class _Run:
                 content_hash=self._content_hash,
                 index=index,
                 text=text,
+                body_text=text if body_text is None else body_text,
                 provenance=provenance,
                 heading_path=[] if ancestor is None else self._paths[ancestor],
                 content_kind=kind,

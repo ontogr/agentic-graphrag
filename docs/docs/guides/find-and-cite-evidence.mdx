@@ -51,7 +51,7 @@ async def main() -> None:
             print(outcome.status, outcome.status_of_version, outcome.text)
 
         ok_ids = [o.evidence_id for o in fetched.outcomes if o.status is FetchStatus.OK]
-        checks = await check_citations(ids, ok_ids, scope=scope)
+        checks = await check_citations(store, ids, ok_ids, scope=scope)
         print([(c.cited_id, c.verdict) for c in checks.checks])
     finally:
         await store.close()

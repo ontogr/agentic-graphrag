@@ -191,7 +191,7 @@ class Decision(BaseModel):
         choice_key: The choice inside the task that this decision settles.
         revision: 1 for the first decision of a choice, and one more for each
             supersession.
-        conclusion: The conclusion. Never changed after recording.
+        conclusion: The conclusion. Cleared only by redaction.
         rationale: The stated reasoning.
         assumptions: Assumptions the decision relies on.
         open_questions: Questions left open.

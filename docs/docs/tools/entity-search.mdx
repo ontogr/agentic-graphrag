@@ -95,7 +95,7 @@ An entity hit has these fields.
 | Field | Meaning |
 |---|---|
 | `entity_id` | The id of the entity node. Pass it to `explore_relationships`. |
-| `label` | The schema label the entity was found under. |
+| `label` | The entity's own schema type. An entity whose type was removed shows its nearest declared parent. An unknown `labels` value returns an error that lists the declared labels. |
 | `name` | The entity name. |
 | `properties` | The schema properties of the entity. Internal fields, the embedding, and the source chunk list are left out. |
 | `kind` | `supported` when a current passage mentions the entity, and `unsupported` when only an older version of a document does. |
@@ -103,7 +103,7 @@ An entity hit has these fields.
 | `legs` | The searches that found the entity. |
 | `support` | Up to three passages that mention the entity, each with `evidence_id`, `document_key`, and `location`. |
 
-The result also has `status`, `truncated`, `index_state`, and `failures`, with the same meanings as in the [passage search result](./passage-search.mdx#result). An `unsupported` entity comes back with an empty `support` list. The entity is in the graph, but no current text states it, so treat it as a lead to check.
+The result also has `status`, `truncated`, `index_state`, and `failures`, with the same meanings as in the [passage search result](./passage-search.mdx#result). Its `unmatched_scope` lists scope keys and folder prefixes that matched no stored document. An `unsupported` entity comes back with an empty `support` list. The entity is in the graph, but no current text states it, so treat it as a lead to check.
 
 <details>
 <summary>Full JSON of the first hit</summary>

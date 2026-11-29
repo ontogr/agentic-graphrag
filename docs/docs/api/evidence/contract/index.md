@@ -35,6 +35,7 @@ bounds and description from here, so the three surfaces stay identical.
 - [**ExploreDepth**](ExploreDepth.md) –
 - [**FETCH_EVIDENCE**](FETCH_EVIDENCE.md) –
 - [**FetchMaxChars**](FetchMaxChars.md) –
+- [**GET_SCHEMA**](GET_SCHEMA.md) –
 - [**Labels**](Labels.md) –
 - [**MAX_DEPTH**](MAX_DEPTH.md) –
 - [**MAX_EVIDENCE_IDS**](MAX_EVIDENCE_IDS.md) –

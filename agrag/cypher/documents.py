@@ -4,6 +4,7 @@ from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.decision import HAS_SUPPORT
+from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
     FIGURE_LABEL,
@@ -14,7 +15,23 @@ from agrag.common.data_models.structure import (
 )
 from agrag.common.data_models.task import HISTORY_RECORD_PROPERTY
 from agrag.cypher._pending_filter import pending_filter_clause
-from agrag.cypher.entities import NODE_IDENTITY_LABEL
+from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
+
+
+def document_scope_query() -> str:
+    """Build the read that resolves scope keys and folder prefixes to documents.
+
+    Returns:
+        Parameterized Cypher expecting ``$exact_ids`` (document node ids for
+        exact keys) and ``$prefixes`` (folder prefixes). Each row holds a
+        matching document's ``id`` and ``document_key``.
+    """
+    return (
+        f"MATCH (d:{validate_identifier(DOCUMENT_LABEL)}) "
+        "WHERE d.id IN $exact_ids "
+        "OR any(prefix IN $prefixes WHERE d.document_key STARTS WITH prefix) "
+        "RETURN d.id AS id, d.document_key AS key"
+    )
 
 
 def find_document_query() -> str:
@@ -193,6 +210,23 @@ def flag_decisions_for_activation_query() -> str:
         "WHEN prior_state = 'needs_review' AND prior_reason IS NOT NULL "
         "THEN prior_reason ELSE 'consulted_source_changed' END "
         "RETURN count(DISTINCT d) AS flagged"
+    )
+
+
+def document_list_query() -> str:
+    """Build Cypher reading one summary row per current stored document.
+
+    Returns:
+        Parameterless Cypher with ``document_key``, ``activation_seq`` and
+        ``content_hash`` columns, ordered by document key.
+    """
+    return (
+        f"MATCH (d:{validate_identifier(DOCUMENT_LABEL)}) "
+        f"WHERE {pending_filter_clause('d')} "
+        "RETURN DISTINCT d.document_key AS document_key, "
+        "coalesce(d.activation_seq, 0) AS activation_seq, "
+        "d.current_content_hash AS content_hash "
+        "ORDER BY document_key"
     )
 
 

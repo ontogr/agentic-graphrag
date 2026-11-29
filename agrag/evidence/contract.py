@@ -51,8 +51,9 @@ SearchMode = EvidenceSearchMode
 
 SEARCH_EVIDENCE = (
     "Search the configured documents for passages that match a query, by "
-    "keyword, by meaning, or both. Each hit carries an evidence id and a "
-    "snippet. A score orders hits and is not a confidence. No hits does not "
+    "keyword, by meaning, or both. Each hit carries an evidence id, a snippet "
+    "and the heading path above it. A score orders hits and is not a confidence. "
+    "No hits does not "
     "prove that the documents lack the information. Use this tool for "
     "passages. Use entity_search when the question names a thing, and "
     "search_themes for broad questions that span many documents. Pass the "
@@ -106,6 +107,13 @@ CHECK_CITATIONS = (
     "session, within the configured scope. A valid verdict shows "
     "traceability only; it does not show that the text supports the claim. "
     "not_fetched means the id was not fetched."
+)
+GET_SCHEMA = (
+    "Return the schema stored in the graph: entity types with their parents "
+    "and descriptions, and relation types with their patterns and "
+    "descriptions. Use it to choose valid label and relation type names for "
+    "entity_search and explore_relationships. The schema changes only when "
+    "the graph is opened or updated."
 )
 
 

@@ -23,6 +23,8 @@ The result of one search call.
 - [**reranked**](#agrag-common-data_models-evidence-EvidenceSearchResult-reranked) (<code>bool</code>) – True when a reranker reordered the hits. Each hit's score is
   then the cross-encoder score, whose scale differs from the fused
   score.
+- [**unmatched_scope**](#agrag-common-data_models-evidence-EvidenceSearchResult-unmatched_scope) (<code>list\[str\]</code>) – Scope keys and prefixes that matched no stored
+  document. It explains an empty result that is caused by a wrong key.
 
 ## `failures` \{#agrag-common-data_models-evidence-EvidenceSearchResult-failures}
 
@@ -58,4 +60,10 @@ status: EvidenceSearchStatus
 
 ```python
 truncated: bool = False
+```
+
+## `unmatched_scope` \{#agrag-common-data_models-evidence-EvidenceSearchResult-unmatched_scope}
+
+```python
+unmatched_scope: list[str] = Field(default_factory=list)
 ```

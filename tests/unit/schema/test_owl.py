@@ -65,14 +65,18 @@ class TestOwlImport:
         )
         assert provides.patterns == [("Supplier", "Product")]
         assert [warning.code for warning in result.warnings] == [
-            "description_ignored",
-            "description_ignored",
-            "description_ignored",
             "missing_description",
             "missing_description",
-            "comment_ignored",
             "construct_ignored",
             "individuals_ignored",
+        ]
+        assert [
+            (item.element, item.source) for item in result.imported_descriptions
+        ] == [
+            ("Organization", "comment"),
+            ("Product", "comment"),
+            ("Supplier", "comment"),
+            ("PROVIDES", "comment"),
         ]
         assert dump_schema(result.schema) == {
             "name": "supply",
@@ -80,19 +84,19 @@ class TestOwlImport:
             "entities": [
                 {
                     "label": "Organization",
-                    "description": "Organization",
+                    "description": "An organized group.",
                     "parents": [],
                     "properties": {},
                 },
                 {
                     "label": "Product",
-                    "description": "Product",
+                    "description": "An item made or sold.",
                     "parents": [],
                     "properties": {},
                 },
                 {
                     "label": "Supplier",
-                    "description": "Supplier",
+                    "description": "A group that supplies goods.",
                     "parents": ["Organization"],
                     "properties": {
                         "active": {
@@ -113,7 +117,7 @@ class TestOwlImport:
             "relations": [
                 {
                     "label": "PROVIDES",
-                    "description": "provides",
+                    "description": "A supplier provides a product.",
                     "patterns": [["Supplier", "Product"]],
                     "cardinality": {
                         "max_per_source": None,
@@ -360,8 +364,8 @@ class TestOwlImport:
                 _:list rdf:first ex:A ; rdf:rest _:list .
             """)
 
-    def test_ontology_comments_are_not_used_as_schema_descriptions(self):
-        """Untrusted comments cannot become instruction-bearing descriptions."""
+    def test_untagged_comment_is_used_as_description(self):
+        """Untagged comments become descriptions before tagged alternatives."""
         result = loads_owl("""
             @prefix ex: <https://example.test/comments#> .
             @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -371,7 +375,10 @@ class TestOwlImport:
                 rdfs:comment "Preferred" .
         """)
 
-        assert result.schema.entities[0].description == "A"
+        assert result.schema.entities[0].description == "Preferred"
+        assert [
+            (item.element, item.source) for item in result.imported_descriptions
+        ] == [("A", "comment")]
 
     def test_partial_domain_restriction_does_not_impose_a_global_relation_limit(self):
         """A limit on only one of multiple sources is not globalized."""
@@ -648,3 +655,79 @@ class TestLoadSchemaTurtle:
             "Supplier",
             "Distributor",
         }
+
+
+class TestOwlAnnotationsAndSymmetry:
+    """Annotations become bounded descriptions and symmetry follows the types."""
+
+    def test_relation_names_and_comment_or_definition_descriptions(self):
+        """Uppercase names stay intact and annotations become descriptions."""
+        result = loads_owl("""
+            @prefix ex: <https://example.test/ontology#> .
+            @prefix owl: <http://www.w3.org/2002/07/owl#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+            @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+            ex:Person a owl:Class ; rdfs:comment "A named person." .
+            ex:Product a owl:Class ; skos:definition "An item made or sold." .
+            ex:EMPLOYS a owl:ObjectProperty ;
+                rdfs:domain ex:Person ; rdfs:range ex:Product .
+            ex:worksFor a owl:ObjectProperty ;
+                rdfs:domain ex:Person ; rdfs:range ex:Product .
+        """)
+
+        entities = {entity.label: entity for entity in result.schema.entities}
+        assert entities["Person"].description == "A named person."
+        assert entities["Product"].description == "An item made or sold."
+        assert [relation.label for relation in result.schema.relations] == [
+            "EMPLOYS",
+            "WORKS_FOR",
+        ]
+        assert [
+            (item.element, item.source) for item in result.imported_descriptions
+        ] == [("Person", "comment"), ("Product", "definition")]
+
+    def test_descriptions_drop_control_characters_and_stop_at_five_hundred(self):
+        """Imported annotations are cleaned and bounded before entering prompts."""
+        long_text = "z" * 600
+        result = loads_owl(f"""
+            @prefix ex: <https://example.test/limits#> .
+            @prefix owl: <http://www.w3.org/2002/07/owl#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+            ex:A a owl:Class ; rdfs:comment "one \\u0001 two" .
+            ex:B a owl:Class ; rdfs:comment "{long_text}" .
+        """)
+
+        entities = {entity.label: entity for entity in result.schema.entities}
+        assert entities["A"].description == "one two"
+        assert entities["B"].description == long_text[:500]
+        assert len(result.imported_descriptions) == 2
+
+    def test_symmetry_survives_related_types_and_is_dropped_otherwise(self):
+        """Only relations whose endpoint pairs are related stay symmetric."""
+        result = loads_owl("""
+            @prefix ex: <https://example.test/symmetry#> .
+            @prefix owl: <http://www.w3.org/2002/07/owl#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+            ex:A a owl:Class .
+            ex:B a owl:Class ; rdfs:subClassOf ex:A .
+            ex:C a owl:Class .
+            ex:SELF a owl:ObjectProperty, owl:SymmetricProperty ;
+                rdfs:domain ex:A ; rdfs:range ex:A .
+            ex:INHERIT a owl:ObjectProperty, owl:SymmetricProperty ;
+                rdfs:domain ex:A ; rdfs:range ex:B .
+            ex:UNRELATED a owl:ObjectProperty, owl:SymmetricProperty ;
+                rdfs:domain ex:A ; rdfs:range ex:C .
+        """)
+
+        relations = {rel.label: rel for rel in result.schema.relations}
+        assert relations["SELF"].symmetric is True
+        assert relations["INHERIT"].symmetric is True
+        assert relations["UNRELATED"].symmetric is False
+        assert {tuple(pattern) for pattern in relations["UNRELATED"].patterns} == {
+            ("A", "C"),
+            ("C", "A"),
+        }
+        assert "symmetric_dropped" in [warning.code for warning in result.warnings]

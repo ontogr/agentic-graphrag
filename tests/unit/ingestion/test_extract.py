@@ -1190,7 +1190,7 @@ class TestBAMLExtractor:
             "property",
         )
         assert (candidate.text, candidate.source_text) == ("9", "Ada")
-        assert candidate.confidence == 0.0
+        assert candidate.confidence is None
         assert candidate.chunk_id == chunk.id
         assert result.entities[0].properties == {"role": "engineer"}
 
@@ -1393,7 +1393,8 @@ class TestBAMLExtractor:
         )
         prompt = await _render_prompt(client)
 
-        assert "relations:" not in prompt
+        assert "  relations: [" not in prompt
+        assert "ExtractedRelationLabel" not in prompt
         assert "label: ," not in prompt
         assert [entity.text for entity in result.entities] == ["Ada"]
         assert result.relations == []
@@ -1823,3 +1824,24 @@ class TestHeadingContext:
 
         assert prompt.count("--- END TEXT ---") == 1
         assert "--- BEGIN SECTION (untrusted context) ---" in prompt
+
+    async def test_baml_reply_with_proposals_saves_a_candidate(self) -> None:
+        """The parser accepts proposal lists and the reply conversion saves them."""
+        reply = json.dumps(
+            {
+                "entities": [{"label": "Person", "text": "Ada"}],
+                "relations": [],
+                "proposed_entities": [{"label": "Product", "text": "Widget"}],
+                "proposed_relations": [],
+            }
+        )
+
+        result = await _extract(reply, "Ada built Widget.", _KNOWS_SCHEMA)
+
+        [candidate] = result.candidates
+        assert (candidate.kind, candidate.label, candidate.reason) == (
+            "entity",
+            "Product",
+            "proposed_type",
+        )
+        assert candidate.confidence is None

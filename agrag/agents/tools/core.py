@@ -7,11 +7,7 @@ from uuid import UUID
 
 from agrag.agents.middleware import RunState, record_event_or_flag
 from agrag.agents.tracing import tool_span_context
-from agrag.common.data_models.decision import (
-    DecisionSupportInput,
-    DocumentSupportInput,
-    SupportInput,
-)
+from agrag.common.data_models.decision import DocumentSupportInput, SupportInput
 from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     FetchOutcome,
@@ -69,7 +65,30 @@ from agrag.evidence.rerank import Reranker
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.retrieval import RetrievalSettings
+from agrag.schema.errors import UnknownSchemaNameError
 from agrag.vectordb.base import VectorStore
+
+
+_SUPPORT_REFUSAL_MESSAGES = {
+    "support_not_fetched": "A decision support was not fetched in this session.",
+    "support_not_current": "A decision support cites a superseded passage.",
+    "support_needs_review": "A decision support needs review before it can be cited.",
+    "support_decision_not_active": "A decision support is no longer active.",
+    "support_decision_not_found": "A decision support could not be found.",
+    "support_invalid": "A step result basis does not match its supports.",
+}
+
+
+def _refusal_message(error: str | None) -> str | None:
+    """Return a model-facing message for a support refusal, or None."""
+    if error is None:
+        return None
+    return _SUPPORT_REFUSAL_MESSAGES.get(error)
+
+
+def _note_read_keys(run_state: RunState, keys: Sequence[str | None]) -> None:
+    """Record the document keys of text delivered to the run."""
+    run_state.read_document_keys.update(key for key in keys if key)
 
 
 def make_core_tools(  # noqa: PLR0915
@@ -92,6 +111,7 @@ def make_core_tools(  # noqa: PLR0915
     """Bind evidence, history, and decision tools to one trusted task scope."""
     from langchain_core.tools import tool  # noqa: PLC0415
 
+    bound_task_name = task_name
     run_state = RunState(
         max_tool_calls=max_tool_calls,
         fetched_ids=fetched_ids,
@@ -108,6 +128,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find in-scope source passages and return their evidence ids."""
@@ -128,6 +149,7 @@ def make_core_tools(  # noqa: PLR0915
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated
             )
+            _note_read_keys(run_state, [hit.document_key for hit in found.hits])
             return found.model_dump_json()
 
     search_evidence_tool.handle_validation_error = validation_message
@@ -138,6 +160,7 @@ def make_core_tools(  # noqa: PLR0915
     async def fetch_evidence_tool(
         evidence_ids: EvidenceIds,
         max_chars: FetchMaxChars = None,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Fetch exact passage text for evidence ids returned by discovery."""
@@ -168,13 +191,16 @@ def make_core_tools(  # noqa: PLR0915
                     FetchStatus.PARTIAL,
                 }:
                     run_state.retrieval_failed = True
+            _note_read_keys(
+                run_state, [outcome.document_key for outcome in result.outcomes]
+            )
             valid_ids = [
                 o.evidence_id for o in result.outcomes if o.status is FetchStatus.OK
             ]
             if valid_ids:
                 await record_event_or_flag(
                     history,
-                    task_name,
+                    task_name or bound_task_name,
                     run_state,
                     EventKind.NOTE,
                     name="fetched_evidence",
@@ -185,11 +211,12 @@ def make_core_tools(  # noqa: PLR0915
     fetch_evidence_tool.handle_validation_error = validation_message
 
     @tool("navigate_document_tree", description=NAVIGATE_DOCUMENT_TREE)
-    async def navigate_evidence(
+    async def navigate_evidence(  # noqa: PLR0917
         evidence_id: EvidenceId,
         relation: NavigationRelation,
         limit: SearchLimit = DEFAULT_NAV_LIMIT,
         max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Read nearby passages in the same document version."""
@@ -206,67 +233,92 @@ def make_core_tools(  # noqa: PLR0915
             run_state.retrieval_failed |= (
                 result.status.value == "failed" or result.truncated
             )
+            _note_read_keys(run_state, [item.document_key for item in result.items])
             return result.model_dump_json()
 
     navigate_evidence.handle_validation_error = validation_message
 
     @tool("entity_search", description=ENTITY_SEARCH)
-    async def search_entities(
+    async def search_entities(  # noqa: PLR0917
         query: Query,
         labels: Labels = None,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
         """Find entities whose names match the query and show source support."""
         with tool_span_context(callbacks):
-            result = await entity_search(
-                graph_store,
-                embedder,
-                query,
-                scope=scope,
-                labels=labels,
-                mode=mode,
-                limit=limit,
-                support_limit=support_limit,
-                vector_store=vector_store,
-                settings=retrieval_settings,
-                timeout=timeout,
-            )
+            try:
+                result = await entity_search(
+                    graph_store,
+                    embedder,
+                    query,
+                    scope=scope,
+                    labels=labels,
+                    mode=mode,
+                    limit=limit,
+                    support_limit=support_limit,
+                    vector_store=vector_store,
+                    settings=retrieval_settings,
+                    timeout=timeout,
+                )
+            except UnknownSchemaNameError as exc:
+                return str(exc)
             run_state.retrieval_failed |= (
                 result.status.value not in {"ok", "no_match", "empty_scope"}
                 or result.truncated
+            )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for hit in result.hits
+                    for passage in hit.support
+                ],
             )
             return result.model_dump_json()
 
     search_entities.handle_validation_error = validation_message
 
     @tool("explore_relationships", description=EXPLORE_RELATIONSHIPS)
-    async def explore_relationships_tool(
+    async def explore_relationships_tool(  # noqa: PLR0917
         entity_id: EntityId,
         depth: ExploreDepth = 1,
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
+        task_name: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
         """Explore supported relations around an entity within fixed bounds."""
         with tool_span_context(callbacks):
-            result = await explore_relationships(
-                graph_store,
-                entity_id,
-                scope=scope,
-                relation_types=relation_types,
-                depth=depth,
-                max_nodes=max_nodes,
-                max_edges=max_edges,
-                timeout=timeout,
-            )
+            try:
+                result = await explore_relationships(
+                    graph_store,
+                    entity_id,
+                    scope=scope,
+                    relation_types=relation_types,
+                    depth=depth,
+                    max_nodes=max_nodes,
+                    max_edges=max_edges,
+                    timeout=timeout,
+                )
+            except UnknownSchemaNameError as exc:
+                return str(exc)
             run_state.retrieval_failed |= result.status.value == "failed" or bool(
                 result.truncated_by
+            )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for edge in result.edges
+                    for passage in edge.evidence
+                ],
             )
             return result.model_dump_json()
 
@@ -277,6 +329,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        task_name: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find themes that span many documents, with their supporting passages."""
@@ -296,6 +349,14 @@ def make_core_tools(  # noqa: PLR0915
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated
             )
+            _note_read_keys(
+                run_state,
+                [
+                    passage.document_key
+                    for theme in found.themes
+                    for passage in theme.passages
+                ],
+            )
             return found.model_dump_json()
 
     search_themes_tool.handle_validation_error = validation_message
@@ -308,7 +369,7 @@ def make_core_tools(  # noqa: PLR0915
         """Check that evidence ids were fetched in the permitted scope."""
         with tool_span_context(callbacks):
             result = await check_citations(
-                evidence_ids, run_state.fetched_ids, scope=scope
+                graph_store, evidence_ids, run_state.fetched_ids, scope=scope
             )
             return result.model_dump_json()
 
@@ -334,8 +395,6 @@ def make_core_tools(  # noqa: PLR0915
         A completed step requires result text that fits the event payload limit.
         Later runs reuse that result instead of repeating the completed work.
         """
-        if not await _support_inputs_are_current(decisions, supports or []):
-            return "A decision support is missing, inactive, or needs review."
         result_seq = None
         if state is StepState.COMPLETED:
             if not result:
@@ -364,12 +423,15 @@ def make_core_tools(  # noqa: PLR0915
                 result_event_seq=result_seq,
                 result_basis=result_basis,
                 supports=supports or [],
-                fetched_evidence=_current_fetches(run_state),
+                fetched_evidence=list(run_state.fetches.values()),
             )
         except Exception as exc:
             run_state.fail_recording(f"set_step {name}: {exc!r}")
             raise RuntimeError(f"Step {name!r} could not be recorded.") from exc
         if not outcome.recorded:
+            message = _refusal_message(outcome.error.value if outcome.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"set_step {name}: {outcome.error}")
             raise RuntimeError(f"Step {name!r} could not be recorded: {outcome.error}.")
         if state is StepState.IN_PROGRESS:
@@ -388,9 +450,7 @@ def make_core_tools(  # noqa: PLR0915
         open_questions: list[str] | None = None,
     ) -> str:
         """Record a decision with typed source and decision supports."""
-        if not await _support_inputs_are_current(decisions, supports):
-            return "A decision support is missing, inactive, or needs review."
-        fetched = _current_fetches(run_state)
+        fetched = list(run_state.fetches.values())
         result = await decisions.record_decision(
             task_name,
             choice_key,
@@ -403,6 +463,9 @@ def make_core_tools(  # noqa: PLR0915
             open_questions=open_questions or [],
         )
         if not result.recorded:
+            message = _refusal_message(result.error.value if result.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"record_decision: {result.error}")
         return result.model_dump_json()
 
@@ -417,9 +480,7 @@ def make_core_tools(  # noqa: PLR0915
         open_questions: list[str] | None = None,
     ) -> str:
         """Replace a decision with a supported conclusion."""
-        if not await _support_inputs_are_current(decisions, supports):
-            return "A decision support is missing, inactive, or needs review."
-        fetched = _current_fetches(run_state)
+        fetched = list(run_state.fetches.values())
         try:
             old_id = UUID(decision_id)
         except ValueError:
@@ -436,6 +497,9 @@ def make_core_tools(  # noqa: PLR0915
             open_questions=open_questions or [],
         )
         if not result.recorded:
+            message = _refusal_message(result.error.value if result.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"supersede_decision: {result.error}")
         return result.model_dump_json()
 
@@ -539,7 +603,11 @@ def make_core_tools(  # noqa: PLR0915
         except ValueError:
             return "decision_id must be a UUID."
         supports = [DocumentSupportInput(evidence_id=item) for item in evidence_ids]
-        fetched = _current_fetches(run_state, evidence_ids)
+        fetched = [
+            run_state.fetches[item]
+            for item in evidence_ids
+            if item in run_state.fetches
+        ]
         outcome = await decisions.reaffirm_decision(
             parsed_id,
             supports,
@@ -547,6 +615,9 @@ def make_core_tools(  # noqa: PLR0915
             explanation=explanation,
         )
         if not outcome.recorded:
+            message = _refusal_message(outcome.error.value if outcome.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"reaffirm_decision: {outcome.error}")
         return outcome.model_dump_json()
 
@@ -581,41 +652,3 @@ def make_core_tools(  # noqa: PLR0915
         reaffirm_decision,
         continue_decision_review,
     ], run_state
-
-
-def _current_fetches(
-    state: RunState, evidence_ids: Sequence[str] | None = None
-) -> list[FetchOutcome]:
-    """Return only complete fetches of current document versions."""
-    ids = evidence_ids if evidence_ids is not None else state.fetched_ids
-    return [
-        state.fetches[item]
-        for item in ids
-        if item in state.fetches
-        and state.fetches[item].status is FetchStatus.OK
-        and state.fetches[item].status_of_version is not None
-        and state.fetches[item].status_of_version.value == "current"
-    ]
-
-
-async def _support_inputs_are_current(
-    decisions: DecisionTraces, supports: Sequence[SupportInput]
-) -> bool:
-    """Reject decision dependencies that are not active and fully current."""
-    for support in supports:
-        if not isinstance(support, DecisionSupportInput):
-            continue
-        try:
-            decision_id = UUID(support.decision_id)
-        except ValueError:
-            return False
-        lookup = await decisions.get_decision(decision_id)
-        decision = lookup.decision
-        if (
-            decision is None
-            or decision.status.value != "active"
-            or decision.review_state.value != "clear"
-            or any(not item.current for item in decision.supports)
-        ):
-            return False
-    return True

@@ -23,7 +23,7 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
     value: StreamStateValueT
     state: typing_extensions.Literal["Pending", "Incomplete", "Complete"]
 # #########################################################################
-# Generated classes (8)
+# Generated classes (11)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -39,6 +39,17 @@ class BAMLExtractedRelation(BaseModel):
 class BAMLExtractionResult(BaseModel):
     model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
+    proposed_entities: typing.List["BAMLProposedEntity"]
+    proposed_relations: typing.List["BAMLProposedRelation"]
+
+class BAMLProposedEntity(BaseModel):
+    label: typing.Optional[str] = None
+    text: typing.Optional[str] = None
+
+class BAMLProposedRelation(BaseModel):
+    label: typing.Optional[str] = None
+    source_text: typing.Optional[str] = None
+    target_text: typing.Optional[str] = None
 
 class CandidateEntity(BaseModel):
     label: typing.Optional[str] = None
@@ -59,9 +70,11 @@ class CommunityReport(BaseModel):
 class EntityPairInput(BaseModel):
     pair_id: typing.Optional[str] = None
     entity_a: typing.Optional[str] = None
+    label_a: typing.Optional[str] = None
     context_a: typing.Optional[str] = None
     neighbors_a: typing.List[str]
     entity_b: typing.Optional[str] = None
+    label_b: typing.Optional[str] = None
     context_b: typing.Optional[str] = None
     neighbors_b: typing.List[str]
     similarity: typing.Optional[float] = None
@@ -71,13 +84,17 @@ class MatchVerdict(BaseModel):
     reasoning: typing.Optional[str] = None
     verdict: typing.Optional[typing.Union[typing_extensions.Literal['match'], typing_extensions.Literal['no_match'], typing_extensions.Literal['uncertain']]] = None
 
+class SchemaTypeInput(BaseModel):
+    name: typing.Optional[str] = None
+    description: typing.Optional[str] = None
+
 # #########################################################################
 # Generated type aliases (0)
 # #########################################################################
 
 
 # #########################################################################
-# Model rebuilds (8)
+# Model rebuilds (11)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -86,8 +103,11 @@ class MatchVerdict(BaseModel):
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()
+BAMLProposedEntity.model_rebuild()
+BAMLProposedRelation.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()
 EntityPairInput.model_rebuild()
 MatchVerdict.model_rebuild()
+SchemaTypeInput.model_rebuild()

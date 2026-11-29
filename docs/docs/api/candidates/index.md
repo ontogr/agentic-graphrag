@@ -32,5 +32,6 @@ Review extraction candidates and prepare schema patches.
 - [**prune_candidates**](review/prune_candidates.md) – Count or delete groups matching the selected prune criteria.
 - [**read_patch**](patch/read_patch.md) – Read a JSON file and validate it as a schema patch.
 - [**reject_candidates**](review/reject_candidates.md) – Reject selected candidate groups and retain them as suppression records.
+- [**relabel_candidates**](review/relabel_candidates.md) – Rename pending candidate groups and matching unresolved entity endpoints.
 - [**search_candidates**](search/search_candidates.md) – Find candidates whose label or text holds any word of the query.
 - [**write_patch**](patch/write_patch.md) – Write the patch as indented JSON, refusing replacement by default.
