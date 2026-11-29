@@ -103,8 +103,8 @@ Read events of a task in sequence order, one page at a time.
 
 **Returns:**
 
-- <code>[EventPage](../../common/data_models/task/EventPage.md)</code> – The page. When the task does not exist, `found` is false and the
-- <code>[EventPage](../../common/data_models/task/EventPage.md)</code> – page is empty.
+- <code>[EventPage](../../common/data_models/task/EventPage.md)</code> – The page. When the task is absent or hidden by the scope, `found`
+- <code>[EventPage](../../common/data_models/task/EventPage.md)</code> – is false and the page is empty.
 
 ## `list_steps` \{#agrag-history-tasks-ConversationHistory-list_steps}
 

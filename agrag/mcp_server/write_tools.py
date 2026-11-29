@@ -470,7 +470,7 @@ def register_write_tools(  # noqa: PLR0915
     async def task_deletion_preview(
         task_name: str, include_decisions: bool
     ) -> tuple[str, str]:
-        """Describe the task to delete and bind approval to its current view."""
+        """Describe the task to delete and bind approval to its stored id and view."""
         lookup = await history.get_task(task_name)
         if not lookup.found or lookup.view is None:
             raise ToolError("task not found")
@@ -524,9 +524,13 @@ def register_write_tools(  # noqa: PLR0915
         """Delete a task after the client confirms the change."""
         _require_writable(settings)
 
-        async def apply(_revision: str) -> RetentionResult:
+        async def apply(revision: str) -> RetentionResult:
+            task_id = json.loads(revision).get("task_id")
             return await retention.delete_task(
-                task_name, include_decisions=include_decisions, request_id=request_id
+                task_name,
+                include_decisions=include_decisions,
+                request_id=request_id,
+                expected_task_id=task_id,
             )
 
         return await run_destructive(

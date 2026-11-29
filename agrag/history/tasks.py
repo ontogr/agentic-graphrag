@@ -78,6 +78,7 @@ from agrag.cypher.history import (
     union_task_read_decision_ids_query,
     union_task_read_keys_query,
     upsert_step_query,
+    visible_task_by_id_query,
 )
 from agrag.cypher.scope import scope_parameters
 from agrag.decisions import (
@@ -229,6 +230,21 @@ def _digest(operation: str, arguments: Mapping[str, Any]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+async def _find_task_row(
+    reader: _Reader,
+    project_id: str,
+    name: str,
+    *,
+    scope: DocumentScope | None = None,
+) -> dict[str, Any] | None:
+    """Read the row of one task by name, including its scope visibility."""
+    rows = await reader.execute_read(
+        find_task_query(),
+        {"project_id": project_id, "name": name, **scope_parameters(scope)},
+    )
+    return rows[0] if rows else None
+
+
 async def _find_task(
     reader: _Reader,
     project_id: str,
@@ -242,15 +258,10 @@ async def _find_task(
     A reader skips a task hidden by the scope. A writer asks for the row without
     that filter so a hidden task still blocks a duplicate name.
     """
-    rows = await reader.execute_read(
-        find_task_query(),
-        {"project_id": project_id, "name": name, **scope_parameters(scope)},
-    )
-    if not rows:
+    row = await _find_task_row(reader, project_id, name, scope=scope)
+    if row is None or (visible_only and not row["visible"]):
         return None
-    if visible_only and not rows[0]["visible"]:
-        return None
-    return Task.model_validate(rows[0])
+    return Task.model_validate(row)
 
 
 class ConversationHistory:
@@ -631,7 +642,7 @@ class ConversationHistory:
             conflicts=conflicts,
             conflicts_truncated=len(conflict_keys) > 10,
         )
-        return TaskLookup(found=True, view=view)
+        return TaskLookup(found=True, view=view, task_id=str(task.id))
 
     async def list_steps(
         self,
@@ -726,8 +737,8 @@ class ConversationHistory:
             limit: Maximum events in the page, between 1 and 200.
 
         Returns:
-            The page. When the task does not exist, ``found`` is false and the
-            page is empty.
+            The page. When the task is absent or hidden by the scope, ``found``
+            is false and the page is empty.
         """
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -742,9 +753,21 @@ class ConversationHistory:
                 "task_id": str(task.id),
                 "after_seq": max(0, after_seq),
                 "limit": size + 1,
+                **scope_parameters(self._scope),
             },
         )
         events = [Event.model_validate(row) for row in rows[:size]]
+        if not events:
+            visible = await self._store.execute_read(
+                visible_task_by_id_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_id": str(task.id),
+                    **scope_parameters(self._scope),
+                },
+            )
+            if not visible or not visible[0]["visible"]:
+                return EventPage(found=False, events=[], truncated=False)
         truncated = len(rows) > size
         return EventPage(
             found=True,
@@ -762,7 +785,12 @@ class ConversationHistory:
             return EventLookup(found=False)
         rows = await self._store.execute_read(
             event_by_seq_query(),
-            {"project_id": self._project_id, "task_id": str(task.id), "seq": seq},
+            {
+                "project_id": self._project_id,
+                "task_id": str(task.id),
+                "seq": seq,
+                **scope_parameters(self._scope),
+            },
         )
         return EventLookup(
             found=bool(rows), event=Event.model_validate(rows[0]) if rows else None
@@ -857,8 +885,10 @@ class ConversationHistory:
             raise _WriteRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
         if claim["result_json"] is not None:
             result_json = await _replay_result_json(
-                tx, self._project_id, operation, claim
+                tx, self._project_id, operation, claim, scope=self._scope
             )
+            if result_json is None:
+                return result_type(recorded=False, error=WriteErrorCode.TASK_NOT_FOUND)
             return result_type.model_validate_json(result_json)
         result = await effect(tx)
         task_id = None
@@ -886,12 +916,14 @@ class ConversationHistory:
     async def _create_task_effect(
         self, tx: GraphStoreTransaction, task_name: str, goal: str
     ) -> CreateTaskResult:
-        """Create the task, or return the existing one when the goal matches."""
-        existing = await _find_task(tx, self._project_id, task_name, visible_only=False)
+        """Create the task, or return an existing visible one with the same goal."""
+        existing = await _find_task_row(
+            tx, self._project_id, task_name, scope=self._scope
+        )
         if existing is not None:
-            if existing.goal != goal:
+            if existing["goal"] != goal or not existing["visible"]:
                 raise _WriteRefusedError(WriteErrorCode.TASK_EXISTS)
-            return CreateTaskResult(recorded=True, task=existing)
+            return CreateTaskResult(recorded=True, task=Task.model_validate(existing))
         task_id = _uuid(self._project_id, task_name)
         created_at = datetime.now(UTC)
         await tx.execute_write(
