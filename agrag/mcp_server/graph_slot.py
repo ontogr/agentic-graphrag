@@ -14,7 +14,7 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
-from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
+from agrag.schema.stored import read_stored_schema
 from agrag.vectordb.base import VectorStore
 
 
@@ -69,8 +69,8 @@ class GraphSlot:
             schema: The schema to publish.
             replace_schema: Accept a change that removes or tightens the stored
                 schema. False refuses such a change.
-            expected_fingerprint: Fingerprint the stored schema must still
-                have when the install takes the lock. None skips the check.
+            expected_fingerprint: Fingerprint the stored schema must still have
+                when the publication commits. None publishes over any schema.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
@@ -78,16 +78,11 @@ class GraphSlot:
             StaleSchemaError: The stored schema is not the expected one.
         """
         async with self._lock:
-            if expected_fingerprint is not None:
-                stored = await read_stored_schema(self._store)
-                current = (
-                    stored_schema_fingerprint(stored) if stored is not None else ""
-                )
-                if current != expected_fingerprint:
-                    raise StaleSchemaError(
-                        expected=expected_fingerprint, current=current or None
-                    )
-            self._graph = await self._open(schema, replace_schema=replace_schema)
+            self._graph = await self._open(
+                schema,
+                replace_schema=replace_schema,
+                expect_fingerprint=expected_fingerprint,
+            )
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -125,6 +120,7 @@ class GraphSlot:
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
+        expect_fingerprint: str | None = None,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
@@ -141,5 +137,6 @@ class GraphSlot:
                 extraction_settings=ExtractionSettings(mode="gliner"),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
+                expect_fingerprint=expect_fingerprint,
                 close_stores_on_error=False,
             )
