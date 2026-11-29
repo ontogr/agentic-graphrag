@@ -386,7 +386,7 @@ class TestCandidatesE2E:
     async def test_llm_reply_saves_rejected_pair_and_proposed_type(
         self, env: _Env
     ) -> None:
-        """A rejected pair and a grounded proposal become one candidate each."""
+        """Rejected pairs and grounded proposals are saved and counted once."""
         graph = await self._llm_graph(
             env,
             _llm_reply(
@@ -394,7 +394,10 @@ class TestCandidatesE2E:
                     (env.person, "Alice"),
                     (env.organization, "Acme"),
                 ],
-                relations=[(env.relation, "Alice", "Acme")],
+                relations=[
+                    (env.relation, "Alice", "Acme"),
+                    (env.relation, "Alice", "Widget"),
+                ],
                 proposed_entities=[("Product", "Widget")],
             ),
         )
@@ -408,18 +411,21 @@ class TestCandidatesE2E:
         )
 
         relation_rows = await env.rows()
-        assert [(row["reason"], row["source"]) for row in relation_rows] == [
-            ("off_pattern", "Alice")
+        assert sorted((row["reason"], row["source"]) for row in relation_rows) == [
+            ("off_pattern", "Alice"),
+            ("proposed_type", "Alice"),
         ]
         entity_rows = await env.store.execute_read(
             "MATCH (c:Candidate {label: 'Product'}) "
             "RETURN c.reason AS reason, c.text AS text"
         )
         assert entity_rows == [{"reason": "proposed_type", "text": "Widget"}]
-        assert added.extraction.candidates_written == 2
-        assert ("relation", "off_pattern", 1) in [
-            (item.kind, item.reason, item.count) for item in added.extraction.dropped
-        ]
+        assert added.extraction.candidates_written == 3
+        assert sorted(
+            (item.reason, item.count)
+            for item in added.extraction.dropped
+            if item.kind == "relation"
+        ) == [("off_pattern", 1), ("proposed_type", 1)]
 
     async def test_escalation_keeps_proposals_when_llm_has_no_known_entity(
         self, env: _Env

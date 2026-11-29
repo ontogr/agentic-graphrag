@@ -656,7 +656,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         elif is_proposed:
             reason, drop_reason = "proposed_type", None
         elif not source_kept or not target_kept:
-            reason = "proposed_type"
+            reason, drop_reason = "proposed_type", "proposed_type"
         candidates.append(
             CandidateRecord(
                 kind="relation",
