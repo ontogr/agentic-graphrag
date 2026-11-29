@@ -27,6 +27,7 @@ from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm.client_config import LLMClientConfig
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
@@ -235,6 +236,8 @@ class TestAgentBuildIntegration:
             graph_store=self.store,
             embedder=self.embedder,
             extractor=NoEntityExtractor(),
+            # The tests seed their own entities, so no configured LLM may add them.
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=2000),
         )
         await graph.add(documents=[make_document(self.document_one, text)])
