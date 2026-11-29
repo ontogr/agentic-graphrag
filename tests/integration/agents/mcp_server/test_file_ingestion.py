@@ -5,6 +5,7 @@ roots are checked when each file is opened, so a symbolic link or a parent
 path cannot reach a file outside them.
 """
 
+import contextlib
 import os
 import threading
 import time
@@ -92,8 +93,8 @@ class TestMcpFileIngestion:
 
         def open_writer_later() -> None:
             time.sleep(1.0)
-            with open(pipe, "w", encoding="utf-8"):
-                pass
+            with contextlib.suppress(OSError):
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
 
         settings = {"ingest_roots": str(root)}
 
