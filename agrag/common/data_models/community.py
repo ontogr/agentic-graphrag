@@ -32,6 +32,12 @@ class Community(DataPoint):
             a larger sparse one.
         embedding: The community's dense vector, computed from title and
             summary. None before the report/embedding stage runs.
+        member_types: Entity types represented in the report's membership.
+        relation_types: Relation types used to build this report. A report is
+            hidden when one of them is no longer declared.
+        endpoint_triples: JSON-encoded ``[source type, relation, target type]``
+            inputs used to build the report. A report is hidden when one of its
+            pairs is no longer allowed.
     """
 
     title: str
@@ -42,6 +48,9 @@ class Community(DataPoint):
     member_ids: list[UUID] = Field(default_factory=list)
     internal_weight: float = Field(default=0.0, ge=0.0)
     embedding: list[float] | None = None
+    member_types: list[str] = Field(default_factory=list)
+    relation_types: list[str] = Field(default_factory=list)
+    endpoint_triples: list[str] = Field(default_factory=list)
 
     @property
     def embedding_text(self) -> str:
@@ -58,6 +67,9 @@ class Community(DataPoint):
             "findings": self.findings,
             "member_ids": [str(m) for m in self.member_ids],
             "internal_weight": self.internal_weight,
+            "member_types": self.member_types,
+            "relation_types": self.relation_types,
+            "endpoint_triples": self.endpoint_triples,
             "created_at": self.created_at.isoformat(),
         }
         if self.embedding is not None:

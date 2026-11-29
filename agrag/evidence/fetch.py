@@ -20,6 +20,7 @@ from agrag.evidence._shared import (
     choose_chunk_set,
     chunk_location,
     scope_node_ids,
+    source_range,
     stored_chunk,
     text_range,
 )
@@ -167,6 +168,7 @@ def _chunk_outcome(
         title=stored.title,
         uri=stored.uri,
         location=chunk_location(stored.chunk),
+        heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
         status_of_version=_version_status(stored, stored.chunk.content_hash),
         observed_activation_seq=stored.activation_seq,
@@ -186,7 +188,7 @@ def _span_outcome(
     if len({row.chunk.content_hash for row in stored}) > 1:
         return _unavailable(evidence_id)
     chunk_set = choose_chunk_set(
-        [row for row in stored if text_range(row.chunk) is not None]
+        [row for row in stored if source_range(row.chunk) is not None]
     )
     if chunk_set is None:
         return _unavailable(evidence_id)
@@ -197,6 +199,7 @@ def _span_outcome(
 
     parts: list[str] = []
     covered_start: int | None = None
+    covered_heading: list[str] = []
     cursor = start
     for row in sorted(chunk_set, key=lambda row: _bounds(row.chunk)[0]):
         if cursor >= end:
@@ -208,11 +211,13 @@ def _span_outcome(
             # Text before the first covered chunk is skipped, never padded.
             cursor = max(cursor, chunk_start)
             covered_start = cursor
+            covered_heading = list(row.chunk.heading_path)
         elif chunk_start > cursor:
             # A gap ends the covered part.
             break
         stop = min(end, chunk_end)
-        parts.append(row.chunk.text[cursor - chunk_start : stop - chunk_start])
+        body = row.chunk.body_text
+        parts.append(body[cursor - chunk_start : stop - chunk_start])
         cursor = stop
 
     if covered_start is None:
@@ -237,6 +242,7 @@ def _span_outcome(
         location=EvidenceLocation(
             char_start=covered_start, char_end=covered_start + len(text)
         ),
+        heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
         status_of_version=_version_status(first, first.chunk.content_hash),
         observed_activation_seq=first.activation_seq,
@@ -246,8 +252,8 @@ def _span_outcome(
 
 
 def _bounds(chunk: Chunk) -> tuple[int, int]:
-    """Return the offsets of a chunk whose text is exactly its text range."""
-    bounds = text_range(chunk)
+    """Return the offsets of a chunk whose body text is exactly its range."""
+    bounds = source_range(chunk)
     if bounds is None:
-        raise ValueError("only chunks with an exact text range have offsets")
+        raise ValueError("only chunks with an exact source range have offsets")
     return bounds

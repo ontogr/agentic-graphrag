@@ -78,6 +78,7 @@ from agrag.loaders.loader_registry import LoaderRegistry
 from agrag.loaders.types import ErrorPolicy, LoadStats, ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
 from agrag.observability import record_stage_failure
+from agrag.schema.stored import stored_schema_fingerprint
 from agrag.vectordb.base import VectorStore
 
 
@@ -694,6 +695,7 @@ async def _commit_batch(  # noqa: PLR0913
             ),
             tracer=tracer,
             vector_sync=vector_sync,
+            expected_schema_fingerprint=stored_schema_fingerprint(schema),
         )
 
     partials: list[AddResult] = []
@@ -1237,6 +1239,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 ),
                 change=change,
                 vector_sync=vector_sync,
+                expected_schema_fingerprint=stored_schema_fingerprint(schema),
             )
 
         try:

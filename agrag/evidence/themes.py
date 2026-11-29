@@ -3,17 +3,21 @@
 A theme comes from the last community detection run, so its membership can be
 stale. Membership that has since become invisible is filtered by the query, so
 no hidden or out-of-scope passage can appear; documents added after the last
-run are absent until the next run. Only passages and member names are returned,
+run are absent until the next run. Only passages and typed members are returned,
 never community report text, because a community node carries no document
-scope.
+scope. A report is hidden when one of its members has no effective type, or
+when a relation or endpoint pair used to build it is no longer allowed by the
+stored schema.
 """
 
+import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL
+from agrag.common.data_models.entity import leaf_label_of_merge_key
 from agrag.common.data_models.entity_search import SupportingPassage
 from agrag.common.data_models.evidence import (
     EvidenceSearchLeg,
@@ -21,8 +25,9 @@ from agrag.common.data_models.evidence import (
     IndexState,
     LegFailure,
 )
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
-from agrag.common.data_models.theme_search import ThemeHit, ThemeResult
+from agrag.common.data_models.theme_search import ThemeEntity, ThemeHit, ThemeResult
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.community_read import community_candidates_query, theme_passages_query
 from agrag.cypher.schema import vector_index_name
@@ -41,6 +46,7 @@ from agrag.evidence.contract import DEFAULT_SUPPORT_LIMIT, DEFAULT_THEME_LIMIT
 from agrag.evidence.ids import encode_evidence_id
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
+from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
 
@@ -102,6 +108,7 @@ async def search_themes(
     if not scope:
         return ThemeResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
@@ -163,7 +170,7 @@ async def search_themes(
             ],
         )
 
-    themes = _combine(candidates, rows, limit=limit)
+    themes = _combine(candidates, rows, schema=schema, limit=limit)
     truncated = filled and len(themes) < limit
     return ThemeResult(
         status=EvidenceSearchStatus.OK if themes else EvidenceSearchStatus.NO_MATCH,
@@ -247,42 +254,90 @@ def _combine(
     candidates: Iterable[ThemeHit],
     rows: Iterable[Mapping[str, Any]],
     *,
+    schema: GraphSchema,
     limit: int,
 ) -> list[ThemeHit]:
-    """Attach the visible passages to the candidates that have any, best first.
+    """Attach visible passages and typed members to the themes that remain.
 
     Rows of one community are kept in the query order, which ranks the chunks
-    by member count and then by chunk position. Community ids absent from the
-    rows have no visible passage and are dropped. The candidate score survives,
-    because the score orders themes and the passages do not rank them.
+    by member count and then by chunk position. A community id absent from the
+    rows has no visible passage and is dropped. A report is also dropped when a
+    member has no effective type, a stored relation type is no longer declared,
+    or a stored endpoint pair is no longer allowed. The candidate score orders
+    the themes; passages and members do not rank them.
     """
     passages_by_theme: dict[str, list[SupportingPassage]] = {}
-    names_by_theme: dict[str, list[str]] = {}
+    members_by_theme: dict[str, dict[tuple[str, str], ThemeEntity]] = {}
+    inputs_by_theme: dict[str, tuple[Sequence[str], Sequence[str], Sequence[str]]] = {}
+    hidden: set[str] = set()
     for row in rows:
         theme_id = str(row["community_id"])
         stored = stored_chunk(row)
-        entry = passages_by_theme.setdefault(theme_id, [])
-        entry.append(_passage(stored.chunk, stored.document_key))
-        names = names_by_theme.setdefault(theme_id, [])
-        for name in row.get("member_names") or []:
-            if name is not None and name not in names:
-                names.append(name)
+        passages_by_theme.setdefault(theme_id, []).append(
+            _passage(stored.chunk, stored.document_key)
+        )
+        inputs_by_theme.setdefault(
+            theme_id,
+            (
+                row.get("member_types") or [],
+                row.get("relation_types") or [],
+                row.get("endpoint_triples") or [],
+            ),
+        )
+        members = members_by_theme.setdefault(theme_id, {})
+        for member in row.get("members") or []:
+            if not isinstance(member, (list, tuple)) or len(member) < 2:
+                continue
+            name = str(member[0])
+            member_type = schema.visible_type(leaf_label_of_merge_key(str(member[1])))
+            if member_type is None:
+                hidden.add(theme_id)
+            else:
+                members[(name, member_type)] = ThemeEntity(name=name, type=member_type)
 
+    declared = {relation.label for relation in schema.relations}
     hits: list[ThemeHit] = []
     for candidate in candidates:
-        if candidate.theme_id not in passages_by_theme:
+        theme_id = candidate.theme_id
+        if theme_id not in passages_by_theme or theme_id in hidden:
+            continue
+        member_types, relation_types, endpoint_triples = inputs_by_theme[theme_id]
+        if any(
+            schema.visible_type(member_type) is None for member_type in member_types
+        ):
+            continue
+        if any(str(relation) not in declared for relation in relation_types):
+            continue
+        if any(not _triple_allowed(schema, str(triple)) for triple in endpoint_triples):
             continue
         hits.append(
             ThemeHit(
-                theme_id=candidate.theme_id,
+                theme_id=theme_id,
                 score=candidate.score,
-                entities=names_by_theme[candidate.theme_id][:_MAX_ENTITIES],
-                passages=passages_by_theme[candidate.theme_id],
+                entities=list(members_by_theme[theme_id].values())[:_MAX_ENTITIES],
+                passages=passages_by_theme[theme_id],
             )
         )
         if len(hits) == limit:
             break
     return hits
+
+
+def _triple_allowed(schema: GraphSchema, triple: str) -> bool:
+    """Return whether a stored endpoint triple is still allowed by the schema.
+
+    The endpoints are stored as leaf labels, so each one is mapped to the
+    type it now shows as. An endpoint with no visible type is not allowed.
+    """
+    try:
+        source, relation, target = json.loads(triple)
+    except (TypeError, ValueError):
+        return True
+    visible_source = schema.visible_type(str(source))
+    visible_target = schema.visible_type(str(target))
+    if visible_source is None or visible_target is None:
+        return False
+    return schema.allows(str(relation), visible_source, visible_target)
 
 
 def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
@@ -291,4 +346,5 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
         evidence_id=encode_evidence_id(chunk_reference(chunk)),
         document_key=document_key,
         location=chunk_location(chunk),
+        heading_path=list(chunk.heading_path),
     )

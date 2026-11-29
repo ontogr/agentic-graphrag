@@ -65,6 +65,7 @@ from agrag.evidence.rerank import Reranker
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.retrieval import RetrievalSettings
+from agrag.schema.errors import UnknownSchemaNameError
 from agrag.vectordb.base import VectorStore
 
 
@@ -235,19 +236,22 @@ def make_core_tools(  # noqa: PLR0915
     ) -> str:
         """Find entities whose names match the query and show source support."""
         with tool_span_context(callbacks):
-            result = await entity_search(
-                graph_store,
-                embedder,
-                query,
-                scope=scope,
-                labels=labels,
-                mode=mode,
-                limit=limit,
-                support_limit=support_limit,
-                vector_store=vector_store,
-                settings=retrieval_settings,
-                timeout=timeout,
-            )
+            try:
+                result = await entity_search(
+                    graph_store,
+                    embedder,
+                    query,
+                    scope=scope,
+                    labels=labels,
+                    mode=mode,
+                    limit=limit,
+                    support_limit=support_limit,
+                    vector_store=vector_store,
+                    settings=retrieval_settings,
+                    timeout=timeout,
+                )
+            except UnknownSchemaNameError as exc:
+                return str(exc)
             run_state.retrieval_failed |= (
                 result.status.value not in {"ok", "no_match", "empty_scope"}
                 or result.truncated
@@ -268,16 +272,19 @@ def make_core_tools(  # noqa: PLR0915
     ) -> str:
         """Explore supported relations around an entity within fixed bounds."""
         with tool_span_context(callbacks):
-            result = await explore_relationships(
-                graph_store,
-                entity_id,
-                scope=scope,
-                relation_types=relation_types,
-                depth=depth,
-                max_nodes=max_nodes,
-                max_edges=max_edges,
-                timeout=timeout,
-            )
+            try:
+                result = await explore_relationships(
+                    graph_store,
+                    entity_id,
+                    scope=scope,
+                    relation_types=relation_types,
+                    depth=depth,
+                    max_nodes=max_nodes,
+                    max_edges=max_edges,
+                    timeout=timeout,
+                )
+            except UnknownSchemaNameError as exc:
+                return str(exc)
             run_state.retrieval_failed |= result.status.value == "failed" or bool(
                 result.truncated_by
             )

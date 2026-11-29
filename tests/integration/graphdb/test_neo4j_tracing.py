@@ -23,7 +23,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 from agrag.cypher.entities import validate_identifier
-from agrag.graphdb.neo4j import Neo4jGraphStore
+from tests.integration._backend import build_test_store
 
 
 pytestmark = pytest.mark.neo4j_only
@@ -172,10 +172,8 @@ class TestNeo4jTracing:
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
         tracer = provider.get_tracer("agrag-test")
-        # A unique label per run keeps this test isolated from other runs
-        # sharing the same long-lived local Neo4j instance.
         label = validate_identifier(f"Trace_{uuid4().hex[:8]}")
-        store = Neo4jGraphStore(tracer=tracer)
+        store = build_test_store(tracer=tracer)
         await store.connect()
         try:
             first_id = uuid4()

@@ -6,7 +6,8 @@ import json
 import logging
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any, Literal, TypedDict
@@ -14,18 +15,33 @@ from uuid import UUID
 
 from dotenv import load_dotenv
 from opentelemetry.trace import Tracer
-from pydantic import Field
+from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from agrag.common.data_models.candidate import CandidateRecord
+from agrag.common.data_models.candidate import (
+    CandidateReason,
+    CandidateRecord,
+    normalize_candidate_text,
+)
 from agrag.common.data_models.chunk import Chunk
-from agrag.common.data_models.dropped import DroppedCount
+from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
 )
-from agrag.common.data_models.graph_schema import GraphSchema, PropertySpec
+from agrag.common.data_models.extraction_reply import (
+    ExtractionReply,
+    ReplyEntity,
+    ReplyRelation,
+)
+from agrag.common.data_models.graph_schema import (
+    RESERVED_ENTITY_LABELS,
+    RESERVED_RELATION_TYPES,
+    GraphSchema,
+    PropertySpec,
+)
+from agrag.cypher.entities import is_safe_identifier
 from agrag.ingestion._gliner_decode import decode_gliner
 from agrag.ingestion._mentions import endpoint_key, locate_mentions
 from agrag.ingestion.settings import ExtractionSettings
@@ -44,6 +60,25 @@ class _CandidateSpec(TypedDict):
 
     label: str
     text: str
+
+
+def _is_proposable_label(
+    label: str, kind: Literal["entity", "relation"], schema: GraphSchema
+) -> bool:
+    """Return whether a new type label can be saved as a candidate.
+
+    The label must be a safe Cypher identifier that the graph does not write
+    itself and the schema does not already declare.
+    """
+    if not is_safe_identifier(label):
+        return False
+    if kind == "entity":
+        return label not in RESERVED_ENTITY_LABELS and label not in {
+            entity.label for entity in schema.entities
+        }
+    return label not in RESERVED_RELATION_TYPES and label not in {
+        relation.label for relation in schema.relations
+    }
 
 
 def _candidate_specs(
@@ -146,41 +181,31 @@ def _log_missing_required_properties(
             )
 
 
-def _resolve_relation_pair(
-    relation: object,
+def _first_pair_matching(
+    relation: ReplyRelation,
     text_index: dict[str, list[int]],
-    valid_raw_entities: list[tuple[Any, int, int]],
-    schema: GraphSchema,
+    located: list[tuple[ReplyEntity, int, int]],
+    accept: Callable[[str, str], bool],
 ) -> tuple[int, int] | None:
-    """Return the single (source, target) index pair for one raw relation.
+    """Return the first non-self mention pair whose labels pass ``accept``.
 
-    BAML identifies endpoints only by surface text (compared by
-    ``endpoint_key``, so case and whitespace differences do not matter), so
-    each endpoint text can match several entities. Entities whose text equals
-    the endpoint exactly come first, so a normalized match never outranks the
-    mention the model named. Walk candidate source and target indices in order
-    and return the first pair whose endpoint labels satisfy the schema,
-    including inherited labels and symmetry. Return None when the relation
-    label is undeclared, an endpoint text matches no entity, or every pairing
-    self-references. Callers drop such relations rather than raise.
+    Endpoints are named by surface text, compared with ``endpoint_key`` so case
+    and whitespace do not matter. Exact matches come first, so a normalized
+    match never outranks the mention the model named.
     """
-    source_text = relation.source_text  # ty: ignore[unresolved-attribute]
-    target_text = relation.target_text  # ty: ignore[unresolved-attribute]
     source_candidates = sorted(
-        text_index.get(endpoint_key(source_text), []),
-        key=lambda index: valid_raw_entities[index][0].text != source_text,
+        text_index.get(endpoint_key(relation.source_text), []),
+        key=lambda index: located[index][0].text != relation.source_text,
     )
     target_candidates = sorted(
-        text_index.get(endpoint_key(target_text), []),
-        key=lambda index: valid_raw_entities[index][0].text != target_text,
+        text_index.get(endpoint_key(relation.target_text), []),
+        key=lambda index: located[index][0].text != relation.target_text,
     )
     for source_index in source_candidates:
         for target_index in target_candidates:
             if source_index == target_index:
                 continue
-            source_label = valid_raw_entities[source_index][0].label
-            target_label = valid_raw_entities[target_index][0].label
-            if schema.allows(relation.label, source_label, target_label):  # ty: ignore[unresolved-attribute]
+            if accept(located[source_index][0].label, located[target_index][0].label):
                 return (source_index, target_index)
     return None
 
@@ -231,7 +256,7 @@ def validate_extraction(
             if declared != entity.properties:
                 dropped_properties += len(entity.properties) - len(declared)
                 valid_entity = entity.model_copy(update={"properties": declared})
-                score = entity.confidence if entity.confidence is not None else 0.0
+                score = entity.confidence
                 candidates.extend(
                     CandidateRecord(
                         kind="property",
@@ -442,9 +467,258 @@ def _last_reply(collector: object | None) -> str | None:
     return getattr(log, "raw_llm_response", None)
 
 
-def _has_relations(raw: object, schema: GraphSchema) -> bool:
-    """Return whether the parsed reply holds any raw relation."""
-    return bool(schema.relations and raw.relations)  # ty: ignore[unresolved-attribute]
+def _reply_from_baml(raw: object, schema: GraphSchema) -> ExtractionReply:
+    """Copy a parsed BAML reply into the shared reply model.
+
+    Proposal fields are optional so a reply generated before they existed, or
+    a client double that leaves them out, still converts to empty lists.
+    Relations are copied only when the schema declares relation types.
+    """
+    return ExtractionReply(
+        entities=[
+            ReplyEntity(
+                label=entity.label,
+                text=entity.text,
+                properties=_raw_properties(entity),
+            )
+            for entity in getattr(raw, "entities", []) or []
+        ],
+        relations=[
+            ReplyRelation(
+                label=relation.label,
+                source_text=relation.source_text,
+                target_text=relation.target_text,
+            )
+            for relation in (getattr(raw, "relations", []) or [])
+            if schema.relations
+        ],
+        proposed_entities=[
+            ReplyEntity(label=entity.label, text=entity.text)
+            for entity in (getattr(raw, "proposed_entities", []) or [])
+        ],
+        proposed_relations=[
+            ReplyRelation(
+                label=relation.label,
+                source_text=relation.source_text,
+                target_text=relation.target_text,
+            )
+            for relation in (getattr(raw, "proposed_relations", []) or [])
+        ],
+    )
+
+
+def convert_reply(  # noqa: PLR0912, PLR0915
+    reply: ExtractionReply, chunk: Chunk, schema: GraphSchema
+) -> ExtractionResult:
+    """Turn one typed reply into an extraction result for a single chunk.
+
+    Known entities keep the spans ``locate_mentions`` finds in ``chunk.text``.
+    A proposed type is saved as a candidate only when its label is valid and
+    its text is in the chunk. Candidates store names as the chunk spells them,
+    and a name without letters or digits is dropped. A declared relation whose
+    endpoint pair the
+    schema rejects becomes an ``off_pattern`` candidate. A relation touching a
+    proposed entity becomes a ``proposed_type`` candidate and converts after
+    that type is approved. Every item not kept produces one counted drop. LLM
+    candidates carry no confidence.
+
+    Args:
+        reply: The model reply, already parsed into the shared reply model.
+        chunk: The chunk the model read. Its id must be set.
+        schema: The types extraction validates against.
+
+    Returns:
+        The entities, relations, candidates and drop counts for this chunk.
+
+    Raises:
+        ValueError: ``chunk.id`` is ``None``.
+    """
+    if chunk.id is None:
+        raise ValueError("Chunk must have an id for extraction.")
+    chunk_id = chunk.id
+    dropped: Counter[tuple[DroppedKind, str, DroppedReason]] = Counter()
+    candidates: list[CandidateRecord] = []
+
+    spans = locate_mentions(
+        [(entity.label, entity.text) for entity in reply.entities], chunk.text
+    )
+    located: list[tuple[ReplyEntity, int, int]] = [
+        (entity, span[0], span[1])
+        for entity, span in zip(reply.entities, spans, strict=True)
+        if span is not None
+    ]
+    for entity, span in zip(reply.entities, spans, strict=True):
+        if span is None:
+            dropped[("entity", entity.label, "not_in_text")] += 1
+    entities = [
+        ExtractedEntity(
+            chunk_id=chunk_id,
+            label=entity.label,
+            text=chunk.text[start:end],
+            char_start=start,
+            char_end=end,
+            properties=dict(entity.properties),
+        )
+        for entity, start, end in located
+    ]
+    _log_missing_required_properties(chunk_id, entities, schema)
+    text_index: dict[str, list[int]] = {}
+    for index, (entity, _, _) in enumerate(located):
+        text_index.setdefault(endpoint_key(entity.text), []).append(index)
+
+    seen_proposals: set[tuple[str, str]] = set()
+    proposal_spans: dict[str, tuple[int, int]] = {}
+    proposal_labels: dict[str, set[str]] = {}
+    for proposal in reply.proposed_entities:
+        key = endpoint_key(proposal.text)
+        identity = (proposal.label, key)
+        if identity in seen_proposals:
+            continue
+        seen_proposals.add(identity)
+        if not _is_proposable_label(proposal.label, "entity", schema):
+            dropped[("entity", proposal.label, "invalid_label")] += 1
+            continue
+        span = locate_mentions([(proposal.label, proposal.text)], chunk.text)[0]
+        if span is None:
+            dropped[("entity", proposal.label, "not_in_text")] += 1
+            continue
+        proposal_spans.setdefault(key, span)
+        proposal_labels.setdefault(key, set()).add(proposal.label)
+        proposed_text = chunk.text[span[0] : span[1]]
+        if not normalize_candidate_text(proposed_text):
+            dropped[("entity", proposal.label, "no_word_characters")] += 1
+            continue
+        candidates.append(
+            CandidateRecord(
+                kind="entity",
+                label=proposal.label,
+                text=proposed_text,
+                reason="proposed_type",
+                chunk_id=chunk_id,
+            )
+        )
+
+    def resolve(name: str) -> tuple[str | None, bool, str | None]:
+        """Return an endpoint's label, whether it is kept and its chunk text.
+
+        The text is None when the name was not located in the chunk. Candidates
+        store the chunk's spelling, so they match the entity's stored name.
+        """
+        key = endpoint_key(name)
+        kept = text_index.get(key, [])
+        if kept:
+            # The mention the model spelled exactly wins over a normalized match.
+            index = min(kept, key=lambda index: located[index][0].text != name)
+            return located[index][0].label, True, entities[index].text
+        span = proposal_spans.get(key)
+        if span is None:
+            return None, False, None
+        labels = proposal_labels[key]
+        label = next(iter(labels)) if len(labels) == 1 else None
+        return label, False, chunk.text[span[0] : span[1]]
+
+    relations: list[ExtractedRelation] = []
+    seen_relations: set[tuple[str, str, str]] = set()
+    seen_edges: set[tuple[str, int, int]] = set()
+    seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
+    declared = {relation.label for relation in schema.relations}
+    reply_relations = [
+        *reply.relations,
+        *reply.proposed_relations,
+    ]
+    for relation in reply_relations:
+        identity = (relation.label, relation.source_text, relation.target_text)
+        if identity in seen_relations:
+            continue
+        seen_relations.add(identity)
+        is_proposed = relation.label not in declared
+        if is_proposed and not _is_proposable_label(relation.label, "relation", schema):
+            dropped[("relation", relation.label, "invalid_label")] += 1
+            continue
+        if not is_proposed:
+            chosen = _first_pair_matching(
+                relation,
+                text_index,
+                located,
+                lambda source, target, label=relation.label: schema.allows(
+                    label, source, target
+                ),
+            )
+            if chosen is not None:
+                edge = (relation.label, *chosen)
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
+                relations.append(
+                    ExtractedRelation(
+                        chunk_id=chunk_id,
+                        label=relation.label,
+                        source_index=chosen[0],
+                        target_index=chosen[1],
+                        extractors=["llm"],
+                    )
+                )
+                continue
+        source_key = endpoint_key(relation.source_text)
+        target_key = endpoint_key(relation.target_text)
+        if source_key == target_key and len(text_index.get(source_key, [])) == 1:
+            continue
+        source_label, source_kept, source_text = resolve(relation.source_text)
+        target_label, target_kept, target_text = resolve(relation.target_text)
+        if source_text is None or target_text is None:
+            dropped[("relation", relation.label, "not_in_text")] += 1
+            continue
+        if not (
+            normalize_candidate_text(source_text)
+            and normalize_candidate_text(target_text)
+        ):
+            dropped[("relation", relation.label, "no_word_characters")] += 1
+            continue
+        reason: CandidateReason = "off_pattern"
+        drop_reason: DroppedReason | None = "off_pattern"
+        if source_label is None or target_label is None:
+            reason, drop_reason = "unresolved_endpoint", "unresolved_endpoint"
+        elif is_proposed:
+            reason, drop_reason = "proposed_type", None
+        elif not source_kept or not target_kept:
+            reason, drop_reason = "proposed_type", "proposed_type"
+        rejection = (
+            relation.label,
+            source_label,
+            source_text,
+            target_label,
+            target_text,
+        )
+        if rejection in seen_rejections:
+            continue
+        seen_rejections.add(rejection)
+        candidates.append(
+            CandidateRecord(
+                kind="relation",
+                label=relation.label,
+                source_text=source_text,
+                target_text=target_text,
+                source_label=source_label,
+                target_label=target_label,
+                reason=reason,
+                chunk_id=chunk_id,
+            )
+        )
+        if drop_reason is not None:
+            dropped[("relation", relation.label, drop_reason)] += 1
+
+    return ExtractionResult(
+        entities=entities,
+        relations=relations,
+        candidates=candidates,
+        dropped=[
+            DroppedCount(
+                kind=kind, label=label, reason=reason, count=count, chunk_id=chunk_id
+            )
+            for (kind, label, reason), count in sorted(dropped.items())
+        ],
+        extractor_name="baml",
+    )
 
 
 class Extractor(ABC):
@@ -558,6 +832,33 @@ class ExtractionLLMSettings(BaseSettings):
             base_url=base_url,
         )
         return cls(clients=[client])
+
+
+def load_extraction_llm_settings() -> ExtractionLLMSettings | None:
+    """Return extraction LLM settings, or None when no endpoint is configured.
+
+    ``EXTRACTION_LLM_*`` is read first. Only a missing client list falls back
+    to ``LLM_BASE_URL``, ``LLM_API_KEY`` and ``LLM_MODEL_ID``.
+
+    Returns:
+        Settings for the configured endpoint, or None when neither source is set.
+
+    Raises:
+        SettingsError: The configured client list cannot be decoded.
+        ValidationError: A supplied setting is invalid.
+    """
+    try:
+        return ExtractionLLMSettings()
+    except ValidationError as error:
+        if any(
+            detail["type"] != "missing" or detail["loc"] != ("clients",)
+            for detail in error.errors()
+        ):
+            raise
+    try:
+        return ExtractionLLMSettings.from_openai_compatible_env()
+    except RuntimeError:
+        return None
 
 
 class GlinerExtractor(Extractor):
@@ -792,8 +1093,8 @@ class BAMLExtractor(LLMExtractor):
     extra and a reachable LLM endpoint.
 
     Args:
-        settings: LLM client configuration. Defaults to ``ExtractionLLMSettings()``,
-            loaded from the environment or ``.env``. Ignored when ``client`` is
+        settings: LLM client configuration. Uses the extraction client list or
+            OpenAI-compatible endpoint when omitted. Ignored when ``client`` is
             given. An injected client also disables ``settings.retry`` because
             its caller owns retry behavior.
         client: An already-built BAML client exposing
@@ -847,6 +1148,7 @@ class BAMLExtractor(LLMExtractor):
         Raises:
             ExtractorMissingExtraError: The ``llm`` package extra is not
                 installed.
+            RuntimeError: No LLM endpoint is configured.
             UnparsableExtractionError: The reply holds no JSON answer, such as
                 prose or a cut-off object.
             ValueError: ``chunk.id`` is ``None``.
@@ -868,7 +1170,12 @@ class BAMLExtractor(LLMExtractor):
                 )
 
                 client = self._default_client()
-                settings = self.settings or ExtractionLLMSettings()
+                settings = self.settings or load_extraction_llm_settings()
+                if settings is None:
+                    raise RuntimeError(
+                        "Extraction needs LLM settings: set EXTRACTION_LLM_CLIENTS, "
+                        "or LLM_BASE_URL and LLM_MODEL_ID."
+                    )
                 registry = build_client_registry(
                     settings.clients,
                     strategy=settings.strategy,
@@ -908,14 +1215,26 @@ class BAMLExtractor(LLMExtractor):
                 tracer=self._tracer,
                 function="ExtractEntitiesAndRelations",
             )
-            reply = _last_reply(reply_log)
+            reply_text = _last_reply(reply_log)
+            typed_reply = _reply_from_baml(raw, schema)
             # The parsed object decides, not the located entities: a reply whose
             # names the chunk does not hold is still an answer.
-            nothing_parsed = not raw.entities and not _has_relations(raw, schema)  # ty: ignore[unresolved-attribute]
-            if nothing_parsed and reply is not None and not _reply_holds_answer(reply):
+            nothing_parsed = not (
+                typed_reply.entities
+                or typed_reply.relations
+                or typed_reply.proposed_entities
+                or typed_reply.proposed_relations
+            )
+            if (
+                nothing_parsed
+                and reply_text is not None
+                and not _reply_holds_answer(reply_text)
+            ):
                 span.set_attribute("agrag.extraction.unparsable", True)
                 raise UnparsableExtractionError(chunk_id)
-            result = validate_extraction(self._to_result(raw, chunk, schema), schema)
+            result = validate_extraction(
+                convert_reply(typed_reply, chunk, schema), schema
+            )
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))
             span.set_attribute("agrag.candidates_extracted", len(result.candidates))
@@ -969,83 +1288,3 @@ class BAMLExtractor(LLMExtractor):
                 "properties", builder.map(builder.string(), builder.string()).optional()
             ).description(properties)
         return builder
-
-    def _to_result(
-        self, raw: object, chunk: Chunk, schema: GraphSchema
-    ) -> ExtractionResult:
-        """Return an ExtractionResult, finding each mention in the chunk text.
-
-        The model reports labels and names, not offsets. ``locate_mentions``
-        finds the span of each name in ``chunk.text``. A name the chunk does
-        not hold, including one that only the heading holds, is dropped
-        together with any relation that names it. The n-th listing of the same
-        label and name maps to the n-th occurrence. One name under two labels
-        keeps both labels on one span, so a relation that needs the second
-        label still resolves.
-
-        BAML returns each relation's endpoints as text, not an index into
-        ``raw.entities``, so duplicate surface text is inherently ambiguous:
-        every mention sharing an endpoint's text is a candidate for that
-        endpoint. Each raw relation yields at most one (source, target) pair:
-        the first candidate pairing the schema allows. An undeclared relation
-        label, an endpoint whose text matches no mention, or a relation that
-        collapses to a single mention (self-reference) is dropped, not raised,
-        so one bad relation does not fail the whole chunk.
-
-        Each entity's ``properties`` pass through as reported; schema
-        validation of the property keys happens later, in
-        ``validate_extraction``. Entities carry no confidence.
-        """
-        if chunk.id is None:
-            raise ValueError("Chunk must have an id for extraction.")
-        chunk_id = chunk.id
-        raw_entities = list(raw.entities)  # ty: ignore[unresolved-attribute]
-        spans = locate_mentions(
-            [(entity.label, entity.text) for entity in raw_entities], chunk.text
-        )
-        located: list[tuple[Any, int, int]] = [
-            (entity, span[0], span[1])
-            for entity, span in zip(raw_entities, spans, strict=True)
-            if span is not None
-        ]
-        entities = [
-            ExtractedEntity(
-                chunk_id=chunk_id,
-                label=entity.label,
-                text=chunk.text[start:end],
-                char_start=start,
-                char_end=end,
-                confidence=None,
-                properties=_raw_properties(entity),
-            )
-            for entity, start, end in located
-        ]
-        # A missing required property is reported rather than enforced, so the
-        # entity stays in the result and the gap is visible in the logs.
-        _log_missing_required_properties(chunk_id, entities, schema)
-        text_index: dict[str, list[int]] = {}
-        for index, (entity, _, _) in enumerate(located):
-            text_index.setdefault(endpoint_key(entity.text), []).append(index)
-
-        raw_relations = (
-            raw.relations if schema.relations else []  # ty: ignore[unresolved-attribute]
-        )
-        relations: list[ExtractedRelation] = []
-        seen_pairs: set[tuple[int, int, str]] = set()
-        for relation in raw_relations:
-            chosen = _resolve_relation_pair(relation, text_index, located, schema)
-            if chosen is None or (chosen[0], chosen[1], relation.label) in seen_pairs:
-                continue
-            seen_pairs.add((chosen[0], chosen[1], relation.label))
-            relations.append(
-                ExtractedRelation(
-                    chunk_id=chunk_id,
-                    label=relation.label,
-                    source_index=chosen[0],
-                    target_index=chosen[1],
-                    extractors=["llm"],
-                )
-            )
-        return ExtractionResult(
-            entities=entities, relations=relations, extractor_name="baml"
-        )

@@ -28,7 +28,6 @@ from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion import _cutover, _ingest, _merge_stage
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
-from agrag.ingestion.settings import CutoverJobSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -530,7 +529,9 @@ class TestConcurrentAdds:
 
         The owner's worker stops renewing its lease and its commit stays held.
         Once the lease runs out the owner no longer counts as pending, so the
-        losing add raises well before the retry window ends.
+        losing add raises well before the retry window ends. The test ends the
+        lease after the owner's pending writes are done, so no step has to
+        finish within a short lease.
         """
         store = build_test_store()
         await store.connect()
@@ -543,10 +544,9 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
-            cutover_settings=CutoverJobSettings(lease_ttl_seconds=3),
         )
         release_owner = asyncio.Event()
-        owner_claimed = _hold_first_claimant_commit(monkeypatch, release_owner)
+        _hold_first_claimant_commit(monkeypatch, release_owner)
         monkeypatch.setattr(_ingest, "_ALIAS_RETRY_WINDOW_SECONDS", 20)
 
         async def renewal_never_extends(**kwargs: Any) -> None:
@@ -554,11 +554,27 @@ class TestConcurrentAdds:
             kwargs["stopped_event"].set()
 
         monkeypatch.setattr(_cutover, "_renew_periodically", renewal_never_extends)
+        # The owner add starts first, so its commit is the first one reached.
+        held_jobs: list[str] = []
+        owner_held = asyncio.Event()
+        held_commit: Callable[..., Awaitable[int]] = _cutover._commit_pending_writes
+
+        async def report_held_commit(**kwargs: Any) -> int:
+            if not held_jobs:
+                held_jobs.append(str(kwargs["job_id"]))
+                owner_held.set()
+            return await held_commit(**kwargs)
+
+        monkeypatch.setattr(_cutover, "_commit_pending_writes", report_held_commit)
         owner = asyncio.ensure_future(
             graph.add(documents=[_document(owner_key, "firstdoc alpha. " * 40)])
         )
         try:
-            await asyncio.wait_for(owner_claimed.wait(), timeout=120)
+            await asyncio.wait_for(owner_held.wait(), timeout=120)
+            await store.execute_write(
+                "MATCH (job:CutoverJob {id: $job_id}) SET job.lease_expires_at = 0",
+                {"job_id": held_jobs[0]},
+            )
             started = time.monotonic()
             with pytest.raises(GraphStoreAliasConflictError):
                 await graph.add(

@@ -6,6 +6,7 @@ each document mutation in a repeatable JSON artifact.
 
 import hashlib
 import importlib.util
+import json
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +27,7 @@ from agrag.common.data_models.graph_schema import (
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion.extract import Extractor
+from agrag.ingestion.extract import BAMLExtractor, Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
@@ -106,6 +107,72 @@ class _CandidateExtractor(Extractor):
                 else []
             ),
             extractor_name="e2e",
+        )
+
+
+def _llm_reply(
+    *,
+    entities: list[tuple[str, str]] | None = None,
+    relations: list[tuple[str, str, str]] | None = None,
+    proposed_entities: list[tuple[str, str]] | None = None,
+) -> str:
+    """Build the JSON an extraction model would answer with."""
+    return json.dumps(
+        {
+            "entities": [
+                {"label": label, "text": text} for label, text in entities or []
+            ],
+            "relations": [
+                {"label": label, "source_text": source, "target_text": target}
+                for label, source, target in relations or []
+            ],
+            "proposed_entities": [
+                {"label": label, "text": text}
+                for label, text in proposed_entities or []
+            ],
+            "proposed_relations": [],
+        }
+    )
+
+
+class _ParsingClient:
+    """A BAML client double that parses a canned reply with the real parser."""
+
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+
+    async def ExtractEntitiesAndRelations(  # noqa: N802
+        self,
+        chunk_text: str,
+        section: str | None = None,
+        candidates: list[dict] | None = None,
+        options: dict | None = None,
+    ) -> object:
+        """Return the parsed canned reply, ignoring the prompt arguments."""
+        from agrag.llm.baml_client import b  # noqa: PLC0415
+
+        options = options or {}
+        return b.parse.ExtractEntitiesAndRelations(self.reply, {"tb": options["tb"]})
+
+
+class _WeakExtractor(Extractor):
+    """Return one low-confidence named person and nothing else."""
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        start = chunk.text.index("Alice")
+        return ExtractionResult(
+            entities=[
+                ExtractedEntity(
+                    chunk_id=chunk.id,
+                    label=schema.entities[0].label,
+                    text="Alice",
+                    char_start=start,
+                    char_end=start + 5,
+                    confidence=0.5,
+                )
+            ],
+            relations=[],
+            extractor_name="weak",
         )
 
 
@@ -295,6 +362,179 @@ class TestCandidatesE2E:
         assert [row["state"] for row in await env.rows()] == ["rejected"]
         artifact["reviewed_and_deleted"] = {"states": ["rejected"]}
         assert write_artifact("candidates_lifecycle", artifact) == artifact
+
+    async def _llm_graph(
+        self,
+        env: _Env,
+        reply: str,
+        *,
+        mode: str = "llm",
+        extractor: Extractor | None = None,
+    ) -> Graph:
+        """Open a graph whose LLM slot answers with the canned reply."""
+        return await Graph.open(
+            schema=env.schema,
+            graph_store=env.store,
+            embedder=_ConstantEmbedder(),
+            extractor=extractor,
+            llm_extractor=BAMLExtractor(client=_ParsingClient(reply)),
+            extraction_settings=ExtractionSettings(
+                mode=mode, candidates_enabled=True, escalation_budget="all"
+            ),
+        )
+
+    async def test_llm_reply_saves_rejected_pair_and_proposed_type(
+        self, env: _Env
+    ) -> None:
+        """Rejected pairs and grounded proposals are saved and counted once."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[
+                    (env.person, "Alice"),
+                    (env.organization, "Acme"),
+                ],
+                relations=[
+                    (env.relation, "Alice", "Acme"),
+                    (env.relation, "Alice", "Widget"),
+                ],
+                proposed_entities=[("Product", "Widget")],
+            ),
+        )
+
+        added = await graph.add(
+            documents=[
+                _document(
+                    env.key(), env.text("Alice works at Acme. Acme sells Widget.")
+                )
+            ]
+        )
+
+        relation_rows = await env.rows()
+        assert sorted((row["reason"], row["source"]) for row in relation_rows) == [
+            ("off_pattern", "Alice"),
+            ("proposed_type", "Alice"),
+        ]
+        entity_rows = await env.store.execute_read(
+            "MATCH (c:Candidate {label: 'Product'}) "
+            "RETURN c.reason AS reason, c.text AS text"
+        )
+        assert entity_rows == [{"reason": "proposed_type", "text": "Widget"}]
+        assert added.extraction.candidates_written == 3
+        assert sorted(
+            (item.reason, item.count)
+            for item in added.extraction.dropped
+            if item.kind == "relation"
+        ) == [("off_pattern", 1), ("proposed_type", 1)]
+
+    async def test_endpoint_split_across_lines_stays_linked(self, env: _Env) -> None:
+        """A name the model joins onto one line still links to its entity."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[
+                    (env.person, "Alice"),
+                    (env.organization, "Acme Corp"),
+                ],
+                relations=[(env.relation, "Alice", "Acme Corp")],
+            ),
+        )
+
+        body = "Alice has worked as an engineer at Acme\nCorp for many years."
+
+        await graph.add(documents=[_document(env.key(), env.text(body))])
+
+        assert [(row["source"], row["target"]) for row in await env.rows()] == [
+            ("Alice", "Acme\nCorp")
+        ]
+
+    async def test_symbol_names_are_counted_and_keep_the_chunk(self, env: _Env) -> None:
+        """A name without letters or digits is dropped, not the whole chunk."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[(env.person, "Alice")],
+                relations=[(env.relation, "Alice", "$")],
+                proposed_entities=[("CurrencySymbol", "$")],
+            ),
+        )
+
+        added = await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Alice is paid in $ at the end of every single month."),
+                )
+            ]
+        )
+
+        assert added.extraction.candidates_written == 0
+        assert sorted(
+            (item.kind, item.reason, item.count) for item in added.extraction.dropped
+        ) == [
+            ("entity", "no_word_characters", 1),
+            ("relation", "no_word_characters", 1),
+        ]
+        names = await env.store.execute_read(
+            f"MATCH (n:{env.person}) RETURN n.name AS name"
+        )
+        assert names == [{"name": "Alice"}]
+
+    async def test_escalation_keeps_proposals_when_llm_has_no_known_entity(
+        self, env: _Env
+    ) -> None:
+        """A proposal survives an escalation rejected for its known entities."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(proposed_entities=[("Product", "Widget")]),
+            mode="hybrid",
+            extractor=_WeakExtractor(),
+        )
+
+        await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Alice works at Acme and sells Widget to customers."),
+                )
+            ]
+        )
+
+        rows = await env.store.execute_read(
+            "MATCH (c:Candidate {label: 'Product'}) "
+            "RETURN c.reason AS reason, c.text AS text"
+        )
+        assert rows == [{"reason": "proposed_type", "text": "Widget"}]
+
+    async def test_invalid_and_unlocated_proposals_are_counted_not_saved(
+        self, env: _Env
+    ) -> None:
+        """Reserved, declared and absent proposal names never reach the store."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                proposed_entities=[
+                    ("Document", "Alice"),
+                    (env.person, "Acme"),
+                    ("Gadget", "UnlocatedThing"),
+                ]
+            ),
+        )
+
+        added = await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Alice works at Acme and sells products in town."),
+                )
+            ]
+        )
+
+        assert added.extraction.candidates_written == 0
+        assert await env.rows() == []
+        dropped = [(item.kind, item.reason) for item in added.extraction.dropped]
+        assert dropped.count(("entity", "invalid_label")) == 2
+        assert dropped.count(("entity", "not_in_text")) == 1
 
     @pytest.mark.parametrize(
         "failure_mode", ["lookup_exception", "exception", "returned_failure"]

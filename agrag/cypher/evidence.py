@@ -8,6 +8,7 @@ query, so the escalation loop in search counts only visible rows.
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.navigation import NavigationRelation
+from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
     HAS_CHILD,
     HAS_PART,
@@ -21,7 +22,7 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
 # Chunk fields that evidence reads. The embedding is left out, and the text of a
 # candidate is returned only when its document was found to be visible.
 _CHUNK_FIELDS = (
-    "{.id, .document_id, .content_hash, .index, .text, .provenance, "
+    "{.id, .document_id, .content_hash, .index, .text, .body_text, .provenance, "
     ".heading_path, .content_kind, .chunker, .chunker_hash, "
     ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at}"
 )
@@ -107,16 +108,15 @@ def entity_candidates_from_rows_query() -> str:
     Returns:
         Parameterized Cypher expecting ``$rows`` with ``id`` and ``score`` and
         ``$labels`` with the selected entity labels. It returns matching entity
-        ids, scores and labels in score order.
+        ids and scores in score order. The effective type is resolved from the
+        stored node by the caller.
     """
     return (
         "UNWIND $rows AS row "
         f"MATCH (node:{NODE_IDENTITY_LABEL} {{id: row.id}}) "
         f"WHERE {pending_filter_clause('node')} "
         "AND any(selected_label IN $labels WHERE selected_label IN labels(node)) "
-        "RETURN node.id AS entity_id, row.score AS score, "
-        "head([selected_label IN $labels "
-        "WHERE selected_label IN labels(node)]) AS label "
+        "RETURN node.id AS entity_id, row.score AS score "
         "ORDER BY score DESC, entity_id"
     )
 
@@ -378,19 +378,23 @@ def entity_mentions_query() -> str:
     Returns:
         Parameterized Cypher expecting $entity_ids, $scope_ids and
         $support_limit. Each row holds ``entity_id``, the entity map with the
-        embedding removed, the chunk map, the version id, the close time of the
-        edge, the document key, the current content hash and ``visible``.
+        embedding removed, the chunk map, the version id, the close time of
+        the edge, the document key, the current content hash and ``visible``.
     """
     return (
         "UNWIND $entity_ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
         f"WHERE {pending_filter_clause('entity')} "
+        "WITH entity, CASE WHEN entity:"
+        f"{RESOLVED_ENTITY_LABEL} "
+        "THEN coalesce(entity.member_ids, []) ELSE [entity.id] END AS evidence_ids "
         "CALL { "
-        "WITH entity "
+        "WITH entity, evidence_ids "
         f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
-        f"-[mention:MENTIONED_IN]->(entity) "
-        "WHERE document.id IN $scope_ids "
+        f"-[mention:MENTIONED_IN]->(mentioned:{NODE_IDENTITY_LABEL}) "
+        "WHERE mentioned.id IN evidence_ids "
+        "AND document.id IN $scope_ids "
         f"AND {pending_filter_clause('document')} "
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "
@@ -411,19 +415,20 @@ def entity_mentions_query() -> str:
 def explore_edges_query() -> str:
     """Build the query that returns the entity relations of a frontier.
 
-    A relation counts when it joins two entities, and its type is either one of
-    the given types or, when none is given, any schema type. Graph-owned types
-    are never returned. The other entity must have a passage in scope. For each
-    relation, the query returns up to ``$support_limit`` visible passages in scope
-    from its ``source_chunk_ids``. A relation with no visible passage in scope has
-    an empty ``supports`` list, and the caller decides what that means.
+    A relation counts when it joins two entities and its type is in the given
+    list, which the caller fills with declared schema types. Graph-owned types
+    are never in that list. The other entity must have a passage in scope. For
+    each relation, the query returns up to ``$support_limit`` visible passages in
+    scope from its ``source_chunk_ids``. A relation with no visible passage in
+    scope has an empty ``supports`` list, and the caller decides what that means.
 
     Returns:
-        Parameterized Cypher expecting $node_ids, $relation_types (empty for any
-        schema type), $system_types, $scope_ids and $support_limit. Each row holds
-        ``relation_id``, ``relation_type``, ``source_id``, ``target_id``,
-        ``entity_id`` and ``name`` of the other entity, its ``label``, the count
-        of ``source_chunk_ids`` and ``supports``, a list of maps with ``chunk``,
+        Parameterized Cypher expecting $node_ids, $relation_types (a non-empty
+        list of declared types), $scope_ids, $support_limit and $row_limit. Each
+        row holds ``relation_id``, ``relation_type``, ``source_id`` and
+        ``target_id``, the merge keys of both ends, ``entity_id``,
+        ``name`` and the ``entity`` map of the other entity, the count of
+        ``source_chunk_ids`` and ``supports``, a list of maps with ``chunk``,
         ``version_id``, ``closed_at``, ``document_key`` and
         ``current_content_hash``.
     """
@@ -435,9 +440,7 @@ def explore_edges_query() -> str:
         f"WHERE {pending_filter_clause('relation')} "
         f"AND {pending_filter_clause('other')} "
         "AND other.merge_key IS NOT NULL "
-        "AND CASE WHEN size($relation_types) > 0 "
-        "THEN type(relation) IN $relation_types "
-        "ELSE NOT type(relation) IN $system_types END "
+        "AND type(relation) IN $relation_types "
         "CALL { WITH other "
         f"MATCH (scope_document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[scope_part:{HAS_PART}]->"
@@ -475,8 +478,9 @@ def explore_edges_query() -> str:
         "} "
         "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
         "source.id AS source_id, target.id AS target_id, "
+        "source.merge_key AS source_merge_key, target.merge_key AS target_merge_key, "
         "other.id AS entity_id, other.name AS name, "
-        f"[label IN labels(other) WHERE label <> '{NODE_IDENTITY_LABEL}'][0] AS label, "
+        "other {.*, embedding: null} AS entity, "
         "size(coalesce(relation.source_chunk_ids, [])) AS source_count, supports "
         "ORDER BY relation_id"
     )

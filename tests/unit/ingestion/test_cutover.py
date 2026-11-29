@@ -39,6 +39,7 @@ from agrag.cypher.cutover_job_write import (
     steal_terminal_job_query,
 )
 from agrag.cypher.entities import PENDING_TAGGED_NODE_LABELS
+from agrag.cypher.match_blocks import acquire_match_write_lock_query
 from agrag.cypher.relations import close_has_part_query
 from agrag.graphdb.errors import GraphStoreWriteConflictError
 from agrag.ingestion._cutover import (
@@ -91,6 +92,7 @@ class _FakeCutoverStore:
     def _handlers(self) -> dict[str, Any]:
         """Map each job query to its in-memory implementation."""
         handlers: dict[str, Any] = {
+            acquire_match_write_lock_query(): lambda p: [],
             acquire_lease_query(): self._acquire,
             steal_terminal_job_query(): self._steal,
             begin_commit_query(): lambda p: self._transition(p, "pending", "pending"),

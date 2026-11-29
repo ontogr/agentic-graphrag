@@ -155,13 +155,12 @@ async def _open_graph(
     )
 
 
-@pytest_asyncio.fixture(scope="module", loop_scope="module")
+@pytest_asyncio.fixture(loop_scope="module")
 async def noop_graph() -> AsyncIterator[tuple[GraphStore, Graph]]:
-    """Open one graph with a no-op extractor for every additive crash test.
+    """Open a graph with a no-op extractor for one additive crash test.
 
-    Opening a graph provisions the whole schema, which costs seconds. Each
-    test still writes its own uniquely keyed document, so tests do not share
-    data.
+    The per-case store is cleared before the case starts, so the schema this
+    fixture provisions belongs to that case alone.
     """
     store = build_test_store()
     await store.connect()

@@ -108,46 +108,46 @@ class BamlSyncClient:
                 "chunk_text": chunk_text,"section": section,"candidates": candidates,
             })
             return typing.cast(types.BAMLExtractionResult, __result__.cast_to(types, types, stream_types, False, __runtime__))
-    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],
+    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> typing.List["types.CommunityReport"]:
         # Check if on_tick is provided
         if 'on_tick' in baml_options:
-            __stream__ = self.stream.SummarizeCommunities(communities=communities,
+            __stream__ = self.stream.SummarizeCommunities(communities=communities,type_descriptions=type_descriptions,
                 baml_options=baml_options)
             return __stream__.get_final_response()
         else:
             # Original non-streaming code
             __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="SummarizeCommunities", args={
-                "communities": communities,
+                "communities": communities,"type_descriptions": type_descriptions,
             })
             return typing.cast(typing.List["types.CommunityReport"], __result__.cast_to(types, types, stream_types, False, __runtime__))
-    def SummarizeDescriptions(self, descriptions: typing.List[str],
+    def SummarizeDescriptions(self, descriptions: typing.List[str],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> str:
         # Check if on_tick is provided
         if 'on_tick' in baml_options:
-            __stream__ = self.stream.SummarizeDescriptions(descriptions=descriptions,
+            __stream__ = self.stream.SummarizeDescriptions(descriptions=descriptions,type_descriptions=type_descriptions,
                 baml_options=baml_options)
             return __stream__.get_final_response()
         else:
             # Original non-streaming code
             __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="SummarizeDescriptions", args={
-                "descriptions": descriptions,
+                "descriptions": descriptions,"type_descriptions": type_descriptions,
             })
             return typing.cast(str, __result__.cast_to(types, types, stream_types, False, __runtime__))
-    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],
+    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> typing.List["types.MatchVerdict"]:
         # Check if on_tick is provided
         if 'on_tick' in baml_options:
-            __stream__ = self.stream.VerifyEntityMatches(pairs=pairs,
+            __stream__ = self.stream.VerifyEntityMatches(pairs=pairs,type_descriptions=type_descriptions,
                 baml_options=baml_options)
             return __stream__.get_final_response()
         else:
             # Original non-streaming code
             __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="VerifyEntityMatches", args={
-                "pairs": pairs,
+                "pairs": pairs,"type_descriptions": type_descriptions,
             })
             return typing.cast(typing.List["types.MatchVerdict"], __result__.cast_to(types, types, stream_types, False, __runtime__))
     
@@ -171,11 +171,11 @@ class BamlStreamClient:
           lambda x: typing.cast(types.BAMLExtractionResult, x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
-    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],
+    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[typing.List["stream_types.CommunityReport"], typing.List["types.CommunityReport"]]:
         __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="SummarizeCommunities", args={
-            "communities": communities,
+            "communities": communities,"type_descriptions": type_descriptions,
         })
         return baml_py.BamlSyncStream[typing.List["stream_types.CommunityReport"], typing.List["types.CommunityReport"]](
           __result__,
@@ -183,11 +183,11 @@ class BamlStreamClient:
           lambda x: typing.cast(typing.List["types.CommunityReport"], x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
-    def SummarizeDescriptions(self, descriptions: typing.List[str],
+    def SummarizeDescriptions(self, descriptions: typing.List[str],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[str, str]:
         __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="SummarizeDescriptions", args={
-            "descriptions": descriptions,
+            "descriptions": descriptions,"type_descriptions": type_descriptions,
         })
         return baml_py.BamlSyncStream[str, str](
           __result__,
@@ -195,11 +195,11 @@ class BamlStreamClient:
           lambda x: typing.cast(str, x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
-    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],
+    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[typing.List["stream_types.MatchVerdict"], typing.List["types.MatchVerdict"]]:
         __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="VerifyEntityMatches", args={
-            "pairs": pairs,
+            "pairs": pairs,"type_descriptions": type_descriptions,
         })
         return baml_py.BamlSyncStream[typing.List["stream_types.MatchVerdict"], typing.List["types.MatchVerdict"]](
           __result__,
@@ -222,25 +222,25 @@ class BamlHttpRequestClient:
             "chunk_text": chunk_text,"section": section,"candidates": candidates,
         }, mode="request")
         return __result__
-    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],
+    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="SummarizeCommunities", args={
-            "communities": communities,
+            "communities": communities,"type_descriptions": type_descriptions,
         }, mode="request")
         return __result__
-    def SummarizeDescriptions(self, descriptions: typing.List[str],
+    def SummarizeDescriptions(self, descriptions: typing.List[str],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="SummarizeDescriptions", args={
-            "descriptions": descriptions,
+            "descriptions": descriptions,"type_descriptions": type_descriptions,
         }, mode="request")
         return __result__
-    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],
+    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="VerifyEntityMatches", args={
-            "pairs": pairs,
+            "pairs": pairs,"type_descriptions": type_descriptions,
         }, mode="request")
         return __result__
     
@@ -258,25 +258,25 @@ class BamlHttpStreamRequestClient:
             "chunk_text": chunk_text,"section": section,"candidates": candidates,
         }, mode="stream")
         return __result__
-    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],
+    def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="SummarizeCommunities", args={
-            "communities": communities,
+            "communities": communities,"type_descriptions": type_descriptions,
         }, mode="stream")
         return __result__
-    def SummarizeDescriptions(self, descriptions: typing.List[str],
+    def SummarizeDescriptions(self, descriptions: typing.List[str],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="SummarizeDescriptions", args={
-            "descriptions": descriptions,
+            "descriptions": descriptions,"type_descriptions": type_descriptions,
         }, mode="stream")
         return __result__
-    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],
+    def VerifyEntityMatches(self, pairs: typing.List["types.EntityPairInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="VerifyEntityMatches", args={
-            "pairs": pairs,
+            "pairs": pairs,"type_descriptions": type_descriptions,
         }, mode="stream")
         return __result__
     

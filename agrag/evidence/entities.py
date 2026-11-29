@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
-from agrag.common.data_models.community import COMMUNITY_LABEL
+from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.entity import leaf_label_of_merge_key
 from agrag.common.data_models.entity_search import (
     EdgeKind,
     EntityHit,
@@ -37,9 +37,8 @@ from agrag.common.data_models.evidence import (
     IndexState,
     LegFailure,
 )
-from agrag.common.data_models.graph_schema import RESERVED_RELATION_TYPES
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import IndexInfo
-from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.evidence import (
     entity_candidates_from_rows_query,
@@ -74,6 +73,8 @@ from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.search import reciprocal_rank_fusion
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
+from agrag.schema.errors import UnknownSchemaNameError
+from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
 
@@ -85,7 +86,6 @@ _EMBEDDING_PROPERTY = "embedding"
 _FULLTEXT_TYPE = "FULLTEXT"
 _VECTOR_TYPE = "VECTOR"
 _MAX_CANDIDATES = 1000
-_NON_ENTITY_LABELS = frozenset({CHUNK_LABEL, COMMUNITY_LABEL, RESOLVED_ENTITY_LABEL})
 _INTERNAL_PROPERTIES = frozenset(
     {
         "id",
@@ -108,11 +108,13 @@ class _Visible:
 
     Attributes:
         name: The entity name.
+        label: The entity's effective declared type.
         properties: The schema properties of the entity.
         supports: Visible passages that mention the entity, in the order returned.
     """
 
     name: str
+    label: str
     properties: dict[str, object]
     supports: list[SupportingPassage] = field(default_factory=list)
 
@@ -124,11 +126,10 @@ class _Visible:
 
 @dataclass(frozen=True)
 class _Candidate:
-    """One entity candidate from a search leg, with the label whose index found it."""
+    """One entity candidate from a search leg."""
 
     entity_id: str
     score: float
-    label: str
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,54 @@ class _Ranked:
     ceiling: bool
 
 
-async def entity_search(
+def _search_labels(schema: GraphSchema, labels: Sequence[str] | None) -> list[str]:
+    """Return the declared labels to search, or raise for an unknown one.
+
+    Args:
+        schema: The schema stored in the graph.
+        labels: Caller-supplied labels, or None for every declared label.
+
+    Returns:
+        The labels in sorted order, without repeats.
+
+    Raises:
+        UnknownSchemaNameError: A supplied label is not declared.
+    """
+    valid = [entity.label for entity in schema.entities]
+    if labels is None:
+        return sorted(valid)
+    for label in labels:
+        if label not in valid:
+            raise UnknownSchemaNameError("entity label", label, valid)
+    return sorted(set(labels))
+
+
+def _relation_types(
+    schema: GraphSchema, relation_types: Sequence[str] | None
+) -> list[str]:
+    """Return the declared relation types to follow, or raise for an unknown one.
+
+    Args:
+        schema: The schema stored in the graph.
+        relation_types: Caller-supplied types, or None or empty for every
+            declared type.
+
+    Returns:
+        The types in sorted order, without repeats.
+
+    Raises:
+        UnknownSchemaNameError: A supplied type is not declared.
+    """
+    valid = [relation.label for relation in schema.relations]
+    if not relation_types:
+        return sorted(valid)
+    for relation_type in relation_types:
+        if relation_type not in valid:
+            raise UnknownSchemaNameError("relation type", relation_type, valid)
+    return sorted(set(relation_types))
+
+
+async def entity_search(  # noqa: PLR0911
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -173,8 +221,8 @@ async def entity_search(
         query: The query text. Lucene syntax is not applied: each word is searched
             as a plain term.
         scope: Keys of the documents whose passages may be used.
-        labels: The entity labels to search. None discovers labels from graph
-            indexes for native search, or entity name indexes for external search.
+        labels: The entity labels to search. None searches every entity type
+            declared in the schema stored in the graph.
         mode: Which legs to run.
         limit: The most entities to return. Must be positive.
         support_limit: The most supporting passages listed for each entity. Must
@@ -190,6 +238,8 @@ async def entity_search(
 
     Raises:
         ValueError: ``limit`` or ``support_limit`` is not positive.
+        StoredSchemaMissingError: The graph has no stored schema.
+        UnknownSchemaNameError: A supplied label is not declared.
     """
     retrieval = settings or RetrievalSettings()
     if limit <= 0:
@@ -199,12 +249,15 @@ async def entity_search(
     if not scope:
         return EntityResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
+    entity_labels = _search_labels(schema, labels)
+    if not entity_labels:
+        return EntityResult(status=EvidenceSearchStatus.NO_MATCH)
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
         _LOGGER.exception("Entity label discovery failed")
         return EntityResult(status=EvidenceSearchStatus.FAILED)
-    entity_labels = _entity_labels(indexes, labels, vector_store=vector_store)
     if not entity_labels:
         return EntityResult(status=EvidenceSearchStatus.NO_MATCH)
 
@@ -233,6 +286,7 @@ async def entity_search(
         legs,
         query,
         entity_labels,
+        schema=schema,
         mode=mode,
         vector_store=vector_store,
         retrieval=retrieval,
@@ -295,6 +349,7 @@ async def _leg_outcome(
     query: str,
     labels: Sequence[str],
     *,
+    schema: GraphSchema,
     mode: EvidenceSearchMode,
     vector_store: VectorStore | None,
     retrieval: RetrievalSettings,
@@ -348,7 +403,19 @@ async def _leg_outcome(
         }
         try:
             visible = await _load_visible(
-                store, candidate_ids, scope, support_limit, timeout=timeout
+                store,
+                candidate_ids,
+                scope,
+                support_limit,
+                schema=schema,
+                # A node can keep a label from a parent link that the schema no
+                # longer has, so the match is rechecked against the hierarchy.
+                allowed=frozenset(
+                    entity.label
+                    for entity in schema.entities
+                    if {entity.label, *schema.ancestors(entity.label)} & set(labels)
+                ),
+                timeout=timeout,
             )
         except Exception:
             _LOGGER.exception("Entity support query failed")
@@ -553,10 +620,12 @@ async def explore_relationships(
     """Explore the entity relations around one entity, within bounds.
 
     The walk follows relations that join two entities. With ``relation_types``
-    only those types are followed. Without it, every schema relation type is
-    followed, and graph-owned types such as ``HAS_PART`` and ``MENTIONED_IN`` are
-    never followed. An entity can be reached only through a passage in scope, the
-    same rule as in ``entity_search``.
+    only those declared types are followed. Without it, every relation type the
+    stored schema declares is followed. Graph-owned names such as ``MATCHES`` are
+    not declared and are refused. An entity shows its own declared type, or the
+    nearest declared parent; a start with neither is unavailable. Both ends of a
+    relation must have effective types, and the pair must be allowed by the
+    stored schema. Hidden rows still count toward the per-frontier row limit.
 
     A relation with a visible passage in scope is an assertion, and its passages
     are listed in the edge. A relation without any passage is a path. A relation
@@ -585,6 +654,8 @@ async def explore_relationships(
 
     Raises:
         ValueError: ``depth``, ``max_nodes`` or ``max_edges`` is outside its range.
+        UnknownSchemaNameError: A relation type is not declared in the schema.
+        StoredSchemaMissingError: The graph has no stored schema.
     """
     if not 1 <= depth <= MAX_DEPTH:
         raise ValueError(f"depth must be 1 or 2, got {depth}")
@@ -599,8 +670,12 @@ async def explore_relationships(
     if not scope:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
+    types = _relation_types(schema, relation_types)
     try:
-        visible = await _load_visible(store, {entity_id}, scope, 1, timeout=timeout)
+        visible = await _load_visible(
+            store, {entity_id}, scope, 1, schema=schema, timeout=timeout
+        )
     except Exception:
         _LOGGER.exception("Entity support query failed for an exploration")
         return ExplorationResult(
@@ -613,8 +688,9 @@ async def explore_relationships(
         nodes, edges, bounds = await _walk(
             store,
             entity_id,
+            schema=schema,
             scope=scope,
-            relation_types=relation_types,
+            relation_types=types,
             depth=depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
@@ -642,26 +718,6 @@ def _is_canonical_uuid(value: str) -> bool:
         return False
 
 
-def _entity_labels(
-    indexes: Sequence[IndexInfo],
-    labels: Sequence[str] | None,
-    *,
-    vector_store: VectorStore | None,
-) -> list[str]:
-    """Return labels to search, using the available graph index kind."""
-    if labels is not None:
-        return sorted(set(labels))
-    index_type = "FULLTEXT" if vector_store is not None else _VECTOR_TYPE
-    index_property = _NAME_PROPERTY if vector_store is not None else _EMBEDDING_PROPERTY
-    found = {
-        label
-        for index in indexes
-        if index.type == index_type and index.properties == [index_property]
-        for label in index.labels
-    }
-    return sorted(found - _NON_ENTITY_LABELS)
-
-
 def _index_specs(
     labels: Iterable[str],
     legs: Sequence[EvidenceSearchLeg],
@@ -676,7 +732,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_FULLTEXT_TYPE,
                     label=label,
-                    prop=_NAME_PROPERTY,
+                    props=(_NAME_PROPERTY,),
                 )
             )
         if EvidenceSearchLeg.SEMANTIC in legs and vector_store is None:
@@ -684,7 +740,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_VECTOR_TYPE,
                     label=label,
-                    prop=_EMBEDDING_PROPERTY,
+                    props=(_EMBEDDING_PROPERTY,),
                 )
             )
     return specs
@@ -751,10 +807,7 @@ async def _leg_candidates(
             if store_hits
             else []
         )
-        found = [
-            _Candidate(str(row["entity_id"]), float(row["score"]), str(row["label"]))
-            for row in rows
-        ]
+        found = [_Candidate(str(row["entity_id"]), float(row["score"])) for row in rows]
         return _ranked(found, ceiling=len(store_hits) >= count)
 
     async def read_label(label: str) -> Sequence[Mapping[str, Any]]:
@@ -781,13 +834,12 @@ async def _leg_candidates(
     )
     found = []
     ceiling = False
-    for label, result in zip(labels, label_results, strict=True):
+    for _label, result in zip(labels, label_results, strict=True):
         if isinstance(result, BaseException):
             raise result
         ceiling = ceiling or len(result) >= count
         found.extend(
-            _Candidate(str(row["entity_id"]), float(row["score"]), label)
-            for row in result
+            _Candidate(str(row["entity_id"]), float(row["score"])) for row in result
         )
     return _ranked(found, ceiling=ceiling)
 
@@ -806,12 +858,18 @@ async def _load_visible(
     entity_ids: Iterable[str],
     scope: frozenset[str],
     support_limit: int,
+    *,
+    schema: GraphSchema,
+    allowed: frozenset[str] | None = None,
     timeout: float | None = None,
 ) -> dict[str, _Visible]:
-    """Return the entities that have a passage in scope, with their visible support.
+    """Return visible entities that have a passage in scope, with their support.
 
-    An entity with no passage in scope is left out. Its passages are in other
-    documents, or it has no mention at all.
+    An entity with no passage in scope is left out. An entity whose leaf label
+    has no declared type or retained ancestor is hidden entirely, so none of
+    its rows contribute support. With ``allowed``, an entity that shows as any
+    other type is hidden too. A resolved entity has no merge key: its stored
+    type is used instead and its members' passages provide the support.
     """
     ids = sorted(set(entity_ids))
     if not ids:
@@ -830,9 +888,21 @@ async def _load_visible(
         entity_id = str(row["entity_id"])
         entry = visible.get(entity_id)
         if entry is None:
+            entity = row["entity"]
+            merge_key = entity.get("merge_key")
+            if merge_key:
+                leaf = leaf_label_of_merge_key(str(merge_key))
+            elif entity.get("label"):
+                leaf = str(entity["label"])
+            else:
+                continue
+            label = schema.visible_type(leaf)
+            if label is None or (allowed is not None and label not in allowed):
+                continue
             entry = _Visible(
-                name=str(row["entity"].get("name", "")),
-                properties=_properties(row["entity"]),
+                name=str(entity.get("name", "")),
+                label=label,
+                properties=_properties(entity),
             )
             visible[entity_id] = entry
         if row["visible"]:
@@ -856,6 +926,7 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
         evidence_id=encode_evidence_id(chunk_reference(chunk)),
         document_key=document_key,
         location=chunk_location(chunk),
+        heading_path=list(chunk.heading_path),
     )
 
 
@@ -877,12 +948,10 @@ def _combine(
         for leg, ranked in rankings.items()
     }
     legs_by_id: dict[str, list[EvidenceSearchLeg]] = defaultdict(list)
-    label_by_id: dict[str, str] = {}
     raw_score: dict[str, float] = {}
     for leg in EvidenceSearchLeg:
         for candidate in kept.get(leg, []):
             legs_by_id[candidate.entity_id].append(leg)
-            label_by_id.setdefault(candidate.entity_id, candidate.label)
             raw_score.setdefault(candidate.entity_id, candidate.score)
 
     if mode is EvidenceSearchMode.HYBRID:
@@ -900,7 +969,7 @@ def _combine(
     return [
         EntityHit(
             entity_id=entity_id,
-            label=label_by_id[entity_id],
+            label=visible[entity_id].label,
             name=visible[entity_id].name,
             properties=visible[entity_id].properties,
             kind=visible[entity_id].kind,
@@ -916,8 +985,9 @@ async def _walk(
     store: GraphStore,
     start: str,
     *,
+    schema: GraphSchema,
     scope: frozenset[str],
-    relation_types: Sequence[str] | None,
+    relation_types: Sequence[str],
     depth: int,
     max_nodes: int,
     max_edges: int,
@@ -929,8 +999,7 @@ async def _walk(
     to entities not yet reached. It only sets the depth bound, and it adds nothing.
     """
     scope_ids = sorted(scope_node_ids(scope))
-    types = list(relation_types or [])
-    system_types = sorted(RESERVED_RELATION_TYPES)
+    types = list(relation_types)
     visited = {start}
     frontier = [start]
     seen_relations: set[str] = set()
@@ -943,7 +1012,6 @@ async def _walk(
             {
                 "node_ids": frontier,
                 "relation_types": types,
-                "system_types": system_types,
                 "scope_ids": scope_ids,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
                 "row_limit": _EXPLORE_ROW_LIMIT + 1,
@@ -959,8 +1027,24 @@ async def _walk(
             kind = _edge_kind(row)
             if relation_id in seen_relations or kind is None:
                 continue
+            relation_type = str(row["relation_type"])
+            source_type = schema.visible_type(
+                leaf_label_of_merge_key(str(row["source_merge_key"]))
+            )
+            target_type = schema.visible_type(
+                leaf_label_of_merge_key(str(row["target_merge_key"]))
+            )
+            if (
+                source_type is None
+                or target_type is None
+                or not schema.allows(relation_type, source_type, target_type)
+            ):
+                continue
             seen_relations.add(relation_id)
             other_id = str(row["entity_id"])
+            other_type = (
+                source_type if other_id == str(row["source_id"]) else target_type
+            )
             if level > depth:
                 if other_id not in visited:
                     bounds.add(ExplorationBound.DEPTH)
@@ -974,9 +1058,10 @@ async def _walk(
                 nodes.append(
                     ExplorationNode(
                         entity_id=other_id,
-                        label=str(row["label"]),
+                        label=other_type,
                         name=str(row["name"]),
                         depth=level,
+                        properties=_properties(row["entity"]),
                     )
                 )
             if len(edges) >= max_edges:

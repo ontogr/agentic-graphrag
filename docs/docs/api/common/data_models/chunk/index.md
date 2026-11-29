@@ -13,4 +13,5 @@ The Chunk model: one retrieval-sized piece of a Document.
 
 **Attributes:**
 
+- [**CHUNK_FULLTEXT_PROPERTIES**](CHUNK_FULLTEXT_PROPERTIES.md) (<code>tuple\[str, ...\]</code>) –
 - [**CHUNK_LABEL**](CHUNK_LABEL.md) –

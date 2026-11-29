@@ -30,8 +30,8 @@ An entity with passages in scope and no visible passage is returned with kind
 - **query** (<code>str</code>) – The query text. Lucene syntax is not applied: each word is searched
   as a plain term.
 - **scope** (<code>frozenset\[str\]</code>) – Keys of the documents whose passages may be used.
-- **labels** (<code>Sequence\[str\] | None</code>) – The entity labels to search. None discovers labels from graph
-  indexes for native search, or entity name indexes for external search.
+- **labels** (<code>Sequence\[str\] | None</code>) – The entity labels to search. None searches every entity type
+  declared in the schema stored in the graph.
 - **mode** (<code>[EvidenceSearchMode](../../common/data_models/evidence/EvidenceSearchMode.md)</code>) – Which legs to run.
 - **limit** (<code>int</code>) – The most entities to return. Must be positive.
 - **support_limit** (<code>int</code>) – The most supporting passages listed for each entity. Must
@@ -49,3 +49,5 @@ An entity with passages in scope and no visible passage is returned with kind
 **Raises:**
 
 - <code>ValueError</code> – `limit` or `support_limit` is not positive.
+- <code>StoredSchemaMissingError</code> – The graph has no stored schema.
+- <code>[UnknownSchemaNameError](../../schema/errors/UnknownSchemaNameError.md)</code> – A supplied label is not declared.

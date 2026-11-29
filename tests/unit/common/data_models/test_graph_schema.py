@@ -251,7 +251,7 @@ class TestHierarchyBehavior:
         assert "declared limits (not enforced): at most 2 targets" in prompt
         assert "symmetric: yes" in prompt
         assert "pattern that names a type allows every child" in prompt
-        assert "Stored nodes carry only their leaf label" in prompt
+        assert "Stored nodes carry only their leaf label" not in prompt
         assert "subtypes" not in prompt
 
     def test_resolve_expands_patterns_and_counts_labels(self) -> None:
@@ -317,9 +317,7 @@ class TestPromptSerialization:
             "- COOCCURS_WITH: Two conditions co-occur.\n"
             "  valid patterns: (Condition, Condition)\n"
             "  symmetric: yes\n"
-            "Note: a pattern that names a type allows every child of that type.\n"
-            "Stored nodes carry only their leaf label. Queries for a parent "
-            "type must also match all descendant labels."
+            "Note: a pattern that names a type allows every child of that type."
         )
 
     def test_compact_summary_shows_hierarchy_and_symmetry(self) -> None:
