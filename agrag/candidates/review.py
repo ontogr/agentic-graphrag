@@ -76,12 +76,11 @@ async def _select_keys(
 
 def _is_covered(group: CandidateGroup, schema: GraphSchema) -> bool:
     record = group.candidate
-    if group.state != "pending":
+    # A proposal waits for a reviewer even after the schema declares its type.
+    if group.state != "pending" or record.reason == "proposed_type":
         return False
     if record.kind == "entity":
-        return record.reason != "proposed_type" and any(
-            entity.label == record.label for entity in schema.entities
-        )
+        return any(entity.label == record.label for entity in schema.entities)
     if record.kind == "property":
         return bool(
             record.source_label

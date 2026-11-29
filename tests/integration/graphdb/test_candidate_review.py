@@ -805,6 +805,46 @@ class TestCandidateReview:
             await store.close()
 
 
+@pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
+class TestRenamedRelationReview:
+    """A relation renamed to a declared type still reaches a reviewer."""
+
+    async def test_renamed_relation_stays_visible_under_declared_type(self) -> None:
+        """A proposed relation renamed to a declared type is listed."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        employs = CandidateRecord(
+            kind="relation",
+            label="EMPLOYED_AT",
+            source_text="Ada",
+            source_label="Person",
+            target_text="Acme",
+            target_label="Organization",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([employs])
+
+            await relabel_candidates(
+                store, kind="relation", from_label="EMPLOYED_AT", to_label="WORKS_FOR"
+            )
+            listed = await list_candidates(
+                store,
+                CandidateQuery(kind="relation", label="WORKS_FOR"),
+                schema=DEFAULT_SCHEMA,
+            )
+
+            assert [group.candidate.label for group in listed] == ["WORKS_FOR"]
+        finally:
+            await store.close()
+
+
 class _ReviewEmbedder(Embedder):
     """Provide deterministic vectors for Graph.open without external services."""
 

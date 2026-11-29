@@ -21,7 +21,7 @@ Candidate lists group records by content key and review state. A group's count a
 
 An add or update replaces the document's old pending candidates when its job commits. A failed job leaves its previous candidates unchanged. Deleting a document removes its pending candidates. Approved and rejected candidates remain, and their keys prevent later runs from creating the same candidate again.
 
-Candidates do not expire automatically. A schema change does not remove them. Updating a document replaces its pending candidates with the latest extraction result. When a caller passes a schema to `list_candidates`, the list hides pending candidates that the schema already covers. Callers can request covered candidates. The coverage check does not change candidate state.
+Candidates do not expire automatically. A schema change does not remove them. Updating a document replaces its pending candidates with the latest extraction result. When a caller passes a schema to `list_candidates`, the list hides pending candidates that the schema already covers. A candidate saved for a proposed type stays listed until a reviewer decides on it. Callers can request covered candidates. The coverage check does not change candidate state.
 
 ## Review and conversion
 
