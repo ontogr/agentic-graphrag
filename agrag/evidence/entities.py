@@ -252,7 +252,11 @@ async def entity_search(  # noqa: PLR0911
 
     schema = await require_stored_schema(store, timeout=timeout)
     entity_labels = _search_labels(schema, labels)
-    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Entity document scope read failed")
+        return EntityResult(status=EvidenceSearchStatus.FAILED)
     unmatched = list(resolved.unmatched)
     if not resolved.all_documents and not resolved.node_ids:
         return EntityResult(
@@ -681,7 +685,13 @@ async def explore_relationships(  # noqa: PLR0911
 
     schema = await require_stored_schema(store, timeout=timeout)
     types = _relation_types(schema, relation_types)
-    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Exploration document scope read failed")
+        return ExplorationResult(
+            status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
     if not resolved.all_documents and not resolved.node_ids:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
