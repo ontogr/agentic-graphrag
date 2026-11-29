@@ -154,7 +154,7 @@ class TestCommitAdmission:
                 "AND match.active = true RETURN a.id AS a, b.id AS b",
                 {"ids": [str(first.id), str(second.id), str(third.id)]},
             )
-            assert frozenset((first.id, third.id)) not in {
+            assert frozenset((str(first.id), str(third.id))) not in {
                 frozenset((row["a"], row["b"])) for row in active
             }
             grouped = await store.execute_read(
