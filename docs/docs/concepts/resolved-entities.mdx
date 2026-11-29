@@ -14,7 +14,7 @@ When resolution decides that entities match, Agentic GraphRAG records the decisi
 
 A merge that rewrites or deletes nodes is hard to undo. A later run can learn that two names belong to two different people. If the nodes were merged, their facts are already mixed.
 
-For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
+For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. An undone link keeps its pair apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
 
 Exact matches are the one exception. Two extracted entities with the same label and the same normalized text are the same entity from the start. They share one node. The node counts the extracted entities it received and lists every source chunk.
 
