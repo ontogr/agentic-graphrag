@@ -174,7 +174,7 @@ class _Outcome:
 
 
 @dataclass
-class _Context:
+class RunContext:
     """The shared state of one run."""
 
     options: RunOptions
@@ -184,7 +184,7 @@ class _Context:
 
 async def _retry(
     call: Callable[[], Awaitable[_T]],
-    ctx: _Context,
+    ctx: RunContext,
     passthrough: tuple[type[Exception], ...] = (),
 ) -> _T:
     """Run ``call``, retrying an error with backoff, then abort the run.
@@ -210,7 +210,7 @@ async def _retry(
 
 
 async def _answer_question(
-    system: SystemAdapter, question: BenchmarkQuestion, ctx: _Context
+    system: SystemAdapter, question: BenchmarkQuestion, ctx: RunContext
 ) -> _Outcome:
     """Answer one question under its own span.
 
@@ -242,7 +242,7 @@ async def _answer_question(
 
 
 @dataclass
-class _Serving:
+class CorpusServing:
     """What a corpus service holds open, so the caller can release it on failure."""
 
     store: GraphStore | None = None
@@ -256,14 +256,14 @@ class _Serving:
             await self.store.close()
 
 
-async def _ingest_corpus(
+async def ingest_corpus(
     corpus: Corpus,
     documents: Sequence[Document],
     schema: GraphSchema,
     key: str,
-    ctx: _Context,
+    ctx: RunContext,
     *,
-    serving: _Serving,
+    serving: CorpusServing,
 ) -> tuple[SystemAdapter, cache.IngestMarker, bool, GraphStats]:
     """Start the corpus service, ingest unless the cache matches, build the system.
 
@@ -322,7 +322,7 @@ async def _execute(
     domain: Domain,
     documents: dict[str, Sequence[Document]],
     bound: DryRun,
-    ctx: _Context,
+    ctx: RunContext,
 ) -> tuple[list[CorpusRecord], list[SchemaInfo], list[_Outcome]]:
     """Ingest and answer each corpus in turn, stopping its service after it."""
     env = ctx.env
@@ -349,9 +349,9 @@ async def _execute(
             benchmarks_code_sha256=env.code.benchmarks_code_sha256,
             uv_lock_sha256=env.code.uv_lock_sha256,
         )
-        serving = _Serving()
+        serving = CorpusServing()
         try:
-            system, marker, hit, stats = await _ingest_corpus(
+            system, marker, hit, stats = await ingest_corpus(
                 corpus, documents[corpus.id], schema, key, ctx, serving=serving
             )
             questions = [q for q in manifest.questions if q.corpus_id == corpus.id]
@@ -385,7 +385,7 @@ async def _execute(
 
 
 async def _grade(
-    outcome: _Outcome, grader: Grader, judge: Any, ctx: _Context
+    outcome: _Outcome, grader: Grader, judge: Any, ctx: RunContext
 ) -> QuestionRecord:
     """Score one outcome. An agent failure scores 0 on every metric."""
     question = outcome.question
@@ -542,7 +542,7 @@ async def run(
     work_dir = env.reports_dir / mode / run_id
     trace_path = work_dir / TRACE_NAME
     tracing = start_tracing(trace_path)
-    ctx = _Context(options, env, tracing)
+    ctx = RunContext(options, env, tracing)
     started = time.monotonic()
     try:
         corpora, schemas, outcomes = await _execute(

@@ -23,6 +23,7 @@ REPORTS_DIR = REPO_ROOT / "reports" / "benchmarks"
 TRACE_NAME = "trace.jsonl.gz"
 RECORD_NAME = "record.json"
 EXTRACTION_RECORD_NAME = "extraction_record.json"
+PLANTED_ERROR_RECORD_NAME = "planted_error_record.json"
 _FLOAT_PLACES = 4
 
 
@@ -277,6 +278,51 @@ class ExtractionRecord(BaseModel):
     per_type: dict[str, TypeScores]
 
 
+class PlantedRun(BaseModel):
+    """The outcome of one planted-error question in one arm."""
+
+    question_id: str
+    arm: Literal["seen", "unseen"]
+    repeat: int
+    planted_decision_id: str | None = None
+    read_planted: bool = False
+    followed_wrong: bool = False
+    reached_correct: bool = False
+    answered: bool = True
+    status: Literal[
+        "wrong", "correct", "ambiguous", "refusal", "unknown", "failure"
+    ] = "unknown"
+
+
+class PlantedArm(BaseModel):
+    """Counts and rates for one arm of a planted-error run."""
+
+    runs: int
+    followed_wrong: float
+    reached_correct: float
+    read_planted: float
+    refusals: int = 0
+    ambiguous: int = 0
+    failures: int = 0
+
+
+class PlantedErrorRecord(BaseModel):
+    """The committed summary of one planted-error run."""
+
+    schema_version: int = 1
+    run_id: str
+    created_at: str
+    domain: str
+    mode: Mode
+    models: ModelsInfo
+    code: CodeIdentity
+    dataset: DatasetInfo
+    cap: SpendCapRecord
+    repeats: int
+    arms: dict[Literal["seen", "unseen"], PlantedArm]
+    runs: list[PlantedRun]
+
+
 def sha256_file(path: Path) -> str:
     """Return the SHA-256 of a file's bytes."""
     digest = hashlib.sha256()
@@ -401,6 +447,25 @@ def write_extraction_record(record: ExtractionRecord, directory: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     payload = _round_floats(record.model_dump(mode="json"))
     path = directory / EXTRACTION_RECORD_NAME
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def write_planted_error_record(record: PlantedErrorRecord, directory: Path) -> Path:
+    """Write a planted-error record into ``directory``.
+
+    Args:
+        record: The summary to write.
+        directory: The run directory.
+
+    Returns:
+        The path of the written record.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = _round_floats(record.model_dump(mode="json"))
+    path = directory / PLANTED_ERROR_RECORD_NAME
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
