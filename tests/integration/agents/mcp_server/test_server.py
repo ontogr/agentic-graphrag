@@ -70,8 +70,9 @@ _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
 class _HookedStore(Neo4jGraphStore):
     """A Neo4j store whose reads can be delayed, failed or filtered.
 
-    Reads and connections go through the wrapped store, which the test corpus
-    was written with. These evidence tests do not wrap task or decision writes.
+    Reads, writes and connections go through the wrapped store, which the test
+    corpus was written with. The server's startup job recovery writes through
+    this store, so it must reach the same live driver as the reads.
 
     Args:
         inner: The store that answers the reads.
@@ -105,6 +106,12 @@ class _HookedStore(Neo4jGraphStore):
     async def connect(self) -> None:
         """Connect the wrapped store."""
         await self._inner.connect()
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Run writes on the wrapped store, which owns the live driver."""
+        return await self._inner.execute_write(query, parameters)
 
     async def execute_read(
         self,
