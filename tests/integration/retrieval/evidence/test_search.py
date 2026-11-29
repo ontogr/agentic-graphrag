@@ -29,8 +29,11 @@ from agrag.common.data_models.evidence import (
     LegFailure,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.index_record import INDEX_STATE_ONLINE, IndexInfo
-from agrag.cypher.schema import fulltext_index_name, vector_index_name
+from agrag.cypher.schema import (
+    FULLTEXT_COPY_PREFIX,
+    fulltext_index_name,
+    vector_index_name,
+)
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.ingestion.graph import Graph
@@ -628,15 +631,26 @@ class TestIndexReadiness:
 
 
 class TestLegacyChunkIndex:
-    """Search needs the two-property chunk index before heading matches work."""
+    """A real index downgrade blocks search until graph open restores the index."""
 
     async def test_old_text_index_is_not_ready_until_graph_open_adds_heading_index(
-        self,
-        evidence_env: EvidenceEnv,
-        embedder: BagOfWordsEmbedder,
-        monkeypatch: pytest.MonkeyPatch,
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
     ) -> None:
-        """An index on text alone is not ready until a graph open adds heading_text."""
+        """A text-only index is not ready, and graph open restores both matches."""
+        store = evidence_env.store
+        if isinstance(store, Neo4jGraphStore):
+            await store.execute_write(
+                "DROP INDEX "
+                f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
+                "IF EXISTS"
+            )
+        else:
+            await store.execute_write(
+                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
+                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
+            )
+        await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+
         key = evidence_env.key("legacy")
         await evidence_env.graph.add(
             documents=[
@@ -645,38 +659,15 @@ class TestLegacyChunkIndex:
                 )
             ]
         )
-        store = evidence_env.store
-        original_list_indexes = store.list_indexes
-        legacy_index = IndexInfo(
-            name=fulltext_index_name(CHUNK_LABEL, ("text",)),
-            state=INDEX_STATE_ONLINE,
-            population_percent=100.0,
-            type="FULLTEXT",
-            labels=[CHUNK_LABEL],
-            properties=["text"],
+
+        legacy_result = await search_evidence(
+            store,
+            embedder,
+            "bravo",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
         )
-
-        async def list_only_legacy_index(
-            *, timeout: float | None = None
-        ) -> list[IndexInfo]:
-            rows = await original_list_indexes(timeout=timeout)
-            others = [
-                row
-                for row in rows
-                if not (row.type == "FULLTEXT" and row.labels == [CHUNK_LABEL])
-            ]
-            return [*others, legacy_index]
-
-        with monkeypatch.context() as patch:
-            patch.setattr(store, "list_indexes", list_only_legacy_index)
-            legacy_result = await search_evidence(
-                store,
-                embedder,
-                "bravo",
-                mode=EvidenceSearchMode.LEXICAL,
-                limit=5,
-                scope=frozenset({key}),
-            )
 
         assert legacy_result.status is EvidenceSearchStatus.INDEX_NOT_READY
         assert legacy_result.index_state is IndexState.NOT_READY
