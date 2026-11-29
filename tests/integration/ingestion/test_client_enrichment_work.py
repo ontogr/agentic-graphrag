@@ -32,7 +32,12 @@ from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge, no_llm_descriptions
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import build_test_store
+from tests.integration.ingestion.test_schema_change_update import (
+    _document,
+    _KeywordExtractor,
+)
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -52,6 +57,26 @@ class _FixedEmbedder(Embedder):
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return a constant vector for every text."""
         return [[0.25] * FAKE_EMBEDDING_DIMENSIONS for _ in texts]
+
+
+_BAND_VECTORS: dict[str, list[float]] = {
+    "Ada Lovelace": [1.0, 0.0, 0.0, 0.0],
+    "Ada Byron": [0.9, 0.43588989, 0.0, 0.0],
+}
+
+
+class _BandEmbedder(Embedder):
+    """Embedder that puts two names between the discard and merge thresholds."""
+
+    model = "band"
+
+    async def dimensions(self) -> int:
+        """Return the fixed test dimension."""
+        return FAKE_EMBEDDING_DIMENSIONS
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return the band vectors, and an unrelated vector for any other text."""
+        return [_BAND_VECTORS.get(text, [0.0, 0.0, 0.0, 1.0]) for text in texts]
 
 
 def _schema(label: str) -> GraphSchema:
@@ -872,4 +897,44 @@ class TestClientEnrichmentWork:
             assert await list_pending_descriptions(store, limit=10) == []
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_stores_a_review_band_pair_as_pending_work(self) -> None:
+        """Client-mode ingestion stores an undecided pair for a client to check."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        run = uuid4().hex[:8]
+        key = f"enrichment://{run}"
+        graph = await Graph.open(
+            schema=_schema(label),
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_KeywordExtractor(
+                {"lovelace": (label, "Ada Lovelace"), "byron": (label, "Ada Byron")}
+            ),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=0,
+        )
+        try:
+            await graph.add(
+                documents=[
+                    _document(key, f"Ada Lovelace met Ada Byron. Reference {run}.")
+                ]
+            )
+            pending = await list_pending_matches(store, limit=10)
+            assert len(pending) == 1
+            names = sorted(entity["name"] for entity in pending[0]["input"]["entities"])
+            assert names == ["Ada Byron", "Ada Lovelace"]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.execute_write(
+                "MATCH (c:Chunk) WHERE c.text CONTAINS $run DETACH DELETE c",
+                {"run": run},
+            )
+            await store.execute_write(
+                "MATCH (d:Document {document_key: $key}) DETACH DELETE d",
+                {"key": key},
+            )
             await store.close()
