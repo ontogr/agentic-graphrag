@@ -24,15 +24,14 @@ hierarchy so direct parent edits cannot cause an invalid traversal.
 - [**version**](#agrag-common-data_models-graph_schema-GraphSchema-version) (<code>str</code>) – The schema version. Bump when types or patterns change.
 - [**entities**](#agrag-common-data_models-graph_schema-GraphSchema-entities) (<code>list\[[EntityType](EntityType.md)\]</code>) – The entity types this schema recognizes.
 - [**relations**](#agrag-common-data_models-graph_schema-GraphSchema-relations) (<code>list\[[RelationType](RelationType.md)\]</code>) – The relation types this schema recognizes.
-- [**retained_ancestry**](#agrag-common-data_models-graph_schema-GraphSchema-retained_ancestry) (<code>dict\[str, list\[str\]\]</code>) – For a type removed by replacement, the nearest-first
-  ancestors it had when it was last declared. Distance is the index
-  in the list. Reads use these paths, never stale node labels, to
-  show a removed type as its nearest declared ancestor. This field
-  is metadata and does not change the schema fingerprint.
+- [**retained_ancestry**](#agrag-common-data_models-graph_schema-GraphSchema-retained_ancestry) (<code>dict\[str, dict\[str, int\]\]</code>) – Shortest distances to each ancestor of a removed
+  type when it was last declared. Reads use these distances to show
+  the nearest ancestor the current schema declares.
 
 **Functions:**
 
 - [**allows**](#agrag-common-data_models-graph_schema-GraphSchema-allows) – Return whether a pair of entity types is allowed for a relation.
+- [**ancestor_distances**](#agrag-common-data_models-graph_schema-GraphSchema-ancestor_distances) – Return the shortest distance to each ancestor of a declared type.
 - [**ancestors**](#agrag-common-data_models-graph_schema-GraphSchema-ancestors) – Return an entity type's ancestors in nearest-first breadth-first order.
 - [**node_labels**](#agrag-common-data_models-graph_schema-GraphSchema-node_labels) – Return a node's leaf label followed by its ancestors.
 - [**resolve**](#agrag-common-data_models-graph_schema-GraphSchema-resolve) – Render entity details and relation patterns expanded over child types.
@@ -57,6 +56,26 @@ Invalid parent edits raise ValueError rather than traversing bad data.
 - **relation** (<code>str</code>) – The relation label.
 - **source_label** (<code>str</code>) – The source entity's leaf label.
 - **target_label** (<code>str</code>) – The target entity's leaf label.
+
+## `ancestor_distances` \{#agrag-common-data_models-graph_schema-GraphSchema-ancestor_distances}
+
+```python
+ancestor_distances(label:str) -> dict[str, int]
+```
+
+Return the shortest distance to each ancestor of a declared type.
+
+**Parameters:**
+
+- **label** (<code>str</code>) – A declared entity label.
+
+**Returns:**
+
+- <code>dict\[str, int\]</code> – Ancestor labels in breadth-first order with their distance in edges.
+
+**Raises:**
+
+- <code>ValueError</code> – If the label is not declared or the hierarchy is invalid.
 
 ## `ancestors` \{#agrag-common-data_models-graph_schema-GraphSchema-ancestors}
 
@@ -129,7 +148,7 @@ The final line counts entity and relation labels.
 ## `retained_ancestry` \{#agrag-common-data_models-graph_schema-GraphSchema-retained_ancestry}
 
 ```python
-retained_ancestry: dict[str, list[str]] = Field(default_factory=dict)
+retained_ancestry: dict[str, dict[str, int]] = Field(default_factory=dict)
 ```
 
 ## `to_compact_summary` \{#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary}
@@ -175,22 +194,19 @@ version: str
 ## `visible_type` \{#agrag-common-data_models-graph_schema-GraphSchema-visible_type}
 
 ```python
-visible_type(leaf_label:str, stored_labels:Collection[str]) -> str | None
+visible_type(leaf_label:str) -> str | None
 ```
 
 Return the declared type an entity shows as, or None when hidden.
 
 A declared type is shown as itself. A removed type is shown as the
 nearest ancestor it was last declared under that is still declared.
-Historic node labels are not ancestry: an ancestor added by a schema
-that no longer declares the leaf is ignored. `stored_labels` is kept
-so callers can pass the node's labels; visibility does not depend on it.
+If two ancestors are equally near, the first declared type wins.
 
 **Parameters:**
 
 - **leaf_label** (<code>str</code>) – The entity's own label, from its merge key or stored
   type.
-- **stored_labels** (<code>Collection\[str\]</code>) – Every label on the node, including reserved ones.
 
 **Returns:**
 

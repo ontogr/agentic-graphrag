@@ -55,7 +55,7 @@ def _stamp_report_inputs(
     entities_by_id: dict[UUID, Entity],
     edges: list[WeightedEdge],
 ) -> None:
-    """Record the relation inputs each community report was built from.
+    """Record the entity and relation types used to build each report.
 
     Theme search uses this record to hide a report after a relation type is
     removed or an endpoint pair is no longer allowed by the schema.
@@ -67,6 +67,13 @@ def _stamp_report_inputs(
     """
     for community in communities:
         members = {str(member_id) for member_id in community.member_ids}
+        community.member_types = sorted(
+            {
+                entities_by_id[member_id].label
+                for member_id in community.member_ids
+                if member_id in entities_by_id
+            }
+        )
         internal = [edge for edge in edges if edge[0] in members and edge[1] in members]
         community.relation_types = sorted({edge[3] for edge in internal})
         triples: set[str] = set()

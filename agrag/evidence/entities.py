@@ -887,7 +887,7 @@ async def _load_visible(
                 leaf = str(entity["label"])
             else:
                 continue
-            label = schema.visible_type(leaf, row.get("entity_labels") or [])
+            label = schema.visible_type(leaf)
             if label is None:
                 continue
             entry = _Visible(
@@ -1019,12 +1019,10 @@ async def _walk(
                 continue
             relation_type = str(row["relation_type"])
             source_type = schema.visible_type(
-                leaf_label_of_merge_key(str(row["source_merge_key"])),
-                row["source_labels"] or [],
+                leaf_label_of_merge_key(str(row["source_merge_key"]))
             )
             target_type = schema.visible_type(
-                leaf_label_of_merge_key(str(row["target_merge_key"])),
-                row["target_labels"] or [],
+                leaf_label_of_merge_key(str(row["target_merge_key"]))
             )
             if (
                 source_type is None

@@ -378,9 +378,8 @@ def entity_mentions_query() -> str:
     Returns:
         Parameterized Cypher expecting $entity_ids, $scope_ids and
         $support_limit. Each row holds ``entity_id``, the entity map with the
-        embedding removed, every label on the entity as ``entity_labels``, the
-        chunk map, the version id, the close time of the edge, the document key,
-        the current content hash and ``visible``.
+        embedding removed, the chunk map, the version id, the close time of
+        the edge, the document key, the current content hash and ``visible``.
     """
     return (
         "UNWIND $entity_ids AS entity_id "
@@ -408,7 +407,6 @@ def entity_mentions_query() -> str:
         "ORDER BY visible DESC, position LIMIT $support_limit "
         "} "
         "RETURN entity.id AS entity_id, entity {.*, embedding: null} AS entity, "
-        "labels(entity) AS entity_labels, "
         "chunk, version_id, closed_at, document_key, current_content_hash, visible "
         "ORDER BY entity_id, visible DESC, position"
     )
@@ -428,7 +426,7 @@ def explore_edges_query() -> str:
         Parameterized Cypher expecting $node_ids, $relation_types (a non-empty
         list of declared types), $scope_ids, $support_limit and $row_limit. Each
         row holds ``relation_id``, ``relation_type``, ``source_id`` and
-        ``target_id``, the labels and merge keys of both ends, ``entity_id``,
+        ``target_id``, the merge keys of both ends, ``entity_id``,
         ``name`` and the ``entity`` map of the other entity, the count of
         ``source_chunk_ids`` and ``supports``, a list of maps with ``chunk``,
         ``version_id``, ``closed_at``, ``document_key`` and
@@ -480,8 +478,7 @@ def explore_edges_query() -> str:
         "} "
         "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
         "source.id AS source_id, target.id AS target_id, "
-        "labels(source) AS source_labels, source.merge_key AS source_merge_key, "
-        "labels(target) AS target_labels, target.merge_key AS target_merge_key, "
+        "source.merge_key AS source_merge_key, target.merge_key AS target_merge_key, "
         "other.id AS entity_id, other.name AS name, "
         "other {.*, embedding: null} AS entity, "
         "size(coalesce(relation.source_chunk_ids, [])) AS source_count, supports "

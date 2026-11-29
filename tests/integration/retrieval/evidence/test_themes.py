@@ -234,7 +234,10 @@ async def themes_env() -> AsyncGenerator[ThemesEnv, None]:
     try:
         yield env
     finally:
-        await _cleanup(store, team_key, offsite_key)
+        try:
+            await _cleanup(store, team_key, offsite_key)
+        finally:
+            await store.close()
 
 
 async def _detect(env: ThemesEnv) -> None:
@@ -361,6 +364,24 @@ class TestSearchThemes:
         assert members
         assert all(isinstance(member, ThemeEntity) for member in members)
         assert all(member.name and member.type for member in members)
+
+    async def test_each_theme_gets_its_own_passage_limit(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A small passage limit still returns both supported communities."""
+        await _detect(themes_env)
+
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme globex",
+            scope=themes_env.scope,
+            limit=2,
+            support_limit=1,
+        )
+
+        assert len(result.themes) == 2
+        assert [len(theme.passages) for theme in result.themes] == [1, 1]
 
     async def test_community_built_before_a_schema_change_is_not_returned(
         self, themes_env: ThemesEnv

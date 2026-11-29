@@ -268,7 +268,7 @@ def _combine(
     """
     passages_by_theme: dict[str, list[SupportingPassage]] = {}
     members_by_theme: dict[str, dict[str, str]] = {}
-    inputs_by_theme: dict[str, tuple[Sequence[str], Sequence[str]]] = {}
+    inputs_by_theme: dict[str, tuple[Sequence[str], Sequence[str], Sequence[str]]] = {}
     hidden: set[str] = set()
     for row in rows:
         theme_id = str(row["community_id"])
@@ -278,17 +278,18 @@ def _combine(
         )
         inputs_by_theme.setdefault(
             theme_id,
-            (row.get("relation_types") or [], row.get("endpoint_triples") or []),
+            (
+                row.get("member_types") or [],
+                row.get("relation_types") or [],
+                row.get("endpoint_triples") or [],
+            ),
         )
         members = members_by_theme.setdefault(theme_id, {})
         for member in row.get("members") or []:
             if not isinstance(member, (list, tuple)) or len(member) < 2:
                 continue
             name = str(member[0])
-            member_type = schema.visible_type(
-                leaf_label_of_merge_key(str(member[1])),
-                member[2] if len(member) > 2 and isinstance(member[2], list) else [],
-            )
+            member_type = schema.visible_type(leaf_label_of_merge_key(str(member[1])))
             if member_type is None:
                 hidden.add(theme_id)
             else:
@@ -300,7 +301,11 @@ def _combine(
         theme_id = candidate.theme_id
         if theme_id not in passages_by_theme or theme_id in hidden:
             continue
-        relation_types, endpoint_triples = inputs_by_theme[theme_id]
+        member_types, relation_types, endpoint_triples = inputs_by_theme[theme_id]
+        if any(
+            schema.visible_type(member_type) is None for member_type in member_types
+        ):
+            continue
         if any(str(relation) not in declared for relation in relation_types):
             continue
         if any(not _triple_allowed(schema, str(triple)) for triple in endpoint_triples):

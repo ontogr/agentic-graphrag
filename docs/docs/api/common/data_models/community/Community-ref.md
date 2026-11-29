@@ -27,6 +27,7 @@ A cluster of entities detected by hierarchical Leiden, with an LLM report.
   a larger sparse one.
 - [**embedding**](#agrag-common-data_models-community-Community-embedding) (<code>list\[float\] | None</code>) – The community's dense vector, computed from title and
   summary. None before the report/embedding stage runs.
+- [**member_types**](#agrag-common-data_models-community-Community-member_types) (<code>list\[str\]</code>) – Entity types represented in the report's membership.
 - [**relation_types**](#agrag-common-data_models-community-Community-relation_types) (<code>list\[str\]</code>) – Relation types used to build this report. A report is
   hidden when one of them is no longer declared.
 - [**endpoint_triples**](#agrag-common-data_models-community-Community-endpoint_triples) (<code>list\[str\]</code>) – JSON-encoded `[source type, relation, target type]`
@@ -85,6 +86,12 @@ internal_weight: float = Field(default=0.0, ge=0.0)
 
 ```python
 member_ids: list[UUID] = Field(default_factory=list)
+```
+
+## `member_types` \{#agrag-common-data_models-community-Community-member_types}
+
+```python
+member_types: list[str] = Field(default_factory=list)
 ```
 
 ## `metadata` \{#agrag-common-data_models-community-Community-metadata}

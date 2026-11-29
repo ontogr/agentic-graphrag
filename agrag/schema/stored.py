@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.schema_fingerprint import schema_fingerprint
+from agrag.common.fingerprint import fingerprint_of
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_ID,
     read_stored_schema_query,
@@ -14,6 +14,11 @@ from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 from agrag.schema.canonical import dump_schema
 from agrag.schema.errors import StaleSchemaError, StoredSchemaMissingError
+
+
+def stored_schema_fingerprint(schema: GraphSchema) -> str:
+    """Hash the published schema, including descriptions and declaration order."""
+    return fingerprint_of(dump_schema(schema))
 
 
 async def read_stored_schema(
@@ -84,7 +89,7 @@ async def write_stored_schema(
         StaleSchemaError: The stored schema no longer matches what the writer
             expected, so the caller must reopen against the current schema.
     """
-    fingerprint = schema_fingerprint(schema)
+    fingerprint = stored_schema_fingerprint(schema)
     expected = expected_fingerprint if expected_fingerprint is not None else fingerprint
     parameters = {
         "id": str(STORED_SCHEMA_ID),
@@ -108,7 +113,7 @@ async def write_stored_schema(
 async def _current_fingerprint(graph_store: GraphStore) -> str | None:
     """Return the fingerprint of the stored schema, or None when absent."""
     stored = await read_stored_schema(graph_store)
-    return schema_fingerprint(stored) if stored is not None else None
+    return stored_schema_fingerprint(stored) if stored is not None else None
 
 
 def schema_changes(stored: GraphSchema, new: GraphSchema) -> list[str]:  # noqa: PLR0912

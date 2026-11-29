@@ -38,7 +38,6 @@ from agrag.common.schema_fingerprint import (
     LLMOutputSettings,
     RunRecord,
     run_record,
-    schema_fingerprint,
 )
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
@@ -105,6 +104,7 @@ from agrag.schema.loader import SchemaSource
 from agrag.schema.stored import (
     read_stored_schema,
     schema_changes,
+    stored_schema_fingerprint,
     write_stored_schema,
 )
 from agrag.vectordb.base import VectorStore
@@ -444,7 +444,7 @@ class Graph:
                 await graph_store.connect()
                 stored = await read_stored_schema(graph_store)
                 expected_fingerprint = (
-                    schema_fingerprint(stored) if stored is not None else None
+                    stored_schema_fingerprint(stored) if stored is not None else None
                 )
                 if stored is not None and not replace_schema:
                     changes = schema_changes(stored, schema)
@@ -456,7 +456,7 @@ class Graph:
                     old_labels = {item.label for item in stored.entities}
                     new_labels = {item.label for item in schema.entities}
                     for label in old_labels - new_labels:
-                        retained.setdefault(label, stored.ancestors(label))
+                        retained[label] = stored.ancestor_distances(label)
                     if retained:
                         schema = schema.model_copy(
                             update={"retained_ancestry": retained}
@@ -975,10 +975,10 @@ class Graph:
         shaped by that schema; it must reopen against the current one.
         """
         stored = await read_stored_schema(self._graph_store)
-        expected = schema_fingerprint(self._schema)
+        expected = stored_schema_fingerprint(self._schema)
         if stored is None:
             return
-        current = schema_fingerprint(stored)
+        current = stored_schema_fingerprint(stored)
         if current != expected:
             raise StaleSchemaError(expected=expected, current=current)
 

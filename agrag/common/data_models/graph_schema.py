@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from datetime import date
 from difflib import get_close_matches
 from typing import Literal
@@ -404,11 +404,9 @@ class GraphSchema(BaseModel):
         version: The schema version. Bump when types or patterns change.
         entities: The entity types this schema recognizes.
         relations: The relation types this schema recognizes.
-        retained_ancestry: For a type removed by replacement, the nearest-first
-            ancestors it had when it was last declared. Distance is the index
-            in the list. Reads use these paths, never stale node labels, to
-            show a removed type as its nearest declared ancestor. This field
-            is metadata and does not change the schema fingerprint.
+        retained_ancestry: Shortest distances to each ancestor of a removed
+            type when it was last declared. Reads use these distances to show
+            the nearest ancestor the current schema declares.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -417,7 +415,7 @@ class GraphSchema(BaseModel):
     version: str
     entities: list[EntityType]
     relations: list[RelationType]
-    retained_ancestry: dict[str, list[str]] = Field(default_factory=dict)
+    retained_ancestry: dict[str, dict[str, int]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_entity_types(self) -> "GraphSchema":
@@ -469,6 +467,20 @@ class GraphSchema(BaseModel):
         Raises:
             ValueError: If the label is not declared or the hierarchy is invalid.
         """
+        return list(self.ancestor_distances(label))
+
+    def ancestor_distances(self, label: str) -> dict[str, int]:
+        """Return the shortest distance to each ancestor of a declared type.
+
+        Args:
+            label: A declared entity label.
+
+        Returns:
+            Ancestor labels in breadth-first order with their distance in edges.
+
+        Raises:
+            ValueError: If the label is not declared or the hierarchy is invalid.
+        """
         _validate_hierarchy(self.entities)
         by_label = {entity.label: entity for entity in self.entities}
         if label not in by_label:
@@ -476,16 +488,18 @@ class GraphSchema(BaseModel):
                 f"Unknown entity type '{label}'. Declared entity types: "
                 f"{sorted(by_label)}."
             )
-        found: list[str] = []
+        found: dict[str, int] = {}
         frontier = [label]
+        distance = 1
         while frontier:
             next_frontier: list[str] = []
             for current in frontier:
                 for parent in by_label[current].parents:
                     if parent not in found:
-                        found.append(parent)
+                        found[parent] = distance
                         next_frontier.append(parent)
             frontier = next_frontier
+            distance += 1
         return found
 
     def node_labels(self, label: str) -> list[str]:
@@ -523,21 +537,16 @@ class GraphSchema(BaseModel):
             s in target_labels and t in source_labels for s, t in rel.patterns
         )
 
-    def visible_type(
-        self, leaf_label: str, stored_labels: Collection[str]
-    ) -> str | None:
+    def visible_type(self, leaf_label: str) -> str | None:
         """Return the declared type an entity shows as, or None when hidden.
 
         A declared type is shown as itself. A removed type is shown as the
         nearest ancestor it was last declared under that is still declared.
-        Historic node labels are not ancestry: an ancestor added by a schema
-        that no longer declares the leaf is ignored. ``stored_labels`` is kept
-        so callers can pass the node's labels; visibility does not depend on it.
+        If two ancestors are equally near, the first declared type wins.
 
         Args:
             leaf_label: The entity's own label, from its merge key or stored
                 type.
-            stored_labels: Every label on the node, including reserved ones.
 
         Returns:
             The effective type, or None when no declared type applies.
@@ -545,10 +554,12 @@ class GraphSchema(BaseModel):
         declared = [entity.label for entity in self.entities]
         if leaf_label in declared:
             return leaf_label
-        for ancestor in self.retained_ancestry.get(leaf_label, ()):
-            if ancestor in declared:
-                return ancestor
-        return None
+        distances = self.retained_ancestry.get(leaf_label, {})
+        return min(
+            (label for label in declared if label in distances),
+            key=distances.__getitem__,
+            default=None,
+        )
 
     def resolve(self) -> str:
         """Render entity details and relation patterns expanded over child types.

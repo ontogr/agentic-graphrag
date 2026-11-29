@@ -308,9 +308,7 @@ async def test_unknown_entity_label_returns_the_error_text() -> None:
     history = ConversationHistory(
         store, project_id=project_id, agent_id="core-tools-test"
     )
-    decisions = DecisionTraces(
-        store, project_id=project_id, agent_id="core-tools-test"
-    )
+    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
     tools, run_state = make_core_tools(
         graph_store=store,
         embedder=BagOfWordsEmbedder(),

@@ -526,9 +526,32 @@ class TestRelationsEvidenceEquivalence:
             "row_limit": 100,
         }
         old_rows = await self.store.execute_read(_OLD_EXPLORE_EDGES_QUERY, params)
-        new_rows = await self.store.execute_read(explore_edges_query(), params)
+        new_rows = await self.store.execute_read(
+            explore_edges_query(),
+            {**params, "relation_types": list(relation_types or ("WORKS_WITH",))},
+        )
 
-        assert _rows_key(new_rows) == _rows_key(old_rows)
+        for row in new_rows:
+            assert row["source_merge_key"] == row["source_id"]
+            assert row["target_merge_key"] == row["target_id"]
+            assert row["entity"] == {
+                "id": row["entity_id"],
+                "name": row["name"],
+                "merge_key": row["entity_id"],
+                "embedding": None,
+            }
+        added_columns = {"source_merge_key", "target_merge_key", "entity"}
+        assert _rows_key(
+            [
+                {key: value for key, value in row.items() if key not in added_columns}
+                for row in new_rows
+            ]
+        ) == _rows_key(
+            [
+                {key: value for key, value in row.items() if key != "label"}
+                for row in old_rows
+            ]
+        )
         assert {self._name(row["relation_id"]) for row in new_rows} == expected
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

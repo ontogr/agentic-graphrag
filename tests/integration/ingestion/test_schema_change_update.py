@@ -11,6 +11,7 @@ database with other tests. Cleanup removes only what one run created. Each
 test writes a JSON artifact under ``reports/e2e/``.
 """
 
+import asyncio
 import hashlib
 import importlib.util
 import re
@@ -37,6 +38,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.schema_fingerprint import schema_fingerprint
 from agrag.cypher.entities import validate_identifier
+from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, search_evidence
 from agrag.graphdb.base import GraphStore
@@ -50,7 +52,7 @@ from agrag.schema.errors import (
     StaleSchemaError,
     UnknownSchemaNameError,
 )
-from agrag.schema.stored import read_stored_schema
+from agrag.schema.stored import read_stored_schema, write_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
@@ -428,6 +430,26 @@ class TestSchemaChangeUpdate:
 
         assert await read_stored_schema(env.store) == schema
 
+    async def test_concurrent_first_publications_keep_one_schema(
+        self, env: _Env
+    ) -> None:
+        """Concurrent publishers cannot overwrite each other's schema descriptions."""
+        await env.store.register_labels([STORED_SCHEMA_LABEL])
+        await env.store.setup_constraints()
+        first = _schema(env, person_description="A human being.")
+        second = _schema(env, person_description="A living person.")
+
+        results = await asyncio.gather(
+            write_stored_schema(env.store, first),
+            write_stored_schema(env.store, second),
+            return_exceptions=True,
+        )
+
+        assert sum(result is None for result in results) == 1
+        assert sum(isinstance(result, StaleSchemaError) for result in results) == 1
+        winner = first if results[0] is None else second
+        assert await read_stored_schema(env.store) == winner
+
     async def test_removing_a_type_is_refused_without_replace(self, env: _Env) -> None:
         """A second open that removes a type raises with the removed name."""
         await _open(
@@ -527,16 +549,17 @@ class TestSchemaChangeUpdate:
             await stale.add(text=f"Ada met Bob in Paris. ref {env.run}")
 
     async def test_removed_type_shows_retained_ancestor(self, env: _Env) -> None:
-        """A removed child is shown as the ancestor it was declared under."""
+        """Equally near retained ancestors are ordered by schema declaration."""
         nested = GraphSchema(
             name="schema_change",
             version="1",
             entities=[
+                EntityType(label=env.mentors, description="A mentor."),
                 EntityType(label=env.person, description="A person."),
                 EntityType(
                     label=env.place,
                     description="A place.",
-                    parents=[env.person],
+                    parents=[env.person, env.mentors],
                 ),
             ],
             relations=[],
@@ -549,7 +572,10 @@ class TestSchemaChangeUpdate:
         reduced = GraphSchema(
             name="schema_change",
             version="2",
-            entities=[EntityType(label=env.person, description="A person.")],
+            entities=[
+                EntityType(label=env.mentors, description="A mentor."),
+                EntityType(label=env.person, description="A person."),
+            ],
             relations=[],
         )
         await _open(
@@ -565,12 +591,12 @@ class TestSchemaChangeUpdate:
             _RecordingEmbedder(),
             "Paris",
             scope=frozenset({env.key("doc")}),
-            labels=[env.person],
+            labels=[env.person, env.mentors],
             mode=EvidenceSearchMode.LEXICAL,
         )
         paris = [hit for hit in found.hits if hit.name == "Paris"]
         assert len(paris) == 1
-        assert paris[0].label == env.person
+        assert paris[0].label == env.mentors
 
     async def test_structure_change_with_same_text_writes_new_chunks(
         self, env: _Env
