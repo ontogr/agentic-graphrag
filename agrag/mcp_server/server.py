@@ -51,7 +51,7 @@ from agrag.mcp_server.settings import McpServerSettings
 from agrag.mcp_server.write_tools import register_write_tools
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
-from agrag.vectordb.placement import validate_placement
+from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ def _store_lifespan(
     Args:
         store: The graph store the server reads. The lifespan connects it but
             does not close it.
-        embedder: Reports the configured query-vector dimensions.
+        embedder: Reports the configured query-vector dimensions and model.
         vector_store: Optional external store whose placement is checked.
         reranker: Optional cross-encoder whose model is loaded here, so the
             first rerank call is not slow.
@@ -116,8 +116,9 @@ def _store_lifespan(
                 vector_store=vector_store,
                 dimensions=await embedder.dimensions(),
                 distance=embedder.distance,
+                embedding_model=embedder.model,
+                probe_vector=await embedder.embed_one(PROBE_TEXT),
                 write=False,
-                check_embedding=vector_store is not None,
             )
         except Exception:
             _LOGGER.exception("Could not validate the evidence store placement")

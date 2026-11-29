@@ -78,6 +78,7 @@ RESERVED_RELATION_TYPES = frozenset(
         "MEMBER_OF",
         "MATCHES",
         "RESOLVED_AS",
+        "KEEP_APART",
         "EVIDENCED_BY",
         "SOURCE",
         "TARGET",

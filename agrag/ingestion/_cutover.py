@@ -36,6 +36,7 @@ from agrag.cypher.cutover_job_write import (
     finish_cleaning_query,
     job_status_query,
     record_parts_closed_query,
+    record_refused_matches_query,
     renew_lease_query,
     resume_commit_fence_query,
     start_cleaning_query,
@@ -54,12 +55,15 @@ from agrag.cypher.relations import (
     delete_document_mentions_query,
     retract_document_relation_evidence_query,
 )
+from agrag.cypher.resolution_read import fetch_pending_matches_query
+from agrag.cypher.resolution_write import delete_pending_matches_query
 from agrag.cypher.vector_cleanup import document_chunk_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import (
     GraphStoreConstraintViolationError,
     GraphStoreWriteConflictError,
 )
+from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import replay_deferred
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
@@ -70,7 +74,13 @@ from agrag.ingestion._pending_rows import (
     fold_job_relations,
     rollback_job_rows,
 )
-from agrag.ingestion.resolved_entities import MatchComponent
+from agrag.ingestion.match_blocks import admit_decisions, fetch_blocked_partners
+from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
+from agrag.ingestion.resolved_entities import (
+    MatchComponent,
+    MatchDecision,
+    fetch_active_component_members,
+)
 from agrag.ingestion.settings import CutoverJobSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.observability import get_tracer
@@ -537,6 +547,90 @@ async def apply_plan_after_fold(
     return parts_closed
 
 
+async def _admit_pending_matches(txn: GraphStoreTransaction, *, job_id: UUID) -> int:
+    """Delete pending matches that a committed block or group now forbids.
+
+    A user can block a pair while a job runs. Running the same admission rule
+    as the write path at commit closes that gap, and crash recovery reaches
+    this check again because it calls the same commit steps.
+
+    Args:
+        txn: The commit transaction.
+        job_id: The job whose pending matches are checked.
+
+    Returns:
+        The number of pending match edges removed.
+    """
+    rows = await txn.execute_read(
+        fetch_pending_matches_query(), {"pending_job_id": str(job_id)}
+    )
+    by_id: dict[UUID, tuple[UUID, UUID]] = {}
+    seed_ids: list[str] = []
+    for row in rows:
+        try:
+            match_id = UUID(str(row["match_id"]))
+            first = UUID(str(row["first_entity_id"]))
+            second = UUID(str(row["second_entity_id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        by_id[match_id] = (first, second)
+        seed_ids.extend((str(first), str(second)))
+    if not by_id:
+        return 0
+    component_rows = await fetch_active_component_members(
+        txn, list(dict.fromkeys(seed_ids)), None
+    )
+    entity_by_id: dict[UUID, Any] = {}
+    groups: dict[str, set[UUID]] = {}
+    for row in component_rows:
+        entity = parse_entity_node(row.get("member"))
+        if entity is None:
+            continue
+        entity_by_id[entity.id] = entity
+        groups.setdefault(str(row["seed_id"]), set()).add(entity.id)
+    group_of: dict[UUID, set[UUID]] = {}
+    for group in groups.values():
+        for member_id in group:
+            group_of[member_id] = group
+    blocked_partners = await fetch_blocked_partners(txn, list(group_of))
+    digit_tokens: dict[UUID, frozenset[str]] = {
+        member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
+        for member_id, entity in entity_by_id.items()
+    }
+    decisions = [
+        MatchDecision(
+            entity_a_id=first,
+            entity_b_id=second,
+            comparator="commit",
+            decided_at=datetime.now(UTC),
+        )
+        for first, second in by_id.values()
+    ]
+    _, refused = admit_decisions(
+        decisions,
+        group_of=group_of,
+        blocked_partners=blocked_partners,
+        digit_tokens=digit_tokens,
+    )
+    if not refused:
+        return 0
+    refused_pairs = {
+        (decision.entity_a_id, decision.entity_b_id) for decision in refused
+    }
+    refused_ids = [
+        str(match_id) for match_id, pair in by_id.items() if pair in refused_pairs
+    ]
+    await txn.execute_write(
+        delete_pending_matches_query(),
+        {"match_ids": refused_ids, "pending_job_id": str(job_id)},
+    )
+    await txn.execute_write(
+        record_refused_matches_query(),
+        {"job_id": str(job_id), "refused_matches": len(refused)},
+    )
+    return len(refused)
+
+
 async def apply_commit_steps(
     txn: GraphStoreTransaction,
     *,
@@ -585,6 +679,7 @@ async def apply_commit_steps(
             job_id=job_id,
             skip=skip,
         )
+    await _admit_pending_matches(txn, job_id=job_id)
     await fold_job_relations(txn, job_id=job_id)
     parts_closed = 0
     if plan is not None and not docs_applied:

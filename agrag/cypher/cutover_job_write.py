@@ -221,6 +221,14 @@ def record_parts_closed_query() -> str:
     )
 
 
+def record_refused_matches_query() -> str:
+    """Record how many pending matches the commit admission check refused."""
+    return (
+        f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
+        "SET job.refused_matches = $refused_matches"
+    )
+
+
 def record_replay_progress_query() -> str:
     """Build Cypher recording how many deferred-write steps a commit has run.
 

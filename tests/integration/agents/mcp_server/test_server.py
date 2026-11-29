@@ -36,6 +36,7 @@ from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.vectordb.errors import VectorPlacementError
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT,
@@ -190,6 +191,12 @@ class _FiveDimensionEmbedder(BagOfWordsEmbedder):
         """Return the bag-of-words vectors with one zero padded dimension."""
         vectors = await super().embed(texts)
         return [[*vector, 0.0] for vector in vectors]
+
+
+class _OtherModelEmbedder(BagOfWordsEmbedder):
+    """The corpus embedder's shape with a different model name."""
+
+    model = "another-mcp-model"
 
 
 _EMBEDDING_MISMATCH = (
@@ -607,6 +614,18 @@ class TestStoreFailures:
 @pytest.mark.neo4j_only
 class TestEmbeddingModelMismatch:
     """A query embedder that differs from the stored vectors never searches them."""
+
+    async def test_startup_refuses_a_graph_native_store_built_with_another_model(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A graph built with another model cannot be served by this embedder."""
+        server = _server(
+            evidence_env.store, evidence_env, embedder=_OtherModelEmbedder()
+        )
+
+        with pytest.raises(VectorPlacementError, match="embedding_model"):
+            async with Client(server):
+                pass
 
     async def test_index_changes_take_effect_without_restarting_the_server(
         self, evidence_env: EvidenceEnv

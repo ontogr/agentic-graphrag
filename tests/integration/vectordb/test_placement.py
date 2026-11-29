@@ -1,6 +1,7 @@
 """Graph.open keeps its vector placement fixed for each graph database."""
 
 from collections.abc import Sequence
+from uuid import uuid4
 
 import pytest
 
@@ -37,6 +38,20 @@ class _FixedEmbedder(Embedder):
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return deterministic vectors for all requested texts."""
         return [[1.0] + [0.0] * (self._dimensions - 1) for _ in texts]
+
+
+class _DifferentModelEmbedder(_FixedEmbedder):
+    """Report another model name with the same vector shape as the fixed one."""
+
+    model = "another-placement-test"
+
+
+class _DifferentProbeEmbedder(_FixedEmbedder):
+    """Produce a stable probe that points away from the fixed embedder's."""
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return vectors on the second axis instead of the first."""
+        return [[0.0, 1.0] + [0.0] * (self._dimensions - 2) for _ in texts]
 
 
 class _NoopExtractor(Extractor):
@@ -141,5 +156,50 @@ class TestVectorPlacement:
                 await _open_graph(graph_store, _FixedEmbedder(), vector_store)
         finally:
             await vector_store.close()
+            await graph_store.close()
+            await _clear_placement(graph_store)
+
+    async def test_reopen_rejects_a_different_embedding_model(self) -> None:
+        """The stored model name prevents a reopen with another embedder."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        try:
+            await _open_graph(graph_store, _FixedEmbedder(), None)
+            with pytest.raises(VectorPlacementError, match="embedding_model"):
+                await _open_graph(graph_store, _DifferentModelEmbedder(), None)
+        finally:
+            await graph_store.close()
+            await _clear_placement(graph_store)
+
+    async def test_reopen_rejects_a_probe_from_different_weights(self) -> None:
+        """The stored probe prevents a reopen with another embedder's weights."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        try:
+            await _open_graph(graph_store, _FixedEmbedder(), None)
+            with pytest.raises(VectorPlacementError, match="probe"):
+                await _open_graph(graph_store, _DifferentProbeEmbedder(), None)
+        finally:
+            await graph_store.close()
+            await _clear_placement(graph_store)
+
+    async def test_open_refuses_a_graph_with_content_and_no_placement(self) -> None:
+        """A graph that already holds a node cannot claim an identity on open."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        await graph_store.connect()
+        node_id = str(uuid4())
+        await graph_store.execute_write(
+            "CREATE (node:_Node {id: $id})", {"id": node_id}
+        )
+        await graph_store.close()
+        try:
+            with pytest.raises(VectorPlacementError, match="no vector placement"):
+                await _open_graph(graph_store, _FixedEmbedder(), None)
+        finally:
+            await graph_store.connect()
+            await graph_store.execute_write(
+                "MATCH (node:_Node {id: $id}) DETACH DELETE node", {"id": node_id}
+            )
             await graph_store.close()
             await _clear_placement(graph_store)

@@ -35,6 +35,8 @@ class AddResult(BaseModel):
             return_chunks=True — holding full chunk text for a large
             corpus is a real memory cost most callers don't need paid
             for.
+        refused_matches: Confirmed matches the admission check refused
+            because they would join a blocked pair or numbers that differ.
     """
 
     ingestion: IngestStats = Field(default_factory=IngestStats)
@@ -45,3 +47,4 @@ class AddResult(BaseModel):
     merge: MergeStats = Field(default_factory=MergeStats)
     storage: StorageStats = Field(default_factory=StorageStats)
     chunks: list[Chunk] = Field(default_factory=list)
+    refused_matches: int = 0

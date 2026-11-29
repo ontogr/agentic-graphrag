@@ -25,6 +25,8 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
 from agrag.common.data_models.resolved_entity import (
     RESOLVED_ENTITY_LABEL,
+    MatchBlock,
+    MatchRecord,
     ResolvedEntity,
 )
 from agrag.common.data_models.structure import (
@@ -70,6 +72,7 @@ from agrag.ingestion.extract import (
     GlinerExtractor,
     LLMExtractor,
 )
+from agrag.ingestion.match_blocks import allow_match as allow_pair_match
 from agrag.ingestion.reports import (
     AddResult,
     CommunityDetectionReport,
@@ -84,6 +87,7 @@ from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
     MAX_LLM_PAIRS,
 )
+from agrag.ingestion.resolved_entities import list_match_blocks, list_matches
 from agrag.ingestion.settings import (
     EXTRACTION_PROMPT_ID,
     CutoverJobSettings,
@@ -98,7 +102,7 @@ from agrag.observability import get_tracer
 from agrag.schema import load_schema
 from agrag.schema.loader import SchemaSource
 from agrag.vectordb.base import VectorStore
-from agrag.vectordb.placement import validate_placement
+from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 
 
 logger = logging.getLogger(__name__)
@@ -416,6 +420,8 @@ class Graph:
             EmbeddingDimensionMismatchError: A vector index in graph_store
                 already exists with a different dimension than the embedder
                 produces.
+            VectorPlacementError: The graph records a different embedding model
+                or probe, or holds content with no placement record.
             Exception: Whatever connect(), registration, constraint/index
                 setup, or vector-index provisioning raises. graph_store is
                 closed first, so a failed open() never leaks a connection.
@@ -453,11 +459,14 @@ class Graph:
                 await graph_store.setup_indexes()
                 dimensions = await embedder.dimensions()
                 distance = embedder.distance
+                probe_vector = await embedder.embed_one(PROBE_TEXT)
                 await validate_placement(
                     graph_store,
                     vector_store=vector_store,
                     dimensions=dimensions,
                     distance=distance,
+                    embedding_model=embedder.model,
+                    probe_vector=probe_vector,
                     write=False,
                 )
                 if vector_store is not None:
@@ -493,6 +502,8 @@ class Graph:
                     vector_store=vector_store,
                     dimensions=dimensions,
                     distance=distance,
+                    embedding_model=embedder.model,
+                    probe_vector=probe_vector,
                     write=True,
                 )
                 await _await_indexes_online(graph_store)
@@ -964,7 +975,9 @@ class Graph:
             logger.info("%s", line)
 
     async def deactivate_match(self, match_id: UUID) -> list[ResolvedEntity]:
-        """Deactivate a semantic match and embed the replacement resolved entities.
+        """Deactivate a match, keep its pair apart, and rebuild resolved entities.
+
+        The pair stays apart until :meth:`allow_match` lifts its block.
 
         Raises:
             ValueError: The match does not exist or an in-flight job has not
@@ -978,6 +991,53 @@ class Graph:
             vector_sync=self._vector_sync,
             tracer=self._tracer,
         )
+
+    async def allow_match(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
+        """Lift the keep apart block on a pair.
+
+        Nothing is rebuilt here. The pair can match again in a later add,
+        consolidation, or re-evaluation.
+
+        Args:
+            entity_a_id: One endpoint of the pair.
+            entity_b_id: The other endpoint.
+        """
+        await allow_pair_match(self._graph_store, entity_a_id, entity_b_id)
+
+    async def list_matches(
+        self,
+        *,
+        entity_id: UUID | None = None,
+        limit: int = 100,
+        after: tuple[str, str] | None = None,
+    ) -> list[MatchRecord]:
+        """Return committed match records in decided-time order.
+
+        Args:
+            entity_id: When set, only matches touching this entity are read.
+            limit: Maximum rows, between 1 and 500. Defaults to 100.
+            after: Keyset cursor ``(decided_at, id)`` from a previous page.
+
+        Returns:
+            The match records, in ascending decided-time and id order.
+        """
+        return await list_matches(
+            self._graph_store, entity_id=entity_id, limit=limit, after=after
+        )
+
+    async def list_match_blocks(
+        self, *, limit: int = 100, after: tuple[str, str] | None = None
+    ) -> list[MatchBlock]:
+        """Return committed keep apart blocks in creation-time order.
+
+        Args:
+            limit: Maximum rows, between 1 and 500. Defaults to 100.
+            after: Keyset cursor ``(created_at, id)`` from a previous page.
+
+        Returns:
+            The keep apart blocks, in ascending creation-time and id order.
+        """
+        return await list_match_blocks(self._graph_store, limit=limit, after=after)
 
     async def consolidate(self, *, apply: bool = False) -> ConsolidationReport:
         """Run non-destructive resolution against every persisted raw entity.

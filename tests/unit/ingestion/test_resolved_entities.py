@@ -164,7 +164,7 @@ class TestRebuildResolvedEntities:
         )
 
         assert len(results) == 1
-        assert results[0].resolved_entity.member_ids == sorted(
+        assert results[0].resolved_entities[0].member_ids == sorted(
             [first.id, second.id], key=str
         )
         assert results[0].removed_entity_ids == [stale_id]
