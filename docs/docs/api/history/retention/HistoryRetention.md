@@ -31,10 +31,13 @@ transitive review propagation or queueing is performed here.
 ## `redact_event` \{#agrag-history-retention-HistoryRetention-redact_event}
 
 ```python
-redact_event(event_id:str, request_id:str | None = None) -> RetentionResult
+redact_event(event_id:str, request_id:str | None = None, *, expected_revision:str | None = None) -> RetentionResult
 ```
 
 Replace an event body while keeping its identity and payload hash.
 
 The event remains in sequence and receives a `redacted_at` timestamp.
-A retry with the same request id replays the first result.
+A retry with the same request id replays the first result. When an
+approved revision is supplied, it is checked against the event inside
+the write transaction, so a changed event cannot be redacted under a
+stale approval.

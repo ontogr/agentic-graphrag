@@ -1,0 +1,83 @@
+---
+title: agrag.common.data_models.mcp_job.McpJob
+sidebar_label: McpJob
+---
+
+# `agrag.common.data_models.mcp_job.McpJob` \{#agrag-common-data_models-mcp_job-McpJob}
+
+Bases: <code>BaseModel</code>
+
+Durable state of one long-running MCP operation.
+
+**Attributes:**
+
+- [**cancellation_requested**](#agrag-common-data_models-mcp_job-McpJob-cancellation_requested) (<code>bool</code>) –
+- [**error**](#agrag-common-data_models-mcp_job-McpJob-error) (<code>str | None</code>) –
+- [**id**](#agrag-common-data_models-mcp_job-McpJob-id) (<code>str</code>) –
+- [**kind**](#agrag-common-data_models-mcp_job-McpJob-kind) (<code>str</code>) –
+- [**lease_expires_at**](#agrag-common-data_models-mcp_job-McpJob-lease_expires_at) (<code>int</code>) –
+- [**model_config**](#agrag-common-data_models-mcp_job-McpJob-model_config) –
+- [**owner_scope**](#agrag-common-data_models-mcp_job-McpJob-owner_scope) (<code>str</code>) –
+- [**progress**](#agrag-common-data_models-mcp_job-McpJob-progress) (<code>str</code>) –
+- [**result**](#agrag-common-data_models-mcp_job-McpJob-result) (<code>dict\[str, Any\] | None</code>) –
+- [**state**](#agrag-common-data_models-mcp_job-McpJob-state) (<code>[McpJobState](McpJobState.md)</code>) –
+
+## `cancellation_requested` \{#agrag-common-data_models-mcp_job-McpJob-cancellation_requested}
+
+```python
+cancellation_requested: bool = False
+```
+
+## `error` \{#agrag-common-data_models-mcp_job-McpJob-error}
+
+```python
+error: str | None = None
+```
+
+## `id` \{#agrag-common-data_models-mcp_job-McpJob-id}
+
+```python
+id: str
+```
+
+## `kind` \{#agrag-common-data_models-mcp_job-McpJob-kind}
+
+```python
+kind: str
+```
+
+## `lease_expires_at` \{#agrag-common-data_models-mcp_job-McpJob-lease_expires_at}
+
+```python
+lease_expires_at: int = Field(default=0, ge=0)
+```
+
+## `model_config` \{#agrag-common-data_models-mcp_job-McpJob-model_config}
+
+```python
+model_config = ConfigDict(frozen=True)
+```
+
+## `owner_scope` \{#agrag-common-data_models-mcp_job-McpJob-owner_scope}
+
+```python
+owner_scope: str
+```
+
+## `progress` \{#agrag-common-data_models-mcp_job-McpJob-progress}
+
+```python
+progress: str = ''
+```
+
+## `result` \{#agrag-common-data_models-mcp_job-McpJob-result}
+
+```python
+result: dict[str, Any] | None = None
+```
+
+## `state` \{#agrag-common-data_models-mcp_job-McpJob-state}
+
+```python
+state: McpJobState
+```
