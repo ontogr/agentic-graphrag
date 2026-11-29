@@ -216,12 +216,13 @@ async def list_candidates(
             _UNBOUNDED_LIMIT if schema is not None and not include_covered else limit
         ),
         "skip": 0 if schema is not None and not include_covered else skip,
-        "keys": None if keys is None else sorted(keys),
     }
     if scope_ids is not None:
         params["scope_ids"] = sorted(scope_ids)
+    if keys is not None:
+        params["keys"] = sorted(keys)
     rows = await graph_store.execute_read(
-        list_candidates_query(scoped=scope_ids is not None),
+        list_candidates_query(scoped=scope_ids is not None, keyed=keys is not None),
         params,
     )
     groups = [CandidateGroup.from_row(row) for row in rows]

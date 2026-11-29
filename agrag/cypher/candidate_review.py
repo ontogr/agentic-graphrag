@@ -7,11 +7,12 @@ from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 
 
-def list_candidates_query(*, scoped: bool = False) -> str:
+def list_candidates_query(*, scoped: bool = False, keyed: bool = False) -> str:
     """Return candidate groups with summed counts and distinct evidence.
 
     When ``scoped`` is true, only evidence on documents whose node ids are in
     ``$scope_ids`` contributes to a group, its count, and its evidence lists.
+    When ``keyed`` is true, only groups whose key is in ``$keys`` are returned.
     """
     candidate_scope = ""
     document_match = (
@@ -42,7 +43,7 @@ def list_candidates_query(*, scoped: bool = False) -> str:
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
-        "AND ($keys IS NULL OR c.key IN $keys) "
+        f"{'AND c.key IN $keys ' if keyed else ''}"
         f"{candidate_scope}"
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
         "sum(c.count) AS total, max(c.confidence) AS best "
