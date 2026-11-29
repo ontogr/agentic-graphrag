@@ -1,12 +1,12 @@
 ---
 sidebar_position: 2
 title: Tools
-description: The names, parameters, and limits of the evidence tools and the task and decision tools, and the settings that turn them on.
+description: The names, parameters, and limits of the evidence, task, decision, and graph tools, and the settings that control access to them.
 ---
 
 # Tools
 
-The evidence tools search, read, and cite your documents. The task and decision tools record and read an agent's work. The built-in agent and the MCP server expose both groups under the names below, and Python exposes the evidence operations as functions in `agrag.evidence`.
+The evidence tools search, read, and cite your documents. The task and decision tools record and read an agent's work. The built-in agent and the MCP server expose both groups under the names below. The graph tools read and change the graph, and only the MCP server offers them. Python exposes the evidence operations as functions in `agrag.evidence`.
 
 ## Tool names
 
@@ -58,7 +58,10 @@ The agent works on one task in one project, and the caller fixes both. Its task 
 | Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. Each entry is an exact key, a folder prefix ending in `/`, or `*` for all documents. |
 | Task and decision read tools | On. `build_agent` sets the project and the agent. | On. `MCP_PROJECT_ID` and `MCP_AGENT_ID` default to `default`. |
 | Task and decision write tools | On. | Write calls are refused when `MCP_READ_ONLY` is `true`. |
-| `reject_decision` | Unavailable. | Requires confirmation. |
+| Task and decision destructive tools (`reject_decision`, `redact_event`, `delete_task`) | Unavailable. | Require confirmation. |
+| Graph read tools | Unavailable. | On. Reads are limited to `MCP_SCOPE_DOCUMENT_KEYS`. |
+| Graph write tools | Unavailable. | Refused when `MCP_READ_ONLY` is `true`. Schema and whole-graph writes need scope `*`. Each runs as a job. |
+| Graph destructive tools | Unavailable. | Require confirmation. Each runs as a job when it changes stored data in bulk. |
 
 The MCP server registers every tool. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
 
