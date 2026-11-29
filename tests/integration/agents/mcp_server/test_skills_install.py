@@ -190,6 +190,26 @@ class TestInstallSkills:
         assert victim.read_text(encoding="utf-8") == "leave me alone\n"
         assert not (project / ".agents" / "skills").exists()
 
+    @pytest.mark.parametrize(
+        "linked", [".claude", ".claude/skills", ".agents", ".agents/skills"]
+    )
+    def test_a_symlinked_client_folder_cannot_redirect_the_install(
+        self, tmp_path: Path, linked: str
+    ) -> None:
+        """A client folder linked outside the project is refused before any write."""
+        project = tmp_path / "project"
+        project.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        link = project / linked
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(ValueError, match="escapes"):
+            install_skills(project)
+
+        assert list(outside.iterdir()) == []
+
     def test_an_unsafe_packaged_path_prevents_every_write(self, tmp_path: Path) -> None:
         """An escaping file in one skill stops all writes, including earlier skills."""
         source = tmp_path / "source"
