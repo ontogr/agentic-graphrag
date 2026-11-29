@@ -12,6 +12,7 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
 from agrag.common.data_models.document import SourceFormat
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.mcp_job import McpJob
 from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
@@ -32,6 +33,16 @@ _WRITE = ToolAnnotations(
     open_world_hint=False,
 )
 _PRESETS = Literal["default", "operations", "legal"]
+
+
+def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
+    """Load a shipped preset or an inline schema object without reading files."""
+    if isinstance(schema, dict) and "extends" in schema:
+        raise ToolError("external schema sources are not accepted")
+    try:
+        return load_schema(schema)
+    except SchemaLoadError as error:
+        raise ToolError(str(error)) from None
 
 
 def register_graph_write_tools(  # noqa: PLR0915
@@ -103,12 +114,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             raise ToolError("the server scope must be '*' to set the schema")
         if await slot.has_schema():
             raise ToolError("the graph already has a schema")
-        if isinstance(schema, dict) and "extends" in schema:
-            raise ToolError("external schema sources are not accepted")
-        try:
-            graph_schema = load_schema(schema)
-        except SchemaLoadError as error:
-            raise ToolError(str(error)) from None
+        graph_schema = _load(schema)
 
         async def publish(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("publishing schema")
@@ -175,4 +181,55 @@ def register_graph_write_tools(  # noqa: PLR0915
             return {"document_key": document_key, "no_op": result.no_op}
 
         job = await jobs.start("update_document", update)
+        return bounded_value(settings.max_response_chars, job)
+
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Add schema types and properties without removing or tightening "
+            "what is stored, as a background job. Pass a shipped preset name "
+            "or an inline schema object. The server scope must be '*'."
+        ),
+    )
+    async def apply_schema_additions(
+        schema: _PRESETS | dict[str, Any],
+    ) -> Annotated[CallToolResult, McpJob]:
+        """Start a job that installs a schema additively."""
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        if "*" not in settings.scope:
+            raise ToolError("the server scope must be '*' to change the schema")
+        graph_schema = _load(schema)
+
+        async def add_types(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("adding schema types")
+            await slot.install(graph_schema)
+            return {"schema": graph_schema.name, "version": graph_schema.version}
+
+        job = await jobs.start("apply_schema_additions", add_types)
+        return bounded_value(settings.max_response_chars, job)
+
+    @server.tool(
+        annotations=_WRITE,
+        description=(
+            "Re-embed missing committed vectors, as a background job. The "
+            "server scope must be '*' and the graph must use an external "
+            "vector store. Read the job with get_job."
+        ),
+    )
+    async def repair_vectors() -> Annotated[CallToolResult, McpJob]:
+        """Start a job that restores missing vectors in every collection."""
+        if settings.read_only:
+            raise ToolError("the server is read-only")
+        if "*" not in settings.scope:
+            raise ToolError("the server scope must be '*' to repair vectors")
+        if not await slot.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
+
+        async def repair(handle: JobHandle) -> dict[str, Any]:
+            await handle.progress("repairing vectors")
+            result = await slot.write(lambda graph: graph.repair_vectors())
+            return result.model_dump(mode="json")
+
+        job = await jobs.start("repair_vectors", repair)
         return bounded_value(settings.max_response_chars, job)

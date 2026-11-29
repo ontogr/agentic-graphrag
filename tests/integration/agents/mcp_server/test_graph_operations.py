@@ -46,12 +46,18 @@ _SCHEMA = {
 
 
 @pytest.fixture
-async def seeded_store() -> AsyncIterator[GraphStore]:
-    """Yield an isolated store with the default schema published."""
+async def empty_store() -> AsyncIterator[GraphStore]:
+    """Yield an isolated store with no schema or vector placement."""
     async with isolated_test_store() as (store, _environment):
-        async with Client(graph_server(store)) as client:
-            await run_job(client, "set_initial_schema", {"schema": "default"})
         yield store
+
+
+@pytest.fixture
+async def seeded_store(empty_store: GraphStore) -> AsyncIterator[GraphStore]:
+    """Yield an isolated store with the default schema published."""
+    async with Client(graph_server(empty_store)) as client:
+        await run_job(client, "set_initial_schema", {"schema": "default"})
+    yield empty_store
 
 
 async def confirm(
@@ -95,7 +101,7 @@ class TestMcpGraphOperations:
     """Graph operations are confirmed, scoped, and reported as jobs."""
 
     async def test_apply_schema_additions_bootstraps_and_extends_the_schema(
-        self, seeded_store: GraphStore
+        self, empty_store: GraphStore
     ) -> None:
         """An additive schema installs on an empty graph and adds a type later."""
         extended = {
@@ -105,7 +111,7 @@ class TestMcpGraphOperations:
                 {"label": "Company", "description": "A company.", "properties": {}}
             ],
         }
-        async with Client(graph_server(seeded_store)) as client:
+        async with Client(graph_server(empty_store)) as client:
             first = await run_job(client, "apply_schema_additions", {"schema": _SCHEMA})
             before = await client.call_tool("get_schema", {})
             second = await run_job(
@@ -121,19 +127,20 @@ class TestMcpGraphOperations:
         ]
 
     async def test_repair_and_prune_vectors_run_as_jobs(
-        self, seeded_store: GraphStore
+        self, empty_store: GraphStore
     ) -> None:
         """A vector repair and a vector prune both finish as durable jobs."""
         vectors = FakeVectorStore()
         settings = McpServerSettings(read_only=False)
         server = build_server(
-            seeded_store,
+            empty_store,
             BagOfWordsEmbedder(),
             settings,
             vector_store=vectors,
             extractor=NoEntityExtractor(),
         )
         async with Client(server) as client:
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
             await run_job(
                 client,
                 "add_document",
