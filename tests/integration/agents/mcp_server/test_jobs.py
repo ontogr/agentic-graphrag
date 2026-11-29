@@ -5,9 +5,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import anyio
+import pytest
 from mcp import Client
 
-from agrag.common.data_models.mcp_job import McpJobState
+from agrag.common.data_models.mcp_job import McpJob, McpJobState
 from agrag.cypher.cutover_job_write import acquire_lease_query
 from agrag.cypher.mcp_jobs import (
     MCP_GRAPH_SCOPE_KEY,
@@ -123,6 +124,46 @@ class TestJobLeases:
             mcp_job_get_query(), {"id": job_id, "owner_scope": "*"}
         )
         assert rows[0]["lease_expires_at"] == renewed
+
+    async def test_lost_lease_stops_the_running_write_and_fails_the_job(
+        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A renewal that finds the lease taken cancels the write and fails the job."""
+        monkeypatch.setattr("agrag.mcp_server.jobs._RENEW_INTERVAL_SECONDS", 0.05)
+        store = evidence_env.store
+        jobs = JobManager(store, frozenset())
+        writing = asyncio.Event()
+
+        async def operation(handle: object) -> dict[str, bool]:
+            writing.set()
+            for _ in range(500):
+                await asyncio.sleep(0.01)
+            return {"ok": True}
+
+        async def wait_for_outcome(job_id: str) -> McpJob:
+            while True:
+                job = await jobs.get(job_id)
+                if job is not None and job.state not in {
+                    McpJobState.PENDING,
+                    McpJobState.RUNNING,
+                }:
+                    return job
+                await asyncio.sleep(0.05)
+
+        async with anyio.create_task_group() as group:
+            jobs.task_group = group
+            started = await jobs.start("probe", operation)
+            await asyncio.wait_for(writing.wait(), timeout=10)
+            await store.execute_write(
+                "MATCH (lock:CutoverJob {document_key: $scope_key}) "
+                "SET lock.lease_token = $token",
+                {"scope_key": MCP_GRAPH_SCOPE_KEY, "token": uuid4().hex},
+            )
+            outcome = await asyncio.wait_for(wait_for_outcome(started.id), timeout=10)
+
+        assert outcome.state is McpJobState.FAILED
+        assert outcome.error is not None
+        assert "lease" in outcome.error
 
 
 class TestMcpJobTools:
