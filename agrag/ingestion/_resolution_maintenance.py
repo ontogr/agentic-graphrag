@@ -420,7 +420,7 @@ async def consolidate(
         )
 
 
-async def reevaluate(
+async def reevaluate(  # noqa: PLR0915
     entity_ids: list[UUID],
     *,
     schema: GraphSchema,
@@ -533,7 +533,16 @@ async def reevaluate(
                 )
             rebuilt.extend(rebuild.resolved_entities)
             refused_matches += len(rebuild.refused_decisions)
-            matches_added.extend(component)
+            refused_pairs = {
+                frozenset((decision.entity_a_id, decision.entity_b_id))
+                for decision in rebuild.refused_decisions
+            }
+            matches_added.extend(
+                decision
+                for decision in component
+                if frozenset((decision.entity_a_id, decision.entity_b_id))
+                not in refused_pairs
+            )
         matches_removed: list[UUID] = []
         matches_unverified: list[UUID] = []
         removed_pairs: set[frozenset[UUID]] = set()
