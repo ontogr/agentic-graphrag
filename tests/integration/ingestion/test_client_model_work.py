@@ -383,3 +383,31 @@ class TestClientModelWork:
         )
         assert outcome.errors == []
         assert outcome.accepted == 1
+
+    async def test_deleted_document_leaves_no_pending_work(self, env: _Env) -> None:
+        """Deleting a document drops its pending chunks from the remaining count."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("deleted")
+        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
+        before = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in before.items if env.run in str(item.input["text"]))
+        total_before = before.remaining + len(before.items)
+
+        await graph.delete_document(key)
+
+        refused = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert refused.accepted == 0
+        assert len(refused.errors) == 1
+        after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert after.remaining + len(after.items) == total_before - 1
