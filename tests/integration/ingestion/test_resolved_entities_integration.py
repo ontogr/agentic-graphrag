@@ -2,12 +2,16 @@
 
 import asyncio
 import importlib.util
+import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.resolved_entity import BlockSource
@@ -15,22 +19,45 @@ from agrag.cypher.entities import validate_identifier
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
+from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStoreTransaction
+from agrag.ingestion._merge_stage import merge_stage
+from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion.match_blocks import (
     acquire_match_write_lock,
     allow_match,
     write_keep_apart_blocks,
 )
+from agrag.ingestion.resolve.resolution import BatchResolution
+from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
+    list_match_blocks,
     matches_id,
     write_matches_and_rebuild,
 )
+from agrag.loaders.types import ErrorPolicy
+from agrag.observability import get_tracer
+from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
+
+
+class _FixedEmbedder(Embedder):
+    """Return one stable vector so no resolved-entity embedding is needed."""
+
+    model = "integration-fixed"
+
+    async def dimensions(self) -> int:
+        """Return the shared test vector width."""
+        return FAKE_EMBEDDING_DIMENSIONS
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return one vector per requested text."""
+        return [[1.0] + [0.0] * (FAKE_EMBEDDING_DIMENSIONS - 1) for _ in texts]
 
 
 def _schema(label: str) -> GraphSchema:
@@ -688,4 +715,80 @@ class TestMatchRebuildIntegration:
                     ]
                 },
             )
+            await store.close()
+
+
+@pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
+class TestMergeStageRejections:
+    """The merge stage stores rejections even without an accepted match."""
+
+    async def test_rejection_is_blocked_when_no_match_is_accepted(
+        self, tmp_path: Path
+    ) -> None:
+        """Only rejections in a batch still leave a model keep apart block."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        mentions = [
+            ExtractedEntity(
+                chunk_id=uuid4(),
+                label=label,
+                text="Zephyr Alpha",
+                char_start=0,
+                char_end=12,
+            ),
+            ExtractedEntity(
+                chunk_id=uuid4(),
+                label=label,
+                text="Zephyr Beta",
+                char_start=0,
+                char_end=11,
+            ),
+        ]
+        groups = [
+            ResolutionGroup(entity_indices=[0]),
+            ResolutionGroup(entity_indices=[1]),
+        ]
+        batch = BatchResolution(
+            exact_matches={},
+            groups=groups,
+            result=ResolutionResult(groups=groups, matches=[], no_match_pairs=[(0, 1)]),
+        )
+        ctx = StageContext(
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            error_policy=ErrorPolicy.RAISE,
+            tracer=get_tracer(None),
+            job_id=None,
+            deferred=None,
+        )
+        try:
+            outcome = await merge_stage(
+                mentions,
+                [],
+                batch,
+                ctx,
+                graph_schema=schema,
+                rebuilt_components=None,
+            )
+            blocks = await list_match_blocks(store)
+            expected = frozenset(
+                (outcome.mention_to_entity[0], outcome.mention_to_entity[1])
+            )
+            pairs = {
+                frozenset((block.first_entity_id, block.second_entity_id))
+                for block in blocks
+            }
+            assert expected in pairs
+            assert {block.source for block in blocks} == {BlockSource.MODEL}
+            record = {
+                "block_count": len(blocks),
+                "model_block_found": expected in pairs,
+            }
+            (tmp_path / "merge-rejections.json").write_text(json.dumps(record))
+        finally:
+            await store.execute_write(f"MATCH (node:{label}) DETACH DELETE node")
+            await store.execute_write("MATCH (block:KEEP_APART) DELETE block")
+            await store.execute_write("MATCH (node:ResolvedEntity) DETACH DELETE node")
             await store.close()

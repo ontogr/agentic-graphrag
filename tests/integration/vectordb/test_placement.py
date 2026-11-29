@@ -1,5 +1,6 @@
 """Graph.open keeps its vector placement fixed for each graph database."""
 
+import asyncio
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,12 +13,13 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.vector_record import Distance, VectorKind
-from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID
+from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID, read_placement_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.vectordb.errors import VectorPlacementError
+from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
@@ -243,6 +245,80 @@ class TestVectorPlacement:
             )
         finally:
             await _clear_placement(graph_store)
+
+    async def test_concurrent_claims_cannot_adopt_two_models(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A claim that loses to another model rechecks the winner's identity."""
+        losing_store = build_test_store()
+        winning_store = build_test_store()
+        await _clear_placement(losing_store)
+        await losing_store.connect()
+        await losing_store.execute_write(
+            "MERGE (node:VectorPlacement {id: $id}) "
+            "SET node.store = 'graph', node.collection_prefix = '', "
+            "node.dimensions = $dimensions, node.distance = $distance",
+            {
+                "id": str(VECTOR_PLACEMENT_ID),
+                "dimensions": FAKE_EMBEDDING_DIMENSIONS,
+                "distance": Distance.COSINE.value,
+            },
+        )
+        await winning_store.connect()
+        placement_query = read_placement_query()
+        read_done = asyncio.Event()
+        release = asyncio.Event()
+        original_read = losing_store.execute_read
+
+        async def paused_read(query, parameters=None, **kwargs):
+            rows = await original_read(query, parameters, **kwargs)
+            if query == placement_query:
+                read_done.set()
+                await release.wait()
+            return rows
+
+        monkeypatch.setattr(losing_store, "execute_read", paused_read)
+
+        async def validate(embedder: Embedder, store: GraphStore) -> None:
+            await validate_placement(
+                store,
+                vector_store=None,
+                dimensions=await embedder.dimensions(),
+                distance=embedder.distance,
+                embedding_model=embedder.model,
+                probe_vector=await embedder.embed_one(PROBE_TEXT),
+                write=True,
+            )
+
+        loser = None
+        try:
+            loser = asyncio.create_task(
+                validate(_DifferentModelEmbedder(), losing_store)
+            )
+            await asyncio.wait_for(read_done.wait(), timeout=30)
+            await asyncio.wait_for(
+                validate(_FixedEmbedder(), winning_store), timeout=30
+            )
+            release.set()
+            outcome = await asyncio.wait_for(
+                asyncio.gather(loser, return_exceptions=True), timeout=30
+            )
+            assert isinstance(outcome[0], VectorPlacementError)
+            monkeypatch.undo()
+            rows = await winning_store.execute_read(
+                placement_query, {"id": str(VECTOR_PLACEMENT_ID)}
+            )
+            assert rows[0]["embedding_model"] == "placement-test"
+            (tmp_path / "concurrent-claim.json").write_text(
+                json.dumps({"embedding_model": rows[0]["embedding_model"]})
+            )
+        finally:
+            release.set()
+            if loser is not None and not loser.done():
+                loser.cancel()
+            await losing_store.close()
+            await winning_store.close()
+            await _clear_placement(losing_store)
 
     async def test_open_refuses_a_graph_with_vectors_and_no_placement(self) -> None:
         """A graph that already holds a vector cannot claim an identity on open."""
