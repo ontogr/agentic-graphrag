@@ -128,6 +128,14 @@ class TestContextualText:
 
         assert chunk.contextual_text == text
 
+    def test_metadata_only_ancestor_stays_in_context_with_inline_child(self) -> None:
+        """Keep an outer heading that did not fit in the body."""
+        chunk = self._chunk(
+            ["Outer guide", "Setup"], text="Setup\n\nbody text", body_text="body text"
+        )
+
+        assert chunk.contextual_text == "Outer guide\n\nSetup\n\nbody text"
+
     def test_keeps_non_ascii_headings(self) -> None:
         """Unicode headings pass through."""
         assert self._chunk(["日本語", "Café"]).section_label() == ("日本語 > Café")

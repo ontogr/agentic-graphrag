@@ -307,17 +307,14 @@ class TestHeadingPaths:
             "india kilo lima mike november oscar"
         )
         key = evidence_env.key("nested")
-        await evidence_env.graph.add(
-            documents=[
-                make_sectioned_document(
-                    key,
-                    [
-                        (outer, []),
-                        ("Clause One", ["The clause sets out the delivery terms."]),
-                    ],
-                )
-            ]
+        document = make_sectioned_document(
+            key,
+            [(outer, []), ("Clause One", ["The clause sets out the delivery terms."])],
         )
+        document.sections[1] = document.sections[1].model_copy(
+            update={"depth": 2, "parent": 0}
+        )
+        await evidence_env.graph.add(documents=[document])
 
         result = await search_evidence(
             evidence_env.store,

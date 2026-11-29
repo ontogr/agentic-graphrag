@@ -142,9 +142,17 @@ class Chunk(DataPoint):
         Heading context is added only when the headings live in metadata, as with a
         table or a heading too long to fit in the body. Offsets do not change.
         """
-        label = self.section_label()
-        if label is None or self.body_text != self.text:
+        headings = self.heading_path
+        if headings and self.body_text != self.text:
+            padded_text = f"\n\n{self.text}\n\n"
+            headings = [
+                heading
+                for heading in headings
+                if f"\n\n{heading}\n\n" not in padded_text
+            ]
+        if not headings:
             return self.text
+        label = " > ".join(_clean_heading(heading) for heading in headings)
         return f"{label}\n\n{self.text}"
 
     def section_label(self) -> str | None:
