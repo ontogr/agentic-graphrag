@@ -494,6 +494,47 @@ class TestCandidatesE2E:
         )
         assert names == [{"name": "Alice"}]
 
+    @pytest.mark.parametrize("declared_relation", [False, True])
+    async def test_relation_follows_exact_proposal_over_declared_name(
+        self, env: _Env, declared_relation: bool
+    ) -> None:
+        """A case-insensitive match must not redirect the named proposal."""
+        label = env.relation if declared_relation else "SUPPLIED_TO"
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[(env.person, "Rose"), (env.organization, "Acme")],
+                relations=[(label, "rose", "Acme")] if declared_relation else [],
+                proposed_entities=[("Plant", "rose")],
+                proposed_relations=[]
+                if declared_relation
+                else [(label, "rose", "Acme")],
+            ),
+        )
+
+        await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Rose supplied a rose to Acme from her garden."),
+                )
+            ]
+        )
+
+        edges = await env.store.execute_read(
+            "MATCH ()-[r]->() WHERE type(r) = $label RETURN count(r) AS count",
+            {"label": label},
+        )
+        assert edges == [{"count": 0}]
+        candidates = await env.store.execute_read(
+            "MATCH (c:Candidate {label: $label}) "
+            "RETURN c.source_label AS label, c.source_text AS text, c.reason AS reason",
+            {"label": label},
+        )
+        assert candidates == [
+            {"label": "Plant", "text": "rose", "reason": "proposed_type"}
+        ]
+
     async def test_escalation_keeps_proposals_when_llm_has_no_known_entity(
         self, env: _Env
     ) -> None:
