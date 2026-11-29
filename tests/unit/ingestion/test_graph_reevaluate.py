@@ -287,6 +287,7 @@ class TestGraphReevaluate:
                     _edge_row(kept_match, sixth, seventh),
                 ],
                 [],
+                [],
                 [{"a": _node(third, _C_NAME), "b": _node(fourth, _D_NAME)}],
                 [
                     {"id": str(third), "member": _node(third, _C_NAME)},
