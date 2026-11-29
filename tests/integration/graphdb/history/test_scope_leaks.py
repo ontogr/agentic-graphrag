@@ -71,6 +71,113 @@ class TestScopeLeaks:
         assert result.found is False
         assert payloads == []
 
+    async def test_create_task_does_not_return_a_hidden_existing_task(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A caller that cannot see a task cannot receive its stored metadata."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="wide",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("private", "Secret goal")
+        await wide.record_event(
+            "private",
+            EventKind.NOTE,
+            payload="private text",
+            read_document_keys=[documents.harbor],
+        )
+
+        result = await narrow.create_task("private", "Secret goal")
+
+        assert result.recorded is False
+        assert result.task is None
+        assert result.error is WriteErrorCode.TASK_EXISTS
+
+    async def test_reject_replay_does_not_return_a_hidden_decision(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A saved rejection replays only for a scope that can read the decision."""
+        scope = frozenset({documents.keep, documents.harbor})
+        tasks = ConversationHistory(
+            store, project_id=project, agent_id="wide", scope=scope
+        )
+        wide = DecisionTraces(store, project_id=project, agent_id="wide", scope=scope)
+        narrow = DecisionTraces(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await tasks.create_task("source", "Private goal")
+        event = await tasks.record_event(
+            "source",
+            EventKind.NOTE,
+            payload="source text",
+            read_document_keys=[documents.harbor],
+        )
+        assert event.event is not None
+        recorded = await wide.record_decision(
+            "source",
+            "choice",
+            "secret conclusion",
+            "secret rationale",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert recorded.decision is not None
+        first = await wide.reject_decision(
+            recorded.decision.id, "withdrawn", request_id="reject-scope"
+        )
+        assert first.recorded is True
+
+        replay = await narrow.reject_decision(
+            recorded.decision.id, "withdrawn", request_id="reject-scope"
+        )
+
+        assert replay.recorded is False
+        assert replay.error is DecisionWriteErrorCode.DECISION_NOT_FOUND
+        assert (await narrow.get_decision(recorded.decision.id)).found is False
+
+    async def test_event_replay_does_not_return_a_hidden_payload(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A saved event result replays only for a scope that can read its task."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="wide",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("source", "Private goal")
+        first = await wide.record_event(
+            "source",
+            EventKind.NOTE,
+            payload="private text",
+            read_document_keys=[documents.harbor],
+            request_id="event-scope",
+        )
+        assert first.recorded is True
+
+        replay = await narrow.record_event(
+            "source", EventKind.NOTE, payload="private text", request_id="event-scope"
+        )
+
+        assert replay.recorded is False
+        assert replay.error is WriteErrorCode.TASK_NOT_FOUND
+
     @pytest.mark.neo4j_only
     async def test_concurrent_read_key_updates_keep_both_documents(
         self,
@@ -130,80 +237,3 @@ class TestScopeLeaks:
             {"name": "shared"},
         )
         assert set(rows[0]["keys"]) == {documents.harbor, documents.keep}
-
-    async def test_event_replay_does_not_return_a_hidden_payload(
-        self, store: GraphStore, project: str, documents
-    ) -> None:
-        """A saved event result replays only for a scope that can read its task."""
-        wide = ConversationHistory(
-            store,
-            project_id=project,
-            agent_id="wide",
-            scope=frozenset({documents.keep, documents.harbor}),
-        )
-        narrow = ConversationHistory(
-            store,
-            project_id=project,
-            agent_id="narrow",
-            scope=frozenset({documents.keep}),
-        )
-        await wide.create_task("source", "Private goal")
-        first = await wide.record_event(
-            "source",
-            EventKind.NOTE,
-            payload="private text",
-            read_document_keys=[documents.harbor],
-            request_id="event-scope",
-        )
-        assert first.recorded is True
-
-        replay = await narrow.record_event(
-            "source", EventKind.NOTE, payload="private text", request_id="event-scope"
-        )
-
-        assert replay.recorded is False
-        assert replay.error is WriteErrorCode.TASK_NOT_FOUND
-
-    async def test_reject_replay_does_not_return_a_hidden_decision(
-        self, store: GraphStore, project: str, documents
-    ) -> None:
-        """A saved rejection replays only for a scope that can read the decision."""
-        scope = frozenset({documents.keep, documents.harbor})
-        tasks = ConversationHistory(
-            store, project_id=project, agent_id="wide", scope=scope
-        )
-        wide = DecisionTraces(store, project_id=project, agent_id="wide", scope=scope)
-        narrow = DecisionTraces(
-            store,
-            project_id=project,
-            agent_id="narrow",
-            scope=frozenset({documents.keep}),
-        )
-        await tasks.create_task("source", "Private goal")
-        event = await tasks.record_event(
-            "source",
-            EventKind.NOTE,
-            payload="source text",
-            read_document_keys=[documents.harbor],
-        )
-        assert event.event is not None
-        recorded = await wide.record_decision(
-            "source",
-            "choice",
-            "secret conclusion",
-            "secret rationale",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
-        )
-        assert recorded.decision is not None
-        first = await wide.reject_decision(
-            recorded.decision.id, "withdrawn", request_id="reject-scope"
-        )
-        assert first.recorded is True
-
-        replay = await narrow.reject_decision(
-            recorded.decision.id, "withdrawn", request_id="reject-scope"
-        )
-
-        assert replay.recorded is False
-        assert replay.error is DecisionWriteErrorCode.DECISION_NOT_FOUND
-        assert (await narrow.get_decision(recorded.decision.id)).found is False

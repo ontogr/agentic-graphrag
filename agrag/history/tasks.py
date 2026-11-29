@@ -229,6 +229,21 @@ def _digest(operation: str, arguments: Mapping[str, Any]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+async def _find_task_row(
+    reader: _Reader,
+    project_id: str,
+    name: str,
+    *,
+    scope: DocumentScope | None = None,
+) -> dict[str, Any] | None:
+    """Read the row of one task by name, including its scope visibility."""
+    rows = await reader.execute_read(
+        find_task_query(),
+        {"project_id": project_id, "name": name, **scope_parameters(scope)},
+    )
+    return rows[0] if rows else None
+
+
 async def _find_task(
     reader: _Reader,
     project_id: str,
@@ -242,15 +257,10 @@ async def _find_task(
     A reader skips a task hidden by the scope. A writer asks for the row without
     that filter so a hidden task still blocks a duplicate name.
     """
-    rows = await reader.execute_read(
-        find_task_query(),
-        {"project_id": project_id, "name": name, **scope_parameters(scope)},
-    )
-    if not rows:
+    row = await _find_task_row(reader, project_id, name, scope=scope)
+    if row is None or (visible_only and not row["visible"]):
         return None
-    if visible_only and not rows[0]["visible"]:
-        return None
-    return Task.model_validate(rows[0])
+    return Task.model_validate(row)
 
 
 class ConversationHistory:
@@ -868,12 +878,14 @@ class ConversationHistory:
     async def _create_task_effect(
         self, tx: GraphStoreTransaction, task_name: str, goal: str
     ) -> CreateTaskResult:
-        """Create the task, or return the existing one when the goal matches."""
-        existing = await _find_task(tx, self._project_id, task_name, visible_only=False)
+        """Create the task, or return an existing visible one with the same goal."""
+        existing = await _find_task_row(
+            tx, self._project_id, task_name, scope=self._scope
+        )
         if existing is not None:
-            if existing.goal != goal:
+            if existing["goal"] != goal or not existing["visible"]:
                 raise _WriteRefusedError(WriteErrorCode.TASK_EXISTS)
-            return CreateTaskResult(recorded=True, task=existing)
+            return CreateTaskResult(recorded=True, task=Task.model_validate(existing))
         task_id = _uuid(self._project_id, task_name)
         created_at = datetime.now(UTC)
         await tx.execute_write(
