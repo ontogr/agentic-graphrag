@@ -393,7 +393,9 @@ class TestCandidateReview:
                     ids["rejected"],
                 ],
                 output=patch_path,
-                type_descriptions={"relation": {"MENTORS": "A person mentors another."}},
+                type_descriptions={
+                    "relation": {"MENTORS": "A person mentors another."}
+                },
             )
             assert set(approval.outcome.changed) == {records[0].key, records[1].key}
             assert (
@@ -498,7 +500,6 @@ class TestCandidateReview:
             )
             await store.close()
 
-
     async def test_new_types_need_descriptions_and_batch_their_relation(self) -> None:
         """A new type stays pending without a description, and its relation waits."""
         store = build_test_store()
@@ -581,6 +582,69 @@ class TestCandidateReview:
                 ("Component", "approved", None),
                 ("SUPPLIES_PART", "approved", None),
             ]
+        finally:
+            await store.close()
+
+    async def test_batch_approval_keeps_properties_and_prefers_stored_entities(
+        self,
+    ) -> None:
+        """A stored entity wins over a proposed twin, and properties need no text."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, ada_id, acme_id = uuid4(), uuid4(), uuid4()
+        twin = CandidateRecord(
+            kind="entity",
+            label="Organization",
+            text="Acme",
+            reason="entity_band",
+            confidence=0.4,
+            chunk_id=chunk_id,
+        )
+        employment = CandidateRecord(
+            kind="relation",
+            label="WORKS_FOR",
+            source_entity_id=ada_id,
+            source_label="Person",
+            source_text="Ada",
+            target_text="Acme",
+            target_label="Organization",
+            reason="unresolved_endpoint",
+            confidence=0.8,
+            chunk_id=chunk_id,
+        )
+        score = CandidateRecord(
+            kind="property",
+            label="review_score",
+            text="42",
+            source_entity_id=ada_id,
+            source_label="Person",
+            reason="property",
+            confidence=0.7,
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(p:_Node:Person {id: $ada, name: 'Ada', "
+                "merge_key: 'Person:ada', merge_count: 1, source_chunk_ids: []}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []}), "
+                "(:_MergeAlias {merge_key: 'Organization:acme', entity_id: $acme})",
+                {"chunk": str(chunk_id), "ada": str(ada_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([twin, employment, score])
+
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[twin.id, employment.id, score.id]
+            )
+
+            assert approval.outcome.skipped == {}
+            rows = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.target_entity_id AS target",
+                {"id": str(employment.id)},
+            )
+            assert rows == [{"target": str(acme_id)}]
         finally:
             await store.close()
 

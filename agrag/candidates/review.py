@@ -371,7 +371,11 @@ async def approve_candidates(  # noqa: PLR0912
     eligible: list[CandidateRecord] = []
     for record in pending:
         description = descriptions.get(record.kind, {}).get(record.label)
-        if record.label not in declared.get(record.kind, set()) and not description:
+        if (
+            record.kind in declared
+            and record.label not in declared[record.kind]
+            and not description
+        ):
             skipped[str(record.id)] = "description_required"
         else:
             eligible.append(record)
@@ -419,12 +423,11 @@ async def _resolve_endpoints(  # noqa: PLR0912
     keys: dict[UUID, str],
     batch_entities: Sequence[CandidateRecord] = (),
 ) -> dict[UUID, dict[str, str | None] | str]:
-    proposed: dict[tuple[str, str], list[CandidateRecord]] = {}
-    for candidate in batch_entities:
-        if candidate.kind == "entity":
-            proposed.setdefault(
-                (candidate.label, normalize_text(candidate.text)), []
-            ).append(candidate)
+    proposed = {
+        (candidate.label, normalize_text(candidate.text))
+        for candidate in batch_entities
+        if candidate.kind == "entity"
+    }
     needs: set[str] = set()
     merge_keys: set[str] = set()
     for record in records:
@@ -473,15 +476,6 @@ async def _resolve_endpoints(  # noqa: PLR0912
             expected_type = (
                 record.source_label if side == "source" else record.target_label
             )
-            matches = proposed.get(
-                (expected_type or "", normalize_text(text or "")), []
-            )
-            if entity_id is None and matches:
-                if len(matches) != 1:
-                    reason = "endpoint_ambiguous"
-                    break
-                row[f"{side}_entity_id"] = None
-                continue
             owner, reason = _resolve_endpoint(
                 entity_id,
                 text,
@@ -490,6 +484,15 @@ async def _resolve_endpoints(  # noqa: PLR0912
                 schema,
                 expected_type=expected_type,
             )
+            # A relation may name an entity that this call approves but that
+            # conversion has not created yet.
+            if (
+                reason == "endpoint_unresolved"
+                and entity_id is None
+                and record.kind == "relation"
+                and (expected_type, normalize_text(text or "")) in proposed
+            ):
+                reason = None
             if reason:
                 break
             row[f"{side}_entity_id"] = owner
