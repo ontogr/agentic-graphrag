@@ -6,7 +6,7 @@ sidebar_label: LLMVerify
 # `agrag.ingestion.resolve.comparators.LLMVerify` \{#agrag-ingestion-resolve-comparators-LLMVerify}
 
 ```python
-LLMVerify(*, chunks_by_id:dict[UUID, Chunk], settings:ExtractionLLMSettings | None = None, client:object | None = None, max_pairs_per_batch:int = 50, tracer:Tracer | None = None) -> None
+LLMVerify(*, chunks_by_id:dict[UUID, Chunk], settings:ExtractionLLMSettings | None = None, client:object | None = None, max_pairs_per_batch:int = 50, tracer:Tracer | None = None, schema:GraphSchema | None = None) -> None
 ```
 
 Bases: <code>[Comparator](../resolver/Comparator.md)</code>
@@ -24,6 +24,7 @@ call, and is raised outright (see compare's Raises section).
 - [**failed_requests**](#agrag-ingestion-resolve-comparators-LLMVerify-failed_requests) (<code>int</code>) – Requests that raised.
 - [**unavailable_pairs**](#agrag-ingestion-resolve-comparators-LLMVerify-unavailable_pairs) (<code>int</code>) – Pairs skipped because no LLM settings were found.
 - [**unavailable_reason**](#agrag-ingestion-resolve-comparators-LLMVerify-unavailable_reason) (<code>str | None</code>) – Why the settings were missing, or None.
+- [**schema**](#agrag-ingestion-resolve-comparators-LLMVerify-schema) – Declared entity types used to describe a batch to the model.
 
 **Functions:**
 
@@ -46,6 +47,8 @@ call, and is raised outright (see compare's Raises section).
   context limit and silently fail every pair in the batch.
 - **tracer** (<code>Tracer | None</code>) – Opens the `agrag.resolution.llm_verify` span and the
   LLM call spans below it.
+- **schema** (<code>[GraphSchema](../../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each request describes the types
+  present in its pairs, with their descriptions.
 
 ## `chunks_by_id` \{#agrag-ingestion-resolve-comparators-LLMVerify-chunks_by_id}
 
@@ -132,6 +135,12 @@ failed_requests: int = 0
 
 ```python
 max_pairs_per_batch = max_pairs_per_batch
+```
+
+## `schema` \{#agrag-ingestion-resolve-comparators-LLMVerify-schema}
+
+```python
+schema = schema
 ```
 
 ## `settings` \{#agrag-ingestion-resolve-comparators-LLMVerify-settings}

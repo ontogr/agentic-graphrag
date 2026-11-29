@@ -257,6 +257,7 @@ async def reconcile_created_entities(
                 embedder=embedder,
                 vector_store=vector_store,
                 entity_labels=[entity.label for entity in schema.entities],
+                schema=schema,
                 tracer=tracer,
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
@@ -348,6 +349,7 @@ async def consolidate(
                 embedder=embedder,
                 vector_store=vector_store,
                 entity_labels=[entity.label for entity in schema.entities],
+                schema=schema,
                 tracer=tracer,
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
@@ -446,6 +448,7 @@ async def reevaluate(
             embedder=embedder,
             tracer=tracer,
             max_llm_pairs=max_llm_pairs,
+            schema=schema,
             llm_concurrency=llm_concurrency,
             graph_store=graph_store,
         )

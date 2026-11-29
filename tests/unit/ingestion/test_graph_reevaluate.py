@@ -7,6 +7,7 @@ as exact-text pairs. Active MATCHES edges come from canned reads, and
 the real rebuild functions persist through the fake's transaction.
 """
 
+import json
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any
@@ -28,6 +29,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import Graph, _resolution_maintenance
 from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
+from agrag.schema.canonical import dump_schema
 from tests.unit.ingestion._index_fake import NoIndexesMixin
 
 
@@ -95,6 +97,8 @@ class _ScriptedStore(NoIndexesMixin, GraphStore):
         """Record the read and return the next canned response."""
         del timeout
         self.read_calls.append((query, parameters))
+        if "StoredSchema" in query:
+            return [{"schema_json": json.dumps(dump_schema(DEFAULT_SCHEMA))}]
         if self._reads:
             return self._reads.pop(0)
         return []

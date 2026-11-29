@@ -16,9 +16,14 @@ from pydantic import BaseModel, Field
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.text import normalize_text as _normalize
 from agrag.embedding.base import Embedder
-from agrag.ingestion.extract import ExtractionLLMSettings, ExtractorMissingExtraError
+from agrag.ingestion.extract import (
+    ExtractionLLMSettings,
+    ExtractorMissingExtraError,
+    load_extraction_llm_settings,
+)
 from agrag.ingestion.resolve.candidate_source import CandidateSource
 from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
@@ -203,6 +208,7 @@ class LLMVerify(Comparator):
         failed_requests: Requests that raised.
         unavailable_pairs: Pairs skipped because no LLM settings were found.
         unavailable_reason: Why the settings were missing, or None.
+        schema: Declared entity types used to describe a batch to the model.
     """
 
     def __init__(
@@ -213,6 +219,7 @@ class LLMVerify(Comparator):
         client: object | None = None,
         max_pairs_per_batch: int = 50,
         tracer: Tracer | None = None,
+        schema: GraphSchema | None = None,
     ) -> None:
         """Create a comparator with chunk lookup for context and an LLM client.
 
@@ -229,6 +236,8 @@ class LLMVerify(Comparator):
                 context limit and silently fail every pair in the batch.
             tracer: Opens the ``agrag.resolution.llm_verify`` span and the
                 LLM call spans below it.
+            schema: Declared entity types. Each request describes the types
+                present in its pairs, with their descriptions.
         """
         if max_pairs_per_batch <= 0:
             raise ValueError("max_pairs_per_batch must be positive")
@@ -241,6 +250,7 @@ class LLMVerify(Comparator):
         self.unavailable_reason: str | None = None
         self._resolved_settings: ExtractionLLMSettings | None = settings
         self._tracer = tracer
+        self.schema = schema
 
     async def compare(
         self, a: ExtractedEntity, b: ExtractedEntity
@@ -358,9 +368,11 @@ class LLMVerify(Comparator):
                     {
                         "pair_id": pair_id,
                         "entity_a": first.text,
+                        "label_a": self._effective_type(first.label),
                         "context_a": self._context_for(first),
                         "neighbors_a": (neighbors_by_index or {}).get(left, []),
                         "entity_b": second.text,
+                        "label_b": self._effective_type(second.label),
                         "context_b": self._context_for(second),
                         "neighbors_b": (neighbors_by_index or {}).get(right, []),
                         "similarity": known.get((left, right), 0.0),
@@ -369,9 +381,19 @@ class LLMVerify(Comparator):
                         pair_ids, pairs, strict=True
                     )
                 ]
+                labels = [
+                    entity.label
+                    for _, _, first, second in pairs
+                    for entity in (first, second)
+                ]
+                type_descriptions = (
+                    self.schema.type_descriptions(labels)
+                    if self.schema is not None
+                    else []
+                )
                 results = await call_with_retry(
                     lambda options: client.VerifyEntityMatches(  # ty: ignore[unresolved-attribute]
-                        inputs, options
+                        inputs, type_descriptions, options
                     ),
                     retry,
                     options=baml_options,
@@ -418,28 +440,27 @@ class LLMVerify(Comparator):
         return b
 
     def _load_settings(self) -> ExtractionLLMSettings | None:
-        """Return LLM settings, trying the two environment sources once."""
+        """Return LLM settings once, recording why they are unavailable."""
         if self._resolved_settings is not None:
             return self._resolved_settings
         if self.unavailable_reason is not None:
             return None
-        try:
-            self._resolved_settings = ExtractionLLMSettings()
-        except Exception:  # noqa: BLE001
-            try:
-                self._resolved_settings = (
-                    ExtractionLLMSettings.from_openai_compatible_env()
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable_reason = (
-                    "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and "
-                    f"LLM_MODEL_ID ({type(exc).__name__})"
-                )
+        self._resolved_settings = load_extraction_llm_settings()
+        if self._resolved_settings is None:
+            self.unavailable_reason = (
+                "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_ID"
+            )
         return self._resolved_settings
 
     def _context_for(self, entity: ExtractedEntity) -> str:
         """Return the mention's source chunk text as comparison context."""
         return self.chunks_by_id[entity.chunk_id].text
+
+    def _effective_type(self, label: str) -> str | None:
+        """Return the declared type a label shows as, or None without a schema."""
+        if self.schema is None:
+            return None
+        return self.schema.visible_type(label)
 
 
 def _group_matches(entity_count: int, edges: list[tuple[int, int]]) -> list[list[int]]:

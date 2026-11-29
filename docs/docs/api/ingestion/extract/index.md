@@ -19,6 +19,8 @@ The Extractor interface: reads one Chunk and produces an ExtractionResult.
 
 **Functions:**
 
+- [**convert_reply**](convert_reply.md) – Turn one typed reply into an extraction result for a single chunk.
+- [**load_extraction_llm_settings**](load_extraction_llm_settings.md) – Return extraction LLM settings, or None when no endpoint is configured.
 - [**validate_extraction**](validate_extraction.md) – Drop entities and relations that the schema does not declare.
 
 **Attributes:**

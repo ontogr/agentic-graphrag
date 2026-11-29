@@ -24,9 +24,10 @@ pip install "agentic-graphrag[schema-formats]"
 | `owl:ObjectProperty` with declared class domains and ranges | Relation patterns |
 | `owl:FunctionalProperty` | Relation `max_per_source: 1` |
 | `owl:InverseFunctionalProperty` | Relation `max_per_target: 1` |
-| `owl:SymmetricProperty` | Relation patterns in both directions, with the same source and target limit |
-| `rdfs:comment` | Not used as a description. When present, a warning reports that it was ignored. Classes use the class name as their description. Relations and properties use their local name when a comment is present. |
-| `rdfs:label` | Ignored for classes. For relations and properties without a comment, the first sorted label is the description; without a label, the local name is used. |
+| `owl:SymmetricProperty` | Relation patterns in both directions, with the same source and target limit. Symmetric is kept only when every endpoint pair has the same type or one type is an ancestor of the other; otherwise `symmetric_dropped` is reported. |
+| `rdfs:comment` | The description. Control characters are stripped and the text is capped at 500 characters. |
+| `skos:definition` | The description when no comment is present, with the same cleaning and cap. |
+| `rdfs:label` | Ignored for classes. For relations and properties without a comment or definition, the first sorted label is the description; without a label, the local name is used. |
 | XSD `string`, `integer`, `decimal`, `float`, `double`, `boolean`, `date` | Property type |
 | `owl:unionOf` in domains or ranges | Declared endpoint types |
 | `owl:oneOf` with literal values | Property enum |

@@ -9,6 +9,7 @@ from agrag.common.data_models.evidence import (
     EvidenceSearchStatus,
 )
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.vector_record import (
     Distance,
     VectorHit,
@@ -18,6 +19,7 @@ from agrag.common.data_models.vector_record import (
 from agrag.evidence import entity_search, search_evidence
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._fake_vector_store import FakeVectorStore
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
@@ -80,6 +82,18 @@ class TestExternalEvidence:
         vector_store = _NormalizedHybridStore(collection_prefix=uuid4().hex[:8])
         embedder = BagOfWordsEmbedder()
         labels = [f"Person{uuid4().hex[:8]}", f"Place{uuid4().hex[:8]}"]
+        await publish_fixture_schema(
+            evidence_env.store,
+            GraphSchema(
+                name="external-evidence",
+                version="1",
+                entities=[
+                    EntityType(label=label, description="A test entity.")
+                    for label in labels
+                ],
+                relations=[],
+            ),
+        )
         entity_ids: list[UUID] = []
         try:
             await vector_store.ensure_collection(
@@ -131,7 +145,7 @@ class TestExternalEvidence:
                     NodeRecord(
                         id=entity_id,
                         labels=[label],
-                        properties={"name": name},
+                        properties={"name": name, "merge_key": f"{label}:{name}"},
                     )
                 )
                 mentions.append(

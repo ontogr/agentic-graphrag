@@ -57,6 +57,7 @@ from agrag.cypher.relations import (
 )
 from agrag.cypher.resolution_read import fetch_pending_matches_query
 from agrag.cypher.resolution_write import delete_pending_matches_query
+from agrag.cypher.stored_schema import STORED_SCHEMA_ID, read_stored_fingerprint_query
 from agrag.cypher.vector_cleanup import document_chunk_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import (
@@ -84,6 +85,7 @@ from agrag.ingestion.resolved_entities import (
 from agrag.ingestion.settings import CutoverJobSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.observability import get_tracer
+from agrag.schema.errors import StaleSchemaError
 
 
 logger = logging.getLogger(__name__)
@@ -716,6 +718,7 @@ async def _commit_pending_writes(
     in_place: InPlaceRefresh | None,
     change: DocumentChange | None,
     lease_ttl_seconds: int,
+    expected_schema_fingerprint: str | None,
 ) -> int:
     """Expose pending writes, close old edges and replace pending candidates.
 
@@ -751,6 +754,15 @@ async def _commit_pending_writes(
     plan_json = _PLAN_ADAPTER.dump_json(plan).decode()
 
     async def begin_commit(txn: GraphStoreTransaction) -> int:
+        if expected_schema_fingerprint is not None:
+            stored = await txn.execute_read(
+                read_stored_fingerprint_query(), {"id": str(STORED_SCHEMA_ID)}
+            )
+            if stored and str(stored[0]["fingerprint"]) != expected_schema_fingerprint:
+                raise StaleSchemaError(
+                    expected=expected_schema_fingerprint,
+                    current=str(stored[0]["fingerprint"]),
+                )
         started = await txn.execute_write(
             begin_commit_query(),
             {
@@ -885,6 +897,7 @@ async def run_cutover_job(
     change: DocumentChange | None = None,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    expected_schema_fingerprint: str | None = None,
 ) -> tuple[T, S, int]:
     """Run one cutover job under a lease, from pending writes to cleanup.
 
@@ -916,6 +929,10 @@ async def run_cutover_job(
             in-place refresh.
         tracer: Opens the job span. None disables it.
         vector_sync: Removes external vectors when pending graph rows roll back.
+        expected_schema_fingerprint: The fingerprint of the schema the job was
+            written under. The first commit attempt is refused with
+            ``StaleSchemaError`` when the graph stores a different schema. None
+            skips the check.
 
     Returns:
         The pending write result, the cleanup result, and the number of
@@ -923,6 +940,7 @@ async def run_cutover_job(
 
     Raises:
         CutoverJobLeaseError: The job lost its lease before commit or cleanup.
+        StaleSchemaError: The stored schema changed before the job committed.
     """
     resolved_tracer = get_tracer(tracer)
     with resolved_tracer.start_as_current_span(
@@ -970,6 +988,7 @@ async def run_cutover_job(
                 stop_renewal=stop_renewal,
                 renewal_stopped=renewal_stopped,
                 lease_ttl_seconds=settings.lease_ttl_seconds,
+                expected_schema_fingerprint=expected_schema_fingerprint,
             )
         )
         try:
@@ -1012,6 +1031,7 @@ async def _run_leased(
     stop_renewal: asyncio.Event,
     renewal_stopped: asyncio.Event,
     lease_ttl_seconds: int,
+    expected_schema_fingerprint: str | None,
 ) -> tuple[T, S, int]:
     """Run the pending, commit, and cleanup phases under a held lease."""
     try:
@@ -1051,6 +1071,7 @@ async def _run_leased(
             in_place=in_place,
             change=change,
             lease_ttl_seconds=lease_ttl_seconds,
+            expected_schema_fingerprint=expected_schema_fingerprint,
         )
     )
     try:

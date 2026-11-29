@@ -29,6 +29,7 @@ from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import make_document
 
@@ -79,13 +80,14 @@ def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]
     """Return one fake LLM report per requested community."""
     return [
         MagicMock(
+            community_number=index + 1,
             title="LLM Title",
             summary="LLM summary.",
             rating=7.0,
             rating_explanation="ok",
             findings=["f1"],
         )
-        for _ in communities
+        for index, _ in enumerate(communities)
     ]
 
 
@@ -225,6 +227,7 @@ async def _cleanup_support_document(store: GraphStore, document_key: str) -> Non
 @pytest.mark.xdist_group(name="community_label")
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
     """Store-seeded seam: upsert -> detect -> entity search + themes."""
     store = build_test_store()
@@ -266,6 +269,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
         await store.ensure_fulltext_index(label=lbl, properties=["name"])
     await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
     await await_indexes(store)
+    await publish_fixture_schema(store, schema)
     # Seed two 3-node stars (2 persons + 1 org each), 4 relations.
     p1 = Entity(id=uuid4(), label=person_label, name="Alice")
     p2 = Entity(id=uuid4(), label=person_label, name="Bob")
@@ -422,6 +426,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
 @pytest.mark.xdist_group(name="community_label")
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 @pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
+@pytest.mark.usefixtures("community_llm_settings")
 async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
     """Exclude unrelated graph entities from schema-scoped communities.
 

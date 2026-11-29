@@ -234,12 +234,15 @@ async def _extract(reply: str, text: str, schema: GraphSchema) -> ExtractionResu
 
 
 def _prompt_of(request: Any) -> str:
-    """Join the text blocks of a rendered BAML request."""
-    return "".join(
-        block["text"]
-        for message in request.body.json()["messages"]
-        for block in message["content"]
-    )
+    """Join message text from a rendered BAML request."""
+    parts = []
+    for message in request.body.json()["messages"]:
+        content = message["content"]
+        if isinstance(content, str):
+            parts.append(content)
+        else:
+            parts.extend(block["text"] for block in content)
+    return "".join(parts)
 
 
 async def _render_prompt(client: _ParsingClient) -> str:
@@ -969,15 +972,15 @@ class TestValidateExtraction:
 class TestBAMLExtractor:
     """BAMLExtractor sends the section and finds the answered names in the chunk."""
 
-    def test_raises_when_baml_client_not_importable(self) -> None:
-        """ExtractorMissingExtraError is raised if baml_client can't be imported."""
-        extractor = BAMLExtractor.__new__(BAMLExtractor)
-        extractor._client = None
-        extractor.settings = None
-        with patch.dict("sys.modules", {"agrag.llm.baml_client": None}):
-            with pytest.raises(ExtractorMissingExtraError) as exc_info:
-                extractor._default_client()
-            assert exc_info.value.extra == "llm"
+    async def test_raises_when_baml_client_not_importable(self) -> None:
+        """Extraction reports a missing LLM extra before checking settings."""
+        with (
+            patch.dict("sys.modules", {"agrag.llm.baml_client": None}),
+            pytest.raises(ExtractorMissingExtraError) as exc_info,
+        ):
+            await BAMLExtractor().extract(_chunk("Ada"), _KNOWS_SCHEMA)
+
+        assert exc_info.value.extra == "llm"
 
     @staticmethod
     async def test_labels_travel_in_the_enum_values_and_the_section_is_passed() -> None:
@@ -1187,7 +1190,7 @@ class TestBAMLExtractor:
             "property",
         )
         assert (candidate.text, candidate.source_text) == ("9", "Ada")
-        assert candidate.confidence == 0.0
+        assert candidate.confidence is None
         assert candidate.chunk_id == chunk.id
         assert result.entities[0].properties == {"role": "engineer"}
 
@@ -1390,7 +1393,8 @@ class TestBAMLExtractor:
         )
         prompt = await _render_prompt(client)
 
-        assert "relations:" not in prompt
+        assert "  relations: [" not in prompt
+        assert "ExtractedRelationLabel" not in prompt
         assert "label: ," not in prompt
         assert [entity.text for entity in result.entities] == ["Ada"]
         assert result.relations == []
@@ -1820,3 +1824,24 @@ class TestHeadingContext:
 
         assert prompt.count("--- END TEXT ---") == 1
         assert "--- BEGIN SECTION (untrusted context) ---" in prompt
+
+    async def test_baml_reply_with_proposals_saves_a_candidate(self) -> None:
+        """The parser accepts proposal lists and the reply conversion saves them."""
+        reply = json.dumps(
+            {
+                "entities": [{"label": "Person", "text": "Ada"}],
+                "relations": [],
+                "proposed_entities": [{"label": "Product", "text": "Widget"}],
+                "proposed_relations": [],
+            }
+        )
+
+        result = await _extract(reply, "Ada built Widget.", _KNOWS_SCHEMA)
+
+        [candidate] = result.candidates
+        assert (candidate.kind, candidate.label, candidate.reason) == (
+            "entity",
+            "Product",
+            "proposed_type",
+        )
+        assert candidate.confidence is None

@@ -21,6 +21,7 @@ from agrag.common.data_models.entity_search import (
     EntityKind,
     EntityResult,
     ExplorationBound,
+    ExplorationNode,
     ExplorationStatus,
 )
 from agrag.common.data_models.evidence import (
@@ -37,14 +38,17 @@ from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
+    PropertySpec,
     RelationType,
 )
+from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, explore_relationships, fetch_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.loaders.common import text_sections
+from agrag.schema.errors import UnknownSchemaNameError
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import sha256_of
 
@@ -319,20 +323,6 @@ def _names(result: EntityResult) -> list[str]:
 
 class TestFindEntities:
     """Entity search returns entities with their visible supporting passages."""
-
-    async def test_index_listing_names_the_labels_with_a_vector_index(
-        self, entity_env: EntityEnv
-    ) -> None:
-        """The index listing behind the default label set has the entity labels."""
-        indexes = await entity_env.store.list_indexes()
-
-        labels = {
-            label
-            for index in indexes
-            if index.type == "VECTOR" and index.properties == ["embedding"]
-            for label in index.labels
-        }
-        assert {entity_env.drug, entity_env.condition} <= labels
 
     async def test_every_hit_is_supported_by_fetchable_text_with_the_mention(
         self, entity_env: EntityEnv
@@ -656,3 +646,290 @@ class TestExplore:
                 scope=frozenset({entity_env.headache_note}),
                 depth=depth,
             )
+
+
+@dataclass
+class GroundingEnv:
+    """A graph whose schema has a parent, a child and restricted relation pairs.
+
+    Attributes:
+        run: The per-test id carried by labels, types and document keys.
+        store: The connected graph store.
+        drug: The parent entity label.
+        painkiller: The child entity label, declared after its parent.
+        condition: The condition entity label.
+        treats: The declared drug-to-condition relation.
+        also: A declared condition-to-condition relation.
+    """
+
+    run: str
+    store: GraphStore
+    drug: str
+    painkiller: str
+    condition: str
+    treats: str
+    also: str
+
+    def key(self, name: str) -> str:
+        """Return the document key for a short name."""
+        return f"grounding://{self.run}/{name}"
+
+    @property
+    def scope(self) -> frozenset[str]:
+        """Return the scope holding the seeded note."""
+        return frozenset({self.key("note")})
+
+
+def _grounding_schema(env: GroundingEnv, *, with_child: bool = True) -> GraphSchema:
+    """Return the grounding schema, with or without the child type."""
+    strength = PropertySpec(type="string", description="How strong it is.")
+    entities = [
+        EntityType(
+            label=env.drug, description="A drug.", properties={"strength": strength}
+        )
+    ]
+    if with_child:
+        entities.append(
+            EntityType(
+                label=env.painkiller,
+                description="A painkiller.",
+                parents=[env.drug],
+                properties={"strength": strength},
+            )
+        )
+    entities.append(EntityType(label=env.condition, description="A condition."))
+    return GraphSchema(
+        name="grounding",
+        version="1",
+        entities=entities,
+        relations=[
+            RelationType(
+                label=env.treats,
+                description="A drug treats a condition.",
+                patterns=[(env.drug, env.condition)],
+            ),
+            RelationType(
+                label=env.also,
+                description="One condition relates to another.",
+                patterns=[(env.condition, env.condition)],
+            ),
+        ],
+    )
+
+
+def _grounding_labels(env: GroundingEnv, *, with_child: bool = True) -> dict[str, str]:
+    """Map each keyword to the label the fake extractor emits for it."""
+    child = env.painkiller if with_child else env.drug
+    return {
+        "aspirin": env.drug,
+        "ibuprofen": child,
+        "headache": env.condition,
+        "fever": env.condition,
+    }
+
+
+async def _seed_grounding_rows(env: GroundingEnv) -> None:
+    """Write the reserved and disallowed edges and the property values."""
+    await env.store.execute_write(
+        "MATCH (a:_Node {merge_key: $a}), (b:_Node {merge_key: $b}) "
+        "MERGE (a)-[relation:MATCHES {id: $id}]->(b)",
+        {
+            "a": f"{env.drug}:aspirin",
+            "b": f"{env.painkiller}:ibuprofen",
+            "id": str(uuid4()),
+        },
+    )
+    await env.store.execute_write(
+        f"MATCH (a:_Node {{merge_key: $a}}), (b:_Node {{merge_key: $b}}) "
+        f"MERGE (a)-[relation:{env.also} {{id: $id}}]->(b)",
+        {
+            "a": f"{env.drug}:aspirin",
+            "b": f"{env.condition}:headache",
+            "id": str(uuid4()),
+        },
+    )
+    for label in (env.drug, env.painkiller, env.condition):
+        await env.store.execute_write(
+            "MATCH (node:_Node) WHERE node.merge_key STARTS WITH $prefix "
+            "SET node.strength = $value",
+            {"prefix": f"{label}:", "value": "high"},
+        )
+
+
+async def _cleanup_grounding(env: GroundingEnv) -> None:
+    """Delete the document, entities and schema this fixture wrote."""
+    await env.store.execute_write(
+        "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
+        "MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c",
+        {"prefix": env.key("")},
+    )
+    await env.store.execute_write(
+        "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix DETACH DELETE d",
+        {"prefix": env.key("")},
+    )
+    await env.store.execute_write(
+        "MATCH (node:_Node) "
+        "WHERE any(label IN labels(node) WHERE label ENDS WITH $run) "
+        "DETACH DELETE node",
+        {"run": env.run},
+    )
+    await env.store.execute_write("MATCH (schema:StoredSchema) DETACH DELETE schema")
+
+
+@pytest.fixture
+async def grounding_env() -> AsyncGenerator[GroundingEnv, None]:
+    """Open a graph with a declared parent and write edges outside its rules."""
+    run = uuid4().hex[:8]
+    env = GroundingEnv(
+        run=run,
+        store=build_test_store(),
+        drug=validate_identifier(f"Drug{run}"),
+        painkiller=validate_identifier(f"Painkiller{run}"),
+        condition=validate_identifier(f"Condition{run}"),
+        treats=validate_identifier(f"TREATS{run}"),
+        also=validate_identifier(f"ALSO{run}"),
+    )
+    try:
+        graph = await Graph.open(
+            schema=_grounding_schema(env),
+            graph_store=env.store,
+            embedder=_KeywordEmbedder(),
+            extractor=_KeywordExtractor(_grounding_labels(env), env.treats),
+            chunker=Chunker(size=200),
+        )
+        await await_indexes(env.store)
+        await graph.add(
+            documents=[
+                _document(
+                    env.key("note"),
+                    "Aspirin relieves headache. Ibuprofen reduces fever.",
+                )
+            ]
+        )
+        await _seed_grounding_rows(env)
+        yield env
+    finally:
+        try:
+            await _cleanup_grounding(env)
+        finally:
+            await env.store.close()
+
+
+class TestSchemaGrounding:
+    """Reads resolve types and allowed pairs through the stored schema."""
+
+    async def test_child_entity_shows_its_own_type(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """A child sortable after its parent is reported as the child type."""
+        result = await entity_search(
+            grounding_env.store,
+            _KeywordEmbedder(),
+            "Ibuprofen",
+            scope=grounding_env.scope,
+            labels=[
+                grounding_env.drug,
+                grounding_env.painkiller,
+                grounding_env.condition,
+            ],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+
+        [hit] = [hit for hit in result.hits if hit.name == "Ibuprofen"]
+        assert hit.label == grounding_env.painkiller
+
+    async def test_unknown_entity_label_is_an_argument_error(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """An undeclared label is refused with the declared labels listed."""
+        with pytest.raises(UnknownSchemaNameError) as caught:
+            await entity_search(
+                grounding_env.store,
+                _KeywordEmbedder(),
+                "Aspirin",
+                scope=grounding_env.scope,
+                labels=[grounding_env.drug, "Company"],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+
+        assert "Company" in str(caught.value)
+        assert grounding_env.drug in str(caught.value)
+
+    async def test_removed_entity_label_is_refused(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """A label removed by replacement is no longer accepted as an argument."""
+        await Graph.open(
+            schema=_grounding_schema(grounding_env, with_child=False),
+            graph_store=grounding_env.store,
+            embedder=_KeywordEmbedder(),
+            extractor=_KeywordExtractor(
+                _grounding_labels(grounding_env, with_child=False),
+                grounding_env.treats,
+            ),
+            chunker=Chunker(size=200),
+            replace_schema=True,
+        )
+
+        with pytest.raises(UnknownSchemaNameError, match=grounding_env.painkiller):
+            await entity_search(
+                grounding_env.store,
+                _KeywordEmbedder(),
+                "Ibuprofen",
+                scope=grounding_env.scope,
+                labels=[grounding_env.painkiller],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+
+    async def test_relation_type_matches_is_refused(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """A graph-owned relation name is refused even though an edge exists."""
+        aspirin = await _entity_id(grounding_env, "Aspirin", grounding_env.scope)
+
+        with pytest.raises(UnknownSchemaNameError, match="MATCHES"):
+            await explore_relationships(
+                grounding_env.store,
+                aspirin,
+                scope=grounding_env.scope,
+                relation_types=["MATCHES"],
+            )
+
+    async def test_walk_hides_a_relation_whose_pair_is_not_allowed(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """An edge whose end types are not an allowed pair is not returned."""
+        aspirin = await _entity_id(grounding_env, "Aspirin", grounding_env.scope)
+        stored = await grounding_env.store.execute_read(
+            f"MATCH ()-[relation:{grounding_env.also}]->() "
+            "RETURN count(relation) AS total"
+        )
+        assert stored[0]["total"] == 1
+
+        result = await explore_relationships(
+            grounding_env.store,
+            aspirin,
+            scope=grounding_env.scope,
+            depth=1,
+        )
+
+        assert [
+            edge for edge in result.edges if edge.relation_type == grounding_env.also
+        ] == []
+
+    async def test_exploration_nodes_carry_declared_properties(
+        self, grounding_env: GroundingEnv
+    ) -> None:
+        """Every exploration node carries the stored non-internal properties."""
+        aspirin = await _entity_id(grounding_env, "Aspirin", grounding_env.scope)
+
+        result = await explore_relationships(
+            grounding_env.store,
+            aspirin,
+            scope=grounding_env.scope,
+            depth=2,
+        )
+
+        assert result.nodes
+        assert all(isinstance(node, ExplorationNode) for node in result.nodes)
+        assert all(node.properties == {"strength": "high"} for node in result.nodes)

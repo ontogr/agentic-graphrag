@@ -36,6 +36,7 @@ from agrag.ingestion.community import (
 from agrag.ingestion.extract import ExtractionResult, Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports import CommunityDetectionReport
+from agrag.loaders.types import ErrorPolicy
 from tests.integration._backend import build_test_store
 
 
@@ -541,6 +542,7 @@ class TestCommunityDetectionIntegration:
         graspologic_native_missing, reason="graspologic-native not installed"
     )
     @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    @pytest.mark.usefixtures("community_llm_settings")
     async def test_heuristic_vs_llm_branch_and_call_counts(self) -> None:
         """Heuristic for low weight, LLM for high weight, batching and truncate.
 
@@ -595,10 +597,11 @@ class TestCommunityDetectionIntegration:
 
         captured: dict[str, list] = {}
 
-        async def fake_summarize(communities):  # type: ignore[no-untyped-def]
+        async def fake_summarize(communities, type_descriptions):  # type: ignore[no-untyped-def]
             captured["inputs"] = communities
             return [
                 MagicMock(
+                    community_number=i + 1,
                     title=f"T{i}",
                     summary=f"S{i}",
                     rating=8.0,
@@ -613,18 +616,25 @@ class TestCommunityDetectionIntegration:
             failures = await generate_community_reports(
                 all_comms,
                 entities_by_id,
+                schema=self.schema,
                 batch_size=batch_size,
                 max_members_per_prompt=max_members,
             )
             assert failures == []
-            # Verify truncation: each input should have max_members entries.
+            # Verify truncation: each input should have max_members entries,
+            # and each member names its declared type.
             for inp in captured["inputs"]:
                 assert len(inp.entity_summaries) == max_members
+                assert all(
+                    summary.endswith(f"(type: {self.label})")
+                    for summary in inp.entity_summaries
+                )
         # Re-verify call count with AsyncMock.
         mock = AsyncMock(
             side_effect=[
                 [
                     MagicMock(
+                        community_number=1,
                         title="T0",
                         summary="S0",
                         rating=8.0,
@@ -634,6 +644,7 @@ class TestCommunityDetectionIntegration:
                 ],
                 [
                     MagicMock(
+                        community_number=1,
                         title="T1",
                         summary="S1",
                         rating=8.0,
@@ -685,6 +696,7 @@ class TestCommunityDetectionIntegration:
         graspologic_native_missing, reason="graspologic-native not installed"
     )
     @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    @pytest.mark.usefixtures("community_llm_settings")
     async def test_short_response_fallback(self) -> None:
         """Short LLM response falls back to heuristic for leftovers."""
         eids = [uuid4() for _ in range(4)]
@@ -715,6 +727,7 @@ class TestCommunityDetectionIntegration:
         ) as mock:
             mock.return_value = [
                 MagicMock(
+                    community_number=1,
                     title="T1",
                     summary="S1",
                     rating=8.0,
@@ -733,6 +746,7 @@ class TestCommunityDetectionIntegration:
         graspologic_native_missing, reason="graspologic-native not installed"
     )
     @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    @pytest.mark.usefixtures("community_llm_settings")
     async def test_batch_exception_creates_failures(self) -> None:
         """Batch exception creates StageFailure per community and fallback."""
         eids = [uuid4() for _ in range(2)]
@@ -759,6 +773,70 @@ class TestCommunityDetectionIntegration:
             assert failures[0].item_id == str(comm.id)
             # Heuristic fallback applied.
             assert comm.title
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    @pytest.mark.usefixtures("community_llm_settings")
+    @pytest.mark.parametrize(
+        ("numbers", "expected_titles", "missing_numbers"),
+        [
+            ([3, 2, 1], ["T1", "T2", "T3"], ()),
+            ([1, 3], ["T1", "N1", "T3"], (2,)),
+            ([1, 1, 3, 99], ["N0", "N1", "T3"], (1, 2)),
+        ],
+    )
+    async def test_report_attaches_to_community_by_number(
+        self,
+        numbers: list[int],
+        expected_titles: list[str],
+        missing_numbers: tuple[int, ...],
+        caplog,
+    ) -> None:
+        """Each report attaches to the community it names, not its position."""
+        eids = [uuid4() for _ in range(3)]
+        entities_by_id = {
+            eid: Entity(id=eid, label=self.label, name=f"N{index}")
+            for index, eid in enumerate(eids)
+        }
+        communities = [
+            Community(
+                id=uuid4(),
+                title="",
+                summary="",
+                rating=0.0,
+                rating_explanation="",
+                member_ids=[eid],
+                internal_weight=10.0,
+            )
+            for eid in eids
+        ]
+        reports = [
+            MagicMock(
+                community_number=number,
+                title=f"T{number}",
+                summary=f"S{number}",
+                rating=8.0,
+                rating_explanation="e",
+                findings=[],
+            )
+            for number in numbers
+        ]
+
+        with (
+            caplog.at_level("WARNING"),
+            patch(
+                "agrag.llm.baml_client.b.SummarizeCommunities",
+                new_callable=AsyncMock,
+                return_value=reports,
+            ),
+        ):
+            failures = await generate_community_reports(
+                communities, entities_by_id, batch_size=3
+            )
+
+        assert failures == []
+        assert [community.title for community in communities] == expected_titles
+        for number in missing_numbers:
+            assert str(number) in caplog.text
 
     async def test_missing_extra(self) -> None:
         """Missing graspologic-native raises CommunityDetectionMissingExtraError."""
@@ -830,3 +908,82 @@ class TestCommunityDetectionIntegration:
                     f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n"
                 )
             await store2.close()
+
+
+class TestCommunityReportConfiguration:
+    """Community reports can check settings without a graph store."""
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_no_settings_writes_template_report_and_no_llm_call(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path, caplog
+    ) -> None:
+        """With no LLM settings every community gets a template without a call."""
+        for key in (
+            "EXTRACTION_LLM_CLIENTS",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(tmp_path)
+        eids = [uuid4(), uuid4()]
+        entities_by_id = {
+            eid: Entity(id=eid, label="Person", name=f"N{index}")
+            for index, eid in enumerate(eids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=eids,
+            internal_weight=10.0,
+        )
+
+        with (
+            caplog.at_level("WARNING"),
+            patch(
+                "agrag.llm.baml_client.b.SummarizeCommunities",
+                new_callable=AsyncMock,
+            ) as mock,
+        ):
+            failures = await generate_community_reports([community], entities_by_id)
+
+        assert failures == []
+        assert community.title == "N0, N1"
+        mock.assert_not_awaited()
+        assert any("template reports" in record.message for record in caplog.records)
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_no_settings_raises_under_error_policy_raise(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """RAISE reports missing LLM settings instead of writing a template."""
+        for key in (
+            "EXTRACTION_LLM_CLIENTS",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(tmp_path)
+        eids = [uuid4(), uuid4()]
+        entities_by_id = {
+            eid: Entity(id=eid, label="Person", name=f"N{index}")
+            for index, eid in enumerate(eids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=eids,
+            internal_weight=10.0,
+        )
+
+        with pytest.raises(RuntimeError, match="LLM settings"):
+            await generate_community_reports(
+                [community], entities_by_id, error_policy=ErrorPolicy.RAISE
+            )

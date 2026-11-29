@@ -2,8 +2,9 @@
 
 import asyncio
 import inspect
+import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
@@ -40,13 +41,50 @@ if TYPE_CHECKING:
     from baml_py import ClientRegistry
 
     from agrag.llm.baml_client.runtime import BamlCallOptions
-    from agrag.llm.baml_client.types import CommunityReport
+    from agrag.llm.baml_client.types import CommunityReport, SchemaTypeInput
 
 
 logger = logging.getLogger(__name__)
 
 WeightedEdge = tuple[str, str, float, str]
 """One domain relation as (source_id, target_id, weight, relation_type)."""
+
+
+def _stamp_report_inputs(
+    communities: list[Community],
+    entities_by_id: dict[UUID, Entity],
+    edges: list[WeightedEdge],
+) -> None:
+    """Record the entity and relation types used to build each report.
+
+    Theme search uses this record to hide a report after a relation type is
+    removed or an endpoint pair is no longer allowed by the schema.
+
+    Args:
+        communities: The communities to stamp, mutated in place.
+        entities_by_id: The loaded members, keyed by id.
+        edges: The current-schema edges used for detection.
+    """
+    for community in communities:
+        members = {str(member_id) for member_id in community.member_ids}
+        community.member_types = sorted(
+            {
+                entities_by_id[member_id].label
+                for member_id in community.member_ids
+                if member_id in entities_by_id
+            }
+        )
+        internal = [edge for edge in edges if edge[0] in members and edge[1] in members]
+        community.relation_types = sorted({edge[3] for edge in internal})
+        triples: set[str] = set()
+        for source, target, _weight, relation in internal:
+            source_entity = entities_by_id.get(UUID(source))
+            target_entity = entities_by_id.get(UUID(target))
+            if source_entity is not None and target_entity is not None:
+                triples.add(
+                    json.dumps([source_entity.label, relation, target_entity.label])
+                )
+        community.endpoint_triples = sorted(triples)
 
 
 class CommunityDetectionMissingExtraError(Exception):
@@ -301,6 +339,17 @@ def _relation_summaries_for(
     return [text for _, text in summaries[:max_relations]]
 
 
+def _entity_summary(entity: Entity, schema: GraphSchema | None) -> str:
+    """Return an entity's embedding text with its effective declared type appended.
+
+    The type is what the entity shows as under the schema, so a removed type
+    reports its nearest declared ancestor. "none" marks an entity with no
+    declared type.
+    """
+    declared = schema.visible_type(entity.label) if schema is not None else None
+    return f"{entity.embedding_text} (type: {declared or 'none'})"
+
+
 def _apply_heuristic_report(
     community: Community, entities_by_id: dict[UUID, Entity]
 ) -> None:
@@ -341,6 +390,7 @@ async def generate_community_reports(  # noqa: PLR0915
     max_concurrency: int = 4,
     error_policy: ErrorPolicy = ErrorPolicy.SKIP,
     tracer: Tracer | None = None,
+    schema: GraphSchema | None = None,
 ) -> list[StageFailure]:
     """Generate a report for each community, in place.
 
@@ -366,18 +416,18 @@ async def generate_community_reports(  # noqa: PLR0915
     evidence actually attests; a relation whose endpoint Entity was not
     loaded is omitted.
 
-    When the ``llm`` extra (baml-py) is not installed, qualifying
-    communities fall back to the heuristic report too: with ErrorPolicy
-    SKIP a warning is logged and the pipeline completes, with RAISE the
-    ImportError propagates.
+    When the ``llm`` extra (baml-py) is not installed, or no LLM settings
+    are configured, qualifying communities fall back to the heuristic
+    report: with ErrorPolicy SKIP a warning is logged and the pipeline
+    completes, with RAISE the ImportError or a RuntimeError propagates.
 
     A batch call failure does not block other batches: it is recorded as
     one StageFailure per community in that batch, each of which then falls
     back to the heuristic report, matching the failure-tolerance shape
-    merge.py's description-summarization step already uses. A batch
-    response with fewer reports than communities (a malformed or truncated
-    response) falls back to the heuristic report for whatever is left over,
-    rather than discarding the reports that did come back.
+    merge.py's description-summarization step already uses. Each reply is
+    matched to the community whose number it carries. A missing, duplicated
+    or out-of-range number leaves that community with the heuristic report,
+    and one warning per batch names the communities left out.
 
     Args:
         communities: The communities to summarize, mutated in place.
@@ -395,10 +445,12 @@ async def generate_community_reports(  # noqa: PLR0915
         max_relations_per_prompt: Attested-relation lines per community
             fed into the LLM prompt, most-attested first.
         max_concurrency: Max concurrent SummarizeCommunities calls.
-        error_policy: RAISE propagates a batch call failure or a missing
-            ``llm`` extra; anything else records it or falls back and
-            continues.
+        error_policy: RAISE propagates a batch call failure, a missing
+            ``llm`` extra, or missing LLM settings; anything else records
+            it or falls back and continues.
         tracer: Opens one span per batch.
+        schema: Declared entity types. Each batch describes the member types
+            it contains, with their descriptions.
 
     Returns:
         One StageFailure per community whose batch call failed.
@@ -406,6 +458,7 @@ async def generate_community_reports(  # noqa: PLR0915
     resolved_tracer = get_tracer(tracer)
     require_positive_batch_size(batch_size)
     require_positive_max_concurrency(max_concurrency)
+    _stamp_report_inputs(communities, entities_by_id, edges or [])
 
     llm_candidates = []
     for community in communities:
@@ -433,15 +486,27 @@ async def generate_community_reports(  # noqa: PLR0915
             _apply_heuristic_report(community, entities_by_id)
         return failures
 
-    baml_options: BamlCallOptions = {}
-    retry = None
-    try:
-        from agrag.ingestion.extract import ExtractionLLMSettings  # noqa: PLC0415
-        from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
-        from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
+    from agrag.ingestion.extract import load_extraction_llm_settings  # noqa: PLC0415
+    from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
+    from agrag.llm.retry import call_with_retry  # noqa: PLC0415
 
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        baml_options["client_registry"] = cast(
+    settings = load_extraction_llm_settings()
+    if settings is None:
+        if error_policy is ErrorPolicy.RAISE:
+            raise RuntimeError(
+                "Community reports need LLM settings: set EXTRACTION_LLM_CLIENTS, "
+                "or LLM_BASE_URL and LLM_MODEL_ID."
+            )
+        logger.warning(
+            "No LLM settings are set, so communities get template reports with "
+            "no LLM call. Set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and "
+            "LLM_MODEL_ID."
+        )
+        for community in llm_candidates:
+            _apply_heuristic_report(community, entities_by_id)
+        return failures
+    baml_options: BamlCallOptions = {
+        "client_registry": cast(
             "ClientRegistry",
             build_client_registry(
                 settings.clients,
@@ -449,11 +514,8 @@ async def generate_community_reports(  # noqa: PLR0915
                 request_timeout_ms=settings.retry.request_timeout_ms,
             ),
         )
-        retry = settings.retry
-    except (ImportError, RuntimeError):
-        from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
-
-        retry = NO_RETRY
+    }
+    retry = settings.retry
 
     relation_context = {
         community.id: _relation_summaries_for(
@@ -476,7 +538,7 @@ async def generate_community_reports(  # noqa: PLR0915
                 inputs = [
                     CommunityInput(
                         entity_summaries=[
-                            entities_by_id[m].embedding_text
+                            _entity_summary(entities_by_id[m], schema)
                             for m in c.member_ids[:max_members_per_prompt]
                             if m in entities_by_id
                         ],
@@ -484,6 +546,16 @@ async def generate_community_reports(  # noqa: PLR0915
                     )
                     for c in batch
                 ]
+                labels = [
+                    entities_by_id[member].label
+                    for community in batch
+                    for member in community.member_ids[:max_members_per_prompt]
+                    if member in entities_by_id
+                ]
+                type_inputs = cast(
+                    "list[SchemaTypeInput]",
+                    schema.type_descriptions(labels) if schema is not None else [],
+                )
                 try:
                     summarize = baml_client.SummarizeCommunities
                     parameters = inspect.signature(summarize).parameters
@@ -495,6 +567,7 @@ async def generate_community_reports(  # noqa: PLR0915
                         reports = await call_with_retry(
                             lambda options: summarize(
                                 communities=inputs,
+                                type_descriptions=type_inputs,
                                 baml_options=cast("BamlCallOptions", options),
                             ),
                             retry,
@@ -509,7 +582,8 @@ async def generate_community_reports(  # noqa: PLR0915
                         )
                         reports = await call_with_retry(
                             lambda options: summarize_without_options(
-                                communities=inputs
+                                communities=inputs,
+                                type_descriptions=type_inputs,
                             ),
                             retry,
                             tracer=tracer,
@@ -531,7 +605,28 @@ async def generate_community_reports(  # noqa: PLR0915
                         )
                         _apply_heuristic_report(community, entities_by_id)
                 else:
-                    for community, report in zip(batch, reports, strict=False):
+                    counts = Counter(report.community_number for report in reports)
+                    reports_by_number = {
+                        report.community_number: report
+                        for report in reports
+                        if counts[report.community_number] == 1
+                    }
+                    missing = [
+                        number
+                        for number in range(1, len(batch) + 1)
+                        if number not in reports_by_number
+                    ]
+                    if missing:
+                        logger.warning(
+                            "Community reports are missing for numbers %s; those "
+                            "communities get template reports.",
+                            ", ".join(str(number) for number in missing),
+                        )
+                    for number, community in enumerate(batch, start=1):
+                        report = reports_by_number.get(number)
+                        if report is None:
+                            _apply_heuristic_report(community, entities_by_id)
+                            continue
                         community.title = report.title
                         community.summary = report.summary
                         # Field(ge=0.0, le=10.0) only validates at construction, not
@@ -540,8 +635,6 @@ async def generate_community_reports(  # noqa: PLR0915
                         community.rating = max(0.0, min(10.0, report.rating))
                         community.rating_explanation = report.rating_explanation
                         community.findings = report.findings
-                    for community in batch[len(reports) :]:
-                        _apply_heuristic_report(community, entities_by_id)
 
     batches = [
         llm_candidates[i : i + batch_size]
@@ -751,6 +844,7 @@ async def _write_communities(
     *,
     embedder: Embedder,
     tracer: Tracer | None,
+    schema: GraphSchema,
     vector_sync: VectorSync | None = None,
 ) -> list[StageFailure]:
     """Report, embed and store the communities, replacing earlier ones."""
@@ -763,6 +857,7 @@ async def _write_communities(
         edges=edges,
         error_policy=ErrorPolicy.SKIP,
         tracer=tracer,
+        schema=schema,
     )
     failures += await embed_communities(
         communities,
@@ -845,6 +940,7 @@ async def detect_communities(
             edges,
             embedder=embedder,
             tracer=tracer,
+            schema=schema,
             vector_sync=vector_sync,
         )
         return CommunityDetectionReport(

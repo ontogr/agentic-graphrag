@@ -371,7 +371,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `decision_not_found` | The decision id does not exist in the project. |
 | `decision_not_active` | The decision is rejected or superseded, so the operation does not apply. |
 | `support_decision_not_active` | A decision support names a decision that is not active. |
-| `cannot_revalidate` | `reaffirm_decision` cannot confirm the decision, because a cited text changed, the review is incomplete, or a dependency is not clear. |
+| `cannot_revalidate` | `reaffirm_decision` cannot confirm the decision, because a cited document is not live or has no current fetch, the review is incomplete, a dependency is not clear, or the evidence cites other documents. |
 
 ### Retention error codes
 
