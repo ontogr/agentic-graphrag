@@ -12,8 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
-
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
@@ -61,6 +59,7 @@ async def _pending_rebuild(
     schema: GraphSchema,
     decision: list[MatchDecision],
     members: Sequence[Entity],
+    *,
     job_id: UUID,
     deferred: DeferredWrites,
 ) -> None:
@@ -123,8 +122,8 @@ class TestCommitAdmission:
                 schema,
                 _decision(first.id, third.id),
                 [first, third],
-                job_id,
-                deferred,
+                job_id=job_id,
+                deferred=deferred,
             )
             await write_model_blocks(
                 store, [(first.id, second.id)], pending_job_id=str(job_id)
@@ -200,8 +199,8 @@ class TestCommitAdmission:
                 schema,
                 _decision(first.id, second.id),
                 [first, second],
-                job_id,
-                deferred,
+                job_id=job_id,
+                deferred=deferred,
             )
             await _block(store, first.id, second.id, source=BlockSource.USER)
             return AddResult()
