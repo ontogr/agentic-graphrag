@@ -209,18 +209,24 @@ class HistoryRetention:
         name: str,
         include_decisions: bool = True,
         request_id: str | None = None,
+        *,
+        expected_task_id: str | None = None,
     ) -> RetentionResult:
         """Delete a task and its events and steps, and optionally its decisions.
 
         Decisions in other tasks that cite deleted events or decisions are
         directly flagged ``needs_review``. Their ids are returned; no
-        transitive review propagation or queueing is performed here.
+        transitive review propagation or queueing is performed here. When an
+        approved task id is supplied, the delete is refused if the current
+        task with that name is a different one.
         """
         return await self._write(
             "delete_task",
             {"name": name, "include_decisions": include_decisions},
             request_id,
-            lambda tx: self._delete_task(tx, name, include_decisions),
+            lambda tx: self._delete_task(
+                tx, name, include_decisions, expected_task_id
+            ),
         )
 
     async def _redact(
@@ -308,13 +314,19 @@ class HistoryRetention:
         return RetentionResult(recorded=True, affected_decision_ids=decorated)
 
     async def _delete_task(
-        self, tx: GraphStoreTransaction, name: str, include_decisions: bool
+        self,
+        tx: GraphStoreTransaction,
+        name: str,
+        include_decisions: bool,
+        expected_task_id: str | None,
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "name": name}
         task_rows = await tx.execute_read(task_in_project_query(), params)
         if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
         task_id = str(task_rows[0]["id"])
+        if expected_task_id is not None and task_id != expected_task_id:
+            raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
         requests = await tx.execute_read(
             requests_linked_query("task_id"),
             {"project_id": self._project_id, "value": task_id},
