@@ -1,8 +1,9 @@
 """The extraction benchmark: score a labeled set with one extractor."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from agrag.common.data_models.graph_schema import GraphSchema
@@ -34,6 +35,8 @@ async def run_extraction(
     *,
     dataset_sha256: str,
     code: CodeIdentity,
+    extractor_settings: Mapping[str, Any],
+    symmetric_labels: frozenset[str] = frozenset(),
     results_dir: Path = RESULTS_DIR / "extraction",
     reports_dir: Path = REPORTS_DIR / "extraction",
 ) -> tuple[ExtractionRecord, Path]:
@@ -50,6 +53,10 @@ async def run_extraction(
         schema: The schema the extractor works to.
         dataset_sha256: Hash of the labeled set file.
         code: Identity of the code that ran the benchmark.
+        extractor_settings: The settings that shape the extractor's output,
+            without credentials or endpoints.
+        symmetric_labels: Relation labels with no direction. Their endpoints
+            match either way round.
         results_dir: Root for clean runs meant to be committed.
         reports_dir: Root for runs from a dirty tree.
 
@@ -66,7 +73,7 @@ async def run_extraction(
     relation_metrics = []
     for case in cases:
         entity_metric = entity_quality_metric()
-        relation_metric = relation_quality_metric()
+        relation_metric = relation_quality_metric(symmetric_labels=symmetric_labels)
         entity_metric.measure(case)
         relation_metric.measure(case)
         entity_metrics.append(entity_metric)
@@ -85,6 +92,7 @@ async def run_extraction(
         dataset=name,
         dataset_sha256=dataset_sha256,
         extractor=extractor_model,
+        extractor_settings=dict(extractor_settings),
         code=code,
         items=len(items),
         scores=scores,
