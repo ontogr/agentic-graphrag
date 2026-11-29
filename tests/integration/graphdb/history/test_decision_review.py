@@ -119,7 +119,7 @@ async def test_purge_flags_decisions_supported_by_removed_document(
 async def test_review_propagates_to_explicitly_dependent_decisions(
     store, project, documents
 ):
-    """A source change also flags a decision that explicitly depends on it."""
+    """A source change flags dependent decisions and refuses new dependencies."""
     history, parent = await _record_document_decision(
         store, project, documents, "parent"
     )
@@ -156,8 +156,7 @@ async def test_review_propagates_to_explicitly_dependent_decisions(
             EventSupportInput(task_name="late-child", seq=late_event.event.seq),
         ],
     )
-    assert late_result.recorded
-    assert late_result.decision.review_state is ReviewState.NEEDS_REVIEW
+    assert late_result.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
     await history.continue_decision_review(limit=10)
     child = await history.get_decision(child_result.decision.id)
     assert child.decision.review_state is ReviewState.NEEDS_REVIEW
