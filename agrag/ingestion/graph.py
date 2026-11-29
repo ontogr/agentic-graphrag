@@ -243,9 +243,10 @@ async def _await_indexes_online(graph_store: GraphStore, timeout: float = 60.0) 
 class Graph:
     """A knowledge graph that a caller can open and add content to.
 
-    A graph writes under the schema it was opened with. If another handle
-    replaces that schema, writes raise ``StaleSchemaError`` until the graph is
-    reopened against the stored copy.
+    A graph writes under the schema it was opened with. Pause writers before
+    replacing a schema and reopen their graph handles against the new schema.
+    A write whose fingerprint check detects a replacement raises
+    ``StaleSchemaError``. A write already past that check may still finish.
     """
 
     def __init__(
