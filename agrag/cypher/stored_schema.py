@@ -17,6 +17,17 @@ def read_stored_schema_query() -> str:
     )
 
 
+def read_stored_fingerprint_query() -> str:
+    """Return the query reading the fingerprint of the stored schema record.
+
+    Returns no row when the graph has no stored schema.
+    """
+    return (
+        f"MATCH (node:{STORED_SCHEMA_LABEL} {{id: $id}}) "
+        "RETURN node.fingerprint AS fingerprint"
+    )
+
+
 def write_stored_schema_query() -> str:
     """Return the query publishing a schema against the expected fingerprint.
 
