@@ -87,6 +87,7 @@ from agrag.ingestion._escalation import (
     accept_escalated,
     combine_results,
     format_escalation,
+    keep_proposals,
 )
 from agrag.ingestion._ingest import (
     CleanupStep,
@@ -1719,7 +1720,7 @@ class Graph:
                 combine_results(primary, escalated), self._schema
             )
         elif primary is not None:
-            merged = primary
+            merged = keep_proposals(primary, escalated)
         else:
             merged = escalated
         rank_group = row.get("llm_rank_group")
@@ -1759,9 +1760,10 @@ class Graph:
                 placements={},
                 job_id=job_id,
                 deferred=deferred,
+                candidates=merged.candidates,
                 reuse_chunks=True,
                 llm_enabled=False,
-                write_candidates=False,
+                write_candidates=self.extraction_settings.candidates_enabled,
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )

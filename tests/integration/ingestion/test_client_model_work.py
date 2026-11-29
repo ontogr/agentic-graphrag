@@ -18,6 +18,7 @@ from uuid import uuid4
 import jsonschema
 import pytest
 
+from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.client_work import (
     PendingWorkKind,
     WorkResult,
@@ -436,3 +437,45 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         texts = [str(item.input["text"]) for item in batch.items]
         assert any("Bob" in text and env.run in text for text in texts)
+
+    @pytest.mark.parametrize(
+        "known_entities",
+        [
+            pytest.param(True, id="accepted-escalation"),
+            pytest.param(False, id="rejected-escalation"),
+        ],
+    )
+    async def test_accepted_proposals_become_candidates(
+        self, env: _Env, known_entities: bool
+    ) -> None:
+        """A proposed new type becomes a candidate, even if known entities fail."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key(f"proposed-{known_entities}")
+        await graph.add(documents=[_document(key, f"Ada met Bob. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        output: dict[str, object] = {
+            "proposed_entities": [{"label": "Vendor", "text": "Bob"}],
+        }
+        if known_entities:
+            output["entities"] = [{"label": env.person, "text": "Ada"}]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output=output,
+                )
+            ],
+        )
+        assert outcome.errors == []
+        assert outcome.accepted == 1
+        rows = await env.store.execute_read(
+            f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk:Chunk) "
+            "WHERE chunk.text CONTAINS $run RETURN count(candidate) AS total",
+            {"run": env.run},
+        )
+        assert int(rows[0]["total"]) >= 1
