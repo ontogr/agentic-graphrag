@@ -37,6 +37,7 @@ from agrag.cypher.retention import (
     event_in_project_query,
     event_supports_query,
     flag_decisions_query,
+    lock_decisions_query,
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
@@ -232,10 +233,17 @@ class HistoryRetention:
             for row in await tx.execute_read(event_supports_query(), params)
         }
         while frontier:
+            decision_ids = sorted(frontier)
+            # Locking each decision before its dependents are read makes a
+            # citation of it wait for this redaction, so no dependent is missed.
+            await tx.execute_write(
+                lock_decisions_query(),
+                {"project_id": self._project_id, "decision_ids": decision_ids},
+            )
             affected.update(frontier)
             dependents = await tx.execute_read(
                 dependent_decisions_query(),
-                {**params, "decision_ids": sorted(frontier)},
+                {**params, "decision_ids": decision_ids},
             )
             frontier = {str(row["id"]) for row in dependents} - affected
         decorated = sorted(affected)
