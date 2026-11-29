@@ -676,7 +676,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_FULLTEXT_TYPE,
                     label=label,
-                    prop=_NAME_PROPERTY,
+                    props=(_NAME_PROPERTY,),
                 )
             )
         if EvidenceSearchLeg.SEMANTIC in legs and vector_store is None:
@@ -684,7 +684,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_VECTOR_TYPE,
                     label=label,
-                    prop=_EMBEDDING_PROPERTY,
+                    props=(_EMBEDDING_PROPERTY,),
                 )
             )
     return specs

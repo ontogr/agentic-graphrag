@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from agrag.candidates.patch import read_patch
 from agrag.chunking import Chunker
 from agrag.common.data_models.candidate_review import SchemaPatch
-from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document
 from agrag.common.data_models.evidence import SourceStatus
@@ -486,7 +486,7 @@ class Graph:
                     )
                 await graph_store.ensure_fulltext_index(
                     label=CHUNK_LABEL,
-                    properties=["text"],
+                    properties=list(CHUNK_FULLTEXT_PROPERTIES),
                 )
                 await validate_placement(
                     graph_store,

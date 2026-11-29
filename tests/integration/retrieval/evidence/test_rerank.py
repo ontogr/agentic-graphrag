@@ -20,6 +20,8 @@ from agrag.retrieval.settings import RetrievalSettings
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     BagOfWordsEmbedder,
+    make_document,
+    make_table_document,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
@@ -114,6 +116,36 @@ class TestRerankInHybrid:
         scores = [hit.score for hit in result.hits]
         assert scores == sorted(scores, reverse=True)
         assert result.hits[0].score > 0
+
+    async def test_reranker_scores_passages_with_their_heading_path(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Heading words raise the reranker score of a passage above the table."""
+        table_key = evidence_env.key("pricing")
+        notes_key = evidence_env.key("notes")
+        await evidence_env.graph.add(
+            documents=[
+                make_table_document(
+                    table_key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                ),
+                make_document(notes_key, "Pricing notes. Lamp stock."),
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "lamp",
+            mode=EvidenceSearchMode.HYBRID,
+            limit=5,
+            scope=frozenset({table_key, notes_key}),
+            reranker=_WordOverlapReranker("Bravo Pricing"),
+        )
+
+        assert result.status is EvidenceSearchStatus.OK
+        assert result.reranked is True
+        assert result.hits[0].document_key == table_key
+        assert result.hits[0].score == 2
 
     async def test_lexical_mode_ignores_the_reranker(
         self, evidence_env: EvidenceEnv

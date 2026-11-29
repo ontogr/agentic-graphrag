@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
     CitationResult,
     CitationVerdict,
@@ -93,7 +93,9 @@ class _HookedStore(Neo4jGraphStore):
         self.before_read: Callable[[], Awaitable[None]] | None = None
         self.vector_dimensions = vector_dimensions
         self._hidden_index = (
-            fulltext_index_name(CHUNK_LABEL, ["text"]) if hide_lexical_index else None
+            fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)
+            if hide_lexical_index
+            else None
         )
 
     async def connect(self) -> None:

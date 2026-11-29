@@ -16,6 +16,10 @@ from agrag.common.data_models.provenance import PageProvenance, TextProvenance
 # The fixed system label every Chunk node is written with.
 CHUNK_LABEL = "Chunk"
 
+# The properties the chunk full-text index covers. Heading words reach search
+# through ``heading_text`` even when a heading stays out of the chunk body.
+CHUNK_FULLTEXT_PROPERTIES: tuple[str, ...] = ("text", "heading_text")
+
 
 def _clean_heading(heading: str) -> str:
     """Make a heading safe to place in a prompt line."""
@@ -177,6 +181,9 @@ class Chunk(DataPoint):
             properties["extraction_fingerprint"] = self.extraction_fingerprint
         if self.section_ids:
             properties["section_ids"] = [str(i) for i in self.section_ids]
+        label = self.section_label()
+        if label is not None:
+            properties["heading_text"] = label
         if self.embedding is not None:
             properties["embedding"] = self.embedding
         return NodeRecord(id=self.id, labels=[CHUNK_LABEL], properties=properties)

@@ -269,8 +269,7 @@ def make_table_document(key: str, heading: str, rows: list[list[str]]) -> Docume
         units=[
             Unit(
                 kind=UnitKind.TABLE,
-                text=heading,
-                caption=heading,
+                text="",
                 rows=rows,
                 header_rows=1,
                 pages=[span],
