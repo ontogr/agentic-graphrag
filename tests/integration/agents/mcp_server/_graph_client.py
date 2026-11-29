@@ -36,7 +36,7 @@ def graph_server(store: GraphStore, **overrides: Any) -> Any:
 
 def text_of(result: CallToolResult) -> str:
     """Join the text blocks of a tool result."""
-    return " ".join(block.text for block in result.content if hasattr(block, "text"))
+    return " ".join(str(getattr(block, "text", "")) for block in result.content)
 
 
 async def finish_job(client: Client, job_id: str) -> dict[str, Any]:
