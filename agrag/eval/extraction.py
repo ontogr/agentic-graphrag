@@ -85,6 +85,22 @@ class MicroScores(BaseModel):
     relations_relaxed: Scores
 
 
+class TypeScores(BaseModel):
+    """Exact-match precision, recall, F1 and example count for one entity type.
+
+    Attributes:
+        precision: Correct predictions over all predictions of the type.
+        recall: Correct predictions over all gold entities of the type.
+        f1: The harmonic mean of precision and recall.
+        examples: Gold entities of the type, matched or missed.
+    """
+
+    precision: float
+    recall: float
+    f1: float
+    examples: int
+
+
 class LabelCounts(TypedDict):
     """True positives, false positives and false negatives for one entity label."""
 
@@ -254,6 +270,40 @@ def micro_scores(metrics: Iterable[ScoreMetric]) -> MicroScores:
         relations_exact=_scores(*pooled[(_RELATION, False)]),
         relations_relaxed=_scores(*pooled[(_RELATION, True)]),
     )
+
+
+def per_type_scores(metrics: Iterable[ScoreMetric]) -> dict[str, TypeScores]:
+    """Pool exact per-label counts over measured entity metrics.
+
+    Args:
+        metrics: Measured entity quality metrics, one per case.
+
+    Returns:
+        Exact scores and the gold example count for each entity label.
+
+    Raises:
+        ValueError: A metric has no per-label breakdown.
+    """
+    pooled: dict[str, LabelCounts] = {}
+    for metric in metrics:
+        breakdown = metric.score_breakdown
+        if breakdown is None or "per_label" not in breakdown:
+            raise ValueError("a metric has no per-label breakdown")
+        for label, counts in cast(EntityBreakdown, breakdown)["per_label"].items():
+            entry = pooled.setdefault(label, LabelCounts(tp=0, fp=0, fn=0))
+            entry["tp"] += counts["tp"]
+            entry["fp"] += counts["fp"]
+            entry["fn"] += counts["fn"]
+    result: dict[str, TypeScores] = {}
+    for label, counts in pooled.items():
+        exact = _scores(*_encode(counts["tp"], counts["fp"], counts["fn"]))
+        result[label] = TypeScores(
+            precision=exact.precision,
+            recall=exact.recall,
+            f1=exact.f1,
+            examples=counts["tp"] + counts["fn"],
+        )
+    return result
 
 
 def _overlap(a: ExtractedEntity, b: ExtractedEntity) -> float:

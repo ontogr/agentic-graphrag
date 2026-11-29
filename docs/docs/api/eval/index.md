@@ -36,6 +36,7 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**Scores**](extraction/Scores.md) – Precision, recall and F1.
 - [**SpanCapture**](trajectory/SpanCapture.md) – Capture one agent run's spans for `read_trajectory`.
 - [**Trajectory**](trajectory/Trajectory-ref.md) – The ordered steps of one agent run.
+- [**TypeScores**](extraction/TypeScores.md) – Exact-match precision, recall, F1 and example count for one entity type.
 - [**VerdictItem**](verifier/VerdictItem.md) – One fixed verifier input with its gold verdict.
 - [**VerdictReport**](verifier/VerdictReport.md) – Scores of predicted verdicts against gold verdicts.
 
@@ -52,6 +53,7 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**faithfulness**](answer/faithfulness.md) – Build the metric for claims that the evidence the agent saw does not contradict.
 - [**micro_scores**](extraction/micro_scores.md) – Pool measured entity and relation metrics into dataset scores.
 - [**parse_json_case**](adapter/parse_json_case.md) – Read the `(actual, expected)` models back from a JSON test case.
+- [**per_type_scores**](extraction/per_type_scores.md) – Pool exact per-label counts over measured entity metrics.
 - [**read_trajectory**](trajectory/read_trajectory.md) – Read the tool and model steps from finished spans.
 - [**relation_quality_metric**](extraction/relation_quality_metric.md) – Build a metric for relation triple F1 on one test case.
 - [**resolution_case**](resolution/resolution_case.md) – Build a test case that holds predicted and gold clusters.
