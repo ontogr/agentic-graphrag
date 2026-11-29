@@ -334,7 +334,10 @@ class TestHeadedChunkSpans:
 
         narrower = span_evidence_id(key, text, start + 4, end - 4)
         checks = await check_citations(
-            [narrower], [outcome.evidence_id], scope=frozenset({key})
+            evidence_env.store,
+            [narrower],
+            [outcome.evidence_id],
+            scope=frozenset({key}),
         )
         assert checks.checks[0].verdict is CitationVerdict.VALID
 
@@ -364,7 +367,9 @@ class TestHeadedChunkSpans:
         assert fetched.text == HEADED_BODY[0]
 
         narrower = span_evidence_id(key, HEADED_TEXT, start + 4, end - 4)
-        checks = await check_citations([narrower], [span_id], scope=scope)
+        checks = await check_citations(
+            evidence_env.store, [narrower], [span_id], scope=scope
+        )
         assert checks.checks[0].verdict is CitationVerdict.VALID
 
 
