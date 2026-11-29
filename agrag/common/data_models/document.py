@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from enum import StrEnum
 from uuid import NAMESPACE_OID, UUID, uuid5
 
-from pydantic import BaseModel, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from agrag.common.data_models.data_point import DataPoint
 from agrag.common.data_models.graph_record import NodeRecord
@@ -13,6 +13,16 @@ from agrag.common.data_models.provenance import PageSpan, check_page_spans
 
 
 DOCUMENT_LABEL = "Document"
+
+
+class DocumentSummary(BaseModel):
+    """Identity and current version of one stored document."""
+
+    model_config = ConfigDict(frozen=True)
+
+    document_key: str
+    activation_seq: int = 0
+    content_hash: str | None = None
 
 
 class DocumentFamily(StrEnum):

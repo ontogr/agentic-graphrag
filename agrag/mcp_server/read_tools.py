@@ -1,7 +1,7 @@
 """Register bounded evidence, history, and decision read tools."""
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from mcp.server import MCPServer
@@ -9,6 +9,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
+from agrag.candidates.review import list_candidates as list_candidate_groups
+from agrag.candidates.search import search_candidates
 from agrag.common.data_models.decision import (
     ConflictList,
     DecisionHit,
@@ -17,9 +19,11 @@ from agrag.common.data_models.decision import (
     DecisionReviewList,
     SupportHistoryPage,
 )
+from agrag.common.data_models.document import DocumentSummary
 from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
+from agrag.common.data_models.scope import parse_document_scope
 from agrag.common.data_models.task import (
     EventLookup,
     EventPage,
@@ -28,6 +32,7 @@ from agrag.common.data_models.task import (
     TaskLookup,
 )
 from agrag.common.data_models.theme_search import ThemeResult
+from agrag.cypher.documents import document_list_query
 from agrag.decisions import DecisionTraces
 from agrag.embedding.base import Embedder
 from agrag.evidence import (
@@ -66,12 +71,16 @@ from agrag.evidence.contract import (
     SupportLimit,
     ThemeLimit,
 )
+from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
+from agrag.schema.canonical import dump_schema
+from agrag.schema.formats.owl import loads_owl
+from agrag.schema.loader import load_schema
 from agrag.vectordb.base import VectorStore
 
 
@@ -374,6 +383,101 @@ def register_history_read_tools(
         return await _bounded(
             settings,
             decisions.list_decisions_for_review(task_name=task_name, limit=limit),
+        )
+
+
+def _in_scope(scope: frozenset[str], document_key: str) -> bool:
+    """Report whether a document key is visible under the configured scope."""
+    parsed = parse_document_scope(scope)
+    return (
+        parsed.all_documents
+        or document_key in parsed.keys
+        or any(document_key.startswith(prefix) for prefix in parsed.prefixes)
+    )
+
+
+def register_resource_read_tools(
+    server: MCPServer,
+    store: GraphStore,
+    settings: McpServerSettings,
+) -> None:
+    """Register document, candidate and schema preview tools.
+
+    Args:
+        server: MCP server that receives the read tools.
+        store: Graph store used by the document and candidate reads.
+        settings: Trusted scope and output limits.
+    """
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "List stored documents, or return the status of one document key. "
+            "Keys outside the configured scope are refused."
+        ),
+    )
+    async def list_documents(
+        document_key: Annotated[str | None, Field(max_length=1000)] = None,
+    ) -> Annotated[CallToolResult, Any]:
+        """List visible documents or read the status of one visible key."""
+        if document_key is not None:
+            if not _in_scope(settings.scope, document_key):
+                raise ToolError("the document key is outside the configured scope")
+            return await _bounded(settings, read_source_status(store, document_key))
+        rows = await store.execute_read(document_list_query(), {})
+        summaries = [
+            DocumentSummary.model_validate(row)
+            for row in rows
+            if row.get("document_key")
+            and _in_scope(settings.scope, row["document_key"])
+        ]
+        return bounded_value(settings.max_response_chars, summaries)
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "List candidate groups, optionally filtered by a word query. "
+            "The result is bounded by the configured response limit."
+        ),
+    )
+    async def list_candidates(
+        query: Annotated[str | None, Field(max_length=500)] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 100,
+        skip: Annotated[int, Field(ge=0)] = 0,
+    ) -> Annotated[CallToolResult, Any]:
+        """List candidates without letting the caller widen document scope."""
+        if query:
+            operation = search_candidates(
+                store, query, limit=min(limit, settings.max_hits)
+            )
+        else:
+            operation = list_candidate_groups(store, limit=limit, skip=skip)
+        return await _bounded(settings, operation)
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=(
+            "Preview a schema source without writing it. Accepts a shipped "
+            "schema name, canonical schema text, or OWL/RDFS Turtle text."
+        ),
+    )
+    async def preview_schema_source(
+        source_type: Literal["agrag", "owl"],
+        source: Annotated[str, Field(min_length=1, max_length=200_000)],
+    ) -> Annotated[CallToolResult, Any]:
+        """Return the canonical form and warnings for an in-memory schema source."""
+        try:
+            if source_type == "owl":
+                imported = loads_owl(source)
+                canonical = dump_schema(imported.schema)
+                warnings = list(imported.warnings)
+            else:
+                canonical = dump_schema(load_schema(source))
+                warnings = []
+        except Exception as error:
+            raise ToolError(f"could not preview the schema source: {error}") from None
+        return bounded_value(
+            settings.max_response_chars, {"schema": canonical, "warnings": warnings}
         )
 
 
