@@ -30,12 +30,12 @@ def pending_chunks_query() -> str:
 
 
 def chunk_work_query() -> str:
-    """Return the work and stamps of named chunks, pending or applied."""
+    """Return the work and stamps of chunks still attached to open documents."""
     return (
         f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         "WHERE c.id IN $chunk_ids "
         f"AND {pending_filter_clause('c')} "
-        f"OPTIONAL MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})-"
+        f"MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})-"
         f"[p:{HAS_PART}]->(c) "
         "WHERE p.invalid_at IS NULL "
         f"AND {pending_filter_clause('p')} "

@@ -172,10 +172,7 @@ class TestClientModelWork:
         assert "untrusted data" in batch.instructions
         properties = batch.output_schema["properties"]
         assert "entities" in properties
-        labels = [
-            item["label"]
-            for item in properties["entities"]["items"]["properties"]["label"]["enum"]
-        ]
+        labels = properties["entities"]["items"]["properties"]["label"]["enum"]
         assert env.person in labels
         assert any(entry.get("label") == env.person for entry in batch.schema_types)
         assert all(item.content_version for item in batch.items)
