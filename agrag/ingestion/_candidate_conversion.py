@@ -90,6 +90,35 @@ def coerce_property(value: str, type_name: str) -> object:
     return value
 
 
+def _merge_key(label: str, text: str) -> str:
+    """Return the merge key of an entity with this type and name."""
+    return f"{label}:{normalize_text(text)}"
+
+
+def _endpoint_owner(
+    entity_id: UUID | None,
+    label: str | None,
+    text: str | None,
+    *,
+    labels: Mapping[str, list[str]],
+    owner_by_key: Mapping[str, str],
+    schema: GraphSchema,
+) -> tuple[UUID, str] | None:
+    """Resolve a candidate endpoint to an entity id and its schema type.
+
+    An endpoint without an id is matched by type and text. Its entity may be
+    created by this same conversion, so its type comes from the candidate.
+    """
+    if entity_id is not None:
+        entity_type = endpoint_type(labels.get(str(entity_id), ()), schema)
+        return (entity_id, entity_type) if entity_type else None
+    if not label or not text:
+        return None
+    owner = owner_by_key.get(_merge_key(label, text))
+    entity_type = endpoint_type([label], schema)
+    return (UUID(owner), entity_type) if owner and entity_type else None
+
+
 async def convert_candidates(
     patch: SchemaPatch,
     *,
@@ -120,7 +149,13 @@ async def convert_candidates(
                 report.skipped[str(candidate_id)] = "not approved"
 
         entities = [item for item in approved.values() if item[0].kind == "entity"]
-        converts, folds = await _plan_entities(
+        relation_items = [
+            item for item in approved.values() if item[0].kind == "relation"
+        ]
+        property_items = [
+            item for item in approved.values() if item[0].kind == "property"
+        ]
+        converts, folds, owner_by_key = await _plan_entities(
             graph_store,
             schema,
             embedder,
@@ -129,18 +164,33 @@ async def convert_candidates(
             now=now,
             with_embedding=vector_sync is None,
         )
+        named_keys = {
+            _merge_key(label, text)
+            for record, _ in [*relation_items, *property_items]
+            for label, text, entity_id in (
+                (record.source_label, record.source_text, record.source_entity_id),
+                (record.target_label, record.target_text, record.target_entity_id),
+            )
+            if entity_id is None and label and text
+        }
+        stored_keys = sorted(named_keys.difference(owner_by_key))
+        if stored_keys:
+            rows = await graph_store.execute_read(
+                alias_owners_query(), {"merge_keys": stored_keys}
+            )
+            owner_by_key.update(
+                {str(row["merge_key"]): str(row["entity_id"]) for row in rows}
+            )
         relations, relation_candidates = await _plan_relations(
             graph_store,
             schema,
-            [item for item in approved.values() if item[0].kind == "relation"],
+            relation_items,
             report,
             now,
+            owner_by_key=owner_by_key,
         )
         properties, property_candidates = await _plan_properties(
-            graph_store,
-            schema,
-            [item for item in approved.values() if item[0].kind == "property"],
-            report,
+            graph_store, schema, property_items, report, owner_by_key
         )
 
         async def write(
@@ -209,15 +259,23 @@ async def _plan_entities(
     *,
     now: str,
     with_embedding: bool,
-) -> tuple[dict[tuple[str, ...], list[dict[str, Any]]], list[dict[str, Any]]]:
-    """Prepare entity rows for conversion or exact-name folding."""
+) -> tuple[
+    dict[tuple[str, ...], list[dict[str, Any]]],
+    list[dict[str, Any]],
+    dict[str, str],
+]:
+    """Prepare entity rows for conversion or exact-name folding.
+
+    The owner map gives, for each merge key in this run, the entity id the key
+    ends up on: the fresh entity or the stored owner it folds into.
+    """
     labels = {entity.label for entity in schema.entities}
     usable: list[tuple[CandidateRecord, list[str], str]] = []
     for record, chunks in items:
         if record.label not in labels or not record.text:
             report.skipped[str(record.id)] = "label_not_in_schema"
             continue
-        usable.append((record, chunks, f"{record.label}:{normalize_text(record.text)}"))
+        usable.append((record, chunks, _merge_key(record.label, record.text)))
     owners: dict[str, str] = {}
     if usable:
         rows = await graph_store.execute_read(
@@ -228,6 +286,7 @@ async def _plan_entities(
     for record, chunks, key in usable:
         grouped[key].append((record, chunks))
     folds: list[dict[str, Any]] = []
+    owner_by_key: dict[str, str] = {}
     fresh: list[tuple[CandidateRecord, list[str], str]] = []
     for key, group in sorted(grouped.items()):
         group.sort(key=lambda item: str(item[0].id))
@@ -245,6 +304,7 @@ async def _plan_entities(
             )
             owner_id = str(first_record.id)
             fold_group = group[1:]
+        owner_by_key[key] = owner_id
         folds.extend(
             {
                 "id": str(record.id),
@@ -273,7 +333,7 @@ async def _plan_entities(
         if with_embedding:
             row["embedding"] = vectors[index]
         converts[tuple(schema.node_labels(record.label))].append(row)
-    return converts, folds
+    return converts, folds, owner_by_key
 
 
 async def _plan_relations(
@@ -282,6 +342,8 @@ async def _plan_relations(
     items: list[_Item],
     report: ConversionReport,
     now: str,
+    *,
+    owner_by_key: Mapping[str, str],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
     """Prepare relation writes after checking endpoints and schema patterns."""
     endpoint_ids = sorted(
@@ -296,27 +358,34 @@ async def _plan_relations(
     planned: dict[str, list[dict[str, Any]]] = defaultdict(list)
     handled_candidates: list[str] = []
     for record, chunks in items:
-        source, target = record.source_entity_id, record.target_entity_id
+        source = _endpoint_owner(
+            record.source_entity_id,
+            record.source_label,
+            record.source_text,
+            labels=labels,
+            owner_by_key=owner_by_key,
+            schema=schema,
+        )
+        target = _endpoint_owner(
+            record.target_entity_id,
+            record.target_label,
+            record.target_text,
+            labels=labels,
+            owner_by_key=owner_by_key,
+            schema=schema,
+        )
         if source is None or target is None:
             report.skipped[str(record.id)] = "endpoint_missing"
-            continue
-        source_type = (
-            endpoint_type(labels.get(str(source), ()), schema) if source else None
-        )
-        target_type = (
-            endpoint_type(labels.get(str(target), ()), schema) if target else None
-        )
-        if source_type is None or target_type is None:
-            report.skipped[str(record.id)] = "endpoint_missing"
-        elif not schema.allows(record.label, source_type, target_type):
+        elif not schema.allows(record.label, source[1], target[1]):
             report.skipped[str(record.id)] = "pattern_not_applied"
         else:
+            source_id, target_id = source[0], target[0]
             planned[record.label].append(
                 {
                     "candidate_id": str(record.id),
-                    "id": str(relation_id(source, target, record.label)),
-                    "start_id": str(source),
-                    "end_id": str(target),
+                    "id": str(relation_id(source_id, target_id, record.label)),
+                    "start_id": str(source_id),
+                    "end_id": str(target_id),
                     "chunk_ids": chunks,
                     "now": now,
                 }
@@ -330,6 +399,7 @@ async def _plan_properties(
     schema: GraphSchema,
     items: list[_Item],
     report: ConversionReport,
+    owner_by_key: Mapping[str, str],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
     """Prepare declared property writes and coerce their values."""
     owner_ids = sorted(
@@ -348,13 +418,18 @@ async def _plan_properties(
     )
     for record, chunks in items:
         candidate_id = str(record.id)
-        owner = record.source_entity_id
-        owner_type = (
-            endpoint_type(labels.get(str(owner), ()), schema) if owner else None
+        holder = _endpoint_owner(
+            record.source_entity_id,
+            record.source_label,
+            record.source_text,
+            labels=labels,
+            owner_by_key=owner_by_key,
+            schema=schema,
         )
-        if owner_type is None:
+        if holder is None:
             report.skipped[candidate_id] = "endpoint_missing"
             continue
+        owner, owner_type = holder
         spec = types[owner_type].properties.get(record.label)
         if spec is None:
             report.skipped[candidate_id] = "property_not_declared"
