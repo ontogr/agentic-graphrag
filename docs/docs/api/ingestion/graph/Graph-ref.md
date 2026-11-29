@@ -429,7 +429,7 @@ The model name of the LLM slot, or None when it is unset.
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, close_stores_on_error:bool = True) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
@@ -479,6 +479,12 @@ observed, so a writer that started from an obsolete schema is refused.
   resolution call. Concurrent operations have separate limits.
 - **replace_schema** (<code>bool</code>) – Accept changes that remove or tighten the stored
   schema. False raises `SchemaChangeError` for such changes.
+- **expect_absent** (<code>bool</code>) – Require that no schema is stored, both when the open
+  starts and when it publishes. True makes a first-only
+  publication fail if another writer published a schema first.
+- **close_stores_on_error** (<code>bool</code>) – Close the graph store, and the vector store
+  when present, if provisioning fails. Set False when the caller
+  shares those stores with active readers.
 
 **Returns:**
 
@@ -494,9 +500,10 @@ observed, so a writer that started from an obsolete schema is refused.
   produces.
 - <code>VectorPlacementError</code> – The graph records a different embedding model
   or probe, or holds content with no placement record.
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – `expect_absent` is true but a schema is stored.
 - <code>Exception</code> – Whatever connect(), registration, constraint/index
-  setup, or vector-index provisioning raises. graph_store is
-  closed first, so a failed open() never leaks a connection.
+  setup, or vector-index provisioning raises. The stores are
+  closed first unless `close_stores_on_error` is false.
 
 ## `purge_document` \{#agrag-ingestion-graph-Graph-purge_document}
 

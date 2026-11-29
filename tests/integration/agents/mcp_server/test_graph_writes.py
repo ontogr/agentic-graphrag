@@ -113,6 +113,19 @@ class TestMcpGraphWrites:
         assert reason in text_of(result)
         assert listed.structured_content["result"] == []
 
+    async def test_refuses_a_schema_that_names_an_external_base(
+        self, empty_store: GraphStore
+    ) -> None:
+        """A schema argument cannot pull in a schema from outside the call."""
+        async with Client(graph_server(empty_store)) as client:
+            result = await client.call_tool(
+                "set_initial_schema",
+                {"schema": {"entities": [], "relations": [], "extends": "base.json"}},
+            )
+
+        assert result.is_error is True
+        assert "external" in text_of(result).lower()
+
     async def test_graph_wide_schema_needs_every_document_in_scope(
         self, empty_store: GraphStore
     ) -> None:

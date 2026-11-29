@@ -56,7 +56,9 @@ def _digest(*parts: str) -> str:
 
 
 def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
-    """Load a shipped preset or a schema object without reading any file."""
+    """Load a shipped preset or an inline schema object without reading files."""
+    if isinstance(schema, dict) and "extends" in schema:
+        raise ToolError("external schema sources are not accepted")
     try:
         return load_schema(schema)
     except SchemaLoadError as error:
@@ -188,7 +190,8 @@ def register_graph_destructive_tools(
         annotations=_DESTRUCTIVE,
         description=(
             "Replace the stored schema, as a background job. The preview lists "
-            "removals and tightening. Pass a shipped preset name or a schema object."
+            "removals and tightening. Pass a shipped preset name or an inline "
+            "schema object. External schema sources are not accepted."
         ),
     )
     async def replace_schema(  # noqa: PLR0917
