@@ -504,7 +504,7 @@ class TestEntityResolutionEndToEnd:
 
             again = await graph.consolidate(apply=True)
 
-            assert again.refused_matches >= 1
+            assert again.would_match == []
             rows = await store.execute_read(
                 "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
                 "WHERE a.id IN $ids AND b.id IN $ids "

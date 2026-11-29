@@ -145,6 +145,7 @@ class TestAgentTracing:
         self.chunk_ids: list = []
         self.document_key = f"agent-tracing-{suffix}"
         self.document_id = str(Document.node_id_for(document_key=self.document_key))
+        await self._open_graph()
         yield
         for label in (self.person_label, self.company_label, self.robot_label):
             await self.store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
@@ -201,9 +202,9 @@ class TestAgentTracing:
             ]
         )
 
-    async def _seed_document(self, text: str) -> None:
-        """Add a document holding the text, as ingestion would write it."""
-        graph = await Graph.open(
+    async def _open_graph(self) -> Graph:
+        """Open the graph, which claims the embedder's placement on an empty store."""
+        return await Graph.open(
             schema=GraphSchema(
                 name="agent_seed", version="1", entities=[], relations=[]
             ),
@@ -212,6 +213,10 @@ class TestAgentTracing:
             extractor=NoEntityExtractor(),
             chunker=Chunker(size=2000),
         )
+
+    async def _seed_document(self, text: str) -> None:
+        """Add a document holding the text, as ingestion would write it."""
+        graph = await self._open_graph()
         await graph.add(documents=[make_document(self.document_key, text)])
         await await_indexes(self.store)
 
@@ -251,8 +256,8 @@ class TestAgentTracing:
 
         tools = [span for span in spans if _is_tool(span)]
         assert tools, "the agent made no tool calls"
-        # Evidence search and fetch read the graph through the store, so
-        # each read sits under the evidence TOOL call that issued it.
+        # Every evidence tool resolves the document scope through the store,
+        # so its read sits under the TOOL span of the call that issued it.
         owners: dict[int, str | None] = {}
         for span in spans:
             if span.name != "agrag.graphdb.execute_read":
@@ -267,8 +272,13 @@ class TestAgentTracing:
             "explore_relationships",
             "fetch_evidence",
             "navigate_document_tree",
+            "search_themes",
+            "check_citations",
         }
-        assert len(owners) >= 2, "fewer than two tool calls ran retrieval"
+        retrieval_tools = [
+            name for name in owners.values() if name != "check_citations"
+        ]
+        assert len(retrieval_tools) >= 2, "fewer than two tool calls ran retrieval"
 
         searches = [
             step for step in read_trajectory(spans).steps if step.kind == "tool"

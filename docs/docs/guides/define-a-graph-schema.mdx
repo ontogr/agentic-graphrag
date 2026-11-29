@@ -8,6 +8,8 @@ description: Declare the entity and relation types for your domain and give them
 
 Declare the entity types and relation types for your domain. A schema lists the types that extraction can find. Give the schema to a graph, and the extractor looks only for those types. The examples build the schema as a Python object. To build a schema from a list, a dict, a file, or a Pydantic class instead, use [Write a custom schema](./write-a-custom-schema.mdx#every-source-you-can-pass).
 
+Use schemas from authors you trust to define the graph. Models read schema descriptions when extracting entities, verifying matches, merging descriptions, and writing community reports. Review descriptions from external sources before using them in a graph that runs these operations.
+
 ## Before you start
 
 - A running Neo4j. Set `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO4J_PASSWORD`. The [Quickstart](../get-started/quickstart.mdx) shows how.

@@ -57,8 +57,10 @@ def list_candidates_query(*, scoped: bool = False) -> str:
         "RETURN collect(DISTINCT chunk.id) AS chunk_ids, "
         "collect(DISTINCT doc.id) AS document_ids } "
         "WITH key, state, total, best, nodes, chunk_ids, document_ids, "
-        "reduce(first = head(nodes), n IN nodes | "
-        "CASE WHEN n.id < first.id THEN n ELSE first END) AS first "
+        "reduce(first = head(nodes), n IN nodes | CASE "
+        "WHEN n.reason = 'proposed_type' AND first.reason <> 'proposed_type' THEN n "
+        "WHEN (n.reason = 'proposed_type') = (first.reason = 'proposed_type') "
+        "AND n.id < first.id THEN n ELSE first END) AS first "
         "RETURN key, state, total AS count, [n IN nodes | n.id] AS ids, "
         "properties(first) AS candidate, best AS confidence, chunk_ids, "
         "size(document_ids) AS document_count "
@@ -100,10 +102,18 @@ def load_candidates_query() -> str:
 
 
 def relabel_candidates_query() -> str:
-    """Update candidate labels, keys, and unresolved endpoint types."""
+    """Update candidate labels, keys, and unresolved endpoint types.
+
+    A row is skipped when its key already has an approved or rejected member,
+    so a decision made after the caller read the destination is not overwritten.
+    """
     return (
         f"UNWIND $rows AS row MATCH (c:{CANDIDATE_LABEL} {{id: row.id}}) "
         f"WHERE c.state = 'pending' AND {pending_filter_clause('c')} "
+        f"OPTIONAL MATCH (decided:{CANDIDATE_LABEL} {{key: row.key}}) "
+        "WHERE decided.state IN ['approved', 'rejected'] "
+        f"AND {pending_filter_clause('decided')} "
+        "WITH c, row, count(decided) AS decided_count WHERE decided_count = 0 "
         "SET c.label = coalesce(row.label, c.label), c.key = row.key, "
         "c.source_label = coalesce(row.source_label, c.source_label), "
         "c.target_label = coalesce(row.target_label, c.target_label) "
@@ -116,8 +126,18 @@ def relabel_candidate_records_query() -> str:
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND (c.kind = $kind AND c.label IN [$from_label, $to_label] "
-        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'])) "
+        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'] "
+        "AND (c.source_label = $from_label OR c.target_label = $from_label))) "
         "RETURN properties(c) AS candidate, c.key AS key"
+    )
+
+
+def pending_group_candidates_query() -> str:
+    """Load every pending candidate record in the given group keys."""
+    return (
+        f"MATCH (c:{CANDIDATE_LABEL}) WHERE c.key IN $keys AND c.state = 'pending' "
+        f"AND {pending_filter_clause('c')} "
+        "RETURN properties(c) AS candidate, c.key AS stored_key"
     )
 
 

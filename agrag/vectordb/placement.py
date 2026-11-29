@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import (
     VECTOR_PLACEMENT_ID,
+    claim_legacy_placement_query,
     has_graph_vectors_query,
     read_placement_query,
     write_placement_query,
@@ -61,7 +62,9 @@ async def validate_placement(
     name must all match a recorded placement, and the recorded probe vector
     must agree with the embedder's output for ``PROBE_TEXT``. A graph that
     holds vectors but has no placement is refused. A graph without vectors may
-    claim the identity when ``write`` is true.
+    claim the identity when ``write`` is true, including when its record
+    predates the embedding identity fields. A read-only check defers the
+    identity comparison until a writer can claim that older record.
 
     Args:
         graph_store: The graph that holds the placement record.
@@ -108,11 +111,35 @@ async def validate_placement(
     if not rows:
         return
     row = rows[0]
+    legacy = row.get("embedding_model") is None and row.get("probe_vector") is None
+    empty = not await _holds_vectors(graph_store, vector_store) if legacy else False
+    if (
+        legacy
+        and empty
+        and write
+        and all(
+            row.get(key) == value
+            for key, value in expected.items()
+            if key != "embedding_model"
+        )
+    ):
+        rows = await graph_store.execute_write(
+            claim_legacy_placement_query(),
+            {**params, **expected, "probe_vector": probe_vector},
+        )
+        if rows:
+            row = rows[0]
+            legacy = False
+    defer_identity = legacy and empty
     for key, value in expected.items():
+        if defer_identity and key == "embedding_model":
+            continue
         if row.get(key) != value:
             raise VectorPlacementError(
                 f"Vector placement {key} is {row.get(key)!r}, requested {value!r}"
             )
+    if defer_identity:
+        return
     if not _probe_matches(row.get("probe_vector"), probe_vector):
         raise VectorPlacementError(
             "Vector placement probe does not match the embedding model in use"
