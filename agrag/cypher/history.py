@@ -408,14 +408,19 @@ def upsert_step_query() -> str:
 def step_state_counts_query() -> str:
     """Build Cypher counting a task's steps in each state.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id`` and ``$task_id``. Returns
-        one row per state that has steps, with ``state`` and ``count``.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns one row per state that has steps, with
+        ``state`` and ``count``. A task outside the scope gives no rows.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN s.state AS state, count(s) AS count"
     )
 
@@ -424,11 +429,13 @@ def step_page_query() -> str:
     """Build Cypher reading the first steps of a task in view order.
 
     The order follows ``STEP_STATE_ORDER``, then the step name. Steps that
-    still need work come before completed steps.
+    still need work come before completed steps. The task must be visible under
+    the scope parameters set by ``scope_parameters``.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$limit``. Returns the summary fields of each step.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$limit``
+        and the scope parameters. Returns the summary fields of each step, and
+        no rows for a task outside the scope.
     """
     ranks = " ".join(
         f"WHEN '{state.value}' THEN {rank}"
@@ -438,6 +445,7 @@ def step_page_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
@@ -458,12 +466,21 @@ def step_page_query() -> str:
 
 
 def steps_in_state_page_query() -> str:
-    """Build Cypher reading one page of a task's steps in one state, by name."""
+    """Build Cypher reading one page of a task's steps in one state, by name.
+
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$state``,
+        ``$after_name``, ``$limit`` and the scope parameters.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE s.state = $state AND ($after_name IS NULL OR s.name > $after_name) "
+        f"WHERE {visible_task_clause('t')} AND s.state = $state "
+        "AND ($after_name IS NULL OR s.name > $after_name) "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
