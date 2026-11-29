@@ -36,6 +36,7 @@ from agrag.cypher.candidate_review import (
     list_candidates_query,
     load_candidates_query,
     match_prunable_query,
+    pending_group_candidates_query,
     relabel_candidate_records_query,
     relabel_candidates_query,
     select_candidate_ids_query,
@@ -120,6 +121,56 @@ def _resolve_endpoint(
     if endpoint_type(labels[owner], schema) is None:
         return None, "endpoint_type_not_in_schema"
     return owner, None
+
+
+async def _resolve_group_rows(
+    graph_store: GraphStore,
+    schema: GraphSchema,
+    eligible: Sequence[CandidateRecord],
+    *,
+    keys: dict[UUID, str],
+) -> tuple[list[dict[str, str | None]], dict[str, str]]:
+    """Resolve approval rows and check each whole group they belong to.
+
+    Approval moves every candidate that shares a key, so one member with an
+    unresolvable endpoint blocks its whole group, including selected records.
+
+    Returns:
+        Approval rows for unblocked records, and skip reasons for the rest.
+    """
+    group_rows = await graph_store.execute_read(
+        pending_group_candidates_query(), {"keys": sorted(set(keys.values()))}
+    )
+    members: list[CandidateRecord] = []
+    member_keys: dict[UUID, str] = {}
+    for row in group_rows:
+        member = CandidateRecord.model_validate(row["candidate"])
+        members.append(member)
+        member_keys[member.id] = str(row["stored_key"])
+    resolved = await _resolve_endpoints(
+        graph_store,
+        schema,
+        members,
+        keys=member_keys,
+        batch_entities=members,
+    )
+    blocked: dict[str, str] = {}
+    for member in members:
+        result = resolved[member.id]
+        if isinstance(result, str):
+            blocked.setdefault(member_keys[member.id], result)
+    rows: list[dict[str, str | None]] = []
+    skipped: dict[str, str] = {}
+    for record in eligible:
+        result = resolved[record.id]
+        key = keys[record.id]
+        if key in blocked:
+            skipped[str(record.id)] = blocked[key]
+        elif isinstance(result, str):
+            skipped[str(record.id)] = result
+        else:
+            rows.append(result)
+    return rows, skipped
 
 
 async def list_candidates(
@@ -520,20 +571,13 @@ async def approve_candidates(  # noqa: PLR0912
             skipped[str(record.id)] = "description_required"
         else:
             eligible.append(record)
-    resolved = await _resolve_endpoints(
+    rows, group_skipped = await _resolve_group_rows(
         graph_store,
         schema,
         eligible,
         keys={record.id: records[record.id][1] for record in eligible},
-        batch_entities=eligible,
     )
-    rows: list[dict[str, str | None]] = []
-    for record in eligible:
-        result = resolved.get(record.id)
-        if isinstance(result, str):
-            skipped[str(record.id)] = result
-        elif result is not None:
-            rows.append(result)
+    skipped.update(group_skipped)
     moved = await move_candidates(graph_store, rows, to_state="approved", now=now)
     skipped.update(moved.skipped)
     outcome = ReviewOutcome(changed=moved.changed, skipped=skipped)

@@ -1153,6 +1153,67 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_group_with_an_unresolvable_member_is_not_approved(self) -> None:
+        """Approving a group checks every member, not only the selected records."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        sibling = supplies.model_copy(update={"id": uuid4(), "target_label": "Widget"})
+        assert sibling.key == supplies.key
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []}), "
+                "(:_MergeAlias {merge_key: 'Organization:acme', entity_id: $acme})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies, sibling])
+
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+
+            assert approval.outcome.changed == [rotor.key]
+            assert approval.outcome.skipped == {str(supplies.id): "endpoint_unresolved"}
+            assert approval.patch is not None
+            assert approval.patch.additions["relations"] == []
+            states = await store.execute_read(
+                "MATCH (c:Candidate) WHERE c.id IN $ids "
+                "RETURN c.id AS id, c.state AS state",
+                {"ids": [str(supplies.id), str(sibling.id)]},
+            )
+            assert sorted((row["id"], row["state"]) for row in states) == sorted(
+                [(str(supplies.id), "pending"), (str(sibling.id), "pending")]
+            )
+        finally:
+            await store.close()
+
     async def test_renamed_candidate_stays_visible_under_declared_type(self) -> None:
         """A proposal renamed to a declared type is listed and approvable."""
         store = build_test_store()

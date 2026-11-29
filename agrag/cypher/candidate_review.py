@@ -94,6 +94,15 @@ def relabel_candidate_records_query() -> str:
     )
 
 
+def pending_group_candidates_query() -> str:
+    """Load every pending candidate record in the given group keys."""
+    return (
+        f"MATCH (c:{CANDIDATE_LABEL}) WHERE c.key IN $keys AND c.state = 'pending' "
+        f"AND {pending_filter_clause('c')} "
+        "RETURN properties(c) AS candidate, c.key AS stored_key"
+    )
+
+
 def approved_group_ids_query() -> str:
     """Return all approved candidate ids in the transitioned groups."""
     return (
