@@ -8,10 +8,12 @@ from uuid import UUID
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.candidates.review import list_candidates as list_candidate_groups
 from agrag.candidates.search import search_candidates
+from agrag.common.data_models.candidate import CandidateRecord
+from agrag.common.data_models.candidate_review import CandidateGroup
 from agrag.common.data_models.decision import (
     ConflictList,
     DecisionHit,
@@ -22,7 +24,11 @@ from agrag.common.data_models.decision import (
 )
 from agrag.common.data_models.document import DocumentSummary
 from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
-from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.evidence import (
+    EvidenceSearchMode,
+    SourceState,
+    SourceStatus,
+)
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
 from agrag.common.data_models.scope import parse_document_scope
@@ -96,6 +102,27 @@ _READ_ONLY = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+
+
+class DocumentListing(SourceStatus):
+    """A page of visible documents, or the status of one document."""
+
+    document_key: str = ""
+    state: SourceState = SourceState.UNKNOWN
+    result: list[DocumentSummary] | None = None
+
+
+class CandidateList(BaseModel):
+    """A page of candidate groups or lexical search hits."""
+
+    result: list[CandidateGroup | CandidateRecord] = Field(default_factory=list)
+
+
+class SchemaPreview(BaseModel):
+    """The canonical schema and warnings from a schema preview."""
+
+    canonical: dict[str, Any] = Field(alias="schema")
+    warnings: list[str] = Field(default_factory=list)
 
 
 def register_evidence_read_tools(
@@ -490,7 +517,7 @@ def register_resource_read_tools(
     )
     async def list_documents(
         document_key: Annotated[str | None, Field(max_length=1000)] = None,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, DocumentListing]:
         """List visible documents or read the status of one visible key."""
         if document_key is not None:
             if not _in_scope(settings.scope, document_key):
@@ -517,7 +544,7 @@ def register_resource_read_tools(
         query: Annotated[str | None, Field(max_length=500)] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 100,
         skip: Annotated[int, Field(ge=0)] = 0,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, CandidateList]:
         """List candidates without letting the caller widen document scope."""
         resolved = await resolve_document_scope(
             store, settings.scope, timeout=settings.request_deadline_seconds
@@ -544,7 +571,7 @@ def register_resource_read_tools(
     async def preview_schema_source(
         source_type: Literal["agrag", "owl"],
         source: Annotated[str, Field(min_length=1, max_length=200_000)],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, SchemaPreview]:
         """Return the canonical form and warnings for an in-memory schema source."""
         source_value = (
             _inline_schema_source(source) if source_type == "agrag" else source

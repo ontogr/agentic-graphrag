@@ -14,11 +14,15 @@ def list_candidates_query(*, scoped: bool = False) -> str:
     ``$scope_ids`` contributes to a group, its count, and its evidence lists.
     """
     candidate_scope = ""
-    chunk_scope = ""
-    document_scope = ""
+    document_match = (
+        f"OPTIONAL MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
+    )
+    document_where = (
+        f"{pending_filter_clause('part')} AND {pending_filter_clause('doc')} "
+    )
+    chunk_handoff = ""
     if scoped:
         candidate_scope = (
-            "AND EXISTS { "
             f"MATCH (c)-[scope_evidence:{EVIDENCED_BY}]->"
             f"(scope_chunk:{NODE_IDENTITY_LABEL}) "
             f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->"
@@ -27,16 +31,12 @@ def list_candidates_query(*, scoped: bool = False) -> str:
             f"AND {pending_filter_clause('scope_evidence')} "
             f"AND {pending_filter_clause('scope_part')} "
             f"AND {pending_filter_clause('scope_chunk')} "
-            f"AND {pending_filter_clause('scope_doc')} }} "
+            f"AND {pending_filter_clause('scope_doc')} "
+            "WITH DISTINCT c "
         )
-        chunk_scope = (
-            "AND EXISTS { "
-            f"MATCH (scope_doc:{DOCUMENT_LABEL})-[scope_part:{HAS_PART}]->(chunk) "
-            "WHERE scope_doc.id IN $scope_ids "
-            f"AND {pending_filter_clause('scope_part')} "
-            f"AND {pending_filter_clause('scope_doc')} }} "
-        )
-        document_scope = "AND doc.id IN $scope_ids "
+        chunk_handoff = "WITH n, chunk "
+        document_match = f"MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
+        document_where += "AND doc.id IN $scope_ids "
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND ($kind IS NULL OR c.kind = $kind) "
@@ -51,11 +51,9 @@ def list_candidates_query(*, scoped: bool = False) -> str:
         f"(chunk:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('evidence')} "
         f"AND {pending_filter_clause('chunk')} "
-        f"{chunk_scope}"
-        f"OPTIONAL MATCH (doc:{DOCUMENT_LABEL})-[part:{HAS_PART}]->(chunk) "
-        f"WHERE {pending_filter_clause('part')} "
-        f"AND {pending_filter_clause('doc')} "
-        f"{document_scope}"
+        f"{chunk_handoff}"
+        f"{document_match}"
+        f"WHERE {document_where}"
         "RETURN collect(DISTINCT chunk.id) AS chunk_ids, "
         "collect(DISTINCT doc.id) AS document_ids } "
         "WITH key, state, total, best, nodes, chunk_ids, document_ids, "

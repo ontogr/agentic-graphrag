@@ -259,6 +259,22 @@ class TestToolListing:
                 assert tool.annotations.read_only_hint is True
             assert "scope" not in tool.input_schema["properties"]
 
+    async def test_list_documents_returns_scoped_documents_and_status(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """The document tool validates both its list and its status result."""
+        async with Client(_server(evidence_env.store, evidence_env)) as client:
+            listed = await _structured(client, "list_documents", {})
+            status = await _structured(
+                client, "list_documents", {"document_key": evidence_env.keep}
+            )
+
+        keys = [document["document_key"] for document in listed["result"]]
+        assert evidence_env.keep in keys
+        assert evidence_env.harbor in keys
+        assert evidence_env.viber not in keys
+        assert status["document_key"] == evidence_env.keep
+
     async def test_get_schema_returns_the_stored_schema(
         self, evidence_env: EvidenceEnv
     ) -> None:
