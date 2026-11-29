@@ -16,7 +16,7 @@ from agrag.candidates import (
     relabel_candidates,
 )
 from agrag.candidates.errors import PatchNotAppliedError
-from agrag.candidates.patch import read_patch
+from agrag.candidates.patch import candidate_patch, read_patch
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -1008,6 +1008,44 @@ class TestCandidateReview:
                 {"id": str(pending.id)},
             )
             assert rows == [{"label": "Component", "state": "pending"}]
+        finally:
+            await store.close()
+
+    async def test_candidate_patch_caps_descriptions_like_approval(self) -> None:
+        """The patch builder limits type descriptions the same way approval does."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([rotor])
+            await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id],
+                type_descriptions={"entity": {"Component": "A part."}},
+            )
+
+            patch = await candidate_patch(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id],
+                type_descriptions={"entity": {"Component": "x" * 600}},
+            )
+
+            assert patch.additions["entities"] == [
+                {"label": "Component", "description": "x" * 500}
+            ]
         finally:
             await store.close()
 

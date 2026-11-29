@@ -498,25 +498,17 @@ async def approve_candidates(  # noqa: PLR0912
             skipped[str(candidate_id)] = f"state is {loaded_record[0].state}"
         else:
             pending.append(loaded_record[0])
-    descriptions = {
-        kind: {
-            label: description[:500]
-            for label, description in values.items()
-            if description.strip()
-        }
-        for kind, values in (type_descriptions or {}).items()
-    }
     declared = {
         "entity": {entity.label for entity in schema.entities},
         "relation": {relation.label for relation in schema.relations},
     }
     eligible: list[CandidateRecord] = []
     for record in pending:
-        description = descriptions.get(record.kind, {}).get(record.label)
+        description = (type_descriptions or {}).get(record.kind, {}).get(record.label)
         if (
             record.kind in declared
             and record.label not in declared[record.kind]
-            and not description
+            and not (description and description.strip())
         ):
             skipped[str(record.id)] = "description_required"
         else:
@@ -549,7 +541,7 @@ async def approve_candidates(  # noqa: PLR0912
         schema,
         ids=approved_ids,
         now=now,
-        type_descriptions=descriptions,
+        type_descriptions=type_descriptions,
     )
     path = write_patch(patch, output, overwrite=overwrite) if output else None
     return ApprovalResult(

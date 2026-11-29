@@ -105,7 +105,14 @@ def plan_patch(
     widened: dict[str, _Pairs] = {}
     properties: dict[tuple[str, str], PatchProperty] = {}
     planned: list[str] = []
-    descriptions = type_descriptions or {}
+    descriptions = {
+        kind: {
+            label: description[:500]
+            for label, description in values.items()
+            if description.strip()
+        }
+        for kind, values in (type_descriptions or {}).items()
+    }
 
     def add_evidence(key: str, count: int) -> None:
         evidence[key] = evidence.get(key, 0) + count
