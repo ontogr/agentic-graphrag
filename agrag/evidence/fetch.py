@@ -78,11 +78,24 @@ async def fetch_evidence(
         max_chars = DEFAULT_FETCH_MAX_CHARS
     if max_chars <= 0:
         raise ValueError(f"max_chars must be positive, got {max_chars}")
-    resolved = (
-        await resolve_document_scope(store, scope, timeout=timeout)
-        if scope
-        else ResolvedScope(False, frozenset(), ())
-    )
+    if scope:
+        try:
+            resolved = await resolve_document_scope(store, scope, timeout=timeout)
+        except Exception:
+            _LOGGER.exception("Evidence fetch document scope read failed")
+            return FetchResult(
+                outcomes=[
+                    FetchOutcome(
+                        evidence_id=evidence_id,
+                        status=FetchStatus.FAILED,
+                        detail=_STORE_ERROR_MESSAGE,
+                    )
+                    for evidence_id in evidence_ids
+                ],
+                truncated=False,
+            )
+    else:
+        resolved = ResolvedScope(False, frozenset(), ())
     outcomes = [
         await _fetch_one(store, evidence_id, resolved, max_chars, timeout)
         for evidence_id in evidence_ids
