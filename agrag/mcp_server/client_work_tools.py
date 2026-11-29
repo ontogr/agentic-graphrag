@@ -80,7 +80,7 @@ def register_client_work_tools(
     async def list_pending_work(
         ctx: Context[Any, Any],
         kind: str,
-        limit: Annotated[int, Field(ge=1)] = 5,
+        limit: Annotated[int | None, Field(ge=1)] = None,
     ) -> Annotated[CallToolResult, PendingWorkBatch]:
         """Return one page of pending work of the requested kind."""
         del ctx
@@ -89,8 +89,7 @@ def register_client_work_tools(
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
         default, maximum = _LIMITS[parsed]
-        del default
-        effective = min(limit, maximum)
+        effective = min(default if limit is None else limit, maximum)
         batch = await slot.write(
             lambda graph: graph.list_pending_work(parsed, limit=effective)
         )
