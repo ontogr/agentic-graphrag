@@ -47,7 +47,8 @@ def install_skills(
     file whose digest matches the install record is replaced when the package
     changes. Any other file is a user edit and is kept, unless ``force`` is set.
     Files named by a record but no longer packaged are removed when their bytes
-    still match the record.
+    still match the record. Client folders that resolve to the same directory are
+    installed once.
 
     Args:
         project_dir: Project that receives the skill folders.
@@ -63,17 +64,16 @@ def install_skills(
             a recorded path or a destination resolves outside its skill folder, or
             the install record is a symlink.
     """
+    roots: dict[Path, Path] = {}
     for target in INSTALL_TARGETS:
-        _require_inside(project_dir, target)
+        roots.setdefault(_require_inside(project_dir, target), project_dir / target)
     plans: list[tuple[Path, _FileAction, bytes | None]] = []
     records: dict[Path, dict[str, str]] = {}
     for folder in sorted(source.iterdir()):
         if not folder.is_dir():
             continue
-        for target in INSTALL_TARGETS:
-            target_plans, target_records = _plan_target(
-                folder, project_dir / target, force=force
-            )
+        for root in roots.values():
+            target_plans, target_records = _plan_target(folder, root, force=force)
             plans.extend(target_plans)
             records.update(target_records)
     return _apply(plans, records)
