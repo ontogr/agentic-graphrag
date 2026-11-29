@@ -350,6 +350,8 @@ The schema can be written in three standard formats, which other tools can read.
 
 Results that fall outside the schema are kept as candidates for review, unless you turn candidate reporting off. Candidates stay out of ordinary retrieval. See [Candidates](./candidates.mdx).
 
+Before replacing a stored schema, pause new writes and wait for active writes to finish. A write that detects the replacement raises `StaleSchemaError`. An in-flight write that already checked the fingerprint can still commit under its original schema. Reopen the writers with the new schema before resuming.
+
 ## Building on a base schema
 
 `extends` names a base schema, which can be a shipped name, a preset, a path, a dict or a `GraphSchema`. A schema with `extends` keeps the base types and relations and changes them with these rules.
