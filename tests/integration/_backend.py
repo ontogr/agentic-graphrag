@@ -2,27 +2,21 @@
 
 ``AGRAG_TEST_BACKENDS`` names the backend for the whole run: ``neo4j`` (the
 default) or ``falkordb``. Tests that depend on Neo4j-only behavior carry the
-``neo4j_only`` marker and are skipped on any other backend.
+``neo4j_only`` marker and are skipped on any other backend. Store construction
+uses the endpoints of the running test case, set up before any client connects.
 """
 
 import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from uuid import uuid4
 
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStore
-from agrag.graphdb.falkordb import FalkorDBGraphStore
-from agrag.graphdb.settings import FalkorDBSettings
-
-
-# One graph per test process, so stores built in the same run see the same data,
-# as Neo4j stores do, while parallel workers stay apart.
-_FALKORDB_GRAPH = f"agrag_test_{uuid4().hex[:12]}"
+from tests.integration._isolation import current_isolation
 
 
 def selected_backend() -> str:
@@ -31,12 +25,11 @@ def selected_backend() -> str:
 
 
 def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
-    """Build a store for the selected backend.
+    """Build a store bound to the endpoints of the running test case.
 
-    A FalkorDB store uses a graph that belongs to this test process, so xdist
-    workers never share data. A Neo4j store uses the configured database. In both
-    cases tests share the data by giving every label and relationship type a
-    unique suffix.
+    A Neo4j store uses a Community container cleared for this case. A FalkorDB
+    store uses a graph name unique to this case and dropped at teardown. Without
+    an isolation context, the store uses the configured endpoints.
 
     Args:
         tracer: Opens the spans the store produces.
@@ -44,11 +37,13 @@ def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
     Returns:
         A store that is not connected yet.
     """
+    isolation = current_isolation()
+    if isolation is not None:
+        if selected_backend() == "falkordb":
+            return isolation.build_falkor_store(tracer=tracer)
+        return isolation.build_neo4j_store(tracer=tracer)
     if selected_backend() == "falkordb":
-        base = FalkorDBSettings()
-        return FalkorDBGraphStore(
-            settings=base.model_copy(update={"graph": _FALKORDB_GRAPH}), tracer=tracer
-        )
+        return build_graph_store("falkordb", tracer=tracer)
     return build_graph_store("neo4j", tracer=tracer)
 
 
@@ -56,33 +51,20 @@ def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
 async def isolated_test_store() -> AsyncIterator[tuple[GraphStore, dict[str, str]]]:
     """Yield an unconnected store whose data no other test shares.
 
-    A FalkorDB store gets its own graph, dropped on exit. Deleted nodes stay in
-    the full-text index statistics of a graph, so tests that assert on ranking
-    cannot share a graph with tests that delete data. A Neo4j store uses the
-    configured database, as ``build_test_store`` does, and the test removes its
-    own data.
+    The store and the variables that point a server subprocess at it come from
+    the same isolation context. Teardown of that context clears the data.
 
     Yields:
         The store, and the variables that point a server subprocess at the same
         data.
     """
-    if selected_backend() != "falkordb":
-        yield build_test_store(), {}
-        return
-    from redis.asyncio import Redis  # noqa: PLC0415
-
-    settings = FalkorDBSettings()
-    graph = f"agrag_test_{uuid4().hex[:12]}"
-    store = FalkorDBGraphStore(settings=settings.model_copy(update={"graph": graph}))
+    store = build_test_store()
+    isolation = current_isolation()
+    environment = isolation.subprocess_environment() if isolation else {}
     try:
-        yield store, {"MCP_GRAPH_STORE": "falkordb", "FALKORDB_GRAPH": graph}
+        yield store, environment
     finally:
         await store.close()
-        password = settings.password
-        async with Redis.from_url(
-            settings.url, password=password.get_secret_value() if password else None
-        ) as redis:
-            await redis.execute_command("GRAPH.DELETE", graph)
 
 
 async def await_indexes(store: GraphStore, timeout: float = 60.0) -> None:

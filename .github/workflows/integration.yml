@@ -50,11 +50,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each entry runs as its own job on its own runner with its own
-        # ephemeral backend, and starts only the service its tests use, so the
-        # entries run in parallel and no two share a database. Test time per
-        # entry is kept near 3 to 5 minutes: below that the fixed cost of a
-        # runner (setup, image pull, service boot) outweighs the saving.
+        # Each entry runs as its own job on its own runner. Neo4j cases use a
+        # throwaway Community container per worker, cleared before each case;
+        # other cases use only the services they need from Compose. FalkorDB
+        # cases get a fresh graph and external vector cases a fresh collection
+        # namespace. Worker counts bound the number of containers in a job.
         # backend sets AGRAG_TEST_BACKENDS for the run. Tests that depend on
         # Neo4j-only behavior carry the neo4j_only marker and skip elsewhere.
         # dist picks the xdist scheduler per entry. loadgroup is needed where a
@@ -81,50 +81,50 @@ jobs:
             paths: "tests/integration/vectordb tests/integration/e2e/test_external_placement_e2e.py"
             workers: 0
             dist: loadscope
-            services: neo4j milvus
+            services: milvus
             vector_store: milvus
             timeout: 60
           - name: graph-store
             backend: neo4j
             paths: "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
-            workers: auto
+            workers: 4
             dist: loadgroup
-            services: neo4j
+            services: ""
             timeout: 60
           - name: evidence-search
             backend: neo4j
             paths: "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py"
-            workers: auto
+            workers: 4
             dist: loadgroup
-            services: neo4j
+            services: ""
             timeout: 60
           - name: evidence-graph
             backend: neo4j
             paths: "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py"
-            workers: auto
+            workers: 4
             dist: loadgroup
-            services: neo4j
+            services: ""
             timeout: 60
           - name: agents
             backend: neo4j
             paths: "tests/integration/agents"
             workers: 0
             dist: loadscope
-            services: neo4j
+            services: ""
             timeout: 60
           - name: pipeline
             backend: neo4j
-            paths: "tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
-            workers: auto
+            paths: "tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/test_store_isolation.py --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
+            workers: 4
             dist: loadscope
-            services: neo4j
+            services: ""
             timeout: 60
           - name: cutover-concurrency
             backend: neo4j
             paths: "tests/integration/ingestion/test_cutover_job_concurrency.py"
             workers: 0
             dist: loadscope
-            services: neo4j
+            services: ""
             timeout: 60
           - name: cutover-concurrency
             backend: falkordb
@@ -136,7 +136,7 @@ jobs:
           - name: graph-store
             backend: falkordb
             paths: "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
-            workers: auto
+            workers: 4
             dist: loadgroup
             services: falkordb
             timeout: 60
@@ -145,7 +145,7 @@ jobs:
             paths: "tests/integration/vectordb"
             workers: 0
             dist: loadgroup
-            services: neo4j
+            services: ""
             timeout: 60
           - name: vector-seam
             backend: falkordb
@@ -157,14 +157,14 @@ jobs:
           - name: evidence-search
             backend: falkordb
             paths: "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py"
-            workers: auto
+            workers: 4
             dist: loadgroup
             services: falkordb
             timeout: 60
           - name: evidence-graph
             backend: falkordb
             paths: "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py"
-            workers: auto
+            workers: 4
             dist: loadgroup
             services: falkordb
             timeout: 60
@@ -178,7 +178,7 @@ jobs:
           - name: ingestion
             backend: falkordb
             paths: "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
-            workers: auto
+            workers: 4
             dist: loadscope
             services: falkordb
             timeout: 60
@@ -187,7 +187,7 @@ jobs:
             paths: "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py"
             workers: 0
             dist: loadscope
-            services: neo4j qdrant
+            services: qdrant
             vector_store: qdrant
             timeout: 60
           - name: vector-weaviate
@@ -196,11 +196,12 @@ jobs:
             paths: "tests/integration/vectordb/test_store_contract.py tests/integration/vectordb/test_weaviate.py tests/integration/e2e/test_external_placement_e2e.py"
             workers: 0
             dist: loadscope
-            services: neo4j weaviate
+            services: weaviate
             timeout: 60
     env:
       UV_PYTHON: "3.12"
       AGRAG_TEST_BACKENDS: ${{ matrix.suite.backend }}
+      AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       AGRAG_TEST_VECTOR_STORES: ${{ matrix.suite.vector_store || 'fake' }}
       QDRANT_URL: http://localhost:7961
       QDRANT_COLLECTION_PREFIX: ci_qdrant
@@ -229,6 +230,7 @@ jobs:
       # uv and Python setup and `make sync` steps below, instead of running
       # after them.
       - name: Start backend services
+        if: ${{ matrix.suite.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml up -d ${{ matrix.suite.services }}
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -243,6 +245,7 @@ jobs:
       - run: make sync
 
       - name: Wait for backend services to be healthy
+        if: ${{ matrix.suite.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 ${{ matrix.suite.services }}
 
       - name: Run integration tests (${{ matrix.suite.backend }} ${{ matrix.suite.name }})
@@ -284,12 +287,26 @@ jobs:
           retention-days: 30
 
       - name: Collect backend service logs
-        if: failure()
+        if: ${{ failure() && matrix.suite.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml logs
 
+      - name: Collect isolated container logs
+        if: failure()
+        run: |
+          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+            docker logs "$name" || true
+          done
+
       - name: Stop backend services
-        if: always()
+        if: ${{ always() && matrix.suite.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml down -v
+
+      - name: Remove isolated containers
+        if: always()
+        run: |
+          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+            docker rm -f "$name" || true
+          done
 
   benchmark-fixtures:
     name: Benchmark fixtures
@@ -344,12 +361,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each shard runs on its own runner with its own database stack, so E2E
-        # tests never share a database with the integration suites or with each
-        # other. Tests inside a shard run serially: the tests/conftest.py hook
-        # skips E2E tests on xdist workers, so do not pass -n here. The shards
-        # cover every test in tests/integration/e2e exactly once.
-        # Test time is now a few minutes at most, so runner start-up and service
+        # Each shard runs on its own runner, and every case gets its own store,
+        # so E2E tests never share data with another case or with a suite. The
+        # shards cover every test in tests/integration/e2e exactly once.
+        # Test time is a few minutes at most, so runner start-up and container
         # boot dominate.
         # The llm shard holds the tests that call a real LLM endpoint. They are
         # slow and can fail on a network error, so they run apart from the rest.
@@ -363,7 +378,7 @@ jobs:
               tests/integration/e2e/test_community_e2e.py
               tests/integration/e2e/test_retrieval_and_agent.py
               -k "not (agent_build_and_invoke or agent_answer_contains_evidence or real_baml)"
-            services: neo4j
+            services: ""
             timeout: 60
             allow_skips: false
           - name: llm
@@ -371,7 +386,7 @@ jobs:
               tests/integration/e2e/test_community_e2e.py
               tests/integration/e2e/test_retrieval_and_agent.py
               -k "agent_build_and_invoke or agent_answer_contains_evidence or real_baml"
-            services: neo4j
+            services: ""
             timeout: 60
             allow_skips: true
           - name: ingest
@@ -379,11 +394,12 @@ jobs:
               tests/integration/e2e/test_corpus_ingestion_e2e.py
               tests/integration/e2e/test_document_lifecycle_e2e.py
               tests/integration/e2e/test_resolution_merge_e2e.py
-            services: neo4j
+            services: ""
             timeout: 60
             allow_skips: false
     env:
       UV_PYTHON: "3.12"
+      AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       # Backend credentials below are fixed, throwaway values scoped to this
       # ephemeral job's own Docker network, not secrets.
       NEO4J_URI: bolt://localhost:7687
@@ -400,6 +416,7 @@ jobs:
       # Started without --wait so image pulls overlap with the uv and Python
       # setup below.
       - name: Start backend services
+        if: ${{ matrix.shard.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml up -d ${{ matrix.shard.services }}
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -414,12 +431,14 @@ jobs:
       - run: make sync
 
       - name: Wait for backend services to be healthy
+        if: ${{ matrix.shard.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 ${{ matrix.shard.services }}
 
       - name: Run end-to-end tests (${{ matrix.shard.name }})
         run: >-
           uv run pytest ${{ matrix.shard.args }}
           -v
+          -n 4 --dist loadscope
           -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra"
           --durations=15
           --cov=agrag --cov-context=test
@@ -466,12 +485,26 @@ jobs:
           retention-days: 30
 
       - name: Collect backend service logs
-        if: failure()
+        if: ${{ failure() && matrix.shard.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml logs
 
+      - name: Collect isolated container logs
+        if: failure()
+        run: |
+          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+            docker logs "$name" || true
+          done
+
       - name: Stop backend services
-        if: always()
+        if: ${{ always() && matrix.shard.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml down -v
+
+      - name: Remove isolated containers
+        if: always()
+        run: |
+          for name in $(docker ps -a --filter name=agrag-it-neo4j- --format '{{.Names}}'); do
+            docker rm -f "$name" || true
+          done
 
   # Summarize integration test results. Skips are valid only when the selector
   # excluded them or the pull request is still a draft.

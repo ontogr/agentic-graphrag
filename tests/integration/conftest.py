@@ -8,11 +8,20 @@ is not blanked.
 """
 
 import json
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
+from tests.integration._backend import selected_backend
+from tests.integration._isolation import (  # noqa: F401
+    TestIsolation,
+    isolated_store_pool,
+    reset_isolation,
+    set_isolation,
+)
 from tests.integration._live_llm import probe_live_llm
 
 
@@ -41,6 +50,39 @@ _LIVE_FIXTURES = frozenset(
 # Eval tests request live fixtures with getfixturevalue, so pytest does not
 # list them in fixturenames. The eval workflows also set their own env.
 _EVAL_TREE = "/tests/integration/eval/"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def isolated_backends(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[TestIsolation, None]:
+    """Reserve fresh store endpoints and namespaces for one test case.
+
+    The environment is patched before the case builds a store or starts a
+    server subprocess, and restored after teardown. Reruns get a new context
+    and therefore a fresh store.
+    """
+    run_id = f"it_{uuid4().hex[:12]}"
+    isolation = TestIsolation(
+        run_id=run_id,
+        backend=selected_backend(),
+        server_wide=request.node.get_closest_marker("isolated_server") is not None,
+    )
+    isolation.patch.setenv("AGRAG_TEST_RUN_ID", run_id)
+    isolation.patch.setenv("FALKORDB_GRAPH", isolation.falkor_graph)
+    for name in ("qdrant", "milvus", "weaviate"):
+        isolation.patch.setenv(
+            f"{name.upper()}_COLLECTION_PREFIX", isolation.vector_prefix
+        )
+    token = set_isolation(isolation)
+    try:
+        isolation.ensure_provisioned()
+        yield isolation
+    finally:
+        try:
+            await isolation.teardown()
+        finally:
+            reset_isolation(token)
 
 
 @pytest.fixture
