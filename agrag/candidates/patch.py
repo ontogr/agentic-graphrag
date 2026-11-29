@@ -2,12 +2,16 @@
 
 import hashlib
 import json
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+
+import yaml
 
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.candidate_review import (
@@ -23,6 +27,8 @@ from agrag.cypher.candidate_review import (
     select_candidate_ids_query,
 )
 from agrag.graphdb.base import GraphStore
+from agrag.schema.canonical import dump_schema
+from agrag.schema.loader import load_schema
 
 
 @dataclass
@@ -194,6 +200,96 @@ def plan_patch(
         evidence=dict(sorted(evidence.items())),
         candidate_ids=[UUID(value) for value in ids],
     )
+
+
+def schema_with_patch(
+    schema: GraphSchema, patch: SchemaPatch, *, version: str | None = None
+) -> GraphSchema:
+    """Validate the schema produced by an additive candidate patch.
+
+    Args:
+        schema: Current schema the patch was planned against.
+        patch: Entity, relation, and property additions.
+        version: New version. None increments a numeric version.
+
+    Raises:
+        ValueError: The patch has a different base or needs an explicit version.
+    """
+    if (
+        patch.base_schema.name != schema.name
+        or patch.base_schema.fingerprint != schema_fingerprint(schema)
+    ):
+        raise ValueError("The patch was planned against a different schema.")
+    if version is None:
+        if not schema.version.isascii() or not schema.version.isdecimal():
+            raise ValueError(
+                "Supply an explicit version for a non-numeric schema version."
+            )
+        version = str(int(schema.version) + 1)
+    if not version.strip() or version == schema.version:
+        raise ValueError("The new schema version must differ from the current version.")
+
+    data = dump_schema(schema)
+    entities = {entity["label"]: entity for entity in data["entities"]}
+    relations = {relation["label"]: relation for relation in data["relations"]}
+    for entity in patch.additions.get("entities", []):
+        entities.setdefault(
+            entity["label"], {**entity, "parents": [], "properties": {}}
+        )
+    for addition in patch.additions.get("relations", []):
+        label = addition["label"]
+        if label in relations:
+            patterns = relations[label]["patterns"]
+            for pair in (
+                *addition.get("patterns", []),
+                *addition.get("add_patterns", []),
+            ):
+                if pair not in patterns:
+                    patterns.append(pair)
+        else:
+            relations[label] = addition
+    for prop in patch.add_properties:
+        if prop.entity not in entities:
+            raise ValueError(f"Unknown patch property owner {prop.entity!r}.")
+        entities[prop.entity]["properties"].setdefault(prop.name, prop.spec)
+    return load_schema(
+        {
+            **data,
+            "entities": list(entities.values()),
+            "relations": list(relations.values()),
+            "version": version,
+        }
+    )
+
+
+def write_schema_file(
+    schema: GraphSchema, path: Path, *, overwrite: bool = False
+) -> Path:
+    """Publish a complete YAML schema in the destination directory.
+
+    Args:
+        schema: Schema to serialize.
+        path: Destination path.
+        overwrite: Whether to replace an existing file atomically.
+
+    Raises:
+        FileExistsError: A destination exists and overwrite is false.
+        OSError: The file could not be written or published.
+    """
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as handle:
+        temporary = Path(handle.name)
+        try:
+            yaml.safe_dump(dump_schema(schema), handle, sort_keys=False)
+            handle.close()
+            if overwrite:
+                temporary.replace(path)
+            else:
+                os.link(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return path
 
 
 def write_patch(patch: SchemaPatch, path: Path, *, overwrite: bool = False) -> Path:

@@ -97,7 +97,8 @@ def relabel_candidate_records_query() -> str:
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "AND (c.kind = $kind AND c.label IN [$from_label, $to_label] "
-        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'])) "
+        "OR ($kind = 'entity' AND c.kind IN ['relation', 'property'] "
+        "AND (c.source_label = $from_label OR c.target_label = $from_label))) "
         "RETURN properties(c) AS candidate, c.key AS key"
     )
 

@@ -10,10 +10,11 @@ import json
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from agrag.candidates import approve_candidates
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
@@ -31,6 +32,8 @@ from agrag.ingestion.extract import BAMLExtractor, Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
+from agrag.schema import load_schema
+from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
@@ -110,11 +113,18 @@ class _CandidateExtractor(Extractor):
         )
 
 
+_PART_TYPES: dict[str, dict[str, str]] = {
+    "entity": {"Component": "A part that a supplier makes."},
+    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+}
+
+
 def _llm_reply(
     *,
     entities: list[tuple[str, str]] | None = None,
     relations: list[tuple[str, str, str]] | None = None,
     proposed_entities: list[tuple[str, str]] | None = None,
+    proposed_relations: list[tuple[str, str, str]] | None = None,
 ) -> str:
     """Build the JSON an extraction model would answer with."""
     return json.dumps(
@@ -130,7 +140,10 @@ def _llm_reply(
                 {"label": label, "text": text}
                 for label, text in proposed_entities or []
             ],
-            "proposed_relations": [],
+            "proposed_relations": [
+                {"label": label, "source_text": source, "target_text": target}
+                for label, source, target in proposed_relations or []
+            ],
         }
     )
 
@@ -370,10 +383,11 @@ class TestCandidatesE2E:
         *,
         mode: str = "llm",
         extractor: Extractor | None = None,
+        schema: GraphSchema | None = None,
     ) -> Graph:
         """Open a graph whose LLM slot answers with the canned reply."""
         return await Graph.open(
-            schema=env.schema,
+            schema=env.schema if schema is None else schema,
             graph_store=env.store,
             embedder=_ConstantEmbedder(),
             extractor=extractor,
@@ -693,3 +707,191 @@ class TestCandidatesE2E:
         assert result.extraction.candidates_written == 0
         assert [item.reason for item in result.extraction.dropped] == ["off_pattern"]
         assert await env.rows() == []
+
+    async def _proposal_ids(self, env: _Env, labels: list[str]) -> list[UUID]:
+        """Return the pending candidate ids whose labels are in ``labels``."""
+        rows = await env.store.execute_read(
+            "MATCH (c:Candidate) WHERE c.state = 'pending' AND c.label IN $labels "
+            "RETURN c.id AS id ORDER BY c.label",
+            {"labels": labels},
+        )
+        return [UUID(str(row["id"])) for row in rows]
+
+    async def _proposal_graph(self, env: _Env) -> Graph:
+        """Add a document that proposes a new type and a relation to it."""
+        graph = await self._llm_graph(
+            env,
+            _llm_reply(
+                entities=[(env.organization, "Acme")],
+                proposed_entities=[("Component", "Rotor")],
+                proposed_relations=[("SUPPLIES_PART", "Acme", "Rotor")],
+            ),
+        )
+        await graph.add(
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Acme ships Rotor to a customer in the next town."),
+                )
+            ]
+        )
+        return graph
+
+    async def test_approved_proposals_become_graph_data_when_patch_is_applied(
+        self, env: _Env, tmp_path
+    ) -> None:
+        """A proposed type and its relation convert in the apply_patch call."""
+        graph = await self._proposal_graph(env)
+        approval = await approve_candidates(
+            env.store,
+            env.schema,
+            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            type_descriptions=_PART_TYPES,
+        )
+        assert approval.patch is not None
+
+        report = await graph.apply_patch(
+            approval.patch, export_to=tmp_path / "schema.yaml"
+        )
+
+        assert (report.schema_version, report.schema_published) == ("2", True)
+        assert report.exported_to == str(tmp_path / "schema.yaml")
+        assert (
+            report.conversion.converted_entities,
+            report.conversion.created_relations,
+        ) == (1, 1)
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert load_schema(tmp_path / "schema.yaml").model_dump() == (
+            stored.model_dump()
+        )
+        edges = await env.store.execute_read(
+            f"MATCH (:{env.organization} {{name: 'Acme'}})"
+            "-[r:SUPPLIES_PART]->(:Component {name: 'Rotor'}) "
+            "RETURN count(r) AS edges"
+        )
+        assert edges == [{"edges": 1}]
+        await Graph.open(
+            schema=tmp_path / "schema.yaml",
+            graph_store=env.store,
+            embedder=_ConstantEmbedder(),
+            extractor=env.extractor,
+            extraction_settings=ExtractionSettings(candidates_enabled=True),
+        )
+        reopened = await read_stored_schema(env.store)
+        assert reopened is not None
+        assert reopened.version == "2"
+
+    async def test_apply_patch_retry_adds_no_version_and_stale_patch_is_refused(
+        self, env: _Env, tmp_path
+    ) -> None:
+        """A retry finishes without a second bump, and a stale patch is refused."""
+        graph = await self._proposal_graph(env)
+        approval = await approve_candidates(
+            env.store,
+            env.schema,
+            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            type_descriptions=_PART_TYPES,
+        )
+        assert approval.patch is not None
+        first = await graph.apply_patch(approval.patch)
+
+        retry = await graph.apply_patch(
+            approval.patch, export_to=tmp_path / "schema.yaml"
+        )
+
+        assert (first.schema_version, first.schema_published) == ("2", True)
+        assert (retry.schema_version, retry.schema_published) == ("2", False)
+        assert (
+            retry.conversion.converted_entities,
+            retry.conversion.created_relations,
+        ) == (0, 0)
+        assert load_schema(tmp_path / "schema.yaml").version == "2"
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        other = await self._llm_graph(
+            env,
+            _llm_reply(proposed_entities=[("Gasket", "Seal")]),
+            schema=stored,
+        )
+        await other.add(
+            documents=[
+                _document(
+                    f"candidates://{env.run}/second",
+                    env.text("The Seal ships to a customer in the next town."),
+                )
+            ]
+        )
+        gasket = await approve_candidates(
+            env.store,
+            env.schema,
+            ids=await self._proposal_ids(env, ["Gasket"]),
+            type_descriptions={"entity": {"Gasket": "A seal."}},
+        )
+        assert gasket.patch is not None
+
+        with pytest.raises(ValueError, match="different schema"):
+            await other.apply_patch(gasket.patch)
+        current = await read_stored_schema(env.store)
+        assert current is not None
+        assert current.version == "2"
+        assert "Gasket" not in {entity.label for entity in current.entities}
+
+    async def test_export_conflict_is_refused_before_the_schema_changes(
+        self, env: _Env, tmp_path
+    ) -> None:
+        """An existing export file stops apply_patch before any schema write."""
+        graph = await self._proposal_graph(env)
+        approval = await approve_candidates(
+            env.store,
+            env.schema,
+            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            type_descriptions=_PART_TYPES,
+        )
+        assert approval.patch is not None
+        target = tmp_path / "schema.yaml"
+        target.write_text("keep", encoding="utf-8")
+        before = await read_stored_schema(env.store)
+        assert before is not None
+
+        with pytest.raises(FileExistsError):
+            await graph.apply_patch(approval.patch, export_to=target)
+
+        after = await read_stored_schema(env.store)
+        assert after is not None
+        assert after.version == "1"
+        assert stored_schema_fingerprint(after) == stored_schema_fingerprint(before)
+        assert target.read_text(encoding="utf-8") == "keep"
+        states = await env.store.execute_read(
+            "MATCH (c:Candidate {label: 'Component'}) RETURN c.state AS state"
+        )
+        assert states == [{"state": "approved"}]
+
+    async def test_text_version_needs_an_explicit_new_version(self, env: _Env) -> None:
+        """A schema whose version is not a whole number needs an explicit version."""
+        await self._proposal_graph(env)
+        alpha = env.schema.model_copy(update={"version": "alpha"})
+        opened = await Graph.open(
+            schema=alpha,
+            graph_store=env.store,
+            embedder=_ConstantEmbedder(),
+            extractor=env.extractor,
+            extraction_settings=ExtractionSettings(candidates_enabled=True),
+        )
+        approval = await approve_candidates(
+            env.store,
+            alpha,
+            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            type_descriptions=_PART_TYPES,
+        )
+        assert approval.patch is not None
+
+        with pytest.raises(ValueError, match="explicit version"):
+            await opened.apply_patch(approval.patch)
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert stored.version == "alpha"
+
+        report = await opened.apply_patch(approval.patch, version="beta")
+        assert report.schema_version == "beta"
