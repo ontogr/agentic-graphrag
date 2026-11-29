@@ -597,7 +597,7 @@ class TestCommunityDetectionIntegration:
 
         captured: dict[str, list] = {}
 
-        async def fake_summarize(communities):  # type: ignore[no-untyped-def]
+        async def fake_summarize(communities, type_descriptions):  # type: ignore[no-untyped-def]
             captured["inputs"] = communities
             return [
                 MagicMock(
