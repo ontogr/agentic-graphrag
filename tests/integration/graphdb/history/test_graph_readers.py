@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.decision import (
     DecisionSupportInput,
     EventSupportInput,
@@ -17,6 +18,7 @@ from agrag.decisions import DecisionTraces
 from agrag.evidence import entity_search
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
+from agrag.retrieval import RetrievalSettings
 from tests.integration._backend import await_indexes
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
@@ -220,6 +222,46 @@ class TestGraphReaders:
             scope=frozenset({documents.keep}),
         )
         assert (await narrow.get_task("citing")).found is False
+
+    @pytest.mark.parametrize(
+        "tool", ["fetch_event", "list_events", "get_decision", "list_support_history"]
+    )
+    async def test_history_text_read_by_the_agent_keeps_its_source_scope(
+        self, store: GraphStore, project: str, documents, tool: str
+    ) -> None:
+        """An agent task that reads another task's history inherits its documents."""
+        history, decisions, source_id = await _hidden_source(store, project, documents)
+        await history.create_task("reader", "Read earlier work")
+        tools, _ = make_core_tools(
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            scope=frozenset({documents.keep, documents.harbor}),
+            task_name="reader",
+            history=history,
+            decisions=decisions,
+            fetched_ids=[],
+            fetched_outcomes=[],
+            max_chars=12_000,
+            max_tool_calls=30,
+            retrieval_settings=RetrievalSettings(),
+        )
+        arguments = (
+            {"task_name": "source", "seq": 1}
+            if tool == "fetch_event"
+            else {"task_name": "source"}
+            if tool == "list_events"
+            else {"decision_id": source_id}
+        )
+
+        await {item.name: item for item in tools}[tool].ainvoke(arguments)
+
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="agent",
+            scope=frozenset({documents.keep}),
+        )
+        assert (await narrow.get_task("reader")).found is False
 
     @pytest.mark.parametrize("write", ["decision", "step"])
     async def test_citing_a_task_without_a_document_list_stays_hidden(

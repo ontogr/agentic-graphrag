@@ -13,7 +13,7 @@ Parse scope entries into a document scope.
 
 Entries are trimmed. Blank entries are ignored. `*` selects all documents,
 an entry ending in `/` is a folder prefix, and any other entry is an exact
-document key.
+document key. A scope with no entry selects no document.
 
 **Parameters:**
 
@@ -22,7 +22,3 @@ document key.
 **Returns:**
 
 - <code>[DocumentScope](DocumentScope.md)</code> – The parsed scope.
-
-**Raises:**
-
-- <code>ValueError</code> – No entry remains after blanks are ignored.

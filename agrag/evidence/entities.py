@@ -250,6 +250,8 @@ async def entity_search(  # noqa: PLR0911
     if not scope:
         return EntityResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
+    entity_labels = _search_labels(schema, labels)
     resolved = await resolve_document_scope(store, scope, timeout=timeout)
     unmatched = list(resolved.unmatched)
     if not resolved.all_documents and not resolved.node_ids:
@@ -257,8 +259,6 @@ async def entity_search(  # noqa: PLR0911
             status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
         )
 
-    schema = await require_stored_schema(store, timeout=timeout)
-    entity_labels = _search_labels(schema, labels)
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
@@ -679,12 +679,12 @@ async def explore_relationships(  # noqa: PLR0911
     if not scope:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
+    types = _relation_types(schema, relation_types)
     resolved = await resolve_document_scope(store, scope, timeout=timeout)
     if not resolved.all_documents and not resolved.node_ids:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
-    types = _relation_types(schema, relation_types)
     try:
         visible = await _load_visible(
             store, {entity_id}, resolved, 1, schema=schema, timeout=timeout

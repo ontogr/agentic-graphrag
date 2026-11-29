@@ -148,9 +148,6 @@ async def resolve_document_scope(
 
     Returns:
         The resolved scope.
-
-    Raises:
-        ValueError: The scope has no usable entry.
     """
     parsed = parse_document_scope(scope)
     if parsed.all_documents:
