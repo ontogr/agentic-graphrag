@@ -54,10 +54,11 @@ def event_supports_query() -> str:
 
 
 def begin_redaction_query(*, copy_set: str = "") -> str:
-    """Mark an event redaction and clear the text of every decision on it.
+    """Mark an event redaction, clear its decisions and flag them for review.
 
-    The event payload, decision text and decision markers change in one
-    statement, so a partial statement cannot leave readable source text behind.
+    The event payload, decision text, review state and decision markers change
+    in one statement, so a partial statement cannot leave readable source text
+    behind or a blanked decision that still reads as clear.
 
     Args:
         copy_set: Extra ``SET`` clauses for the decision's full-text copies,
@@ -80,7 +81,9 @@ def begin_redaction_query(*, copy_set: str = "") -> str:
         "WHERE d.id IN $decision_ids "
         "SET d.conclusion = '', d.rationale = '', d.assumptions = [], "
         "d.open_questions = [], d.supersession_explanation = null, "
-        "d.rejection_reason = null, d.redaction_pending = true "
+        "d.rejection_reason = null, d.redaction_pending = true, "
+        "d.review_state = 'needs_review', d.review_reason = 'source_removed', "
+        "d.review_pending = true "
         f"{copy_set + ' ' if copy_set else ''}"
         "WITH e, collect(d) AS decisions "
         "UNWIND decisions AS item "

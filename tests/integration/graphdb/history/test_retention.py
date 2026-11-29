@@ -26,6 +26,7 @@ from agrag.common.data_models.task import (
     StepResultValidity,
     StepState,
 )
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.history.retention import HistoryRetention
@@ -389,3 +390,47 @@ class TestHistoryRetention:
         assert final[0]["pending"] is None
         assert flagged.decision is not None
         assert flagged.decision.review_state is ReviewState.NEEDS_REVIEW
+
+    @pytest.mark.skipif(
+        selected_backend() != "falkordb",
+        reason="FalkorDB keeps earlier writes when a later statement fails",
+    )
+    async def test_interrupted_redaction_keeps_blanked_decisions_under_review(
+        self, store: GraphStore, project
+    ):
+        """A blanked decision stays under review when its redaction stops early."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="INTERRUPT-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        decision = await history.record_decision(
+            "consumer",
+            "choice",
+            "INTERRUPT-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert decision.recorded
+        retention = HistoryRetention(store, project, "agent")
+
+        with pytest.raises(RuntimeError):
+            async with _failing_writes(store, fail_on_write=2):
+                await retention.redact_event(str(event.event.id))
+
+        partial = await history.get_decision(decision.decision.id)
+        dependent = await history.record_decision(
+            "consumer",
+            "follow-up",
+            "FOLLOW-UP-CONCLUSION",
+            "reason",
+            supports=[DecisionSupportInput(decision_id=str(decision.decision.id))],
+        )
+
+        assert partial.decision is not None
+        assert partial.decision.conclusion == ""
+        assert partial.decision.review_state is ReviewState.NEEDS_REVIEW
+        assert not dependent.recorded
+        assert dependent.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
