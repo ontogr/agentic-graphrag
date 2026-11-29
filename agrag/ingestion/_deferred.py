@@ -12,6 +12,7 @@ from uuid import UUID
 
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.cypher.cutover_job_write import record_replay_progress_query
+from agrag.cypher.resolution_write import upsert_matches_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreWriteConflictError
 
@@ -98,6 +99,7 @@ async def replay_deferred(
     *,
     job_id: UUID | None = None,
     skip: int = 0,
+    skip_match_ids: frozenset[str] = frozenset(),
 ) -> None:
     """Run a job's deferred writes inside its commit transaction.
 
@@ -108,13 +110,16 @@ async def replay_deferred(
     Each statement is one step, and a batch of records is one step. With a
     ``job_id`` the number of finished steps is recorded on the job after every
     step, so that crash recovery can pass it back as ``skip`` and not repeat a
-    write that accumulates, such as a merge count.
+    write that accumulates, such as a merge count. A skipped match still takes
+    its step, so step numbers do not shift between commit attempts.
 
     Args:
         txn: The commit transaction. A raised error rolls it back.
         deferred: The writes the job held back, in write order.
         job_id: The job to record progress on, or None to record none.
         skip: How many leading steps to leave out because they already ran.
+        skip_match_ids: Match ids the commit admission check refused. Their
+            deferred rewrites are left out of the replay.
 
     Raises:
         GraphStoreWriteConflictError: A replayed write reached a row that
@@ -133,13 +138,19 @@ async def replay_deferred(
             )
 
     for query, parameters in deferred.entries:
+        is_match_rewrite = query == upsert_matches_query()
         if "records" not in parameters:
-            if step >= skip:
+            if step < skip:
+                step += 1
+                continue
+            if not (
+                is_match_rewrite
+                and skip_match_ids
+                and str(parameters.get("match_id")) in skip_match_ids
+            ):
                 rows = await txn.execute_write(query, _without_require_all(parameters))
                 _require_written(rows)
-                await finished()
-            else:
-                step += 1
+            await finished()
             continue
         records = parameters["records"]
         require_all = bool(parameters.get("require_all", True))
@@ -148,12 +159,19 @@ async def replay_deferred(
                 step += 1
                 continue
             batch = records[start : start + _REPLAY_BATCH_SIZE]
-            rows = await txn.execute_write(query, {"records": batch})
-            _require_written(rows)
-            if require_all and len(rows) != len(batch):
-                raise GraphStoreWriteConflictError(
-                    "a deferred write lost its target row"
-                )
+            if is_match_rewrite and skip_match_ids:
+                batch = [
+                    record
+                    for record in batch
+                    if str(record.get("match_id")) not in skip_match_ids
+                ]
+            if batch:
+                rows = await txn.execute_write(query, {"records": batch})
+                _require_written(rows)
+                if require_all and len(rows) != len(batch):
+                    raise GraphStoreWriteConflictError(
+                        "a deferred write lost its target row"
+                    )
             await finished()
 
 

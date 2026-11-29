@@ -28,7 +28,11 @@ def acquire_match_write_lock_query() -> str:
 
 
 def upsert_keep_apart_query() -> str:
-    """Record a block, letting a user block replace a model block."""
+    """Record a block, letting a user block replace a model block.
+
+    A committed user block also drops any pending job tag, so rolling that job
+    back cannot delete the user's block.
+    """
     user_source = BlockSource.USER.value
     return (
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: $first_entity_id}}), "
@@ -39,6 +43,9 @@ def upsert_keep_apart_query() -> str:
         f"$source = '{user_source}') AS takes_over "
         "SET r.source = CASE WHEN takes_over THEN $source ELSE r.source END, "
         "r.reason = CASE WHEN takes_over THEN $reason ELSE r.reason END, "
+        f"r.{PENDING_JOB_ID_PROPERTY} = CASE "
+        f"WHEN $source = '{user_source}' AND $pending_job_id IS NULL THEN null "
+        f"ELSE r.{PENDING_JOB_ID_PROPERTY} END, "
         "r.created_at = coalesce(r.created_at, $created_at) "
         "RETURN r.id AS id, r.source AS source"
     )
