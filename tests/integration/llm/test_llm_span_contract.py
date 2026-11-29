@@ -291,6 +291,23 @@ class TestResolution:
 class TestMerge:
     """The merge path reports whether it summarized."""
 
+    async def test_merge_uses_global_llm_settings(
+        self, local: LocalLLM, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Description merge uses the configured global endpoint and model."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", local.url("merge"))
+        monkeypatch.setenv("LLM_API_KEY", SECRET)
+        monkeypatch.setenv("LLM_MODEL_ID", "local-merge")
+
+        value, conflicted, failure = await resolve_description(["first", "second"])
+
+        assert value == "merged description"
+        assert conflicted
+        assert failure is None
+        assert [request["model"] for request in local.received] == ["local-merge"]
+
     async def test_merge_records_a_successful_summary(
         self, local: LocalLLM, capture: tuple[Any, InMemorySpanExporter]
     ) -> None:

@@ -74,6 +74,7 @@ Extract with an LLM call through the configured ClientRegistry.
 
 - <code>[ExtractorMissingExtraError](ExtractorMissingExtraError.md)</code> – The `llm` package extra is not
   installed.
+- <code>RuntimeError</code> – No LLM endpoint is configured.
 - <code>[UnparsableExtractionError](UnparsableExtractionError.md)</code> – The reply holds no JSON answer, such as
   prose or a cut-off object.
 - <code>ValueError</code> – `chunk.id` is `None`.

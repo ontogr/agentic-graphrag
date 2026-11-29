@@ -191,7 +191,9 @@ async def resolve_description(
 
     Args:
         candidates: Candidate values in encounter order.
-        settings: LLM settings for summarization. None uses defaults.
+        settings: LLM settings for summarization. When omitted, load them from
+            the environment. With no configured endpoint, join the descriptions
+            and report a stage failure.
         client: An already-built BAML client for tests.
         tracer: Opens the ``agrag.merge.resolve_description`` span and the
             LLM call spans below it.

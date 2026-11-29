@@ -874,6 +874,7 @@ class BAMLExtractor(LLMExtractor):
         Raises:
             ExtractorMissingExtraError: The ``llm`` package extra is not
                 installed.
+            RuntimeError: No LLM endpoint is configured.
             UnparsableExtractionError: The reply holds no JSON answer, such as
                 prose or a cut-off object.
             ValueError: ``chunk.id`` is ``None``.
@@ -894,13 +895,13 @@ class BAMLExtractor(LLMExtractor):
                     build_client_registry,
                 )
 
+                client = self._default_client()
                 settings = self.settings or load_extraction_llm_settings()
                 if settings is None:
                     raise RuntimeError(
                         "Extraction needs LLM settings: set EXTRACTION_LLM_CLIENTS, "
                         "or LLM_BASE_URL and LLM_MODEL_ID."
                     )
-                client = self._default_client()
                 registry = build_client_registry(
                     settings.clients,
                     strategy=settings.strategy,

@@ -769,71 +769,6 @@ class TestCommunityDetectionIntegration:
             assert comm.title
 
     @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
-    async def test_no_settings_writes_template_report_and_no_llm_call(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path, caplog
-    ) -> None:
-        """With no LLM settings every community gets a template without a call."""
-        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        monkeypatch.chdir(tmp_path)
-        eids = [uuid4(), uuid4()]
-        entities_by_id = {
-            eid: Entity(id=eid, label=self.label, name=f"N{index}")
-            for index, eid in enumerate(eids)
-        }
-        community = Community(
-            id=uuid4(),
-            title="",
-            summary="",
-            rating=0.0,
-            rating_explanation="",
-            member_ids=eids,
-            internal_weight=10.0,
-        )
-
-        with (
-            caplog.at_level("WARNING"),
-            patch(
-                "agrag.llm.baml_client.b.SummarizeCommunities",
-                new_callable=AsyncMock,
-            ) as mock,
-        ):
-            failures = await generate_community_reports([community], entities_by_id)
-
-        assert failures == []
-        assert community.title == "N0, N1"
-        mock.assert_not_awaited()
-        assert any("template reports" in record.message for record in caplog.records)
-
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
-    async def test_no_settings_raises_under_error_policy_raise(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ) -> None:
-        """RAISE reports missing LLM settings instead of writing a template."""
-        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        monkeypatch.chdir(tmp_path)
-        eids = [uuid4(), uuid4()]
-        entities_by_id = {
-            eid: Entity(id=eid, label=self.label, name=f"N{index}")
-            for index, eid in enumerate(eids)
-        }
-        community = Community(
-            id=uuid4(),
-            title="",
-            summary="",
-            rating=0.0,
-            rating_explanation="",
-            member_ids=eids,
-            internal_weight=10.0,
-        )
-
-        with pytest.raises(RuntimeError, match="LLM settings"):
-            await generate_community_reports(
-                [community], entities_by_id, error_policy=ErrorPolicy.RAISE
-            )
-
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     @pytest.mark.usefixtures("community_llm_settings")
     @pytest.mark.parametrize(
         ("numbers", "expected_titles", "missing_numbers"),
@@ -967,3 +902,82 @@ class TestCommunityDetectionIntegration:
                     f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n"
                 )
             await store2.close()
+
+
+class TestCommunityReportConfiguration:
+    """Community reports can check settings without a graph store."""
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_no_settings_writes_template_report_and_no_llm_call(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path, caplog
+    ) -> None:
+        """With no LLM settings every community gets a template without a call."""
+        for key in (
+            "EXTRACTION_LLM_CLIENTS",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(tmp_path)
+        eids = [uuid4(), uuid4()]
+        entities_by_id = {
+            eid: Entity(id=eid, label="Person", name=f"N{index}")
+            for index, eid in enumerate(eids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=eids,
+            internal_weight=10.0,
+        )
+
+        with (
+            caplog.at_level("WARNING"),
+            patch(
+                "agrag.llm.baml_client.b.SummarizeCommunities",
+                new_callable=AsyncMock,
+            ) as mock,
+        ):
+            failures = await generate_community_reports([community], entities_by_id)
+
+        assert failures == []
+        assert community.title == "N0, N1"
+        mock.assert_not_awaited()
+        assert any("template reports" in record.message for record in caplog.records)
+
+    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
+    async def test_no_settings_raises_under_error_policy_raise(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """RAISE reports missing LLM settings instead of writing a template."""
+        for key in (
+            "EXTRACTION_LLM_CLIENTS",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(tmp_path)
+        eids = [uuid4(), uuid4()]
+        entities_by_id = {
+            eid: Entity(id=eid, label="Person", name=f"N{index}")
+            for index, eid in enumerate(eids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=eids,
+            internal_weight=10.0,
+        )
+
+        with pytest.raises(RuntimeError, match="LLM settings"):
+            await generate_community_reports(
+                [community], entities_by_id, error_policy=ErrorPolicy.RAISE
+            )
