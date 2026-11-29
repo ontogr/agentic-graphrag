@@ -314,12 +314,16 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     async def consolidation_preview() -> tuple[str, str]:
-        """Dry-run consolidation and bind approval to its report."""
+        """Dry-run consolidation and bind approval to its matched pairs."""
         await require_graph_scope()
         await require_schema()
         report = await slot.write(lambda graph: graph.consolidate(apply=False))
         text = report.model_dump_json()
-        return f"Consolidate entities: {text}", _digest(text)
+        pairs: list[str] = []
+        for match in report.would_match:
+            first, second = sorted((str(match.entity_a_id), str(match.entity_b_id)))
+            pairs.append(f"{first}|{second}|{match.comparator}")
+        return f"Consolidate entities: {text}", _digest(*sorted(pairs))
 
     async def reevaluate_preview(entity_ids: list[UUID]) -> tuple[str, str]:
         """Bind approval to the entities and their active matches."""

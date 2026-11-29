@@ -16,6 +16,7 @@ from agrag.candidates.patch import candidate_patch
 from agrag.candidates.review import list_candidates
 from agrag.common.data_models.candidate import CandidateState
 from agrag.common.data_models.candidate_review import CandidateQuery, CandidateRecord
+from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.match_blocks import fetch_keep_apart_query
 from agrag.cypher.resolution_read import list_matches_query
@@ -85,6 +86,25 @@ async def seed_match(store: GraphStore) -> str:
         {"a": _ENTITY_A, "b": _ENTITY_B, "id": match_id},
     )
     return match_id
+
+
+async def seed_near_duplicate_organizations(store: GraphStore) -> None:
+    """Write two organization names that the fuzzy fast path merges, embedded."""
+    names = ["Harborview Logistics Group Limited", "Harborview Logistics Group Limite"]
+    vectors = await BagOfWordsEmbedder().embed(names)
+    entities = [
+        Entity(
+            id=uuid4(),
+            label="Organization",
+            name=name,
+            properties={},
+            embedding=vector,
+        )
+        for name, vector in zip(names, vectors, strict=True)
+    ]
+    await store.upsert_nodes(
+        "Organization", [entity.to_node_record() for entity in entities]
+    )
 
 
 async def seed_candidate(
@@ -292,6 +312,19 @@ class TestMcpGraphOperations:
             )
 
         assert rejected["changed"] == [quiet.key]
+
+    async def test_consolidation_approval_applies_to_an_unchanged_graph(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """An approved consolidation applies when no entity has changed."""
+        await seed_near_duplicate_organizations(seeded_store)
+        async with Client(graph_server(seeded_store)) as client:
+            _, applied = await confirm(client, "consolidate_entities", {})
+            job = await finish_job(client, applied["id"])
+
+        assert job["state"] == "done"
+        assert len(job["result"]["would_match"]) == 1
+        assert job["result"]["applied"] is True
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),
