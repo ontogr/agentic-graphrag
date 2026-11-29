@@ -144,7 +144,9 @@ def community_by_id_query() -> str:
     return (
         f"MATCH (c:{COMMUNITY_LABEL} {{id: $community_id}}) "
         "RETURN c.id AS community_id, c.member_ids AS member_ids, "
-        "c.report_source AS report_source, c.internal_weight AS internal_weight"
+        "c.report_source AS report_source, c.internal_weight AS internal_weight, "
+        "c.title AS title, c.summary AS summary, c.rating AS rating, "
+        "c.rating_explanation AS rating_explanation, c.findings AS findings"
     )
 
 

@@ -406,3 +406,54 @@ class TestClientEnrichmentWork:
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.execute_write("MATCH (n:MatchBlock) DETACH DELETE n")
             await store.close()
+
+    async def test_conflicting_report_after_client_write_is_refused(self) -> None:
+        """A different report for a client-written community fails."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+        )
+        report = {
+            "title": "A report",
+            "summary": "Ada works here",
+            "rating": 5.0,
+            "rating_explanation": "small group",
+            "findings": [],
+        }
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            first = await apply_community_report(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output=report,
+                embedder=_FixedEmbedder(),
+                schema=schema,
+            )
+            assert first["status"] == "applied"
+            conflicting = await apply_community_report(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={**report, "summary": "Ada leads here"},
+                embedder=_FixedEmbedder(),
+                schema=schema,
+            )
+            assert conflicting["status"] == "failed"
+        finally:
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()

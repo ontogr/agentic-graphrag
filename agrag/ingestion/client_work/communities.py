@@ -1,5 +1,7 @@
 """List and apply client-written community reports."""
 
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,6 +48,19 @@ class CommunityReportResult(BaseModel):
 def _outcome(item_id: str, status: ItemStatus, error: str = "") -> ItemOutcome:
     """Build one apply outcome."""
     return {"item_id": item_id, "status": status, "error": error}
+
+
+def _stored_report_matches(
+    row: Mapping[str, Any], report: CommunityReportResult
+) -> bool:
+    """Return whether the stored report fields equal a submitted report."""
+    return (
+        row.get("title") == report.title
+        and row.get("summary") == report.summary
+        and row.get("rating") == report.rating
+        and row.get("rating_explanation") == report.rating_explanation
+        and list(row.get("findings") or []) == report.findings
+    )
 
 
 async def _report_version(
@@ -171,7 +186,13 @@ async def apply_community_report(  # noqa: PLR0911
     if version != content_version:
         return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
     if row["report_source"] == "client":
-        return _outcome(item_id, ItemStatus.UNCHANGED)
+        if _stored_report_matches(row, result):
+            return _outcome(item_id, ItemStatus.UNCHANGED)
+        return _outcome(
+            item_id,
+            ItemStatus.FAILED,
+            "this community already has a different client report",
+        )
     if row["report_source"] != "pending":
         return _outcome(item_id, ItemStatus.STALE, "the community is no longer pending")
 
