@@ -61,7 +61,7 @@ The agent works on one task in one project, and the caller fixes both. Its task 
 | Task and decision destructive tools (`reject_decision`, `redact_event`, `delete_task`) | Unavailable. | Require confirmation. |
 | Graph read tools | Unavailable. | On. Reads are limited to `MCP_SCOPE_DOCUMENT_KEYS`. |
 | Graph write tools | Unavailable. | Refused when `MCP_READ_ONLY` is `true`. Schema and whole-graph writes need scope `*`. Each runs as a job. |
-| Graph destructive tools | Unavailable. | Require confirmation. Each runs as a job when it changes stored data in bulk. |
+| Graph destructive tools | Unavailable. | Require confirmation. Some run as jobs. The tools table marks them. |
 
 The MCP server registers every tool. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
 
