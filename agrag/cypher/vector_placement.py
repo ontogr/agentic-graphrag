@@ -6,14 +6,16 @@ from uuid import NAMESPACE_OID, uuid5
 VECTOR_PLACEMENT_LABEL = "VectorPlacement"
 VECTOR_PLACEMENT_ID = uuid5(NAMESPACE_OID, VECTOR_PLACEMENT_LABEL)
 
+_PLACEMENT_RETURN = (
+    "RETURN node.store AS store, node.collection_prefix AS collection_prefix, "
+    "node.dimensions AS dimensions, node.distance AS distance, "
+    "node.embedding_model AS embedding_model, node.probe_vector AS probe_vector"
+)
+
 
 def read_placement_query() -> str:
     """Return the placement record selected by its singleton id."""
-    return (
-        f"MATCH (node:{VECTOR_PLACEMENT_LABEL} {{id: $id}}) "
-        "RETURN node.store AS store, node.collection_prefix AS collection_prefix, "
-        "node.dimensions AS dimensions, node.distance AS distance"
-    )
+    return f"MATCH (node:{VECTOR_PLACEMENT_LABEL} {{id: $id}}) {_PLACEMENT_RETURN}"
 
 
 def write_placement_query() -> str:
@@ -22,7 +24,17 @@ def write_placement_query() -> str:
         f"MERGE (node:{VECTOR_PLACEMENT_LABEL} {{id: $id}}) "
         "ON CREATE SET node.store = $store, "
         "node.collection_prefix = $collection_prefix, node.dimensions = $dimensions, "
-        "node.distance = $distance, node.created_at = $created_at "
-        "RETURN node.store AS store, node.collection_prefix AS collection_prefix, "
-        "node.dimensions AS dimensions, node.distance AS distance"
+        "node.distance = $distance, node.embedding_model = $embedding_model, "
+        "node.probe_vector = $probe_vector, node.created_at = $created_at "
+        f"{_PLACEMENT_RETURN}"
     )
+
+
+def has_graph_vectors_query() -> str:
+    """Return Cypher reporting one node that stores an embedding.
+
+    A graph that holds vectors cannot claim an embedding identity it never
+    recorded. Schema, job, and placement records carry no embedding, so they
+    do not count.
+    """
+    return "MATCH (node) WHERE node.embedding IS NOT NULL RETURN 1 AS found LIMIT 1"

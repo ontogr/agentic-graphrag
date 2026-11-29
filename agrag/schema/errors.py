@@ -65,3 +65,72 @@ class Issues:
     def error(self, source: str | None = None) -> SchemaLoadError:
         """Return the error that reports every collected issue."""
         return SchemaLoadError(self.items, source=source)
+
+
+class StoredSchemaError(Exception):
+    """A graph's stored schema is missing or a change to it was refused."""
+
+
+class StoredSchemaMissingError(StoredSchemaError):
+    """The graph has no stored schema. Open it with ``Graph.open`` first."""
+
+    def __init__(self) -> None:
+        """Build the message that names the fix."""
+        super().__init__(
+            "The graph has no stored schema. Open it with Graph.open, or use a "
+            "schema tool to set one before reading."
+        )
+
+
+class SchemaChangeError(StoredSchemaError):
+    """A new schema removes or tightens what the stored schema allows.
+
+    Attributes:
+        changes: One line per refused change, in stored order.
+    """
+
+    def __init__(self, changes: list[str]) -> None:
+        """Build the message listing every refused change."""
+        super().__init__(
+            "Schema change refused; pass replace_schema=True: " + "; ".join(changes)
+        )
+        self.changes = list(changes)
+
+
+class StaleSchemaError(StoredSchemaError):
+    """The stored schema changed after a writer started using an older one.
+
+    Attributes:
+        expected: The fingerprint the writer expected, or None for a first
+            publication.
+        current: The fingerprint found at the write boundary, or None when
+            there was no stored schema.
+    """
+
+    def __init__(self, *, expected: str | None, current: str | None) -> None:
+        """Build the message that tells the caller to reopen the graph."""
+        super().__init__(
+            "The graph's stored schema changed since this handle was opened "
+            f"(expected {expected or 'none'}, found {current or 'none'}). "
+            "Reopen the graph with Graph.open before writing again."
+        )
+        self.expected = expected
+        self.current = current
+
+
+class UnknownSchemaNameError(StoredSchemaError, ValueError):
+    """A read named an entity label or relation type the schema does not declare.
+
+    Attributes:
+        kind: ``"entity label"`` or ``"relation type"``.
+        name: The name that was passed.
+        valid: The declared names, sorted.
+    """
+
+    def __init__(self, kind: str, name: str, valid: Sequence[str]) -> None:
+        """Build the message listing the declared names."""
+        names = ", ".join(sorted(valid)) or "(none)"
+        super().__init__(f"Unknown {kind} '{name}'. Declared {kind}s: {names}.")
+        self.kind = kind
+        self.name = name
+        self.valid = sorted(valid)

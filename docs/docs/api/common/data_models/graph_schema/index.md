@@ -14,6 +14,7 @@ The GraphSchema contract: entity and relation types extraction validates against
 - [**GraphSchema**](GraphSchema.md) – A versioned contract of entity and relation types.
 - [**PropertySpec**](PropertySpec.md) – The declaration of one property on an entity type.
 - [**RelationType**](RelationType.md) – One kind of relation a schema recognizes.
+- [**SchemaTypeDescription**](SchemaTypeDescription.md) – A declared entity type's name and description, as prompts receive it.
 
 **Attributes:**
 

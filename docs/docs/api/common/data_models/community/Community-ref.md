@@ -27,6 +27,12 @@ A cluster of entities detected by hierarchical Leiden, with an LLM report.
   a larger sparse one.
 - [**embedding**](#agrag-common-data_models-community-Community-embedding) (<code>list\[float\] | None</code>) – The community's dense vector, computed from title and
   summary. None before the report/embedding stage runs.
+- [**member_types**](#agrag-common-data_models-community-Community-member_types) (<code>list\[str\]</code>) – Entity types represented in the report's membership.
+- [**relation_types**](#agrag-common-data_models-community-Community-relation_types) (<code>list\[str\]</code>) – Relation types used to build this report. A report is
+  hidden when one of them is no longer declared.
+- [**endpoint_triples**](#agrag-common-data_models-community-Community-endpoint_triples) (<code>list\[str\]</code>) – JSON-encoded `[source type, relation, target type]`
+  inputs used to build the report. A report is hidden when one of its
+  pairs is no longer allowed.
 
 **Functions:**
 
@@ -52,6 +58,12 @@ embedding_text: str
 
 Return the text this community's embedding is computed from.
 
+## `endpoint_triples` \{#agrag-common-data_models-community-Community-endpoint_triples}
+
+```python
+endpoint_triples: list[str] = Field(default_factory=list)
+```
+
 ## `findings` \{#agrag-common-data_models-community-Community-findings}
 
 ```python
@@ -76,6 +88,12 @@ internal_weight: float = Field(default=0.0, ge=0.0)
 member_ids: list[UUID] = Field(default_factory=list)
 ```
 
+## `member_types` \{#agrag-common-data_models-community-Community-member_types}
+
+```python
+member_types: list[str] = Field(default_factory=list)
+```
+
 ## `metadata` \{#agrag-common-data_models-community-Community-metadata}
 
 ```python
@@ -92,6 +110,12 @@ rating: float = Field(ge=0.0, le=10.0)
 
 ```python
 rating_explanation: str
+```
+
+## `relation_types` \{#agrag-common-data_models-community-Community-relation_types}
+
+```python
+relation_types: list[str] = Field(default_factory=list)
 ```
 
 ## `summary` \{#agrag-common-data_models-community-Community-summary}

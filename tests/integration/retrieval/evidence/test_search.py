@@ -16,6 +16,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
+from agrag.chunking import Chunker
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
     EvidenceSearchHit,
     EvidenceSearchLeg,
@@ -26,9 +28,16 @@ from agrag.common.data_models.evidence import (
     IndexState,
     LegFailure,
 )
-from agrag.cypher.schema import fulltext_index_name, vector_index_name
+from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.cypher.schema import (
+    FULLTEXT_COPY_PREFIX,
+    fulltext_index_name,
+    vector_index_name,
+)
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
+from agrag.ingestion.graph import Graph
+from tests.integration._backend import build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT_V2,
@@ -36,9 +45,12 @@ from tests.integration.retrieval.evidence._corpus import (
     KEEP_TEXT,
     VECTOR_DIMENSIONS,
     BagOfWordsEmbedder,
+    NoEntityExtractor,
     locate,
     make_document,
     make_headed_document,
+    make_sectioned_document,
+    make_table_document,
     sha256_of,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -194,6 +206,144 @@ class TestLexicalSearch:
         assert result.hits == []
         assert result.status is EvidenceSearchStatus.NO_MATCH
         assert result.failures == []
+
+
+class TestHeadingPaths:
+    """Keyword search finds passages by the headings above them."""
+
+    async def test_keyword_search_finds_a_table_by_its_section_heading(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A heading word finds the table under it, without being in its text."""
+        key = evidence_env.key("pricing")
+        await evidence_env.graph.add(
+            documents=[
+                make_table_document(
+                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                )
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "bravo",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+
+        assert result.status is EvidenceSearchStatus.OK
+        hit = result.hits[0]
+        assert hit.heading_path == ["Bravo Pricing"]
+        fetched = await fetch_evidence(
+            evidence_env.store, [hit.evidence_id], scope=frozenset({key})
+        )
+        text = fetched.outcomes[0].text
+        assert text is not None
+        assert text.startswith("| item | price |")
+        assert "Bravo" not in text
+
+        rows = await evidence_env.store.execute_read(
+            "MATCH (:Document {document_key: $key})-[:HAS_PART]->(c:Chunk) "
+            "WHERE c.text IS NOT NULL RETURN c.text AS text",
+            {"key": key},
+        )
+        assert all(not row["text"].endswith("Bravo Pricing") for row in rows)
+
+    async def test_keyword_search_finds_a_heading_longer_than_the_chunk_size(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A heading kept only in metadata is still searchable by a word in it."""
+        heading = "Foxtrot " + " ".join(f"term{n}" for n in range(70))
+        key = evidence_env.key("longheading")
+        await evidence_env.graph.add(
+            documents=[
+                make_sectioned_document(
+                    key, [(heading, ["A short body sentence about lanterns."])]
+                )
+            ]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "foxtrot",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+
+        assert result.status is EvidenceSearchStatus.OK
+        assert result.hits[0].heading_path == [heading]
+
+    async def test_heading_is_in_the_text_of_the_first_chunk_of_its_section(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A heading stays with the first text of a long section, once."""
+        heading = "Charlie Termination"
+        filler = " ".join(f"filler{n}" for n in range(150))
+        key = evidence_env.key("charlie")
+        await evidence_env.graph.add(
+            documents=[make_sectioned_document(key, [(heading, [filler])])]
+        )
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "charlie",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=10,
+            scope=frozenset({key}),
+        )
+        assert result.status is EvidenceSearchStatus.OK
+
+        fetched = await fetch_evidence(
+            evidence_env.store,
+            [hit.evidence_id for hit in result.hits],
+            scope=frozenset({key}),
+        )
+        texts = [outcome.text or "" for outcome in fetched.outcomes]
+        led = [text for text in texts if text.startswith(f"{heading}\n\n")]
+        assert len(led) == 1
+
+    async def test_outer_heading_without_body_is_kept_in_the_next_chunk(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """An empty section's heading travels into the next section's chunk."""
+        outer = (
+            "Juliet alpha bravo delta echo foxtrot golf hotel "
+            "india kilo lima mike november oscar"
+        )
+        key = evidence_env.key("nested")
+        document = make_sectioned_document(
+            key,
+            [(outer, []), ("Clause One", ["The clause sets out the delivery terms."])],
+        )
+        document.sections[1] = document.sections[1].model_copy(
+            update={"depth": 2, "parent": 0}
+        )
+        await evidence_env.graph.add(documents=[document])
+
+        result = await search_evidence(
+            evidence_env.store,
+            embedder,
+            "juliet",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=10,
+            scope=frozenset({key}),
+        )
+        assert result.status is EvidenceSearchStatus.OK
+
+        fetched = await fetch_evidence(
+            evidence_env.store,
+            [hit.evidence_id for hit in result.hits],
+            scope=frozenset({key}),
+        )
+        assert any(
+            outcome.text is not None and outer in outcome.text
+            for outcome in fetched.outcomes
+        )
 
 
 class TestSemanticSearch:
@@ -390,9 +540,11 @@ class TestIndexReadiness:
         _hide_index(
             store,
             monkeypatch,
-            name=fulltext_index_name("Chunk", ["text"]),
+            name=fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES),
             state=state,
         )
+
+        wrong = evidence_env.key("does-not-exist")
 
         result = await search_evidence(
             store,
@@ -400,17 +552,21 @@ class TestIndexReadiness:
             _QUERY,
             mode=EvidenceSearchMode.LEXICAL,
             limit=5,
-            scope=frozenset({evidence_env.keep}),
+            scope=frozenset({evidence_env.keep, wrong}),
         )
 
         assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
         assert result.index_state is IndexState.NOT_READY
         assert result.hits == []
+        assert result.unmatched_scope == [wrong]
 
     @pytest.mark.parametrize(
         ("mode", "index_name"),
         [
-            (EvidenceSearchMode.LEXICAL, fulltext_index_name("Chunk", ["text"])),
+            (
+                EvidenceSearchMode.LEXICAL,
+                fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES),
+            ),
             (EvidenceSearchMode.SEMANTIC, vector_index_name("Chunk", "embedding")),
         ],
     )
@@ -476,6 +632,88 @@ class TestIndexReadiness:
         assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
         assert result.index_state is IndexState.NOT_READY
         assert result.hits == []
+
+
+class TestLegacyChunkIndex:
+    """A real index downgrade blocks search until graph open restores the index."""
+
+    async def test_old_text_index_is_not_ready_until_graph_open_adds_heading_index(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A text-only index is not ready, and graph open restores both matches."""
+        store = evidence_env.store
+        if isinstance(store, Neo4jGraphStore):
+            await store.execute_write(
+                "DROP INDEX "
+                f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
+                "IF EXISTS"
+            )
+        else:
+            await store.execute_write(
+                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
+                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
+            )
+        await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+
+        key = evidence_env.key("legacy")
+        await evidence_env.graph.add(
+            documents=[
+                make_table_document(
+                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
+                )
+            ]
+        )
+
+        legacy_result = await search_evidence(
+            store,
+            embedder,
+            "bravo",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+
+        assert legacy_result.status is EvidenceSearchStatus.INDEX_NOT_READY
+        assert legacy_result.index_state is IndexState.NOT_READY
+        assert legacy_result.hits == []
+
+        await Graph.open(
+            schema=GraphSchema(name="evidence", version="1", entities=[], relations=[]),
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=NoEntityExtractor(),
+            chunker=Chunker(size=60),
+        )
+
+        body = await search_evidence(
+            store,
+            embedder,
+            "lamp",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+        heading = await search_evidence(
+            store,
+            embedder,
+            "bravo",
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=5,
+            scope=frozenset({key}),
+        )
+
+        assert body.status is EvidenceSearchStatus.OK
+        assert heading.status is EvidenceSearchStatus.OK
+        body_hits = [hit for hit in body.hits if hit.document_key == key]
+        heading_hits = [hit for hit in heading.hits if hit.document_key == key]
+        assert body_hits
+        assert heading_hits
+        assert {hit.evidence_id for hit in body_hits} & {
+            hit.evidence_id for hit in heading_hits
+        }
+        assert all(
+            hit.heading_path == ["Bravo Pricing"] for hit in [*body_hits, *heading_hits]
+        )
 
 
 class TestHistory:
@@ -589,7 +827,7 @@ class TestSearchFailures:
         store = evidence_env.store
         assert isinstance(store, Neo4jGraphStore)
         original = store.execute_read
-        name = fulltext_index_name("Chunk", ["text"])
+        name = fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES)
 
         async def execute_read(
             query: str,
@@ -667,7 +905,7 @@ class TestTelemetry:
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
-        store = Neo4jGraphStore(tracer=provider.get_tracer("agrag-test"))
+        store = build_test_store(tracer=provider.get_tracer("agrag-test"))
         await store.connect()
         try:
             await search_evidence(

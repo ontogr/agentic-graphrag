@@ -9,6 +9,8 @@ written to a JSON artifact under ``reports/llm/`` for hand inspection.
 
 import hashlib
 import importlib.util
+import json
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -241,6 +243,23 @@ class TestExtraction:
         )
         write_span_tree(span_tree_path("extraction.json"), spans)
 
+    async def test_uses_openai_compatible_environment(
+        self, local: LocalLLM, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Direct extraction reaches the configured OpenAI-compatible endpoint."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", local.url("extract"))
+        monkeypatch.setenv("LLM_API_KEY", SECRET)
+        monkeypatch.setenv("LLM_MODEL_ID", "local-model")
+
+        result = await BAMLExtractor().extract(
+            _chunk("Meridian Health Group opened a clinic."), DEFAULT_SCHEMA
+        )
+
+        assert not result.entities
+        assert len(local.received) == 1
+
 
 class TestResolution:
     """The resolution path reports its counts, then nests the BAML subtree."""
@@ -271,6 +290,23 @@ class TestResolution:
 
 class TestMerge:
     """The merge path reports whether it summarized."""
+
+    async def test_merge_uses_global_llm_settings(
+        self, local: LocalLLM, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Description merge uses the configured global endpoint and model."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", local.url("merge"))
+        monkeypatch.setenv("LLM_API_KEY", SECRET)
+        monkeypatch.setenv("LLM_MODEL_ID", "local-merge")
+
+        value, conflicted, failure = await resolve_description(["first", "second"])
+
+        assert value == "merged description"
+        assert conflicted
+        assert failure is None
+        assert [request["model"] for request in local.received] == ["local-merge"]
 
     async def test_merge_records_a_successful_summary(
         self, local: LocalLLM, capture: tuple[Any, InMemorySpanExporter]
@@ -340,6 +376,50 @@ class TestCommunity:
         assert (call.attributes or {})["agrag.llm.function"] == "SummarizeCommunities"
         assert len(local.received) == 1
         write_span_tree(span_tree_path("community.json"), spans)
+
+    async def test_extraction_llm_clients_alone_reach_the_endpoint(
+        self, local: LocalLLM, monkeypatch: Any
+    ) -> None:
+        """EXTRACTION_LLM_CLIENTS alone sends reports to its configured endpoint."""
+        monkeypatch.delenv("LLM_BASE_URL", raising=False)
+        monkeypatch.delenv("LLM_MODEL_ID", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.setenv(
+            "EXTRACTION_LLM_CLIENTS",
+            json.dumps(
+                [
+                    {
+                        "name": "local",
+                        "provider": "openai-generic",
+                        "model": "requested-model",
+                        "base_url": local.url("community"),
+                        "api_key": "local",
+                    }
+                ]
+            ),
+        )
+        ids = [uuid4(), uuid4()]
+        entities = {
+            each: Entity(id=each, label="Person", name=f"N{index}", properties={})
+            for index, each in enumerate(ids)
+        }
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0,
+            rating_explanation="",
+            member_ids=ids,
+            internal_weight=10.0,
+        )
+
+        failures = await generate_community_reports(
+            [community], entities, error_policy=ErrorPolicy.RAISE
+        )
+
+        assert failures == []
+        assert len(local.received) == 1
+        assert community.title == "Stub Title"
 
 
 class TestJudge:

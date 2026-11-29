@@ -1,6 +1,7 @@
 """Checks task event capture and admission through the agent middleware."""
 
 import json
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -72,6 +73,7 @@ class _FakeHistory:
         name: str | None = None,
         payload: str,
         request_id: str | None = None,
+        read_document_keys: Sequence[str] = (),
     ) -> Any:
         """Store an event or raise while failures remain."""
         self.request_ids.append(request_id)

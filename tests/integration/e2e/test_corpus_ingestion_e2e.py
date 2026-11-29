@@ -27,7 +27,7 @@ from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
@@ -42,6 +42,7 @@ from agrag.loaders.errors import IngestionError, UnsupportedFormatError
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 
 
@@ -239,6 +240,7 @@ async def env(tmp_path: Path) -> AsyncGenerator[_Env, None]:
         ],
         relations=[],
     )
+    await publish_fixture_schema(store, schema)
     embedder = _MarkerEmbedder()
     for label in (person_label, org_label, CHUNK_LABEL):
         await store.ensure_vector_index(
@@ -249,7 +251,9 @@ async def env(tmp_path: Path) -> AsyncGenerator[_Env, None]:
         )
     # The store is built directly, so the Chunk full-text index the lexical
     # leg needs is created here rather than by Graph.open.
-    await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+    await store.ensure_fulltext_index(
+        label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+    )
     await await_indexes(store)
     graph = Graph(
         schema=schema,

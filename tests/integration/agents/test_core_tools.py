@@ -7,7 +7,7 @@ from agrag.agents.tools.core import make_core_tools
 from agrag.chunking import Chunker
 from agrag.common.data_models.decision import DECISION_LABEL
 from agrag.common.data_models.evidence import EvidenceSearchMode
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.task import EventKind
 from agrag.decisions import DecisionTraces
 from agrag.history import ConversationHistory
@@ -280,4 +280,68 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
             "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c, d",
             {"prefix": prefix},
         )
+        await store.close()
+
+
+async def test_unknown_entity_label_returns_the_error_text() -> None:
+    """An unknown label reaches the model as text without failing retrieval."""
+    run = uuid4().hex
+    person_label = f"Person_{run}"
+    harbor_key = f"evidence://{run}/harbor"
+    store = build_test_store()
+    schema = GraphSchema(
+        name="core-tools",
+        version="1",
+        entities=[EntityType(label=person_label, description="A person.")],
+        relations=[],
+    )
+    graph = await Graph.open(
+        schema=schema,
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        extractor=NoEntityExtractor(),
+        chunker=Chunker(size=60),
+    )
+    await await_indexes(store)
+    await graph.add(documents=[make_document(harbor_key, HARBOR_TEXT)])
+    project_id = f"core-tools-{uuid4().hex}"
+    history = ConversationHistory(
+        store, project_id=project_id, agent_id="core-tools-test"
+    )
+    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
+    tools, run_state = make_core_tools(
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        scope=frozenset({harbor_key}),
+        task_name=f"task-{uuid4().hex}",
+        history=history,
+        decisions=decisions,
+        fetched_ids=[],
+        fetched_outcomes=[],
+        max_chars=12_000,
+        max_tool_calls=30,
+        retrieval_settings=RetrievalSettings(),
+    )
+    try:
+        tool_by_name = {item.name: item for item in tools}
+
+        output = await tool_by_name["entity_search"].ainvoke(
+            {"query": "harbor", "labels": ["Company"]}
+        )
+
+        assert "Company" in output
+        assert person_label in output
+        assert run_state.retrieval_failed is False
+    finally:
+        await store.execute_write(
+            "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
+            "MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c, d",
+            {"prefix": f"evidence://{run}/"},
+        )
+        await store.execute_write(
+            "MATCH (n) WHERE any(label IN labels(n) WHERE label ENDS WITH $run) "
+            "DETACH DELETE n",
+            {"run": run},
+        )
+        await store.execute_write("MATCH (s:StoredSchema) DETACH DELETE s")
         await store.close()

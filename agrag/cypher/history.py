@@ -544,6 +544,21 @@ def union_task_read_keys_query() -> str:
     )
 
 
+def forget_task_read_keys_query() -> str:
+    """Build the write that removes one task's document list.
+
+    A task without a list shows only to a reader that selects every document.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$task_name``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: $task_name}) "
+        "REMOVE t.read_document_keys"
+    )
+
+
 def support_source_read_keys_query() -> str:
     """Build the read of read keys recorded on the tasks behind cited supports.
 
@@ -583,8 +598,8 @@ def cited_decision_ids_query() -> str:
     """
     return (
         f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "project_id: $project_id, id IN $decision_ids})"
+        "project_id: $project_id})"
         f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE s.target_decision_id IS NOT NULL "
+        "WHERE d.id IN $decision_ids AND s.target_decision_id IS NOT NULL "
         "RETURN DISTINCT s.target_decision_id AS decision_id"
     )

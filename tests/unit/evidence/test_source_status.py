@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import SourceState
 from agrag.common.data_models.index_record import IndexInfo
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
@@ -22,12 +22,12 @@ _LEASE_EXPIRES_AT_MS = 1893456000000  # 2030-01-01T00:00:00Z
 
 _INDEXES = [
     IndexInfo(
-        name=fulltext_index_name(CHUNK_LABEL, ["text"]),
+        name=fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES),
         state="ONLINE",
         population_percent=100.0,
         type="FULLTEXT",
         labels=[CHUNK_LABEL],
-        properties=["text"],
+        properties=list(CHUNK_FULLTEXT_PROPERTIES),
     ),
     IndexInfo(
         name=vector_index_name(CHUNK_LABEL, "embedding"),

@@ -22,6 +22,7 @@ from agrag.common.data_models.decision import (
 from agrag.common.data_models.document import DocumentSummary
 from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
 from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
 from agrag.common.data_models.scope import parse_document_scope
 from agrag.common.data_models.task import (
@@ -57,6 +58,7 @@ from agrag.evidence.contract import (
     DEFAULT_THEME_LIMIT,
     ENTITY_SEARCH,
     EXPLORE_RELATIONSHIPS,
+    GET_SCHEMA,
     NAVIGATE_DOCUMENT_TREE,
     SEARCH_THEMES,
     EntityId,
@@ -79,8 +81,10 @@ from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.canonical import dump_schema
+from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.formats.owl import loads_owl
 from agrag.schema.loader import load_schema
+from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
 
@@ -132,18 +136,20 @@ def register_evidence_read_tools(
         """Find entities using only the configured document scope."""
         return await _bounded_attributed(
             settings,
-            entity_search_evidence(
-                store,
-                embedder,
-                query,
-                scope=settings.scope,
-                labels=labels,
-                mode=mode,
-                limit=min(limit, settings.max_hits),
-                support_limit=support_limit,
-                vector_store=vector_store,
-                settings=retrieval_settings,
-                timeout=timeout,
+            _schema_aware(
+                entity_search_evidence(
+                    store,
+                    embedder,
+                    query,
+                    scope=settings.scope,
+                    labels=labels,
+                    mode=mode,
+                    limit=min(limit, settings.max_hits),
+                    support_limit=support_limit,
+                    vector_store=vector_store,
+                    settings=retrieval_settings,
+                    timeout=timeout,
+                )
             ),
             task_name=task_name,
             history=attribution_history,
@@ -164,15 +170,17 @@ def register_evidence_read_tools(
         """Explore relations without allowing the caller to widen source scope."""
         return await _bounded_attributed(
             settings,
-            explore_relationships_evidence(
-                store,
-                entity_id,
-                scope=settings.scope,
-                depth=depth,
-                relation_types=relation_types,
-                max_nodes=max_nodes,
-                max_edges=max_edges,
-                timeout=timeout,
+            _schema_aware(
+                explore_relationships_evidence(
+                    store,
+                    entity_id,
+                    scope=settings.scope,
+                    depth=depth,
+                    relation_types=relation_types,
+                    max_nodes=max_nodes,
+                    max_edges=max_edges,
+                    timeout=timeout,
+                )
             ),
             task_name=task_name,
             history=attribution_history,
@@ -218,20 +226,30 @@ def register_evidence_read_tools(
         """Find themes using only the configured document scope."""
         return await _bounded_attributed(
             settings,
-            search_themes_evidence(
-                store,
-                embedder,
-                query,
-                scope=settings.scope,
-                limit=min(limit, settings.max_hits),
-                support_limit=support_limit,
-                vector_store=vector_store,
-                settings=retrieval_settings,
-                timeout=timeout,
+            _schema_aware(
+                search_themes_evidence(
+                    store,
+                    embedder,
+                    query,
+                    scope=settings.scope,
+                    limit=min(limit, settings.max_hits),
+                    support_limit=support_limit,
+                    vector_store=vector_store,
+                    settings=retrieval_settings,
+                    timeout=timeout,
+                )
             ),
             task_name=task_name,
             history=attribution_history,
         )
+
+    @server.tool(
+        annotations=_READ_ONLY,
+        description=GET_SCHEMA,
+    )
+    async def get_schema() -> Annotated[CallToolResult, GraphSchema]:
+        """Return the schema currently stored in the graph."""
+        return await _bounded(settings, _schema_aware(require_stored_schema(store)))
 
 
 def register_history_read_tools(
@@ -479,6 +497,18 @@ def register_resource_read_tools(
         return bounded_value(
             settings.max_response_chars, {"schema": canonical, "warnings": warnings}
         )
+
+
+async def _schema_aware(operation: Any) -> Any:
+    """Await a schema-dependent read, turning schema errors into tool errors.
+
+    The message carries the declared names or the way to set a schema, so the
+    client can repair the call. Other failures keep their normal handling.
+    """
+    try:
+        return await operation
+    except (UnknownSchemaNameError, StoredSchemaMissingError) as exc:
+        raise ToolError(str(exc)) from None
 
 
 async def _bounded(settings: McpServerSettings, operation: Any) -> CallToolResult:

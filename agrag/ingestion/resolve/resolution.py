@@ -17,6 +17,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import MEMBER_OF_RELATION
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
@@ -67,6 +68,7 @@ SYSTEM_RELATION_TYPES = [
     HAS_ACTIVATION,
     "MATCHES",
     "RESOLVED_AS",
+    "KEEP_APART",
 ]
 
 
@@ -82,13 +84,18 @@ async def _already_decided_pairs(
     *,
     tracer: Tracer | None = None,
     job_id: UUID | str | None = None,
-) -> set[tuple[int, int]]:
-    """Count prior matches among candidates without changing pair selection.
+) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+    """Return index pairs already joined and index pairs kept apart.
 
     Only recording spans issue the database read. Read failures are recorded
     in the trace without changing comparisons or ingestion failure reports.
+
+    Returns:
+        The already decided pairs and the blocked pairs, each with the lower
+        index first.
     """
     decided: set[tuple[int, int]] = set()
+    blocked: set[tuple[int, int]] = set()
     indices_by_entity_pair: dict[tuple[str, str], set[tuple[int, int]]] = defaultdict(
         set
     )
@@ -107,13 +114,13 @@ async def _already_decided_pairs(
             else:
                 indices_by_entity_pair[(left, right)].add(pair)
     if not indices_by_entity_pair:
-        return decided
+        return decided, blocked
     pairs = [list(pair) for pair in sorted(indices_by_entity_pair)]
     with get_tracer(tracer).start_as_current_span(
         "agrag.resolution.decided_pairs"
     ) as span:
         if not span.is_recording():
-            return decided
+            return decided, blocked
         try:
             rows = await graph_store.execute_read(
                 fetch_decided_pairs_query(),
@@ -121,11 +128,15 @@ async def _already_decided_pairs(
             )
         except Exception as exc:  # noqa: BLE001
             record_swallowed_exception(exc)
-            return decided
+            return decided, blocked
     for row in rows:
         entity_pair = tuple(sorted((str(row.get("a_id")), str(row.get("b_id")))))
-        decided.update(indices_by_entity_pair.get(entity_pair, ()))
-    return decided
+        indices = indices_by_entity_pair.get(entity_pair, ())
+        if row.get("kind") == "block":
+            blocked.update(indices)
+        else:
+            decided.update(indices)
+    return decided, blocked
 
 
 @dataclass
@@ -279,6 +290,7 @@ async def resolve_batch(  # noqa: PLR0915
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     job_id: UUID | str | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
@@ -299,6 +311,8 @@ async def resolve_batch(  # noqa: PLR0915
         embedder: Embeds mention text for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Opens the phase spans and traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -416,6 +430,7 @@ async def resolve_batch(  # noqa: PLR0915
         candidates_by_index,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
         on_progress=on_progress,
@@ -429,7 +444,7 @@ async def resolve_batch(  # noqa: PLR0915
             for index, entity_id in persisted_ids.items()
         }
     )
-    decided = await _already_decided_pairs(
+    decided, blocked = await _already_decided_pairs(
         {
             **{index: entity.id for index, entity in exact_matches.items()},
             **persisted_ids,
@@ -446,6 +461,7 @@ async def resolve_batch(  # noqa: PLR0915
             similarity_by_pair=similarity_by_pair,
             chunk_ids_by_index=chunk_ids_by_index,
             already_decided_pairs=decided,
+            blocked_pairs=blocked,
         )
         if mentions
         else None
@@ -470,6 +486,7 @@ async def resolve_persisted(
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
 ) -> tuple[ResolutionResult, list[StageFailure]]:
@@ -483,6 +500,8 @@ async def resolve_persisted(
         embedder: Embeds entity names for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -525,10 +544,11 @@ async def resolve_persisted(
         candidate_indices,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
-    already_decided = await _already_decided_pairs(
+    already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(entities)},
         candidate_indices,
         graph_store,
@@ -542,6 +562,7 @@ async def resolve_persisted(
             index: set(entity.source_chunk_ids) for index, entity in enumerate(entities)
         },
         already_decided_pairs=already_decided,
+        blocked_pairs=blocked,
     )
     return result, failures
 
@@ -555,6 +576,7 @@ async def resolve_created(
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
 ) -> tuple[list[Entity], ResolutionResult, list[StageFailure]]:
@@ -572,6 +594,8 @@ async def resolve_created(
         embedder: Embeds entity names for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -667,10 +691,11 @@ async def resolve_created(
         peers_by_index,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
-    already_decided = await _already_decided_pairs(
+    already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(pool)},
         peers_by_index,
         graph_store,
@@ -687,6 +712,7 @@ async def resolve_created(
             index: set(entity.source_chunk_ids) for index, entity in enumerate(pool)
         },
         already_decided_pairs=already_decided,
+        blocked_pairs=blocked,
     )
     return pool, result, failures
 
@@ -697,7 +723,9 @@ async def resolve_among(
     embedder: Embedder,
     tracer: Tracer | None,
     max_llm_pairs: int,
+    schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    graph_store: GraphStore | None = None,
 ) -> ResolutionResult:
     """Resolve a fixed set of persisted entities by comparing same-label pairs.
 
@@ -707,7 +735,11 @@ async def resolve_among(
         embedder: Embeds entity names for fuzzy review.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         llm_concurrency: Maximum simultaneous verification requests.
+        graph_store: When set, blocks already stored for a pair keep it out
+            of the comparison.
 
     Returns:
         The resolver result, indexed like ``entities``.
@@ -726,14 +758,24 @@ async def resolve_among(
         {index: peers for index, peers in candidates_by_index.items() if peers},
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
+    blocked: set[tuple[int, int]] = set()
+    if graph_store is not None:
+        _, blocked = await _already_decided_pairs(
+            {index: entity.id for index, entity in enumerate(entities)},
+            candidates_by_index,
+            graph_store,
+            tracer=tracer,
+        )
     return await resolver.resolve(
         mentions,
         chunk_ids_by_index={
             index: set(entity.source_chunk_ids) for index, entity in enumerate(entities)
         },
+        blocked_pairs=blocked,
     )
 
 
@@ -744,6 +786,7 @@ def _build_resolver(
     embedder: Embedder,
     tracer: Tracer | None,
     max_llm_pairs: int,
+    schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
 ) -> Resolver:
@@ -751,7 +794,7 @@ def _build_resolver(
     comparators: list[Comparator] = [
         ExactMatch(),
         FuzzyMatch(),
-        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer),
+        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer, schema=schema),
     ]
     return Resolver(
         comparators=comparators,

@@ -83,13 +83,14 @@ from agrag.cypher.history import (
     decision_page_query,
     decision_status_query,
     find_task_query,
+    forget_task_read_keys_query,
     history_unique_constraints,
     set_event_id_query,
     store_request_result_query,
     support_source_read_keys_query,
     union_task_read_keys_query,
 )
-from agrag.cypher.scope import scope_parameters
+from agrag.cypher.scope import scope_parameters, visible_task_clause
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
@@ -142,6 +143,61 @@ def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> set[str]:
     return {key for outcome in outcomes if (key := outcome.document_key)}
 
 
+async def _add_source_provenance(
+    tx: GraphStoreTransaction,
+    *,
+    project_id: str,
+    task_name: str,
+    supports: Sequence[SupportInput],
+    read_keys: set[str],
+) -> None:
+    """Add what a task read, and what its cited work read, to its document list.
+
+    Event supports name a task and sequence. Decision supports name a decision
+    id, and the walk repeats over the decisions that those decisions cite until
+    no new id appears, so a citation cannot escape scope through an older task.
+    Cited work without a document list makes this task's list unknown too.
+    """
+    event_refs = [
+        {"task_name": item.task_name, "seq": item.seq}
+        for item in supports
+        if isinstance(item, EventSupportInput)
+    ]
+    decision_ids = {
+        item.decision_id for item in supports if isinstance(item, DecisionSupportInput)
+    }
+    keys = set(read_keys)
+    params = {"project_id": project_id, "task_name": task_name}
+    visited: set[str] = set()
+    while event_refs or (decision_ids - visited):
+        pending = sorted(decision_ids - visited)
+        visited.update(pending)
+        rows = await tx.execute_read(
+            support_source_read_keys_query(),
+            {
+                "project_id": project_id,
+                "event_refs": event_refs,
+                "decision_ids": pending,
+            },
+        )
+        if any(row["keys"] is None for row in rows):
+            await tx.execute_write(forget_task_read_keys_query(), params)
+            return
+        for row in rows:
+            keys.update(row["keys"])
+        event_refs = []
+        if pending:
+            cited = await tx.execute_read(
+                cited_decision_ids_query(),
+                {"project_id": project_id, "decision_ids": pending},
+            )
+            decision_ids.update(str(row["decision_id"]) for row in cited)
+    if keys:
+        await tx.execute_write(
+            union_task_read_keys_query(), {**params, "keys": sorted(keys)}
+        )
+
+
 class DecisionTraces:
     """Write and search durable decisions for one configured project."""
 
@@ -167,50 +223,6 @@ class DecisionTraces:
         self._scope = parse_document_scope(scope) if scope is not None else None
         self._schema_ready = False
         self._schema_lock = asyncio.Lock()
-
-    async def _source_read_keys(
-        self, tx: GraphStoreTransaction, supports: Sequence[SupportInput]
-    ) -> set[str]:
-        """Collect read keys recorded on the tasks behind cited supports.
-
-        Event supports name a task and sequence. Decision supports name a
-        decision id, and the walk repeats over the decisions that cite those
-        decisions until no new id appears, so a citation cannot escape scope
-        through an older task.
-        """
-        event_refs = [
-            {"task_name": item.task_name, "seq": item.seq}
-            for item in supports
-            if isinstance(item, EventSupportInput)
-        ]
-        decision_ids = {
-            item.decision_id
-            for item in supports
-            if isinstance(item, DecisionSupportInput)
-        }
-        keys: set[str] = set()
-        visited: set[str] = set()
-        while event_refs or (decision_ids - visited):
-            pending = sorted(decision_ids - visited)
-            visited.update(pending)
-            rows = await tx.execute_read(
-                support_source_read_keys_query(),
-                {
-                    "project_id": self._project_id,
-                    "event_refs": event_refs,
-                    "decision_ids": pending,
-                },
-            )
-            for row in rows:
-                keys.update(row["keys"] or [])
-            event_refs = []
-            if pending:
-                cited = await tx.execute_read(
-                    cited_decision_ids_query(),
-                    {"project_id": self._project_id, "decision_ids": pending},
-                )
-                decision_ids.update(str(row["decision_id"]) for row in cited)
-        return keys
 
     async def record_decision(
         self,
@@ -519,7 +531,9 @@ class DecisionTraces:
         )
         count_rows = await self._store.execute_read(decision_count_query(), scoped)
         if not rows:
-            task = await self._store.execute_read(find_task_query(), scoped)
+            task = await self._store.execute_read(
+                find_task_query(), {**scoped, "name": task_name}
+            )
             return DecisionPageLookup(found=bool(task) and bool(task[0]["visible"]))
         decisions = [_decision_from_row(row) for row in rows]
         count = int(count_rows[0]["count"])
@@ -610,17 +624,6 @@ class DecisionTraces:
         if not task_rows or not task_rows[0]["visible"]:
             raise _DecisionRefusedError(WriteErrorCode.TASK_NOT_FOUND)
         task = task_rows[0]
-        keys = _outcome_keys(fetched) | _outcome_keys(consulted)
-        keys |= await self._source_read_keys(tx, supports)
-        if keys:
-            await tx.execute_write(
-                union_task_read_keys_query(),
-                {
-                    "project_id": self._project_id,
-                    "task_name": task_name,
-                    "keys": sorted(keys),
-                },
-            )
         await tx.execute_write(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) "
@@ -674,6 +677,13 @@ class DecisionTraces:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_REQUIRED)
         support_props, currency_changed = await self.resolve_supports(
             tx, supports, fetched
+        )
+        await _add_source_provenance(
+            tx,
+            project_id=self._project_id,
+            task_name=task_name,
+            supports=supports,
+            read_keys=_outcome_keys(fetched) | _outcome_keys(consulted),
         )
         cited_versions = {
             (
@@ -1143,17 +1153,19 @@ class DecisionTraces:
     async def _event_support(
         self, tx: GraphStoreTransaction, source: EventSupportInput
     ) -> dict[str, Any]:
-        """Resolve an event only inside this project."""
+        """Resolve an event of a visible task inside this project."""
         rows = await tx.execute_read(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "project_id: $project_id, name: $name})"
             f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
             "seq: $seq}) "
+            f"WHERE {visible_task_clause('t')} "
             "RETURN e.id AS id, e.redacted_at AS redacted_at",
             {
                 "project_id": self._project_id,
                 "name": source.task_name,
                 "seq": source.seq,
+                **scope_parameters(self._scope),
             },
         )
         if not rows:

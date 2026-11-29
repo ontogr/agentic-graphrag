@@ -264,6 +264,13 @@ class TestErrors:
         assert _paths(error) == ["entities[1]"]
         assert "reserved label" in str(error)
 
+    def test_document_activation_is_reserved(self):
+        """The graph-owned DocumentActivation label is not an entity type name."""
+        error = _error({"entities": ["DocumentActivation"]})
+
+        assert _paths(error) == ["entities[0]"]
+        assert "reserved label" in str(error)
+
     def test_missing_patterns(self):
         """A relation with no patterns reports its own path."""
         error = _error({"entities": ["A"], "relations": [{"label": "R"}]})
