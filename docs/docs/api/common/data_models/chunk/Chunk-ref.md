@@ -87,8 +87,11 @@ contextual_text: str
 The text with its heading path above it, for embedding and reranking.
 
 A chunk whose body already carries the headings returns its text unchanged.
-Heading context is added only when the headings live in metadata, as with a
-table or a heading too long to fit in the body. Offsets do not change.
+Heading context is added only when headings live in metadata, as with a
+table or a heading too long to fit in the body. When only outer headings
+are missing, they go above the text. When a heading is missing below an
+inline one, the whole path goes above the text to keep its order. Offsets
+do not change.
 
 ## `created_at` \{#agrag-common-data_models-chunk-Chunk-created_at}
 

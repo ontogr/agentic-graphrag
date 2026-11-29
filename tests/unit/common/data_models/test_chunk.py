@@ -136,6 +136,17 @@ class TestContextualText:
 
         assert chunk.contextual_text == "Outer guide\n\nSetup\n\nbody text"
 
+    @pytest.mark.parametrize(
+        "text", ["Guide\n\nSetup\n\nbody text", "Guide\n\nbody text"]
+    )
+    def test_omitted_inner_heading_keeps_the_path_in_order(self, text: str) -> None:
+        """A heading left out below an inline one is not moved above it."""
+        middle = "Platform" if "Setup" in text else "Setup"
+        path = ["Guide", middle, "Setup"] if "Setup" in text else ["Guide", middle]
+        chunk = self._chunk(path, text=text, body_text="body text")
+
+        assert chunk.contextual_text == f"{' > '.join(path)}\n\n{text}"
+
     def test_keeps_non_ascii_headings(self) -> None:
         """Unicode headings pass through."""
         assert self._chunk(["日本語", "Café"]).section_label() == ("日本語 > Café")

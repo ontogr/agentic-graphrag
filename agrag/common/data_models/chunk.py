@@ -139,17 +139,22 @@ class Chunk(DataPoint):
         """The text with its heading path above it, for embedding and reranking.
 
         A chunk whose body already carries the headings returns its text unchanged.
-        Heading context is added only when the headings live in metadata, as with a
-        table or a heading too long to fit in the body. Offsets do not change.
+        Heading context is added only when headings live in metadata, as with a
+        table or a heading too long to fit in the body. When only outer headings
+        are missing, they go above the text. When a heading is missing below an
+        inline one, the whole path goes above the text to keep its order. Offsets
+        do not change.
         """
         headings = self.heading_path
         if headings and self.body_text != self.text:
             padded_text = f"\n\n{self.text}\n\n"
-            headings = [
+            missing = [
                 heading
                 for heading in headings
                 if f"\n\n{heading}\n\n" not in padded_text
             ]
+            if missing == headings[: len(missing)]:
+                headings = missing
         if not headings:
             return self.text
         label = " > ".join(_clean_heading(heading) for heading in headings)
