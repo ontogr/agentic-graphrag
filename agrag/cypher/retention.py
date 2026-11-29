@@ -44,9 +44,8 @@ def event_in_project_query() -> str:
 def event_supports_query() -> str:
     """List project decisions that cite an event support."""
     return (
-        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}})"
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id})"
         f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         "WHERE s.kind = 'event' AND s.event_id = $event_id "
         "RETURN DISTINCT d.id AS id"
@@ -75,9 +74,8 @@ def begin_redaction_query(*, copy_set: str = "") -> str:
         "SET e.payload = $marker, "
         "e.redacted_at = coalesce(e.redacted_at, $redacted_at), "
         "e.redaction_pending = true "
-        f"WITH e MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WITH e MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
         "WHERE d.id IN $decision_ids "
         "SET d.conclusion = '', d.rationale = '', d.assumptions = [], "
         "d.open_questions = [], d.supersession_explanation = null, "
@@ -115,9 +113,8 @@ def clear_redaction_query() -> str:
     return (
         f"MATCH (e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $event_id}) SET e.redaction_pending = null "
-        f"WITH e MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WITH e MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
         "WHERE d.id IN $decision_ids "
         "SET d.redaction_pending = null "
         "RETURN count(d) AS cleared"
@@ -127,9 +124,8 @@ def clear_redaction_query() -> str:
 def dependent_decisions_query() -> str:
     """List decisions that cite one of the given decisions as a support."""
     return (
-        f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}})"
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id})"
         f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         "WHERE s.kind = 'decision' AND s.target_decision_id IN $decision_ids "
         "RETURN DISTINCT d.id AS id"
@@ -187,10 +183,8 @@ def task_dependent_decisions_query() -> str:
 def flag_decisions_query() -> str:
     """Flag only explicitly matched same-project decisions for review."""
     return (
-        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        f"project_id: $project_id}})-[:{_MADE}]->"
-        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "id: $decision_id}) "
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $decision_id}) "
         "SET d.review_state = 'needs_review', d.review_reason = 'source_removed', "
         "d.review_pending = true "
         "WITH d "

@@ -434,3 +434,49 @@ class TestHistoryRetention:
         assert partial.decision.review_state is ReviewState.NEEDS_REVIEW
         assert not dependent.recorded
         assert dependent.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
+
+    async def test_redaction_reaches_decisions_kept_after_their_task_is_deleted(
+        self, store, project
+    ):
+        """Kept decisions are redacted even after their task is deleted."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("kept-owner", "owner work")
+        await tasks.create_task("downstream", "downstream work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="RETAINED-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        kept = await history.record_decision(
+            "kept-owner",
+            "kept",
+            "RETAINED-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        dependent = await history.record_decision(
+            "downstream",
+            "later",
+            "DOWNSTREAM-CONCLUSION",
+            "reason",
+            supports=[DecisionSupportInput(decision_id=str(kept.decision.id))],
+        )
+        assert kept.recorded and dependent.recorded
+        retention = HistoryRetention(store, project, "agent")
+        deleted = await retention.delete_task("kept-owner", include_decisions=False)
+
+        result = await retention.redact_event(str(event.event.id))
+        kept_rows = await store.execute_read(
+            "MATCH (d:Decision {id: $id}) RETURN d.conclusion AS conclusion",
+            {"id": str(kept.decision.id)},
+        )
+        dependent_after = await history.get_decision(dependent.decision.id)
+
+        assert deleted.recorded
+        assert result.recorded
+        assert {str(kept.decision.id), str(dependent.decision.id)} <= set(
+            result.affected_decision_ids
+        )
+        assert kept_rows[0]["conclusion"] == ""
+        assert dependent_after.decision is not None
+        assert dependent_after.decision.conclusion == ""
