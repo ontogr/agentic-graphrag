@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import uuid4
 
+import jsonschema
 import pytest
 
 from agrag.common.data_models.client_work import (
@@ -411,3 +412,13 @@ class TestClientModelWork:
         assert len(refused.errors) == 1
         after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         assert after.remaining + len(after.items) == total_before - 1
+
+    async def test_output_schema_accepts_a_proposed_new_type(self, env: _Env) -> None:
+        """A client can propose an entity type the schema does not declare."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("proposal"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        proposal = {"proposed_entities": [{"label": "Vendor", "text": "Ada"}]}
+        assert jsonschema.Draft202012Validator(batch.output_schema).is_valid(proposal)
