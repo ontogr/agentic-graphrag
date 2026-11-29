@@ -408,6 +408,13 @@ async def _leg_outcome(
                 scope,
                 support_limit,
                 schema=schema,
+                # A node can keep a label from a parent link that the schema no
+                # longer has, so the match is rechecked against the hierarchy.
+                allowed=frozenset(
+                    entity.label
+                    for entity in schema.entities
+                    if {entity.label, *schema.ancestors(entity.label)} & set(labels)
+                ),
                 timeout=timeout,
             )
         except Exception:
@@ -853,13 +860,15 @@ async def _load_visible(
     support_limit: int,
     *,
     schema: GraphSchema,
+    allowed: frozenset[str] | None = None,
     timeout: float | None = None,
 ) -> dict[str, _Visible]:
     """Return visible entities that have a passage in scope, with their support.
 
     An entity with no passage in scope is left out. An entity whose leaf label
     has no declared type or retained ancestor is hidden entirely, so none of
-    its rows contribute support. A resolved entity has no merge key: its stored
+    its rows contribute support. With ``allowed``, an entity that shows as any
+    other type is hidden too. A resolved entity has no merge key: its stored
     type is used instead and its members' passages provide the support.
     """
     ids = sorted(set(entity_ids))
@@ -888,7 +897,7 @@ async def _load_visible(
             else:
                 continue
             label = schema.visible_type(leaf)
-            if label is None:
+            if label is None or (allowed is not None and label not in allowed):
                 continue
             entry = _Visible(
                 name=str(entity.get("name", "")),

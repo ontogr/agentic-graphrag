@@ -5,7 +5,7 @@ import inspect
 import json
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
@@ -16,7 +16,7 @@ from agrag.common.data_models.community import (
     MEMBER_OF_RELATION,
     Community,
 )
-from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.entity import Entity, leaf_label_of_merge_key
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.relation import Relation
 from agrag.common.data_models.stage_failure import StageFailure
@@ -25,7 +25,10 @@ from agrag.common.validation import (
     require_positive_batch_size,
     require_positive_max_concurrency,
 )
-from agrag.cypher.community_write import delete_communities_batch_query
+from agrag.cypher.community_write import (
+    delete_communities_batch_query,
+    member_merge_keys_query,
+)
 from agrag.cypher.relations import fetch_all_relations_query_cursor
 from agrag.cypher.vector_targets import community_ids_query
 from agrag.embedding.base import Embedder
@@ -52,7 +55,7 @@ WeightedEdge = tuple[str, str, float, str]
 
 def _stamp_report_inputs(
     communities: list[Community],
-    entities_by_id: dict[UUID, Entity],
+    labels_by_id: Mapping[UUID, str],
     edges: list[WeightedEdge],
 ) -> None:
     """Record the entity and relation types used to build each report.
@@ -62,28 +65,26 @@ def _stamp_report_inputs(
 
     Args:
         communities: The communities to stamp, mutated in place.
-        entities_by_id: The loaded members, keyed by id.
+        labels_by_id: The entity type of each known member, keyed by id.
         edges: The current-schema edges used for detection.
     """
     for community in communities:
         members = {str(member_id) for member_id in community.member_ids}
         community.member_types = sorted(
             {
-                entities_by_id[member_id].label
+                labels_by_id[member_id]
                 for member_id in community.member_ids
-                if member_id in entities_by_id
+                if member_id in labels_by_id
             }
         )
         internal = [edge for edge in edges if edge[0] in members and edge[1] in members]
         community.relation_types = sorted({edge[3] for edge in internal})
         triples: set[str] = set()
         for source, target, _weight, relation in internal:
-            source_entity = entities_by_id.get(UUID(source))
-            target_entity = entities_by_id.get(UUID(target))
-            if source_entity is not None and target_entity is not None:
-                triples.add(
-                    json.dumps([source_entity.label, relation, target_entity.label])
-                )
+            source_label = labels_by_id.get(UUID(source))
+            target_label = labels_by_id.get(UUID(target))
+            if source_label is not None and target_label is not None:
+                triples.add(json.dumps([source_label, relation, target_label]))
         community.endpoint_triples = sorted(triples)
 
 
@@ -444,7 +445,11 @@ async def generate_community_reports(  # noqa: PLR0915
     resolved_tracer = get_tracer(tracer)
     require_positive_batch_size(batch_size)
     require_positive_max_concurrency(max_concurrency)
-    _stamp_report_inputs(communities, entities_by_id, edges or [])
+    _stamp_report_inputs(
+        communities,
+        {entity_id: entity.label for entity_id, entity in entities_by_id.items()},
+        edges or [],
+    )
 
     llm_candidates = []
     for community in communities:
@@ -831,6 +836,24 @@ async def _write_communities(
         error_policy=ErrorPolicy.SKIP,
         tracer=tracer,
     )
+    # The report reads only some members, but theme search must know the type of
+    # every member and relation to hide a report after the schema changes.
+    member_ids = [
+        str(member_id)
+        for community in communities
+        for member_id in community.member_ids
+    ]
+    labels_by_id: dict[UUID, str] = {}
+    for start in range(0, len(member_ids), _WRITE_BATCH_SIZE):
+        rows = await graph_store.execute_read(
+            member_merge_keys_query(),
+            {"member_ids": member_ids[start : start + _WRITE_BATCH_SIZE]},
+        )
+        for row in rows:
+            labels_by_id[UUID(str(row["id"]))] = leaf_label_of_merge_key(
+                str(row["merge_key"])
+            )
+    _stamp_report_inputs(communities, labels_by_id, edges)
     failures += await embed_communities(
         communities,
         embedder=embedder,
