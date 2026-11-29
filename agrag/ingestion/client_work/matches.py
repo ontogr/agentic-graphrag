@@ -282,7 +282,7 @@ async def apply_match_verdict(  # noqa: PLR0911
         ]
         if len(member_list) != 2:
             return _outcome(item_id, ItemStatus.STALE, "an endpoint no longer exists")
-        await write_matches_and_rebuild(
+        written = await write_matches_and_rebuild(
             [
                 MatchDecision(
                     entity_a_id=a_id,
@@ -298,6 +298,12 @@ async def apply_match_verdict(  # noqa: PLR0911
             members=member_list,
             llm_enabled=False,
         )
+        if written.refused_decisions:
+            return _outcome(
+                item_id,
+                ItemStatus.FAILED,
+                "the match would join entities kept apart",
+            )
     elif result.verdict == "no_match":
         await write_model_blocks(graph_store, [(a_id, b_id)])
 

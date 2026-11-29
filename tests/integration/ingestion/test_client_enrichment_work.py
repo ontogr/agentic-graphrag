@@ -28,6 +28,7 @@ from agrag.ingestion.client_work.matches import (
     store_unverified_matches,
 )
 from agrag.ingestion.community import generate_community_reports
+from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge
 from tests.integration._backend import build_test_store
 
@@ -361,4 +362,47 @@ class TestClientEnrichmentWork:
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_refused_match_is_not_reported_as_applied(self) -> None:
+        """A match that keep-apart rules refuse fails and writes no edge."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await write_model_blocks(store, [(first.id, second.id)])
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+            items = await list_pending_matches(store, limit=10)
+            outcome = await apply_match_verdict(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={"verdict": "match", "reasoning": "same person"},
+                schema=_schema(label),
+            )
+            assert outcome["status"] == "failed"
+            rows = await store.execute_read(
+                "MATCH (a)-[m:MATCHES]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids RETURN count(m) AS matches",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert rows[0]["matches"] == 0
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.execute_write("MATCH (n:MatchBlock) DETACH DELETE n")
             await store.close()
