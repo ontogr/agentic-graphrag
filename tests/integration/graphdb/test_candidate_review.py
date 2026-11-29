@@ -586,6 +586,249 @@ class TestCandidateReview:
         finally:
             await store.close()
 
+    async def test_batch_relation_connects_to_entity_converted_in_same_run(
+        self,
+    ) -> None:
+        """A relation naming an entity approved with it links to that entity."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+            assert approval.outcome.skipped == {}
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": approval.patch.additions["entities"],
+                    "relations": approval.patch.additions["relations"],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+
+            converted = await graph.convert_candidates(approval.patch)
+
+            assert (
+                converted.converted_entities,
+                converted.created_relations,
+                converted.skipped,
+            ) == (1, 1, {})
+            edges = await store.execute_read(
+                "MATCH (a:_Node {id: $acme})-[r:SUPPLIES_PART]->"
+                "(c:_Node:Component) "
+                "RETURN c.id AS target, r.source_chunk_ids AS evidence",
+                {"acme": str(acme_id)},
+            )
+            assert edges == [{"target": str(rotor.id), "evidence": [str(chunk_id)]}]
+
+            repeated = await graph.convert_candidates(approval.patch)
+
+            assert (repeated.converted_entities, repeated.created_relations) == (0, 0)
+            edge_count = await store.execute_read(
+                "MATCH ()-[r:SUPPLIES_PART]->() RETURN count(r) AS count"
+            )
+            assert edge_count == [{"count": 1}]
+        finally:
+            await store.close()
+
+    async def test_relation_waits_for_its_entity_then_uses_the_stored_owner(
+        self,
+    ) -> None:
+        """A relation converted before its entity connects once the entity exists."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id, acme_id = uuid4(), uuid4()
+        rotor = CandidateRecord(
+            kind="entity",
+            label="Component",
+            text="Rotor",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        supplies = CandidateRecord(
+            kind="relation",
+            label="SUPPLIES_PART",
+            source_entity_id=acme_id,
+            source_label="Organization",
+            source_text="Acme",
+            target_text="Rotor",
+            target_label="Component",
+            reason="proposed_type",
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}}), "
+                "(a:_Node:Organization {id: $acme, name: 'Acme', "
+                "merge_key: 'Organization:acme', merge_count: 1, "
+                "source_chunk_ids: []})",
+                {"chunk": str(chunk_id), "acme": str(acme_id)},
+            )
+            await store.upsert_candidates([rotor, supplies])
+            approval = await approve_candidates(
+                store,
+                DEFAULT_SCHEMA,
+                ids=[rotor.id, supplies.id],
+                type_descriptions={
+                    "entity": {"Component": "A part that a supplier makes."},
+                    "relation": {"SUPPLIES_PART": "A supplier provides a part."},
+                },
+            )
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": approval.patch.additions["entities"],
+                    "relations": approval.patch.additions["relations"],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+            relation_only = approval.patch.model_copy(
+                update={"candidate_ids": [supplies.id]}
+            )
+            entity_only = approval.patch.model_copy(
+                update={"candidate_ids": [rotor.id]}
+            )
+
+            waiting = await graph.convert_candidates(relation_only)
+
+            assert waiting.skipped == {str(supplies.id): "endpoint_missing"}
+            states = await store.execute_read(
+                "MATCH (c:Candidate {id: $id}) RETURN c.state AS state",
+                {"id": str(supplies.id)},
+            )
+            assert states == [{"state": "approved"}]
+
+            entity = await graph.convert_candidates(entity_only)
+            assert entity.converted_entities == 1
+
+            connected = await graph.convert_candidates(relation_only)
+
+            assert (connected.created_relations, connected.skipped) == (1, {})
+            edges = await store.execute_read(
+                "MATCH (a:_Node {id: $acme})-[r:SUPPLIES_PART]->"
+                "(c:_Node:Component) RETURN c.id AS target",
+                {"acme": str(acme_id)},
+            )
+            assert edges == [{"target": str(rotor.id)}]
+        finally:
+            await store.close()
+
+    async def test_batch_property_sets_value_on_entity_converted_in_same_run(
+        self,
+    ) -> None:
+        """A property whose holder is approved with it lands on that entity."""
+        store = build_test_store()
+        await store.connect()
+        chunk_id = uuid4()
+        grace = CandidateRecord(
+            kind="entity",
+            label="Person",
+            text="Grace",
+            reason="entity_band",
+            confidence=0.4,
+            chunk_id=chunk_id,
+        )
+        score = CandidateRecord(
+            kind="property",
+            label="review_score",
+            text="42",
+            source_text="Grace",
+            source_label="Person",
+            reason="property",
+            confidence=0.7,
+            chunk_id=chunk_id,
+        )
+        try:
+            await store.execute_write(
+                f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
+                {"chunk": str(chunk_id)},
+            )
+            await store.upsert_candidates([grace, score])
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, ids=[grace.id, score.id]
+            )
+            assert approval.outcome.skipped == {}
+            assert approval.patch is not None
+            updated_schema = load_schema(
+                {
+                    "entities": [
+                        {
+                            "label": "Person",
+                            "override": True,
+                            "properties": {"review_score": {"type": "integer"}},
+                        }
+                    ],
+                    "relations": [],
+                },
+                extends=DEFAULT_SCHEMA,
+            )
+            graph = await Graph.open(
+                schema=updated_schema,
+                graph_store=store,
+                embedder=_ReviewEmbedder(),
+                extractor=_ReviewExtractor(),
+            )
+
+            converted = await graph.convert_candidates(approval.patch)
+
+            assert (converted.converted_entities, converted.set_properties) == (1, 1)
+            values = await store.execute_read(
+                "MATCH (e:_Node:Person {id: $id}) RETURN e.review_score AS score",
+                {"id": str(grace.id)},
+            )
+            assert values == [{"score": 42}]
+
+            repeated = await graph.convert_candidates(approval.patch)
+
+            assert (repeated.converted_entities, repeated.set_properties) == (0, 0)
+        finally:
+            await store.close()
+
     async def test_batch_approval_keeps_properties_and_prefers_stored_entities(
         self,
     ) -> None:

@@ -626,12 +626,11 @@ async def _resolve_endpoints(  # noqa: PLR0912
                 schema,
                 expected_type=expected_type,
             )
-            # A relation may name an entity that this call approves but that
-            # conversion has not created yet.
+            # A relation or property may name an entity that this call approves
+            # but that conversion has not created yet.
             if (
                 reason == "endpoint_unresolved"
                 and entity_id is None
-                and record.kind == "relation"
                 and (expected_type, normalize_text(text or "")) in proposed
             ):
                 reason = None
