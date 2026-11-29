@@ -80,6 +80,7 @@ def begin_redaction_query(*, copy_set: str = "") -> str:
         "SET d.conclusion = '', d.rationale = '', d.assumptions = [], "
         "d.open_questions = [], d.supersession_explanation = null, "
         "d.rejection_reason = null, d.redaction_pending = true, "
+        "d.redacted_at = coalesce(d.redacted_at, $redacted_at), "
         "d.review_state = 'needs_review', d.review_reason = 'source_removed', "
         "d.review_pending = true "
         f"{copy_set + ' ' if copy_set else ''}"
@@ -136,8 +137,7 @@ def requests_linked_query(link: str) -> str:
     """Find request records linked to a redacted event or decision.
 
     Args:
-        link: The property that holds the subject id. Either ``event_id`` or
-            ``decision_id``; validated before it is interpolated.
+        link: The property that holds the subject id.
 
     Returns:
         Parameterized Cypher expecting ``$project_id`` and ``$value``.
@@ -146,8 +146,18 @@ def requests_linked_query(link: str) -> str:
     return (
         f"MATCH (r:{_REQUEST} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}}) WHERE r.{safe} = $value "
+        f"OR (r.{safe} IS NULL AND r.result_json CONTAINS $value) "
         "RETURN r.id AS id, r.operation AS operation, "
-        "r.result_json AS result_json"
+        f"r.result_json AS result_json, r.{safe} AS subject_id"
+    )
+
+
+def decision_redaction_query() -> str:
+    """Find the redaction timestamp for a decision in this project."""
+    return (
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $decision_id}) "
+        "RETURN d.redacted_at AS redacted_at"
     )
 
 
@@ -237,7 +247,8 @@ def delete_task_requests_query() -> str:
     """Delete the replay records written by one task."""
     return (
         f"MATCH (r:{_REQUEST} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "project_id: $project_id, task_id: $task_id}) "
+        "project_id: $project_id}) "
+        "WHERE r.task_id = $task_id OR r.id IN $unlinked_ids "
         "DETACH DELETE r RETURN count(r) AS deleted"
     )
 

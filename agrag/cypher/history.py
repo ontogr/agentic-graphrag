@@ -441,7 +441,7 @@ def claim_request_query() -> str:
         Parameterized Cypher expecting ``$project_id``, ``$request_id``, ``$id``,
         ``$operation`` and ``$payload_sha256``. Returns the stored digest,
         ``result_json`` (null when this call created the claim), and whether the
-        linked event or decision has a redaction in progress.
+        linked event or decision has been redacted.
     """
     return (
         f"MERGE (r:{_REQUEST} "
@@ -454,8 +454,9 @@ def claim_request_query() -> str:
         f"OPTIONAL MATCH (d:{_DECISION} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.decision_id}}) "
         "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json, "
-        "coalesce(e.redaction_pending, false) AS event_pending, "
-        "coalesce(d.redaction_pending, false) AS decision_pending"
+        "r.task_id AS task_id, "
+        "e.redacted_at IS NOT NULL AS event_redacted, "
+        "d.redacted_at IS NOT NULL AS decision_redacted"
     )
 
 

@@ -78,7 +78,7 @@ from agrag.cypher.history import (
 from agrag.decisions import DecisionTraces, _decision_from_row
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
-from agrag.history.retention import REDACTION_MARKER, redact_stored_result
+from agrag.history.retention import _replay_result_json
 
 
 MAX_PAYLOAD_CHARACTERS = 32_000
@@ -690,11 +690,9 @@ class ConversationHistory:
         if claim["payload_sha256"] != digest:
             raise _WriteRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
         if claim["result_json"] is not None:
-            result_json = claim["result_json"]
-            if claim["event_pending"] or claim["decision_pending"]:
-                result_json = redact_stored_result(
-                    operation, result_json, REDACTION_MARKER
-                )
+            result_json = await _replay_result_json(
+                tx, self._project_id, operation, claim
+            )
             return result_type.model_validate_json(result_json)
         result = await effect(tx)
         task_id = None
