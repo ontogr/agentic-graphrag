@@ -93,7 +93,7 @@ class ExtractionSettings(BaseSettings):
     escalation_budget: _Score | Literal["all"] = 0.2
     min_escalation_words: int = Field(default=8, ge=0)
     candidates_enabled: bool = True
-    client_work: bool = Field(default=False, exclude=True)
+    client_work: bool = False
 
     @model_validator(mode="after")
     def _validate_floors(self) -> "ExtractionSettings":
