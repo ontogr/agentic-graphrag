@@ -34,7 +34,7 @@ See [Loading documents](../concepts/loading.mdx) and [Ingest documents](../guide
 - Sections are packed into chunks in reading order. A small chunk carries on into the next section, so short sections do not each become a tiny chunk.
 - A table that fits stays whole. A larger table is split into groups of rows that each repeat the header row, and tables never share a chunk with running text.
 - A chunk records its heading path, the sections it covers, and its position as character offsets or as page positions.
-- The heading path is placed in front of the chunk text when the chunk is embedded. Consecutive chunks are linked in reading order.
+- The heading path is placed in front of the chunk text when the chunk is embedded, and keyword search and the reranker read it too. Consecutive chunks are linked in reading order.
 - Each chunk is stamped with the chunker and its settings. A document is chunked again when those settings change.
 
 See [Chunking](../concepts/chunking.mdx) and [Configure chunking](../guides/configure-chunking.mdx).

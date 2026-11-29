@@ -119,7 +119,7 @@ on_progress = on_progress
 ## `resolve` \{#agrag-ingestion-resolve-resolver-Resolver-resolve}
 
 ```python
-resolve(entities:list[ExtractedEntity], *, neighbors_by_index:dict[int, list[str]] | None = None, similarity_by_pair:dict[tuple[int, int], float] | None = None, chunk_ids_by_index:dict[int, set[UUID]] | None = None, already_decided_pairs:set[tuple[int, int]] | None = None) -> ResolutionResult
+resolve(entities:list[ExtractedEntity], *, neighbors_by_index:dict[int, list[str]] | None = None, similarity_by_pair:dict[tuple[int, int], float] | None = None, chunk_ids_by_index:dict[int, set[UUID]] | None = None, already_decided_pairs:set[tuple[int, int]] | None = None, blocked_pairs:set[tuple[int, int]] | None = None) -> ResolutionResult
 ```
 
 Resolve entity groups and retain each confirmed non-exact match.
@@ -143,6 +143,8 @@ Resolve entity groups and retain each confirmed non-exact match.
 - **chunk_ids_by_index** (<code>dict\[int, set\[UUID\]\] | None</code>) – Actual source chunks per mention or persisted entity.
   Omitted entries mean unknown; None uses mention chunk ids.
 - **already_decided_pairs** (<code>set\[tuple\[int, int\]\] | None</code>) – Previously joined pairs to count, not skip.
+- **blocked_pairs** (<code>set\[tuple\[int, int\]\] | None</code>) – Pairs with a keep apart block, excluded from every
+  comparison tier.
 
 **Returns:**
 

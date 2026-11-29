@@ -19,6 +19,9 @@ The result of fetching one evidence id.
 - [**title**](#agrag-common-data_models-evidence-FetchOutcome-title) (<code>str | None</code>) – Stored document title, when readable.
 - [**uri**](#agrag-common-data_models-evidence-FetchOutcome-uri) (<code>str | None</code>) – Valid HTTP(S) source URL, when available.
 - [**location**](#agrag-common-data_models-evidence-FetchOutcome-location) (<code>[EvidenceLocation](EvidenceLocation.md) | None</code>) – Passage location, including page provenance when available.
+- [**heading_path**](#agrag-common-data_models-evidence-FetchOutcome-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the
+  innermost. For a span, the headings of the chunk where the range
+  starts. Empty when there are none.
 - [**content_hash**](#agrag-common-data_models-evidence-FetchOutcome-content_hash) (<code>str | None</code>) – The full content hash of the version the text came from.
 - [**status_of_version**](#agrag-common-data_models-evidence-FetchOutcome-status_of_version) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether that version is current, when text is
   returned.
@@ -68,6 +71,12 @@ document_key: str | None = None
 
 ```python
 evidence_id: str
+```
+
+## `heading_path` \{#agrag-common-data_models-evidence-FetchOutcome-heading_path}
+
+```python
+heading_path: list[str] = Field(default_factory=list)
 ```
 
 ## `location` \{#agrag-common-data_models-evidence-FetchOutcome-location}

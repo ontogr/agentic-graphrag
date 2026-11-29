@@ -14,6 +14,8 @@ A visible passage that supports an entity or a relation.
 - [**evidence_id**](#agrag-common-data_models-entity_search-SupportingPassage-evidence_id) (<code>str</code>) – The evidence id of the passage. Fetch it to read the text.
 - [**document_key**](#agrag-common-data_models-entity_search-SupportingPassage-document_key) (<code>str</code>) – The key of the document the passage belongs to.
 - [**location**](#agrag-common-data_models-entity_search-SupportingPassage-location) (<code>[EvidenceLocation](../evidence/EvidenceLocation.md)</code>) – The offsets or pages of the passage.
+- [**heading_path**](#agrag-common-data_models-entity_search-SupportingPassage-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the
+  innermost. Empty when the passage has none.
 
 ## `document_key` \{#agrag-common-data_models-entity_search-SupportingPassage-document_key}
 
@@ -25,6 +27,12 @@ document_key: str
 
 ```python
 evidence_id: str
+```
+
+## `heading_path` \{#agrag-common-data_models-entity_search-SupportingPassage-heading_path}
+
+```python
+heading_path: list[str] = Field(default_factory=list)
 ```
 
 ## `location` \{#agrag-common-data_models-entity_search-SupportingPassage-location}

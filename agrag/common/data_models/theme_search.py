@@ -18,6 +18,18 @@ from agrag.common.data_models.evidence import (
 )
 
 
+class ThemeEntity(BaseModel):
+    """A member entity of a theme, with its effective schema type.
+
+    Attributes:
+        name: The entity name as it appears in a visible passage.
+        type: The entity's own declared type, or its nearest declared parent.
+    """
+
+    name: str
+    type: str
+
+
 class ThemeHit(BaseModel):
     """One theme found by theme search.
 
@@ -26,15 +38,15 @@ class ThemeHit(BaseModel):
         score: The vector similarity of the query to the community report
             embedding. An ordering value. Higher scores rank first. It is not a
             confidence, and it is not a probability that the theme is relevant.
-        entities: Up to five names of member entities that a visible in-scope
-            passage mentions.
+        entities: Up to five member entities that a visible in-scope passage
+            mentions, each with its name and effective type.
         passages: Visible in-scope passages that mention member entities, best
             first. Each passage is an evidence id. Fetch it to read the text.
     """
 
     theme_id: str
     score: float
-    entities: list[str] = Field(default_factory=list)
+    entities: list[ThemeEntity] = Field(default_factory=list)
     passages: list[SupportingPassage] = Field(default_factory=list)
 
 

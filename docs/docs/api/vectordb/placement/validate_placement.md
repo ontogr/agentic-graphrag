@@ -6,15 +6,16 @@ sidebar_label: validate_placement
 # `agrag.vectordb.placement.validate_placement` \{#agrag-vectordb-placement-validate_placement}
 
 ```python
-validate_placement(graph_store:GraphStore, *, vector_store:VectorStore | None, dimensions:int, distance:Distance, write:bool, check_embedding:bool = True) -> None
+validate_placement(graph_store:GraphStore, *, vector_store:VectorStore | None, dimensions:int, distance:Distance, embedding_model:str, probe_vector:list[float], write:bool) -> None
 ```
 
-Compare placement, creating it on first open only when write is true.
+Compare the graph's placement with the embedder used to open it.
 
-The store and collection prefix always have to match. Dimensions and
-distance describe the embedding, so they are compared only when
-`check_embedding` is true. A reader that checks the embedding on each
-search can leave that check to the search.
+The store, collection prefix, dimensions, distance, and embedding model
+name must all match a recorded placement, and the recorded probe vector
+must agree with the embedder's output for `PROBE_TEXT`. A graph that
+holds vectors but has no placement is refused. A graph without vectors may
+claim the identity when `write` is true.
 
 **Parameters:**
 
@@ -23,9 +24,11 @@ search can leave that check to the search.
   indexes.
 - **dimensions** (<code>int</code>) – The dimensions of the embedding in use.
 - **distance** (<code>[Distance](../../common/data_models/vector_record/Distance.md)</code>) – The distance metric of the embedding in use.
-- **write** (<code>bool</code>) – Whether to record the placement when the graph has none.
-- **check_embedding** (<code>bool</code>) – Whether to compare dimensions and distance.
+- **embedding_model** (<code>str</code>) – Name of the embedding model in use.
+- **probe_vector** (<code>list\[float\]</code>) – This embedder's embedding of `PROBE_TEXT`.
+- **write** (<code>bool</code>) – Whether to record the placement on an empty graph.
 
 **Raises:**
 
-- <code>[VectorPlacementError](../errors/VectorPlacementError.md)</code> – Store, prefix, dimensions or distance differ.
+- <code>[VectorPlacementError](../errors/VectorPlacementError.md)</code> – A field or the probe differs from the stored
+  placement, or the graph has content without a placement record.

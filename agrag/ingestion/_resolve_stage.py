@@ -88,6 +88,7 @@ async def resolve_stage(
         embedder=ctx.embedder,
         vector_store=ctx.vector_store,
         entity_labels=[entity.label for entity in graph_schema.entities],
+        schema=graph_schema,
         tracer=ctx.tracer,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,

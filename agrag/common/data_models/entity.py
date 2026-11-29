@@ -10,6 +10,18 @@ from agrag.common.data_models.graph_record import NodeRecord
 from agrag.common.text import normalize_text
 
 
+def leaf_label_of_merge_key(merge_key: str) -> str:
+    """Return the label that prefixes a merge key, the entity's own type.
+
+    Args:
+        merge_key: A stored ``label:normalized name`` merge key.
+
+    Returns:
+        The leaf label before the first colon.
+    """
+    return merge_key.partition(":")[0]
+
+
 class Entity(DataPoint):
     """A permanent mention-level node, never destroyed once written.
 

@@ -338,7 +338,7 @@ class TestFallback:
             from agrag.llm.baml_client import b as client  # noqa: PLC0415
 
             return await client.SummarizeCommunities(
-                communities=[], baml_options=options
+                communities=[], type_descriptions=[], baml_options=options
             )
 
         await call_with_retry(

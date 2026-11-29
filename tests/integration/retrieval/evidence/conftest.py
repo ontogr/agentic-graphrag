@@ -1,8 +1,8 @@
 """Fixtures for the evidence integration tests.
 
 Each test gets its own store with the authored corpus under keys that carry a
-per-test run id. On Neo4j tests share one database, so teardown deletes the nodes
-under those keys. On FalkorDB each test also gets its own graph.
+per-test run id. On Neo4j the container is removed at teardown; on FalkorDB the
+test's graph is dropped.
 """
 
 from collections.abc import AsyncGenerator

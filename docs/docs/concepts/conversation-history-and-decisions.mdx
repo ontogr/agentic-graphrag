@@ -75,7 +75,7 @@ Review spreads in batches. `continue_decision_review` moves queued decisions one
 
 A flag means that someone should look again. It does not mean that the decision is false. A reviewer clears the flag in one of three ways.
 
-- `reaffirm_decision` confirms the decision with the current text of its documents. The write is refused with `cannot_revalidate` when the cited text has changed since the decision was recorded.
+- `reaffirm_decision` confirms the decision after you fetch the current version of each document it cites and cite those documents again. It compares document versions, not the text of the passages. The write is refused with `cannot_revalidate` when a cited document is not live or no current fetch matches it, the review is incomplete, a decision that it depends on is not active and clear, or the new evidence cites other documents.
 - `supersede_decision` records a new revision that cites the current text.
 - `reject_decision` retires the decision. Its review state becomes `clear`.
 

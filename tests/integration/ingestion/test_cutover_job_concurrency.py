@@ -472,10 +472,11 @@ class TestCutoverJobLeaseLifetime:
         key = f"cutover-slow-{uuid4().hex}"
         seen: dict[str, str] = {}
         resumed: list[str] = []
+        ttl_seconds = 5
 
         async def slow_write(job_id: Any) -> None:
             seen["job_id"] = str(job_id)
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(ttl_seconds + 1)
             resumed.extend(await resume_incomplete_jobs(store))
 
         async def cleanup(
@@ -487,15 +488,13 @@ class TestCutoverJobLeaseLifetime:
             return None
 
         try:
-            await store.ensure_unique_constraint(
-                label=CUTOVER_JOB_LABEL, properties=["document_key"]
-            )
+            await store.setup_constraints()
             await run_cutover_job(
                 verb="add",
                 document_key=key,
                 affected_entity_ids=[],
                 graph_store=store,
-                settings=CutoverJobSettings(lease_ttl_seconds=1),
+                settings=CutoverJobSettings(lease_ttl_seconds=ttl_seconds),
                 pending_write=slow_write,
                 cleanup=cleanup,
                 deferred=DeferredWrites(),
@@ -544,7 +543,7 @@ class TestCutoverJobLeaseLifetime:
             score=0.98,
             decided_at=datetime.now(UTC),
         )
-        ttl_seconds = 3
+        ttl_seconds = 10
         compute = resolved_entities.compute_resolved_entity
 
         async def slow_compute(*args: Any, **kwargs: Any) -> ResolvedEntity:

@@ -19,6 +19,7 @@ from pytest import MonkeyPatch
 from agrag.agents.build import build_agent
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
 from agrag.common.data_models.decision import EventSupportInput
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.task import (
     EventKind,
     StepResultBasis,
@@ -29,9 +30,12 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory, HistoryRetention
 from tests.integration._backend import build_test_store
+from tests.integration._schema_fixtures import publish_fixture_schema
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
+
+_AGENT_SCHEMA = GraphSchema(name="agent-resume", version="1", entities=[], relations=[])
 
 
 class _ScriptedModel(BaseChatModel):
@@ -160,6 +164,7 @@ class TestAgentResumeIntegration:
         """The model can address a tool result as typed event support."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"event-reference-{uuid4().hex}"
         task_name = f"task-{uuid4().hex}"
         history = ConversationHistory(
@@ -193,6 +198,7 @@ class TestAgentResumeIntegration:
         """A completed result with unknown support is omitted from model context."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"resume-unknown-{uuid4().hex}"
         task_name = f"unknown-task-{uuid4().hex}"
         history = ConversationHistory(
@@ -237,6 +243,7 @@ class TestAgentResumeIntegration:
         """A result is not reused after its supporting event is redacted."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"resume-redacted-{uuid4().hex}"
         task_name = f"redacted-task-{uuid4().hex}"
         history = ConversationHistory(
@@ -303,6 +310,7 @@ class TestAgentResumeIntegration:
         """A completed result remains available after old events leave the page."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"resume-{uuid4().hex}"
         task_name = f"memo-{uuid4().hex}"
         result_text = "Persisted result for the completed filing review."
@@ -358,6 +366,7 @@ class TestAgentResumeIntegration:
         """The model receives old results and can complete an interrupted step."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"resume-steps-{uuid4().hex}"
         task_name = f"long-task-{uuid4().hex}"
         history = ConversationHistory(
@@ -431,6 +440,7 @@ class TestAgentResumeIntegration:
         """A failed tool step is persisted and the model produces a final answer."""
         store = build_test_store()
         await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
         project_id = f"resume-error-{uuid4().hex}"
         task_name = f"error-task-{uuid4().hex}"
 

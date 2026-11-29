@@ -89,6 +89,7 @@ class TestStdioSession:
             "fetch_evidence",
             "get_decision",
             "get_job",
+            "get_schema",
             "get_task",
             "list_candidates",
             "list_conflicts",

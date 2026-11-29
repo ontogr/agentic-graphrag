@@ -27,6 +27,7 @@ class ConsolidationReport(BaseModel):
             the LLM.
         llm_unavailable_pairs: Ambiguous pairs that never reached the LLM
             because no LLM settings were found, summed over all labels.
+        refused_matches: Confirmed matches the admission check refused.
     """
 
     would_match: list[MatchDecision] = Field(default_factory=list)
@@ -36,3 +37,4 @@ class ConsolidationReport(BaseModel):
     failed_llm_requests: int = 0
     cap_truncated_pairs: int = 0
     llm_unavailable_pairs: int = 0
+    refused_matches: int = 0

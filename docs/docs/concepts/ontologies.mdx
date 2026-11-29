@@ -254,7 +254,7 @@ EMPLOYER [('Person', 'Organization')]
 
 Use a Turtle file when the ontology already exists in OWL or RDFS, for example from a modelling tool. Reading Turtle needs the optional extra, which you install with `pip install "agentic-graphrag[schema-formats]"`.
 
-The importer reads the OWL terms listed in [How an ontology maps to a schema](#how-an-ontology-maps-to-a-schema). A class takes its class name as its description. `rdfs:comment` is never used as a description, and the importer logs a warning when a comment is present. A relation without a comment takes its first `rdfs:label` as its description. The relation label is the local name in upper case with underscores, so `worksFor` becomes `WORKS_FOR`. The importer does not follow `owl:imports` and does not infer triples.
+The importer reads the OWL terms listed in [How an ontology maps to a schema](#how-an-ontology-maps-to-a-schema). A class takes its `rdfs:comment`, then its `skos:definition`, as its description. Without either, it uses the class name. A relation or property follows the same order, then uses its first sorted `rdfs:label`, then its local name. Annotations are cleaned and capped at 500 characters, and the import result identifies each description it took from the file. Relation labels split only between a lowercase letter or digit and an uppercase letter, so `EMPLOYS` stays `EMPLOYS` and `worksFor` becomes `WORKS_FOR`. A symmetric property stays symmetric when every endpoint pair has the same type or one type is an ancestor of the other. Otherwise the importer logs `symmetric_dropped`. The importer does not follow `owl:imports` and does not infer triples.
 
 ```python
 import tempfile
@@ -344,11 +344,12 @@ The schema can be written in three standard formats, which other tools can read.
 ## How the schema is used
 
 - Extraction receives the entity types, the relation types and their descriptions. Validation then drops each entity whose label the schema does not declare, and each relation whose label or pair of entity types the schema does not allow. [Extraction](./extraction.mdx) lists the steps.
+- Match verification, description merging and community reports also receive the declared types present in their batch, with their descriptions. Match verification and community reports also receive each entity's declared type. The model reads each description as data about a type, not as an instruction.
 - Graph creation makes each entity type a node label. An entity whose type has parents also carries the labels of those parents, so a filter on `Organization` finds a `Vendor`. Each relation becomes a typed relationship between two entities. [Knowledge graph](./knowledge-graph.mdx) lists the node and edge kinds.
-- Retrieval runs entity search for each schema label, unless the call names labels. The relationship walk follows only the relation types that the schema declares, or the types named in `relation_types`. [How entity search and relations work](./how-entity-search-works.mdx) describes both searches.
+- Retrieval runs entity search for each schema label, unless the call names labels. The relationship walk follows only the relation types that the schema declares, or the types named in `relation_types`. [How entity search and relations work](./how-entity-search-works.mdx) describes both searches. `Graph.open` stores the schema in the graph, and reads use that stored copy. A later `Graph.open` that removes a type, parent, property or relation, or tightens a rule, raises `SchemaChangeError` unless you pass `replace_schema=True`. Additions and description changes need no flag. After such a change, entities of a removed type show as their nearest declared parent or are hidden.
 - Agents use the same labels and relation types when they call entity search and explore relationships. Each entity in a result carries its label and its schema properties. [Entity search](../tools/entity-search.mdx) lists the result fields.
 
-Results that fall outside the schema are kept as candidates for review, unless you turn candidate reporting off. Candidates stay out of ordinary retrieval. See [Candidates](./candidates.mdx).
+Results that fall outside the schema, including proposed types, are kept as candidates for review, unless you turn candidate reporting off. Candidates stay out of ordinary retrieval. See [Candidates](./candidates.mdx).
 
 ## Building on a base schema
 
@@ -402,4 +403,4 @@ The result is named `custom` because the source does not set a name. The full ru
 - [Write a custom schema](../guides/write-a-custom-schema.mdx) shows the short list form, an extension of the default schema, and a full replacement.
 - [Schema file format](../reference/schema-file-format.mdx) lists every key that a schema source accepts.
 - [Extraction](./extraction.mdx) explains how the extractor uses the types and relations.
-- [Candidates](./candidates.mdx) explains the results that fall outside the schema.
+- [Candidates](./candidates.mdx) explains the results kept for review, including proposed types.
