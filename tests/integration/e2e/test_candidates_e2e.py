@@ -171,6 +171,7 @@ class _WeakExtractor(Extractor):
                     confidence=0.5,
                 )
             ],
+            relations=[],
             extractor_name="weak",
         )
 
@@ -375,8 +376,7 @@ class TestCandidatesE2E:
             schema=env.schema,
             graph_store=env.store,
             embedder=_ConstantEmbedder(),
-            extractor=extractor
-            or _CandidateExtractor(env.person, env.organization, env.relation),
+            extractor=extractor,
             llm_extractor=BAMLExtractor(client=_ParsingClient(reply)),
             extraction_settings=ExtractionSettings(
                 mode=mode, candidates_enabled=True, escalation_budget="all"
@@ -463,7 +463,12 @@ class TestCandidatesE2E:
         )
 
         added = await graph.add(
-            documents=[_document(env.key(), env.text("Alice works at Acme."))]
+            documents=[
+                _document(
+                    env.key(),
+                    env.text("Alice works at Acme and sells products in town."),
+                )
+            ]
         )
 
         assert added.extraction.candidates_written == 0
