@@ -10,6 +10,7 @@ The ingestion package.
 
 **Modules:**
 
+- [**client_work**](client_work/index.md) – Work that an MCP client's model performs instead of a server-side LLM.
 - [**community**](community/index.md) – Community detection: hierarchical Leiden over the entity graph.
 - [**extract**](extract/index.md) – The Extractor interface: reads one Chunk and produces an ExtractionResult.
 - [**graph**](graph/index.md) – The public Graph API for ingestion.

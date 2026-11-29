@@ -6,7 +6,7 @@ sidebar_label: LLMVerify
 # `agrag.ingestion.resolve.comparators.LLMVerify` \{#agrag-ingestion-resolve-comparators-LLMVerify}
 
 ```python
-LLMVerify(*, chunks_by_id:dict[UUID, Chunk], settings:ExtractionLLMSettings | None = None, client:object | None = None, max_pairs_per_batch:int = 50, tracer:Tracer | None = None, schema:GraphSchema | None = None) -> None
+LLMVerify(*, chunks_by_id:dict[UUID, Chunk], settings:ExtractionLLMSettings | None = None, client:object | None = None, max_pairs_per_batch:int = 50, tracer:Tracer | None = None, schema:GraphSchema | None = None, enabled:bool = True) -> None
 ```
 
 Bases: <code>[Comparator](../resolver/Comparator.md)</code>
@@ -25,6 +25,7 @@ call, and is raised outright (see compare's Raises section).
 - [**unavailable_pairs**](#agrag-ingestion-resolve-comparators-LLMVerify-unavailable_pairs) (<code>int</code>) – Pairs skipped because no LLM settings were found.
 - [**unavailable_reason**](#agrag-ingestion-resolve-comparators-LLMVerify-unavailable_reason) (<code>str | None</code>) – Why the settings were missing, or None.
 - [**schema**](#agrag-ingestion-resolve-comparators-LLMVerify-schema) – Declared entity types used to describe a batch to the model.
+- [**enabled**](#agrag-ingestion-resolve-comparators-LLMVerify-enabled) – Whether an LLM call may be made. False leaves pairs undecided.
 
 **Functions:**
 
@@ -49,6 +50,8 @@ call, and is raised outright (see compare's Raises section).
   LLM call spans below it.
 - **schema** (<code>[GraphSchema](../../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each request describes the types
   present in its pairs, with their descriptions.
+- **enabled** (<code>bool</code>) – Whether the comparator may call an LLM. False leaves every
+  pair undecided without reading LLM settings.
 
 ## `chunks_by_id` \{#agrag-ingestion-resolve-comparators-LLMVerify-chunks_by_id}
 
@@ -124,6 +127,12 @@ compare_with_evidence(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonResult
 ```
 
 Compare two entities and retain any available decision evidence.
+
+## `enabled` \{#agrag-ingestion-resolve-comparators-LLMVerify-enabled}
+
+```python
+enabled = enabled
+```
 
 ## `failed_requests` \{#agrag-ingestion-resolve-comparators-LLMVerify-failed_requests}
 

@@ -310,6 +310,7 @@ class _Run:
         self._placements: list[ChunkPlacement] = []
         self._open: list[_Piece] = []
         self._pending: list[_Piece] = []
+        self._omitted: set[int] = set()
         self._used = 0
         self._orders = EdgeOrders()
 
@@ -327,6 +328,14 @@ class _Run:
                 self._flush()
             if section.heading:
                 self._add_heading(section.heading, i, self._heading_positions[i])
+            # A heading left out of the text is kept only in the heading path of
+            # a chunk that stays inside its section, so such chunks never join
+            # text from outside it.
+            if self._open and any(
+                self._omitted_headings(piece.section) != self._omitted_headings(i)
+                for piece in self._open
+            ):
+                self._flush()
             for j, unit in enumerate(section.units):
                 position = self._unit_positions[i][j]
                 if unit.kind == UnitKind.TABLE:
@@ -368,10 +377,15 @@ class _Run:
         ]
 
     def _add_heading(self, heading: str, section: int, position: int) -> None:
-        """Hold a heading in pending when its lead fits in half a chunk."""
+        """Hold a heading in pending when its lead fits in half a chunk.
+
+        A longer heading is recorded as left out of the chunk text.
+        """
         tokens = self._chunker.count_tokens(heading)
         lead = self._lead()
-        if lead + tokens + self._separator_cost <= self._chunker.size // 2:
+        if lead + tokens + self._separator_cost > self._chunker.size // 2:
+            self._omitted.add(section)
+        else:
             self._pending.append(
                 _Piece(
                     text=heading,
@@ -384,6 +398,10 @@ class _Run:
                     is_heading=True,
                 )
             )
+
+    def _omitted_headings(self, section: int) -> set[int]:
+        """Return the sections at or above ``section`` whose heading is left out."""
+        return self._omitted & {section, *ancestors(self._sections, section)}
 
     def _lead(self) -> int:
         """Return the token cost of the pending headings before the next text."""

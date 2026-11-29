@@ -7,7 +7,9 @@ separate step.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
@@ -36,6 +38,26 @@ if TYPE_CHECKING:
     from agrag.graphdb.base import GraphStore, GraphStoreTransaction
     from agrag.llm.baml_client.runtime import BamlCallOptions
     from agrag.llm.baml_client.types import SchemaTypeInput
+
+
+_NO_LLM_DESCRIPTIONS: ContextVar[bool] = ContextVar(
+    "agrag_no_llm_descriptions", default=False
+)
+
+
+@contextmanager
+def no_llm_descriptions() -> Iterator[None]:
+    """Keep description merges inside this context free of provider calls.
+
+    Conflicting descriptions are joined instead of sent to a summarization
+    model. The setting follows the current async task, so jobs and their
+    post-commit cleanup inherit it.
+    """
+    token = _NO_LLM_DESCRIPTIONS.set(True)
+    try:
+        yield
+    finally:
+        _NO_LLM_DESCRIPTIONS.reset(token)
 
 
 class PropertyStrategy(StrEnum):
@@ -194,7 +216,8 @@ async def resolve_description(
     """Resolve a description field, trying LLM summarization.
 
     A single distinct candidate needs no LLM call. Multiple candidates try
-    LLM summarization. On failure, fall back to concatenation.
+    LLM summarization. On failure, fall back to concatenation. Inside
+    ``no_llm_descriptions()``, multiple candidates join without a call.
 
     Args:
         candidates: Candidate values in encounter order.
@@ -215,8 +238,8 @@ async def resolve_description(
     distinct = _dedupe_preserve_order(candidates)
     if len(distinct) <= 1:
         return (distinct[0] if distinct else None), False, None
-    if not llm_enabled:
-        return " | ".join(str(value) for value in distinct), True, None
+    if not llm_enabled or _NO_LLM_DESCRIPTIONS.get():
+        return " | ".join(str(candidate) for candidate in distinct), True, None
 
     with get_tracer(tracer).start_as_current_span(
         "agrag.merge.resolve_description",

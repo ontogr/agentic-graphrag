@@ -108,6 +108,7 @@ async def search_themes(  # noqa: PLR0911
     if not scope:
         return ThemeResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
+    schema = await require_stored_schema(store, timeout=timeout)
     resolved = await resolve_document_scope(store, scope, timeout=timeout)
     unmatched = list(resolved.unmatched)
     if not resolved.all_documents and not resolved.node_ids:
@@ -115,7 +116,6 @@ async def search_themes(  # noqa: PLR0911
             status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
         )
 
-    schema = await require_stored_schema(store, timeout=timeout)
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:

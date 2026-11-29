@@ -14,7 +14,8 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
-from agrag.candidates.patch import read_patch
+from agrag.candidates.errors import PatchNotAppliedError
+from agrag.candidates.patch import read_patch, schema_with_patch, write_schema_file
 from agrag.chunking import Chunker
 from agrag.common.data_models.candidate_review import SchemaPatch
 from agrag.common.data_models.chunk import (
@@ -51,7 +52,11 @@ from agrag.common.data_models.structure import (
     SOURCE_LABEL,
     TABLE_LABEL,
 )
-from agrag.common.data_models.vector_record import VectorKind, VectorRepairResult
+from agrag.common.data_models.vector_record import (
+    Distance,
+    VectorKind,
+    VectorRepairResult,
+)
 from agrag.common.schema_fingerprint import (
     LLMOutputSettings,
     RunRecord,
@@ -73,7 +78,10 @@ from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 from agrag.embedding.base import Embedder
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion._candidate_conversion import convert_candidates
+from agrag.ingestion._candidate_conversion import (
+    check_patch_applied,
+    convert_candidates,
+)
 from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
 from agrag.ingestion._escalation import (
     accept_escalated,
@@ -118,6 +126,7 @@ from agrag.ingestion.extract import (
 from agrag.ingestion.match_blocks import allow_match as allow_pair_match
 from agrag.ingestion.reports import (
     AddResult,
+    ApplyReport,
     CommunityDetectionReport,
     ConsolidationReport,
     ConversionReport,
@@ -152,6 +161,7 @@ from agrag.schema import load_schema
 from agrag.schema.errors import SchemaChangeError, StaleSchemaError
 from agrag.schema.loader import SchemaSource
 from agrag.schema.stored import (
+    NO_SCHEMA_FINGERPRINT,
     read_stored_schema,
     schema_changes,
     stored_schema_fingerprint,
@@ -295,12 +305,33 @@ async def _await_indexes_online(graph_store: GraphStore, timeout: float = 60.0) 
         await asyncio.sleep(0.25)
 
 
+async def _ensure_entity_indexes(
+    store: GraphStore,
+    labels: Sequence[str],
+    *,
+    native_vectors: bool,
+    dimensions: int,
+    distance: Distance,
+) -> None:
+    """Create the indexes used to retrieve entities of the given types."""
+    for label in labels:
+        if native_vectors:
+            await store.ensure_vector_index(
+                label=label,
+                vector_property="embedding",
+                dimensions=dimensions,
+                distance=distance,
+            )
+        await store.ensure_fulltext_index(label=label, properties=["name"])
+
+
 class Graph:
     """A knowledge graph that a caller can open and add content to.
 
-    A graph writes under the schema it was opened with. If another handle
-    replaces that schema, writes raise ``StaleSchemaError`` until the graph is
-    reopened against the stored copy.
+    A graph writes under the schema it was opened with. Pause writers before
+    replacing a schema and reopen their graph handles against the new schema.
+    A write whose fingerprint check detects a replacement raises
+    ``StaleSchemaError``. A write already past that check may still finish.
     """
 
     def __init__(
@@ -431,6 +462,8 @@ class Graph:
         max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
         replace_schema: bool = False,
+        expect_absent: bool = False,
+        close_stores_on_error: bool = True,
     ) -> "Graph":
         """Open a graph, connecting and fully provisioning graph_store.
 
@@ -478,6 +511,12 @@ class Graph:
                 resolution call. Concurrent operations have separate limits.
             replace_schema: Accept changes that remove or tighten the stored
                 schema. False raises ``SchemaChangeError`` for such changes.
+            expect_absent: Require that no schema is stored, both when the open
+                starts and when it publishes. True makes a first-only
+                publication fail if another writer published a schema first.
+            close_stores_on_error: Close the graph store, and the vector store
+                when present, if provisioning fails. Set False when the caller
+                shares those stores with active readers.
 
         Returns:
             A graph connected to graph_store and ready to accept add() calls.
@@ -491,9 +530,10 @@ class Graph:
                 produces.
             VectorPlacementError: The graph records a different embedding model
                 or probe, or holds content with no placement record.
+            StaleSchemaError: ``expect_absent`` is true but a schema is stored.
             Exception: Whatever connect(), registration, constraint/index
-                setup, or vector-index provisioning raises. graph_store is
-                closed first, so a failed open() never leaks a connection.
+                setup, or vector-index provisioning raises. The stores are
+                closed first unless ``close_stores_on_error`` is false.
         """
         if llm_concurrency < 1:
             raise ValueError("llm_concurrency must be at least 1")
@@ -503,8 +543,13 @@ class Graph:
             try:
                 await graph_store.connect()
                 stored = await read_stored_schema(graph_store)
-                expected_fingerprint = (
+                stored_fingerprint = (
                     stored_schema_fingerprint(stored) if stored is not None else None
+                )
+                if expect_absent and stored is not None:
+                    raise StaleSchemaError(expected=None, current=stored_fingerprint)
+                expected_fingerprint = (
+                    NO_SCHEMA_FINGERPRINT if expect_absent else stored_fingerprint
                 )
                 if stored is not None and not replace_schema:
                     changes = schema_changes(stored, schema)
@@ -566,7 +611,6 @@ class Graph:
                         )
                 else:
                     for label in [
-                        *entity_labels,
                         CHUNK_LABEL,
                         COMMUNITY_LABEL,
                         RESOLVED_ENTITY_LABEL,
@@ -577,11 +621,13 @@ class Graph:
                             dimensions=dimensions,
                             distance=distance,
                         )
-                for label in entity_labels:
-                    await graph_store.ensure_fulltext_index(
-                        label=label,
-                        properties=["name"],
-                    )
+                await _ensure_entity_indexes(
+                    graph_store,
+                    entity_labels,
+                    native_vectors=vector_store is None,
+                    dimensions=dimensions,
+                    distance=distance,
+                )
                 await graph_store.ensure_fulltext_index(
                     label=CHUNK_LABEL,
                     properties=list(CHUNK_FULLTEXT_PROPERTIES),
@@ -641,10 +687,11 @@ class Graph:
                         tracer=resolved_tracer,
                     )
             except Exception:
-                if vector_store is not None:
-                    with contextlib.suppress(Exception):
-                        await vector_store.close()
-                await graph_store.close()
+                if close_stores_on_error:
+                    if vector_store is not None:
+                        with contextlib.suppress(Exception):
+                            await vector_store.close()
+                    await graph_store.close()
                 raise
         return graph
 
@@ -1247,6 +1294,101 @@ class Graph:
             error_policy=error_policy,
             tracer=self._tracer,
         )
+
+    async def apply_patch(
+        self,
+        patch: SchemaPatch | Path,
+        *,
+        version: str | None = None,
+        export_to: Path | None = None,
+        overwrite: bool = False,
+        error_policy: ErrorPolicy = ErrorPolicy.RAISE,
+    ) -> ApplyReport:
+        """Publish an additive schema patch and convert its approved candidates.
+
+        A retry against the already published schema resumes conversion or
+        export without advancing the version.
+
+        Args:
+            patch: The approved schema patch or its JSON file.
+            version: New schema version. None increments a numeric version.
+            export_to: Optional destination for the applied YAML schema.
+            overwrite: Whether to replace an existing export.
+            error_policy: How to handle post-commit vector and embedding failures.
+
+        Returns:
+            The schema version, publication state, conversion, and export path.
+
+        Raises:
+            ValueError: The patch has a different base or needs an explicit version.
+            StaleSchemaError: The stored schema has changed since this graph opened.
+            OSError: The export destination is invalid or could not be written.
+        """
+        if export_to is not None:
+            if not overwrite and (export_to.exists() or export_to.is_symlink()):
+                raise FileExistsError(export_to)
+            if export_to.is_dir():
+                raise IsADirectoryError(export_to)
+            if not export_to.parent.is_dir():
+                raise FileNotFoundError(export_to.parent)
+
+        await self._require_current_schema()
+        resolved = read_patch(patch) if isinstance(patch, Path) else patch
+        if resolved.base_schema.name != self._schema.name:
+            raise ValueError("The patch was planned against a different schema.")
+        published = False
+        try:
+            check_patch_applied(self._schema, resolved)
+        except PatchNotAppliedError:
+            schema = schema_with_patch(self._schema, resolved, version=version)
+            expected = stored_schema_fingerprint(self._schema)
+            await self._provision_patch_schema(schema)
+            await write_stored_schema(
+                self._graph_store, schema, expected_fingerprint=expected
+            )
+            self._schema = schema
+            published = True
+
+        try:
+            conversion = await self.convert_candidates(
+                resolved, error_policy=error_policy
+            )
+            if export_to is not None:
+                write_schema_file(self._schema, export_to, overwrite=overwrite)
+        except Exception as exc:
+            exc.add_note(
+                f"Schema version {self._schema.version!r} already includes the patch. "
+                "Retry to finish candidate conversion or export."
+            )
+            raise
+        return ApplyReport(
+            schema_version=self._schema.version,
+            schema_published=published,
+            conversion=conversion,
+            exported_to=str(export_to) if export_to is not None else None,
+        )
+
+    async def _provision_patch_schema(self, schema: GraphSchema) -> None:
+        """Prepare new schema labels and indexes before publishing the patch."""
+        existing = {entity.label for entity in self._schema.entities}
+        new_labels = [
+            entity.label for entity in schema.entities if entity.label not in existing
+        ]
+        store = self._graph_store
+        await store.register_labels(new_labels)
+        await store.register_relation_types(
+            [relation.label for relation in schema.relations]
+        )
+        await store.setup_constraints()
+        await store.setup_indexes()
+        await _ensure_entity_indexes(
+            store,
+            new_labels,
+            native_vectors=self._vector_store is None,
+            dimensions=await self._embedder.dimensions(),
+            distance=self._embedder.distance,
+        )
+        await _await_indexes_online(store)
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Reevaluate matches among the given entities.

@@ -6,7 +6,7 @@ sidebar_label: detect_communities
 # `agrag.ingestion.community.detect_communities` \{#agrag-ingestion-community-detect_communities}
 
 ```python
-detect_communities(graph_store:GraphStore, *, schema:GraphSchema, embedder:Embedder, tracer:Tracer | None = None, apply:bool = False, vector_sync:VectorSync | None = None, max_cluster_size:int = 10, resolution:float = 1.0, seed:int | None = 3735928559) -> CommunityDetectionReport
+detect_communities(graph_store:GraphStore, *, schema:GraphSchema, embedder:Embedder, tracer:Tracer | None = None, apply:bool = False, vector_sync:VectorSync | None = None, max_cluster_size:int = 10, resolution:float = 1.0, seed:int | None = 3735928559, llm_enabled:bool = True) -> CommunityDetectionReport
 ```
 
 Detect entity communities via hierarchical Leiden.
@@ -30,6 +30,7 @@ the new ones.
 - **max_cluster_size** (<code>int</code>) – Forwarded to `compute_communities`.
 - **resolution** (<code>float</code>) – Forwarded to `compute_communities`.
 - **seed** (<code>int | None</code>) – Forwarded to `compute_communities`.
+- **llm_enabled** (<code>bool</code>) – Whether a server-side LLM may write community reports.
 
 **Returns:**
 

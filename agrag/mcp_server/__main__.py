@@ -11,6 +11,7 @@ from agrag.embedding import EmbeddingSettings, FastEmbedEmbedder
 from agrag.evidence.rerank import reranker_from_settings
 from agrag.graphdb import build_graph_store
 from agrag.mcp_server.errors import McpServerMissingExtraError
+from agrag.mcp_server.install_skills import main as install_skills_main
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb import build_vector_store
@@ -20,7 +21,10 @@ _EXIT_INVALID_SETTINGS = 2
 
 
 def main() -> None:
-    """Serve the evidence tools over stdio until the client disconnects.
+    """Serve the evidence tools over stdio, or install the packaged skills.
+
+    The ``install-skills`` command writes the guides into the project folders
+    and exits without importing the MCP server.
 
     The embedding model loads on the first semantic or hybrid search, not at
     startup. The reranker model, when the ``RETRIEVAL_RERANK_*`` settings enable
@@ -32,6 +36,9 @@ def main() -> None:
     Raises:
         McpServerMissingExtraError: The ``mcp`` extra is not installed.
     """
+    if sys.argv[1:2] == ["install-skills"]:
+        raise SystemExit(install_skills_main(sys.argv[1:]))
+
     logging.basicConfig(
         stream=sys.stderr,
         level=logging.INFO,

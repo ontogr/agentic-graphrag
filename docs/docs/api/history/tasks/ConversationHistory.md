@@ -26,6 +26,7 @@ returns `request_id_reused`.
 - [**record_decision_reads**](#agrag-history-tasks-ConversationHistory-record_decision_reads) – Persist decision ids delivered to a task without writing an event.
 - [**record_event**](#agrag-history-tasks-ConversationHistory-record_event) – Append one raw event to a task.
 - [**record_read_keys**](#agrag-history-tasks-ConversationHistory-record_read_keys) – Persist document keys delivered to a task without writing an event.
+- [**record_source_reads**](#agrag-history-tasks-ConversationHistory-record_source_reads) – Persist the documents behind history content delivered to a task.
 - [**set_step**](#agrag-history-tasks-ConversationHistory-set_step) – Create or update a step of a task.
 
 **Parameters:**
@@ -179,6 +180,28 @@ with a task identity. A task hidden by the scope is not attributed.
 
 - <code>bool</code> – True when the keys were recorded, False for a missing or hidden
 - <code>bool</code> – task.
+
+## `record_source_reads` \{#agrag-history-tasks-ConversationHistory-record_source_reads}
+
+```python
+record_source_reads(task_name:str, supports:Sequence[SupportInput]) -> bool
+```
+
+Persist the documents behind history content delivered to a task.
+
+The task inherits the documents that the source events and decisions
+rest on, so copied text stays within their scope. A source without a
+document list makes this task's list unknown.
+
+**Parameters:**
+
+- **task_name** (<code>str</code>) – The task that received the content.
+- **supports** (<code>Sequence\[[SupportInput](../../common/data_models/decision/SupportInput.md)\]</code>) – The events or decisions whose content was delivered.
+
+**Returns:**
+
+- <code>bool</code> – True when the documents were recorded, False for a missing or
+- <code>bool</code> – hidden task.
 
 ## `set_step` \{#agrag-history-tasks-ConversationHistory-set_step}
 

@@ -90,7 +90,10 @@ def delivered_decision_ids(result: object) -> list[str]:
         Distinct decision ids in a stable order.
     """
     ids: set[str] = set()
-    if isinstance(result, (DecisionHit, DecisionLookup)):
+    if isinstance(result, list):
+        for item in result:
+            ids.update(delivered_decision_ids(item))
+    elif isinstance(result, (DecisionHit, DecisionLookup)):
         if result.decision is not None:
             ids.add(str(result.decision.id))
     elif isinstance(result, DecisionPageLookup):
@@ -102,13 +105,7 @@ def delivered_decision_ids(result: object) -> list[str]:
             str(decision.id) for group in result.groups for decision in group.decisions
         )
     elif isinstance(result, TaskLookup) and result.view is not None:
-        ids.update(str(decision.id) for decision in result.view.decisions)
-        ids.update(str(decision.id) for decision in result.view.review_decisions)
-        ids.update(
-            str(decision.id)
-            for group in result.view.conflicts
-            for decision in group.decisions
-        )
+        ids.update(result.view.decision_ids())
     return sorted(ids)
 
 

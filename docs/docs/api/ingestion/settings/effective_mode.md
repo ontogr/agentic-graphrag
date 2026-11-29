@@ -6,10 +6,13 @@ sidebar_label: effective_mode
 # `agrag.ingestion.settings.effective_mode` \{#agrag-ingestion-settings-effective_mode}
 
 ```python
-effective_mode(settings:ExtractionSettings, llm_available:bool) -> Literal['gliner', 'hybrid', 'llm']
+effective_mode(settings:ExtractionSettings, llm_available:bool) -> Literal['gliner', 'hybrid', 'llm', 'client']
 ```
 
-Return the run mode, degrading hybrid to GLiNER when no LLM is available.
+Return the run mode for one extraction run.
+
+Client work stays active whether or not a server LLM is configured, so the
+graph never degrades it. Hybrid degrades to GLiNER when no LLM is available.
 
 **Parameters:**
 
@@ -18,4 +21,4 @@ Return the run mode, degrading hybrid to GLiNER when no LLM is available.
 
 **Returns:**
 
-- <code>Literal['gliner', 'hybrid', 'llm']</code> – The mode the run uses.
+- <code>Literal['gliner', 'hybrid', 'llm', 'client']</code> – The mode the run uses.

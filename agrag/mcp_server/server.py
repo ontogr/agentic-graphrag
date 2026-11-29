@@ -61,6 +61,7 @@ from agrag.mcp_server.read_tools import (
     register_resource_read_tools,
 )
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.skills_extension import SkillsExtension
 from agrag.mcp_server.write_tools import register_write_tools
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
@@ -93,8 +94,8 @@ class _Session:
             read without making them citation-eligible.
         confirmations: Unconsumed approvals for destructive calls, keyed by
             token or call digest. They expire and do not survive a restart.
-        consumed_states: Digests of approvals already used, so they cannot be
-            replayed within the same process.
+        consumed_states: Digests of used approvals with their expiry times, so
+            they cannot be replayed before they expire.
         jobs: The manager for this server's long-running operations.
         task_group: The group that keeps jobs running after a client leaves.
     """
@@ -105,7 +106,7 @@ class _Session:
         default_factory=dict
     )
     confirmations: dict[str, Any] = field(default_factory=dict)
-    consumed_states: set[str] = field(default_factory=set)
+    consumed_states: dict[str, float] = field(default_factory=dict)
     jobs: JobManager | None = None
     task_group: Any = None
 
@@ -278,6 +279,7 @@ def build_server(  # noqa: PLR0915
     server = MCPServer(
         name=_SERVER_NAME,
         instructions=SERVER_INSTRUCTIONS,
+        extensions=[SkillsExtension(skills)],
         lifespan=_store_lifespan(
             store,
             cached_embedder,

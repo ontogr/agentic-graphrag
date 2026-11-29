@@ -286,6 +286,7 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
 async def test_records_decisions_the_tools_return() -> None:
     """Decision tools record the ids they deliver and ignore empty searches."""
     store = build_test_store()
+    await store.connect()
     project_id = f"core-tools-{uuid4().hex}"
     task_name = f"task-{uuid4().hex}"
     history = ConversationHistory(store, project_id=project_id, agent_id="core-tools")
@@ -329,6 +330,22 @@ async def test_records_decisions_the_tools_return() -> None:
 
         await tool_by_name["search_decisions"].ainvoke({"query": "no such decision"})
         assert run_state.decisions_read == [decision_id]
+
+        resumed_tools, resumed_state = make_core_tools(
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            scope=frozenset(),
+            task_name=task_name,
+            history=history,
+            decisions=decisions,
+            fetched_ids=[],
+            fetched_outcomes=[],
+            max_chars=12_000,
+            max_tool_calls=30,
+            retrieval_settings=RetrievalSettings(),
+        )
+        await {item.name: item for item in resumed_tools}["get_task"].ainvoke({})
+        assert resumed_state.decisions_read == [decision_id]
     finally:
         await store.execute_write(
             "MATCH (d:Decision {project_id: $project_id}) "

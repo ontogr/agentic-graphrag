@@ -8,7 +8,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, ValidationError
 
-from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
+from agrag.common.data_models.client_work import (
+    PendingWorkBatch,
+    PendingWorkKind,
+    WorkResult,
+)
+from agrag.common.data_models.mcp_job import McpJob
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
@@ -76,7 +81,7 @@ def register_client_work_tools(
         ctx: Context[Any, Any],
         kind: str,
         limit: Annotated[int, Field(ge=1)] = 5,
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, PendingWorkBatch]:
         """Return one page of pending work of the requested kind."""
         del ctx
         parsed = parse_kind(kind)
@@ -103,7 +108,7 @@ def register_client_work_tools(
         ctx: Context[Any, Any],
         kind: str,
         results: list[dict[str, Any]],
-    ) -> Annotated[CallToolResult, Any]:
+    ) -> Annotated[CallToolResult, McpJob]:
         """Validate a batch of results and start a job to apply them."""
         del ctx
         parsed = parse_kind(kind)

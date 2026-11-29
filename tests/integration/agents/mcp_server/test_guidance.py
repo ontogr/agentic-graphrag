@@ -5,12 +5,16 @@ those files, so a change to the shipped text cannot pass by changing the code
 that serves it.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
 from mcp import Client
+from mcp.server import MCPServer
 
 import agrag.mcp_server
+from agrag.mcp_server.guidance import register_guide_tool
+from agrag.mcp_server.packaged_skills import load_packaged_skills
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
@@ -117,11 +121,33 @@ class TestGuideTool:
     async def test_guide_reports_a_too_large_topic_with_a_smaller_route(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """A guide over the cap names the reference route instead of returning it."""
+        """A guide over the cap names routes that the server really serves."""
         settings = McpServerSettings(_env_file=None, max_response_chars=100)
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             result = await client.call_tool("guide", {"topic": "agrag-retrieval"})
+            assert result.is_error
+            message = _text(result)
+            assert "reference" in message.lower()
+            match = re.search(r"skill://\S+", message)
+            assert match is not None
+            uri = match.group(0)
+            resources = await client.list_resources()
+            assert any(str(item.uri) == uri for item in resources.resources)
+            page = await client.read_resource(uri)
+
+        assert (
+            page.contents[0].text.encode("utf-8")
+            == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_bytes()
+        )
+
+    async def test_guide_does_not_advertise_an_unregistered_resource(self) -> None:
+        """Without served resources, an oversized guide names no resource URI."""
+        server = MCPServer(name="guide-only")
+        register_guide_tool(server, load_packaged_skills(), response_limit=100)
+
+        async with Client(server) as client:
+            result = await client.call_tool("guide", {"topic": "agrag-mcp"})
 
         assert result.is_error
-        assert "reference" in _text(result).lower()
+        assert "skill://" not in _text(result)
