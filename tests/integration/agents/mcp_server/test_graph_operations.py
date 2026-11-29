@@ -7,13 +7,14 @@ with get_job.
 
 from collections.abc import AsyncIterator
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from mcp import Client
 
 from agrag.candidates.patch import candidate_patch
 from agrag.candidates.review import list_candidates
+from agrag.common.data_models.candidate import CandidateState
 from agrag.common.data_models.candidate_review import CandidateQuery, CandidateRecord
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.match_blocks import fetch_keep_apart_query
@@ -86,19 +87,30 @@ async def seed_match(store: GraphStore) -> str:
     return match_id
 
 
-async def seed_candidate(store: GraphStore) -> CandidateRecord:
-    """Create one pending candidate with no evidence."""
+async def seed_candidate(
+    client: Client, store: GraphStore, *, state: CandidateState = "pending"
+) -> CandidateRecord:
+    """Ingest a document and write one candidate that cites its chunk."""
+    await run_job(
+        client,
+        "add_document",
+        {"document_key": "notes/gamma.txt", "text": "Gamma is in the notes."},
+    )
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key})-[:HAS_PART]->(chunk:Chunk) "
+        "RETURN chunk.id AS id LIMIT 1",
+        {"key": "notes/gamma.txt"},
+    )
     record = CandidateRecord(
         kind="entity",
         label="Person",
         text="Gamma",
         reason="proposed_type",
-        chunk_id=uuid4(),
+        chunk_id=UUID(str(rows[0]["id"])),
+        state=state,
     )
-    await store.execute_write(
-        "CREATE (c:Candidate $properties)",
-        {"properties": record.model_dump(mode="json")},
-    )
+    written = await store.upsert_candidates([record])
+    assert written.written == 1
     return record
 
 
@@ -201,8 +213,8 @@ class TestMcpGraphOperations:
         self, seeded_store: GraphStore
     ) -> None:
         """Rejecting and pruning candidates both wait for a token."""
-        record = await seed_candidate(seeded_store)
         async with Client(graph_server(seeded_store)) as client:
+            record = await seed_candidate(client, seeded_store)
             _, rejected = await confirm(
                 client,
                 "review_candidates",
