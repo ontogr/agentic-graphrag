@@ -15,7 +15,6 @@ from agrag.cypher.client_enrichment import (
     description_sources_by_id_query,
     pending_description_entities_query,
 )
-from agrag.cypher.entities import set_embedding_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
@@ -124,37 +123,29 @@ async def apply_description_summary(  # noqa: PLR0911
             "this entity already has a different summary",
         )
 
+    entities = await load_entities(graph_store, [UUID(item_id)])
+    entity = entities.get(UUID(item_id))
+    if entity is None:
+        return _outcome(item_id, ItemStatus.NOT_FOUND, "the entity no longer exists")
+    summarized = entity.model_copy(
+        update={"properties": {**entity.properties, "description": result.description}}
+    )
+    try:
+        vector = await embedder.embed_one(summarized.embedding_text)
+    except Exception as exc:  # noqa: BLE001
+        return _outcome(item_id, ItemStatus.FAILED, f"embedding failed: {exc}")
+
     written = await graph_store.execute_write(
-        apply_description_summary_query(),
+        apply_description_summary_query(graph_store.vector_value("$vector")),
         {
             "entity_id": item_id,
             "expected_sources": sources,
             "description": result.description,
+            "vector": vector,
         },
     )
     if not written or not written[0].get("updated"):
         return _outcome(
             item_id, ItemStatus.STALE, "the summary was applied concurrently"
-        )
-
-    entities = await load_entities(graph_store, [UUID(item_id)])
-    entity = entities.get(UUID(item_id))
-    if entity is not None:
-        vector = await embedder.embed_one(entity.embedding_text)
-        await graph_store.execute_write(
-            set_embedding_query(
-                "embedding", vector_value=graph_store.vector_value("record.vector")
-            ),
-            {
-                "records": [
-                    {
-                        "id": item_id,
-                        "vector": vector,
-                        "expected_name": entity.name,
-                        "expected_description": result.description,
-                        "pending_job_id": None,
-                    }
-                ]
-            },
         )
     return _outcome(item_id, ItemStatus.APPLIED)

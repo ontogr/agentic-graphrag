@@ -108,17 +108,22 @@ def description_sources_by_id_query() -> str:
     )
 
 
-def apply_description_summary_query() -> str:
-    """Build Cypher applying a summary against the exact expected sources.
+def apply_description_summary_query(vector_value: str) -> str:
+    """Build Cypher applying a summary and its embedding to the expected sources.
 
-    Expects ``$entity_id``, ``$expected_sources`` and ``$description``.
-    Returns ``updated``, which is zero for a stale or repeated item.
+    Expects ``$entity_id``, ``$expected_sources``, ``$description`` and
+    ``$vector``. Returns ``updated``, which is zero for a stale or repeated item.
+
+    Args:
+        vector_value: The Cypher expression stored in the embedding property,
+            built from ``$vector`` with ``GraphStore.vector_value``.
     """
     return (
         f"MATCH (e:{NODE_IDENTITY_LABEL} {{id: $entity_id}}) "
         "WHERE e.description_state = 'pending' "
         "AND e.description_sources = $expected_sources "
-        "SET e.description = $description, e.description_state = 'summarized' "
+        "SET e.description = $description, e.description_state = 'summarized', "
+        f"e.embedding = {vector_value} "
         "RETURN count(e) AS updated"
     )
 
@@ -187,12 +192,11 @@ def community_source_document_keys_query() -> str:
     )
 
 
-def set_community_embedding_query(vector_value: str) -> str:
-    """Build Cypher storing a community's embedding for its applied report.
+def apply_community_report_query(vector_value: str) -> str:
+    """Build Cypher applying a client report and its embedding to one community.
 
-    Expects ``$community_id``, ``$title``, ``$summary`` and ``$vector``. The
-    vector is written only while the stored title and summary still equal the
-    report it was computed from. Returns ``updated``.
+    Expects ``$community_id``, ``$title``, ``$summary``, ``$rating``,
+    ``$rating_explanation``, ``$findings`` and ``$vector``. Returns ``updated``.
 
     Args:
         vector_value: The Cypher expression stored in the embedding property,
@@ -200,23 +204,10 @@ def set_community_embedding_query(vector_value: str) -> str:
     """
     return (
         f"MATCH (c:{COMMUNITY_LABEL} {{id: $community_id}}) "
-        "WHERE c.title = $title AND c.summary = $summary "
-        f"SET c.embedding = {vector_value} "
-        "RETURN count(c) AS updated"
-    )
-
-
-def apply_community_report_query() -> str:
-    """Build Cypher applying a client report to one pending community.
-
-    Expects ``$community_id``, ``$title``, ``$summary``, ``$rating``,
-    ``$rating_explanation`` and ``$findings``. Returns ``updated``.
-    """
-    return (
-        f"MATCH (c:{COMMUNITY_LABEL} {{id: $community_id}}) "
         "WHERE c.report_source = 'pending' "
         "SET c.title = $title, c.summary = $summary, c.rating = $rating, "
         "c.rating_explanation = $rating_explanation, c.findings = $findings, "
+        f"c.embedding = {vector_value}, "
         "c.report_source = 'client' "
         "RETURN count(c) AS updated"
     )

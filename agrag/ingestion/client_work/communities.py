@@ -18,7 +18,6 @@ from agrag.cypher.client_enrichment import (
     apply_community_report_query,
     community_by_id_query,
     pending_communities_query,
-    set_community_embedding_query,
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
@@ -191,22 +190,6 @@ async def apply_community_report(  # noqa: PLR0911
     if row["report_source"] != "pending":
         return _outcome(item_id, ItemStatus.STALE, "the community is no longer pending")
 
-    written = await graph_store.execute_write(
-        apply_community_report_query(),
-        {
-            "community_id": item_id,
-            "title": result.title,
-            "summary": result.summary,
-            "rating": result.rating,
-            "rating_explanation": result.rating_explanation,
-            "findings": result.findings,
-        },
-    )
-    if not written or not written[0].get("updated"):
-        return _outcome(
-            item_id, ItemStatus.STALE, "the report was applied concurrently"
-        )
-
     community = Community(
         id=UUID(item_id),
         title=result.title,
@@ -217,15 +200,25 @@ async def apply_community_report(  # noqa: PLR0911
         member_ids=[UUID(member_id) for member_id in member_ids],
         report_source="client",
     )
-    await embed_communities([community], embedder=embedder)
-    if community.embedding is not None:
-        await graph_store.execute_write(
-            set_community_embedding_query(graph_store.vector_value("$vector")),
-            {
-                "community_id": item_id,
-                "title": result.title,
-                "summary": result.summary,
-                "vector": community.embedding,
-            },
+    failures = await embed_communities([community], embedder=embedder)
+    if community.embedding is None:
+        reason = failures[0].error_message if failures else "no vector was produced"
+        return _outcome(item_id, ItemStatus.FAILED, f"embedding failed: {reason}")
+
+    written = await graph_store.execute_write(
+        apply_community_report_query(graph_store.vector_value("$vector")),
+        {
+            "community_id": item_id,
+            "title": result.title,
+            "summary": result.summary,
+            "rating": result.rating,
+            "rating_explanation": result.rating_explanation,
+            "findings": result.findings,
+            "vector": community.embedding,
+        },
+    )
+    if not written or not written[0].get("updated"):
+        return _outcome(
+            item_id, ItemStatus.STALE, "the report was applied concurrently"
         )
     return _outcome(item_id, ItemStatus.APPLIED)
