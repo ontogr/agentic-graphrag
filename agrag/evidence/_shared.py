@@ -214,9 +214,11 @@ def text_range(chunk: Chunk) -> tuple[int, int] | None:
     """Return the offsets of a chunk whose text is exactly the range it names.
 
     A chunk under a heading holds the heading line in its text, but its offsets
-    cover only the body. Such a chunk has no span: its text cannot be sliced from
-    the document by those offsets. The lengths must match, because the document
-    text is not stored and the length is the only check that needs no document.
+    cover only the body. Its display text cannot be sliced from the document by
+    those offsets, so this helper reports no range. Span reads use
+    ``source_range`` for the body text instead. The lengths must match, because
+    the document text is not stored and the length is the only check that needs
+    no document.
 
     Args:
         chunk: The chunk.
@@ -227,6 +229,27 @@ def text_range(chunk: Chunk) -> tuple[int, int] | None:
     """
     bounds = text_offsets(chunk)
     if bounds is None or bounds[1] - bounds[0] != len(chunk.text):
+        return None
+    return bounds
+
+
+def source_range(chunk: Chunk) -> tuple[int, int] | None:
+    """Return the offsets of a chunk whose body text is exactly its range.
+
+    A chunk with inline headings holds display text longer than its offsets. Its
+    ``body_text`` still matches the source, so span reads can slice the body and
+    leave the headings in ``heading_path``. Chunks without inline headings give
+    the same range as ``text_range``.
+
+    Args:
+        chunk: The chunk.
+
+    Returns:
+        ``(char_start, char_end)`` when the body text length equals the range
+        length, else None.
+    """
+    bounds = text_offsets(chunk)
+    if bounds is None or bounds[1] - bounds[0] != len(chunk.body_text):
         return None
     return bounds
 
@@ -376,17 +399,17 @@ def lucene_terms(query: str) -> str:
 
 @dataclass(frozen=True)
 class IndexSpec:
-    """The type, label and property a search leg's index must cover.
+    """The type, label and properties a search leg's index must cover.
 
     Attributes:
         index_type: ``FULLTEXT`` or ``VECTOR``, as Neo4j reports it.
         label: The node label the index covers.
-        prop: The indexed property.
+        props: The indexed properties, in the order the search call uses them.
     """
 
     index_type: str
     label: str
-    prop: str
+    props: tuple[str, ...]
 
 
 async def indexes_ready(
@@ -416,25 +439,36 @@ async def indexes_ready(
         indexes = await store.list_indexes(timeout=timeout)
     for spec in specs:
         search_call = (
-            await store.fulltext_search_call(label=spec.label, properties=[spec.prop])
+            await store.fulltext_search_call(
+                label=spec.label, properties=list(spec.props)
+            )
             if spec.index_type == "FULLTEXT"
             else await store.vector_search_call(
-                label=spec.label, vector_property=spec.prop
+                label=spec.label, vector_property=spec.props[0]
             )
         )
         expected_name = search_call.params.get("index")
-        if not any(
-            index.state == INDEX_STATE_ONLINE
-            and index.type == spec.index_type
-            and index.labels == [spec.label]
-            and (
-                index.properties == [spec.prop]
-                if isinstance(expected_name, str)
-                else spec.prop in index.properties
+        if isinstance(expected_name, str):
+            ready = any(
+                index.state == INDEX_STATE_ONLINE
+                and index.type == spec.index_type
+                and index.labels == [spec.label]
+                and index.properties == list(spec.props)
+                and index.name == expected_name
+                for index in indexes
             )
-            and (expected_name is None or index.name == expected_name)
-            for index in indexes
-        ):
+        else:
+            ready = all(
+                any(
+                    index.state == INDEX_STATE_ONLINE
+                    and index.type == spec.index_type
+                    and index.labels == [spec.label]
+                    and prop in index.properties
+                    for index in indexes
+                )
+                for prop in spec.props
+            )
+        if not ready:
             return IndexState.NOT_READY
     return IndexState.READY
 

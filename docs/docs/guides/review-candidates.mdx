@@ -48,6 +48,23 @@ asyncio.run(main())
 
 Candidate IDs can change when a source document is re-extracted. Review and approve the current IDs before that happens, or approve by a filter.
 
+## Rename a candidate label
+
+Use `relabel_candidates` to move pending groups to a corrected entity or relation label. The function recomputes each group key. If the destination key is already approved or rejected, the group stays unchanged and appears in `skipped`. Pending destination groups merge by sharing the same key. For entity renames, matching unresolved relation and property endpoints follow the rename when their normalized text and old type identify a moved entity group.
+
+```python
+from agrag.candidates import relabel_candidates
+
+outcome = await relabel_candidates(
+    store,
+    kind="entity",
+    from_label="Component",
+    to_label="Part",
+)
+print(outcome.changed)
+print(outcome.skipped)
+```
+
 ## Approve candidates and write a patch
 
 Approve only candidates that are supported by their source text. This example approves matching `WORKS_FOR` relations and writes `patch.json`.

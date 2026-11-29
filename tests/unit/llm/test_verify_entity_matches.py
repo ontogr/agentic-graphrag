@@ -14,6 +14,7 @@ import pytest
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.ingestion.resolve import ComparisonVerdict, LLMVerify
 
@@ -55,12 +56,14 @@ class _BatchClient:
         """Serve one script entry per request; exceptions raise."""
         self.replies = replies
         self.calls: list[tuple[list, dict]] = []
+        self.type_descriptions: list[list[dict[str, str]]] = []
 
     async def VerifyEntityMatches(  # noqa: N802
-        self, pairs: list, options: dict
+        self, pairs: list, type_descriptions: list, options: dict
     ) -> list:
         """Record one request and return its scripted reply."""
         self.calls.append((pairs, options))
+        self.type_descriptions.append(type_descriptions)
         reply = self.replies[len(self.calls) - 1]
         if isinstance(reply, Exception):
             raise reply
@@ -87,6 +90,34 @@ def _verifier(
 
 class TestCompareBatch:
     """compare_batch verifies many pairs across bounded LLM requests."""
+
+    async def test_declared_types_reach_the_model(self) -> None:
+        """Pair leaf types and their ancestors reach the model as data."""
+        client = _BatchClient([[_match("0:1")]])
+        chunk = _chunk()
+        first = _entity("Ada", chunk.id)
+        second = _entity("Grace", chunk.id)
+        schema = GraphSchema(
+            name="test",
+            version="1",
+            entities=[
+                EntityType(label="Agent", description="Any agent"),
+                EntityType(label="Person", description="A person", parents=["Agent"]),
+            ],
+            relations=[],
+        )
+        verifier = LLMVerify(
+            chunks_by_id={chunk.id: chunk}, client=client, schema=schema
+        )
+
+        await verifier.compare_batch([(0, 1, first, second)])
+
+        assert client.type_descriptions == [
+            [
+                {"name": "Agent", "description": "Any agent"},
+                {"name": "Person", "description": "A person"},
+            ]
+        ]
 
     async def test_seven_pairs_send_one_request(self) -> None:
         """Seven pairs fit in the default batch and map back by pair_id."""

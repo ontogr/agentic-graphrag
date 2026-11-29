@@ -241,7 +241,7 @@ class TestResolveDescription:
 
         class MockClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 assert descriptions == ["d1", "d2"]
                 assert baml_options == {}
@@ -259,7 +259,7 @@ class TestResolveDescription:
 
         class MockClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 assert descriptions == ["42", "{'source': 'import'}"]
                 assert all(isinstance(description, str) for description in descriptions)
@@ -296,7 +296,7 @@ class TestResolveDescription:
 
         class MockClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 seen.append(list(descriptions))
                 return "ok"
@@ -318,7 +318,7 @@ class TestResolveDescription:
 
         class MockDefaultClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 assert baml_options["client_registry"] is mock_registry
                 return "via settings:" + "|".join(str(d) for d in descriptions)
@@ -419,7 +419,7 @@ class TestResolveDescriptionSpans:
 
         class MockClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 return "summarized"
 
@@ -448,7 +448,7 @@ class TestMergeProperties:
 
         class MockClient:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, baml_options
+                self, descriptions, type_descriptions, baml_options
             ):
                 return "merged desc"
 
@@ -705,6 +705,41 @@ class TestComputeMerge:
         assert plan.survivor.properties["description"] == "d1 | d2"
         assert len(failures) == 1
         assert failures[0].error_type == "RuntimeError"
+
+    async def test_description_summary_receives_declared_types(self) -> None:
+        """Description merging sees the leaf type and its declared ancestors."""
+        seen: list[list[dict[str, str]]] = []
+
+        class RecordingClient:
+            async def SummarizeDescriptions(  # noqa: N802
+                self, descriptions, type_descriptions, baml_options
+            ):
+                seen.append(type_descriptions)
+                return "merged"
+
+        schema = GraphSchema(
+            name="test",
+            version="1",
+            entities=[
+                EntityType(label="Agent", description="Any agent"),
+                EntityType(label="Person", description="A person", parents=["Agent"]),
+            ],
+            relations=[],
+        )
+        e1 = _entity(name="Ada", properties={"description": "d1"})
+        e2 = _entity(name="Ada", properties={"description": "d2"})
+        await compute_merge(
+            existing_entities=[e1, e2],
+            mentions=[],
+            schema=schema,
+            description_client=RecordingClient(),
+        )
+        assert seen == [
+            [
+                {"name": "Agent", "description": "Any agent"},
+                {"name": "Person", "description": "A person"},
+            ]
+        ]
 
     async def test_schema_completeness_affects_survivor(self) -> None:
         """Schema completeness influences survivor choice."""

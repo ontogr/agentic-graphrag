@@ -24,7 +24,7 @@ A wrong match can mix facts from two entities, while a missed match can be recon
 
 *A pair goes down the tiers. The first tier that is sure decides.*
 
-The exact tier does the deduplication. Entities with the same label and the same normalized text collapse into one entity as they are ingested. That entity counts how often it appears and lists the chunks it came from. Every other match is stored as a `MATCHES` link between two entities. Linked entities are grouped under one resolved entity, so near duplicates stay separate entities, and a later re-evaluation can deactivate a link.
+The exact tier does the deduplication. Entities with the same label and the same normalized text collapse into one entity as they are ingested. That entity counts how often it appears and lists the chunks it came from. Every other match is stored as a `MATCHES` link between two entities. Linked entities are grouped under one resolved entity, so near duplicates stay separate entities, and a later re-evaluation can deactivate a link. Undoing a link also keeps its pair apart. See `Graph.allow_match`.
 
 - Only extracted entities with the same label are compared.
 - The first step that is sure decides the pair, and later steps do not run for it.
@@ -34,7 +34,7 @@ The exact tier does the deduplication. Entities with the same label and the same
 
 1. Only extracted entities with the same label are compared. The label is the type of the extracted entity, not a parent type. A `Vendor` is never compared with an `Organization`. A `Person` is never compared with a `Location`.
 2. Exact tier. Two extracted entities match when their text is equal after trimming spaces and ignoring letter case.
-3. Name gate. Two names that differ after trimming spaces and ignoring case are blocked when either of two checks fails. The first check fails when both names contain numbers and the sets of numbers differ, as in "Apollo 11" and "Apollo 13". The second check fails when either name is longer than 80 characters. A blocked pair skips the remaining tiers and never merges, not even through a chain of other matches. The resolver lists it in `unresolved_pairs`.
+3. Name gate. Two names that differ after trimming spaces and ignoring case are blocked when either of two checks fails. The first check fails when both names contain numbers and the sets of numbers differ, as in "Apollo 11" and "Apollo 13". The second check fails when either name is longer than 80 characters. A blocked pair skips the remaining tiers and never merges, not even through a chain of other matches. The same rule holds for a pair the model rejected and a pair you undid. The resolver lists it in `unresolved_pairs`.
 4. Fuzzy tier. The tier compares the words of both names and ignores their order. A score of 0.97 or more is a match. A lower score is not a rejection. It only means that the fast path does not apply.
 5. Embedding tier. Each name becomes a vector. A cosine similarity of 0.95 or more is a match. A similarity below 0.80 drops the pair. A similarity from 0.80 to 0.95 makes the pair ambiguous.
 6. Cluster tier. Ambiguous pairs are grouped by average similarity. A tight group is a match without an LLM call.

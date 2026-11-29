@@ -29,6 +29,7 @@ class ReevaluationReport(BaseModel):
             because no LLM settings were found.
         unchanged_count: Input entities with no incident added or removed
             edge.
+        refused_matches: Confirmed matches the admission check refused.
     """
 
     entities_reevaluated: list[UUID] = Field(default_factory=list)
@@ -39,3 +40,4 @@ class ReevaluationReport(BaseModel):
     cap_truncated_pairs: int = 0
     llm_unavailable_pairs: int = 0
     unchanged_count: int = 0
+    refused_matches: int = 0

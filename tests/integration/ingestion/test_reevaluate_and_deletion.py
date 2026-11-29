@@ -29,7 +29,11 @@ from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.resolve import LLMVerify
 from agrag.ingestion.resolve import resolution as resolution_module
-from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
+from agrag.ingestion.resolved_entities import (
+    MatchDecision,
+    matches_id,
+    write_matches_and_rebuild,
+)
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -77,7 +81,7 @@ class _FailingVerifier:
         """Set the response for every requested pair."""
         self.answer = answer
 
-    async def VerifyEntityMatches(self, pairs, options):  # noqa: N802
+    async def VerifyEntityMatches(self, pairs, type_descriptions, options):  # noqa: N802
         """Return the configured answer or raise for an unavailable endpoint."""
         if self.answer == "failure":
             raise RuntimeError("LLM endpoint unavailable")
@@ -234,6 +238,130 @@ class TestReevaluateIntegration:
                 {"ids": [str(first.id), str(second.id)]},
             )
             assert len(rows) == 1
+        finally:
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            await store.close()
+
+    async def test_llm_no_match_blocks_the_pair_in_a_later_reevaluation(
+        self, monkeypatch
+    ) -> None:
+        """A model rejection keeps the pair apart when a later verdict would join it."""
+        store = build_test_store()
+        await store.connect()
+        monkeypatch.setattr(
+            resolution_module,
+            "LLMVerify",
+            lambda **kwargs: LLMVerify(client=_FailingVerifier("no_match"), **kwargs),
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_NoopExtractor(),
+        )
+        suffix = uuid4().hex[:8]
+        first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
+        second = Entity(id=uuid4(), label="Person", name=f"Reeval B {suffix}")
+        ids = [str(first.id), str(second.id)]
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+            await graph.reevaluate([first.id, second.id])
+            monkeypatch.setattr(
+                resolution_module,
+                "LLMVerify",
+                lambda **kwargs: LLMVerify(client=_FailingVerifier("match"), **kwargs),
+            )
+
+            await graph.reevaluate([first.id, second.id])
+
+            blocks = await graph.list_match_blocks()
+            assert [block.source for block in blocks] == ["model"]
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN match.active AS active",
+                {"ids": ids},
+            )
+            assert not any(row["active"] for row in rows)
+        finally:
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
+                {"ids": ids},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": ids},
+            )
+            await store.close()
+
+    async def test_reevaluate_does_not_restore_an_undone_match(
+        self, monkeypatch
+    ) -> None:
+        """A user block survives re-evaluation that would confirm the pair."""
+        store = build_test_store()
+        await store.connect()
+        monkeypatch.setattr(
+            resolution_module,
+            "LLMVerify",
+            lambda **kwargs: LLMVerify(client=_FailingVerifier("match"), **kwargs),
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_NoopExtractor(),
+            max_llm_pairs=500,
+        )
+        suffix = uuid4().hex[:8]
+        first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
+        second = Entity(id=uuid4(), label="Person", name=f"Reeval B {suffix}")
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=second.id,
+                        comparator="llm",
+                        decided_at=datetime.now(UTC),
+                    )
+                ],
+                graph_store=store,
+                schema=DEFAULT_SCHEMA,
+                members=[first, second],
+            )
+            await graph.deactivate_match(matches_id(first.id, second.id))
+
+            report = await graph.reevaluate([first.id, second.id])
+
+            assert report.matches_added == []
+            edges = await store.execute_read(
+                "MATCH (a:Person)-[edge:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids RETURN edge.active AS active",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert edges == [{"active": False}]
+            blocks = await store.execute_read(
+                "MATCH (a:Person)-[block:KEEP_APART]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids RETURN block.source AS source",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert blocks == [{"source": "user"}]
         finally:
             await store.execute_write(
                 "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",

@@ -13,7 +13,7 @@ FAKE_EMBEDDING_DIMENSIONS = 4
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Register the marker for tests that only run against Neo4j."""
+    """Register the graph-backend marker."""
     config.addinivalue_line(
         "markers",
         "neo4j_only: Depends on Neo4j-only behavior; skipped on other graph backends",
@@ -27,8 +27,8 @@ def pytest_collection_modifyitems(
 
     Each collected test under tests/integration/ gets the integration,
     enable_socket, and flaky markers. Test files must not add these markers
-    directly. Tests under tests/integration/e2e are skipped on xdist workers
-    because they share one database with the rest of the suite.
+    directly. End-to-end tests run on xdist workers like other cases because
+    each case gets its own store state.
 
     Args:
         config: The pytest run configuration.
@@ -51,9 +51,3 @@ def pytest_collection_modifyitems(
             )
         if "tests/integration/e2e" in path:
             item.add_marker(pytest.mark.slow)
-            if os.environ.get("PYTEST_XDIST_WORKER"):
-                item.add_marker(
-                    pytest.mark.skip(
-                        reason="e2e tests share one database; run `make test-e2e`"
-                    )
-                )

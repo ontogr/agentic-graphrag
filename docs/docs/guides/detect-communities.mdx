@@ -17,7 +17,7 @@ Group the connected entities that your schema declares into communities. Applyin
 uv pip install "agentic-graphrag[neo4j,extract,llm,community]"
 ```
 
-- An LLM endpoint for the reports. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`. Without them, the report call uses the default OpenAI model of the BAML function and needs `OPENAI_API_KEY`.
+- An LLM endpoint for the reports. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`, or set `EXTRACTION_LLM_CLIENTS`. When both are set, `EXTRACTION_LLM_CLIENTS` is read first. Without either, every report is a template report and no LLM call is made.
 
 ## 1. Add documents and detect communities
 
@@ -134,7 +134,7 @@ An LLM report can contain a mistake. Compare its `findings` with the relations t
 
 ## 3. Handle a missing LLM
 
-If the `llm` extra is missing, `detect_communities` writes the simple report for every community and logs a warning. If an LLM call fails, it writes the simple report for the communities in that batch, and `report.failures` holds one item for each of them. The call still ends with `applied` set to `True`.
+If the `llm` extra is missing, or no LLM settings are set, `detect_communities` writes the simple report for every community and logs a warning. If an LLM call fails, it writes the simple report for the communities in that batch, and `report.failures` holds one item for each of them. The call still ends with `applied` set to `True`.
 
 ## 4. Change the grouping
 

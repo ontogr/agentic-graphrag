@@ -1,4 +1,4 @@
-.PHONY: bench-lite bench bench-dry bench-clean test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: bench-lite bench bench-dry bench-clean test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -57,6 +57,10 @@ sync-docs-pins:
 
 COV_ARGS ?=
 COV_MAP_DIR ?= reports
+# Each graph case starts its own store on first use. Worker counts bound the
+# number of containers started at the same time.
+AGRAG_TEST_BACKENDS ?= neo4j
+export AGRAG_TEST_BACKENDS
 
 test:
 	uv run pytest tests/unit \
@@ -65,30 +69,28 @@ test:
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# The suite's dist needs cannot share one pytest invocation, so this runs the two
-# groups separately, mirroring the suite matrix in
-# .github/workflows/integration.yml. Its cypher and retrieval community tests
-# write and delete Community nodes against the same shared label and are tagged
-# xdist_group(name="community_label"), which only --dist loadgroup keeps on one
-# worker. The ingestion community detection tests instead rely on --dist
-# loadscope to keep one class's methods on one worker, and they scan the whole
-# entity graph, so they also cannot run alongside another suite's relation
-# writes. The graph group runs second, so the scanning suite sees as few of
-# those writes as the run can arrange. End-to-end tests are a separate target.
-test-integration:
-	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks -v -n auto --dist loadscope \
+# Dist needs still keep the groups in separate invocations, mirroring the suite
+# matrix in .github/workflows/integration.yml. Each case has its own store, so a
+# group marker only controls where a case runs, not what data it sees. The worker
+# count bounds the number of graph containers a run keeps at once.
+test-integration: test-isolation
+	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks -v -n 4 --dist loadscope \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-integration-results-ingestion.xml
-	uv run pytest tests/integration/retrieval tests/integration/graphdb tests/integration/cypher -v -n auto --dist loadgroup \
+	uv run pytest tests/integration/retrieval tests/integration/graphdb tests/integration/cypher -v -n 4 --dist loadgroup \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-integration-results-graph.xml
 
-# E2E tests run serially, and never against a database that another suite uses:
-# xdist workers would share one Neo4j database. The collection hook in
-# tests/conftest.py skips them under xdist for the same reason. CI runs the same
-# tests as parallel shards, each on its own runner (.github/workflows/integration.yml).
+# The probe assigns one barrier case and one sequential case to each worker.
+test-isolation:
+	uv run pytest tests/integration/test_store_isolation.py -v -n 2 --dist loadgroup \
+		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
+		$(COV_ARGS) --junitxml=pytest-isolation-results.xml
+
+# Every E2E case gets its own store, so the shards can use parallel workers.
+# CI runs the same tests as parallel shards, one runner per shard.
 test-e2e:
-	uv run pytest tests/integration/e2e -v \
+	uv run pytest tests/integration/e2e -v -n 4 --dist loadscope \
 		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
 		$(COV_ARGS) --junitxml=pytest-e2e-results.xml
 
@@ -163,7 +165,7 @@ test-cov-map-suites:
 	uv run pytest tests/unit -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra -n auto --dist loadscope" $(COV_ARGS) --junitxml=$(COV_MAP_DIR)/junit-unit.xml
 	$(MAKE) test-integration COV_ARGS="$(COV_ARGS)"
 	$(MAKE) test-e2e COV_ARGS="$(COV_ARGS)"
-	mv -f pytest-integration-results-ingestion.xml pytest-integration-results-graph.xml pytest-e2e-results.xml $(COV_MAP_DIR)/
+	mv -f pytest-integration-results-ingestion.xml pytest-integration-results-graph.xml pytest-isolation-results.xml pytest-e2e-results.xml $(COV_MAP_DIR)/
 
 test-all: test test-integration test-e2e
 

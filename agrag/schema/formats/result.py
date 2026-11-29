@@ -1,6 +1,7 @@
 """The value that every schema import returns."""
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from agrag.common.data_models.graph_schema import GraphSchema
 
@@ -25,6 +26,21 @@ class FormatWarning:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportedDescription:
+    """One description taken from an ontology annotation.
+
+    Attributes:
+        element: The class, property or relation the description belongs to.
+        source: The annotation used, ``comment`` or ``definition``.
+        description: The cleaned text stored in the schema.
+    """
+
+    element: str
+    source: Literal["comment", "definition"]
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
 class ImportResult:
     """A schema read from another format, with everything the read lost.
 
@@ -32,7 +48,10 @@ class ImportResult:
         schema: The imported schema.
         warnings: One entry for each dropped or changed element, in the
             order the importer found them. Empty when the import lost nothing.
+        imported_descriptions: Annotations used as descriptions, in import
+            order. Empty when every description came from a name.
     """
 
     schema: GraphSchema
     warnings: list[FormatWarning] = field(default_factory=list)
+    imported_descriptions: list[ImportedDescription] = field(default_factory=list)

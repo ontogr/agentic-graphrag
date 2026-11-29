@@ -32,7 +32,7 @@ def _candidate(
     label: str = "Organization",
     text: str = "Acme",
     count: int = 1,
-    confidence: float = 0.5,
+    confidence: float | None = 0.5,
     source_text: str | None = None,
     target_text: str | None = None,
     source_label: str | None = None,
@@ -174,6 +174,50 @@ class TestCandidateStage:
             NAMESPACE_OID, f"Candidate:{job_id}:{chunk_id}:{first.key}"
         )
         assert stored[0].schema_fingerprint == "fingerprint-7"
+
+    async def test_aggregation_keeps_a_score_when_one_sighting_has_none(self) -> None:
+        """An unscored sighting does not erase the score of a repeated one."""
+        chunk_id = uuid4()
+        scored = _candidate(chunk_id, text="Acme", confidence=0.7, count=2)
+        unscored = _candidate(chunk_id, text="ACME", confidence=None, count=3)
+        store = AsyncMock()
+        store.blocked_candidate_keys.return_value = set()
+        store.upsert_candidates.return_value = UpsertResult(written=1)
+
+        result = await candidate_stage(
+            [unscored, scored],
+            [],
+            {},
+            _context(store),
+            schema_fingerprint="schema-v1",
+            enabled=True,
+        )
+
+        [stored] = store.upsert_candidates.await_args.args[0]
+        assert (stored.count, stored.confidence) == (5, 0.7)
+        assert result.written == 1
+
+    async def test_aggregation_leaves_confidence_none_without_any_score(self) -> None:
+        """Two unscored sightings stay unscored after aggregation."""
+        chunk_id = uuid4()
+        store = AsyncMock()
+        store.blocked_candidate_keys.return_value = set()
+        store.upsert_candidates.return_value = UpsertResult(written=1)
+
+        await candidate_stage(
+            [
+                _candidate(chunk_id, text="Acme", confidence=None, count=2),
+                _candidate(chunk_id, text="ACME", confidence=None, count=3),
+            ],
+            [],
+            {},
+            _context(store),
+            schema_fingerprint="schema-v1",
+            enabled=True,
+        )
+
+        [stored] = store.upsert_candidates.await_args.args[0]
+        assert (stored.count, stored.confidence) == (5, None)
 
     async def test_blocked_keys_skip_all_occurrences_without_write(self) -> None:
         """A blocked key contributes its full occurrence count to skipped."""

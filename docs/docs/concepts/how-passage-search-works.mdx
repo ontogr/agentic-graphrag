@@ -15,7 +15,7 @@ import Diagram from '@site/src/components/Diagram';
 ## The steps of a call
 
 1. The call checks the scope. An empty scope returns `empty_scope` without a search.
-2. The call checks that each index the mode needs exists and is online. A missing or offline index returns `index_not_ready`. Lexical search needs the full-text index on chunk text, and semantic search needs the vector index on chunk embeddings. `Graph.open` creates both indexes.
+2. The call checks that each index the mode needs exists and is online. A missing or offline index returns `index_not_ready`. Lexical search needs the full-text index on chunk text and heading path, and semantic search needs the vector index on chunk embeddings. `Graph.open` creates both indexes.
 3. Each search asks its index for twice the number of visible chunks it needs, and drops the chunks that are not visible. It needs `limit` chunks. In hybrid mode with a reranker, it needs at least 30 (`RETRIEVAL_RERANK_CANDIDATES`) when that is more than `limit`.
 4. When the first read leaves fewer visible chunks than the search needs, and the index filled that read, the search reads again with up to 1000 candidates. With an external vector store, the semantic search uses the store's `max_results` as its ceiling instead. The result sets `truncated` when that read also leaves the search short and the index filled it.
 5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands.
@@ -28,6 +28,8 @@ A chunk is visible when it has an open `HAS_PART` edge from a current document v
 ## Lexical search
 
 The call reduces the query to its word characters, lowercases them, and joins the words with spaces. Lucene operators, field names, quotes, and escapes never reach the parser, so the query `AND (policy` becomes the two plain terms `and` and `policy`.
+
+The index covers the chunk text and the heading path, so a heading word finds the passages under it.
 
 Neo4j reads the terms with Lucene's default operator, which is OR. A chunk that holds any query word can match. The full-text score ranks chunks that match more of the words, or rarer words, higher.
 

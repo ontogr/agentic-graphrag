@@ -12,10 +12,12 @@ explore_relationships(store:GraphStore, entity_id:str, *, scope:frozenset[str], 
 Explore the entity relations around one entity, within bounds.
 
 The walk follows relations that join two entities. With `relation_types`
-only those types are followed. Without it, every schema relation type is
-followed, and graph-owned types such as `HAS_PART` and `MENTIONED_IN` are
-never followed. An entity can be reached only through a passage in scope, the
-same rule as in `entity_search`.
+only those declared types are followed. Without it, every relation type the
+stored schema declares is followed. Graph-owned names such as `MATCHES` are
+not declared and are refused. An entity shows its own declared type, or the
+nearest declared parent; a start with neither is unavailable. Both ends of a
+relation must have effective types, and the pair must be allowed by the
+stored schema. Hidden rows still count toward the per-frontier row limit.
 
 A relation with a visible passage in scope is an assertion, and its passages
 are listed in the edge. A relation without any passage is a path. A relation
@@ -47,3 +49,5 @@ entity at the last depth has a connection to an entity that was not reached.
 **Raises:**
 
 - <code>ValueError</code> – `depth`, `max_nodes` or `max_edges` is outside its range.
+- <code>[UnknownSchemaNameError](../../schema/errors/UnknownSchemaNameError.md)</code> – A relation type is not declared in the schema.
+- <code>StoredSchemaMissingError</code> – The graph has no stored schema.

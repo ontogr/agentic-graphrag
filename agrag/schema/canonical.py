@@ -12,10 +12,10 @@ from agrag.schema.errors import Issues
 def dump_schema(schema: GraphSchema) -> dict[str, Any]:
     """Return the canonical dict form of a schema.
 
-    The canonical form holds every field, with no shorthand. Entity and
-    relation order is kept, and each relation pattern is a ``[source, target]``
-    list. ``load_schema(dump_schema(schema)) == schema`` for every valid
-    schema, and the dump is plain JSON data.
+    The canonical form keeps entity and relation order and uses a
+    ``[source, target]`` list for each relation pattern. Retained ancestry
+    appears when present. The dump is plain JSON data and
+    ``load_schema(dump_schema(schema)) == schema`` for every valid schema.
 
     Args:
         schema: The schema to dump.
@@ -23,7 +23,8 @@ def dump_schema(schema: GraphSchema) -> dict[str, Any]:
     Returns:
         A new dict that the caller may change freely.
     """
-    return schema.model_dump(mode="json")
+    exclude = {"retained_ancestry"} if not schema.retained_ancestry else None
+    return schema.model_dump(mode="json", exclude=exclude)
 
 
 def _locate(loc: tuple[int | str, ...], origins: Mapping[str, list[str]]) -> str:

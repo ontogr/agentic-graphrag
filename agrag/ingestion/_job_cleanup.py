@@ -204,10 +204,11 @@ async def rebuild_seeded_components(
                     )
                     continue
                 for result in results:
-                    span.set_attribute(
-                        "agrag.member_count", len(result.resolved_entity.member_ids)
-                    )
-                    rebuilt.append(result.resolved_entity)
+                    for resolved in result.resolved_entities:
+                        span.set_attribute(
+                            "agrag.member_count", len(resolved.member_ids)
+                        )
+                        rebuilt.append(resolved)
                     removed_entity_ids.extend(result.removed_entity_ids)
         failures.extend(
             await embed_resolved_entities(

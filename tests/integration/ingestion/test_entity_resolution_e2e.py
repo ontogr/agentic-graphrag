@@ -248,6 +248,68 @@ class TestEntityResolutionEndToEnd:
             )
             await store.close()
 
+    async def test_three_adds_do_not_join_names_with_different_numbers(self) -> None:
+        """Groups with different number tokens stay apart across separate adds."""
+        store = build_test_store()
+        await store.connect()
+        suffix = "".join(char for char in uuid4().hex if char.isalpha())[:8]
+        first, second, third = (
+            f"Vostok 7 {suffix}",
+            f"Vostok {suffix}",
+            f"Vostok 9 {suffix}",
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_SuffixEmbedder(suffix),
+            extractor=_ProbeExtractor(
+                {"one": [first], "two": [second], "three": [third]}
+            ),
+        )
+        keys = [f"vostok://{suffix}-{index}" for index in ("one", "two", "three")]
+        try:
+            await graph.add(documents=[_document(keys[0], "one alpha. " * 60)])
+            await graph.add(documents=[_document(keys[1], "two beta. " * 60)])
+            third_result = await graph.add(
+                documents=[_document(keys[2], "three gamma. " * 60)]
+            )
+
+            assert third_result.refused_matches >= 1
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.name IN $names AND b.name IN $names "
+                "RETURN a.name AS a, b.name AS b, match.active AS active",
+                {"names": [first, second, third]},
+            )
+            pairs = {frozenset((row["a"], row["b"])) for row in rows if row["active"]}
+            assert frozenset((first, third)) not in pairs
+        finally:
+            await store.execute_write(
+                "MATCH (d:Document) WHERE d.document_key IN $keys "
+                "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE d, c",
+                {"keys": keys},
+            )
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.name IN $names DETACH DELETE e",
+                {"names": [first, second, third]},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE node",
+                {
+                    "ids": [
+                        str(row["id"])
+                        for row in await store.execute_read(
+                            "MATCH (e:Person) WHERE e.name IN $names RETURN e.id AS id",
+                            {"names": [first, second, third]},
+                        )
+                    ]
+                    or ["none"]
+                },
+            )
+            await store.close()
+
     @pytest.mark.parametrize(
         ("module", "stage"),
         [
@@ -405,6 +467,61 @@ class TestEntityResolutionEndToEnd:
             await store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) DETACH DELETE job",
                 {"key": key},
+            )
+            await store.close()
+
+    async def test_consolidate_apply_skips_an_undone_pair(self) -> None:
+        """A pair whose match the user undid stays apart after consolidation."""
+        store = build_test_store()
+        await store.connect()
+        suffix = uuid4().hex[:8]
+        first = Entity(
+            id=uuid4(),
+            label="Person",
+            name=f"E2e Undone {suffix}",
+            embedding=[1.0, 0.0, 0.0, 0.0],
+        )
+        second = Entity(
+            id=uuid4(),
+            label="Person",
+            name=f"E2e Undone Twin {suffix}",
+            embedding=[1.0, 0.0, 0.0, 0.0],
+        )
+        ids = [str(first.id), str(second.id)]
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_SuffixEmbedder(suffix),
+            extractor=_ProbeExtractor({}),
+        )
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+            await graph.consolidate(apply=True)
+            (match,) = await graph.list_matches(entity_id=first.id)
+            await graph.deactivate_match(match.id)
+
+            again = await graph.consolidate(apply=True)
+
+            assert again.refused_matches >= 1
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN match.active AS active",
+                {"ids": ids},
+            )
+            assert rows == [{"active": False}]
+        finally:
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
+                {"ids": ids},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
+                "DETACH DELETE node",
+                {"ids": ids},
             )
             await store.close()
 

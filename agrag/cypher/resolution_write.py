@@ -50,6 +50,16 @@ def upsert_matches_query() -> str:
     )
 
 
+def delete_pending_matches_query() -> str:
+    """Delete one job's pending matches that failed the commit admission check."""
+    return (
+        "UNWIND $match_ids AS match_id "
+        f"MATCH ()-[r:{MATCHES_RELATION} {{id: match_id}}]->() "
+        f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
+        "WITH r, count(*) AS removed DELETE r RETURN removed"
+    )
+
+
 def deactivate_match_query() -> str:
     """Build Cypher that retains but deactivates a match edge."""
     return (
