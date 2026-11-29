@@ -209,6 +209,51 @@ def _canonical_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def _collapse_submission(
+    results: Sequence[WorkResult],
+) -> tuple[list[WorkResult], list[WorkResultError]]:
+    """Enforce the per-submission limit and keep one result per item id.
+
+    Args:
+        results: The submitted results, in submission order.
+
+    Returns:
+        The first result of each item id, or no results when the limit is
+        exceeded, and the errors that refuse the submission. Identical repeats
+        are dropped without an error. A conflicting repeat is an error for its
+        item id.
+    """
+    if len(results) > 20:
+        return [], [
+            WorkResultError(
+                item_id="",
+                path="results",
+                message="at most 20 results per submission",
+            )
+        ]
+    by_item: dict[str, WorkResult] = {}
+    conflicts: list[WorkResultError] = []
+    for result in results:
+        previous = by_item.setdefault(result.item_id, result)
+        if previous is result:
+            continue
+        if previous.content_version == result.content_version and _canonical_json(
+            previous.output
+        ) == _canonical_json(result.output):
+            continue
+        conflicts.append(
+            WorkResultError(
+                item_id=result.item_id,
+                path="item_id",
+                message=(
+                    "the same item appears twice with different results. "
+                    "Send one result per item."
+                ),
+            )
+        )
+    return list(by_item.values()), conflicts
+
+
 def _extraction_settings_of(extractor: Extractor | None) -> ExtractionSettings:
     """Return the GLiNER settings in the local slot, or the defaults."""
     if isinstance(extractor, GlinerExtractor):
@@ -1559,6 +1604,9 @@ class Graph:
         Returns:
             The number of applied results and one error per refused result.
         """
+        results, submission_errors = _collapse_submission(results)
+        if submission_errors:
+            return SubmitOutcome(errors=submission_errors)
         if kind is not PendingWorkKind.EXTRACTION:
             return SubmitOutcome(
                 errors=[
@@ -1566,16 +1614,6 @@ class Graph:
                         item_id="",
                         path="kind",
                         message=f"unknown work kind {kind!s}",
-                    )
-                ]
-            )
-        if len(results) > 20:
-            return SubmitOutcome(
-                errors=[
-                    WorkResultError(
-                        item_id="",
-                        path="results",
-                        message="at most 20 results per submission",
                     )
                 ]
             )

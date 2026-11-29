@@ -336,3 +336,50 @@ class TestClientModelWork:
                 llm_extractor=_FakeLLMExtractor(),
             )
         await store.close()
+
+    async def test_conflicting_duplicate_results_are_refused(self, env: _Env) -> None:
+        """Two outputs for one item in one submission are refused, not applied."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("dup"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                ),
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                ),
+            ],
+        )
+        assert outcome.accepted == 0
+        assert len(outcome.errors) == 1
+        assert outcome.errors[0].item_id == item.item_id
+        assert all(row["state"] == "pending" for row in await _states(env))
+
+    async def test_identical_duplicate_results_apply_once(self, env: _Env) -> None:
+        """A repeated identical result in one submission is applied once."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("twice"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        result = WorkResult(
+            item_id=item.item_id,
+            content_version=item.content_version,
+            output={"entities": [{"label": env.person, "text": "Ada"}]},
+        )
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION, [result, result]
+        )
+        assert outcome.errors == []
+        assert outcome.accepted == 1
