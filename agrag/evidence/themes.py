@@ -109,7 +109,11 @@ async def search_themes(  # noqa: PLR0911
         return ThemeResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
     schema = await require_stored_schema(store, timeout=timeout)
-    resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Theme document scope read failed")
+        return ThemeResult(status=EvidenceSearchStatus.FAILED)
     unmatched = list(resolved.unmatched)
     if not resolved.all_documents and not resolved.node_ids:
         return ThemeResult(

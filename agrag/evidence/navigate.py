@@ -67,7 +67,7 @@ class _Passage:
     heading_path: list[str]
 
 
-async def navigate_document_tree(
+async def navigate_document_tree(  # noqa: PLR0911
     store: GraphStore,
     evidence_id: str,
     relation: NavigationRelation,
@@ -124,10 +124,16 @@ async def navigate_document_tree(
         reference = decode_evidence_id(evidence_id)
     except MalformedEvidenceIdError as exc:
         return NavigationResult(status=NavigationStatus.MALFORMED, detail=str(exc))
-    resolved = (
-        await resolve_document_scope(store, scope, timeout=timeout) if scope else None
-    )
-    if resolved is None or not resolved.allows(str(reference.document_node_id)):
+    if not scope:
+        return _unavailable()
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Navigation document scope read failed")
+        return NavigationResult(
+            status=NavigationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
+    if not resolved.allows(str(reference.document_node_id)):
         return _unavailable()
 
     is_chunk = reference.kind is EvidenceKind.CHUNK
