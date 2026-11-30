@@ -16,7 +16,8 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.vector_record import Distance, VectorKind
+from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
+from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
@@ -143,6 +144,7 @@ class TestClientEnrichmentWork:
                 content_version=items[0]["content_version"],
                 output={"verdict": "match", "reasoning": "same person"},
                 schema=schema,
+                embedder=_FixedEmbedder(),
             )
             assert outcome["status"] == "applied"
 
@@ -282,6 +284,7 @@ class TestClientEnrichmentWork:
                 content_version=items[0]["content_version"],
                 output={"verdict": "uncertain", "reasoning": "not enough text"},
                 schema=_schema(label),
+                embedder=_FixedEmbedder(),
             )
             assert outcome["status"] == "applied"
             assert await list_pending_matches(store, limit=10) == []
@@ -617,6 +620,7 @@ class TestClientEnrichmentWork:
                     content_version=item["content_version"],
                     output={"verdict": verdict, "reasoning": verdict},
                     schema=schema,
+                    embedder=_FixedEmbedder(),
                 )
 
             async with asyncio.timeout(20):
@@ -682,6 +686,7 @@ class TestClientEnrichmentWork:
                 content_version=items[0]["content_version"],
                 output={"verdict": "match", "reasoning": "same person"},
                 schema=_schema(label),
+                embedder=_FixedEmbedder(),
             )
             assert outcome["status"] == "failed"
             rows = await store.execute_read(
@@ -1053,14 +1058,54 @@ class TestClientEnrichmentWork:
         schema = _schema(label)
         ada = Entity(id=uuid4(), label=label, name="Ada")
         grace = Entity(id=uuid4(), label=label, name="Grace")
+        linus = Entity(id=uuid4(), label=label, name="Linus")
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.RESOLVED_ENTITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
         try:
             await store.upsert_nodes(
-                label, [ada.to_node_record(), grace.to_node_record()]
+                label,
+                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
+            )
+            previous = await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=ada.id,
+                        entity_b_id=grace.id,
+                        comparator="test",
+                        decided_at=datetime.now(UTC),
+                    )
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[ada, grace],
+                llm_enabled=False,
+            )
+            old_resolved = previous.resolved_entities[0]
+            await vector_store.upsert(
+                VectorKind.RESOLVED_ENTITY,
+                [
+                    VectorRecord(
+                        id=old_resolved.id,
+                        vector=[0.5] * FAKE_EMBEDDING_DIMENSIONS,
+                        labels=[RESOLVED_ENTITY_LABEL],
+                        text=old_resolved.name,
+                    )
+                ],
             )
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9)]
+                store, [UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.9)]
             )
-            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            graph = Graph(
+                schema=schema,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                vector_store=vector_store,
+            )
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=5
             )
@@ -1071,16 +1116,34 @@ class TestClientEnrichmentWork:
                     WorkResult(
                         item_id=item.item_id,
                         content_version=item.content_version,
-                        output={"verdict": "no_match", "reasoning": "two people"},
+                        output={"verdict": "match", "reasoning": "same person"},
                     )
                 ],
             )
             assert outcome.accepted == 1
             assert outcome.errors == []
             assert await list_pending_matches(store, limit=10) == []
+            rows = await store.execute_read(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids WHERE member_id IN $ids) "
+                "RETURN n.id AS id",
+                {"ids": [str(ada.id), str(grace.id), str(linus.id)]},
+            )
+            assert len(rows) == 1
+            vector_ids = await vector_store.list_ids(VectorKind.RESOLVED_ENTITY)
+            assert old_resolved.id not in vector_ids
+            assert {str(vector_id) for vector_id in vector_ids} == {rows[0]["id"]}
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": [str(ada.id), str(grace.id), str(linus.id)]},
+            )
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await vector_store.delete_collection(VectorKind.RESOLVED_ENTITY)
+            await vector_store.close()
             await store.close()
 
     async def test_invalid_output_refuses_the_whole_match_batch(self) -> None:

@@ -204,12 +204,16 @@ async def apply_enrichment_item(
     if parsed is EnrichmentKind.MATCH_VERIFICATION:
         if schema is None:
             raise ValueError("match verification needs the active schema")
+        if embedder is None:
+            raise ValueError("match verification needs a local embedder")
         return await apply_match_verdict(
             graph_store,
             item_id=item_id,
             content_version=version,
             output=output,
             schema=schema,
+            embedder=embedder,
+            vector_sync=vector_sync,
         )
     if embedder is None:
         raise ValueError(f"{parsed.value} needs a local embedder")

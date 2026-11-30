@@ -17,6 +17,7 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.common.fingerprint import fingerprint_of
 from agrag.common.graph_rows import node_properties
+from agrag.embedding.base import Embedder
 from agrag.cypher.client_enrichment import (
     pending_match_pairs_query,
     set_unverified_match_state_query,
@@ -32,11 +33,14 @@ from agrag.ingestion.match_blocks import (
 )
 from agrag.ingestion.resolve.candidate_source import fetch_persisted_neighbors
 from agrag.ingestion.resolve.resolution import SYSTEM_RELATION_TYPES
+from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     _PendingPairNoLongerPendingError,
     write_matches_and_rebuild,
 )
+from agrag.ingestion.vector_sync import VectorSync
+from agrag.loaders.types import ErrorPolicy
 
 
 class MatchResult(BaseModel):
@@ -101,6 +105,7 @@ async def store_unverified_matches(
     pairs: Sequence[UnverifiedPair],
     *,
     pending_job_id: str | None = None,
+    reopen_uncertain: bool = False,
 ) -> int:
     """Write undecided pairs for clients, without resetting checked pairs.
 
@@ -108,6 +113,7 @@ async def store_unverified_matches(
         graph_store: Store holding the two entities of each pair.
         pairs: Undecided pairs to store.
         pending_job_id: In-flight job id when the write runs inside a job.
+        reopen_uncertain: Reopen checked uncertain pairs during explicit review.
 
     Returns:
         The number of pairs submitted.
@@ -129,6 +135,7 @@ async def store_unverified_matches(
                 for pair in pairs
             ],
             "job_id": pending_job_id,
+            "reopen_uncertain": reopen_uncertain,
         },
     )
     return len(pairs)
@@ -226,6 +233,8 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
     content_version: str,
     output: object,
     schema: GraphSchema,
+    embedder: Embedder,
+    vector_sync: VectorSync | None = None,
 ) -> ItemOutcome:
     """Apply one client verdict, preserving any existing keep apart block.
 
@@ -239,6 +248,8 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
         content_version: Version the client saw when it listed the item.
         output: The client's result, validated here before any write.
         schema: Active schema, used when rebuilding a resolved entity.
+        embedder: Embeds the rebuilt resolved entities after the graph write.
+        vector_sync: Synchronizes external vectors and removes replaced vectors.
 
     Returns:
         The durable outcome for this item.
@@ -305,6 +316,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
                 schema=schema,
                 members=member_list,
                 llm_enabled=False,
+                vector_sync=vector_sync,
                 pending_pair_id=str(pair_id),
             )
         except _PendingPairNoLongerPendingError:
@@ -317,6 +329,13 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
                 ItemStatus.FAILED,
                 "the match would join entities kept apart",
             )
+        await embed_resolved_entities(
+            written.resolved_entities,
+            embedder=embedder,
+            graph_store=graph_store,
+            error_policy=ErrorPolicy.RAISE,
+            vector_sync=vector_sync,
+        )
         return _outcome(item_id, ItemStatus.APPLIED)
     if result.verdict == "no_match":
 
