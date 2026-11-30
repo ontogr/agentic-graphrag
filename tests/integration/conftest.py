@@ -8,11 +8,20 @@ is not blanked.
 """
 
 import json
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
+from tests.integration._backend import selected_backend
+from tests.integration._isolation import (  # noqa: F401
+    TestIsolation,
+    current_isolation,
+    reset_isolation,
+    set_isolation,
+)
 from tests.integration._live_llm import probe_live_llm
 
 
@@ -41,6 +50,45 @@ _LIVE_FIXTURES = frozenset(
 # Eval tests request live fixtures with getfixturevalue, so pytest does not
 # list them in fixturenames. The eval workflows also set their own env.
 _EVAL_TREE = "/tests/integration/eval/"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def isolated_backends() -> AsyncGenerator[TestIsolation, None]:
+    """Reserve fresh store endpoints and namespaces for one test case.
+
+    The environment is patched before the case builds a store or starts a
+    server subprocess, and restored after teardown. A graph service starts only
+    when the case asks for one, and reruns get a new context with a new store.
+    """
+    run_id = f"it_{uuid4().hex[:12]}"
+    isolation = TestIsolation(run_id=run_id, backend=selected_backend())
+    isolation.patch.setenv("AGRAG_TEST_RUN_ID", run_id)
+    isolation.patch.setenv("FALKORDB_GRAPH", isolation.falkor_graph)
+    for name in ("qdrant", "milvus", "weaviate"):
+        isolation.patch.setenv(
+            f"{name.upper()}_COLLECTION_PREFIX", isolation.vector_prefix
+        )
+    token = set_isolation(isolation)
+    try:
+        yield isolation
+    finally:
+        try:
+            await isolation.teardown()
+        finally:
+            reset_isolation(token)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport() -> Generator[
+    None, pytest.TestReport, pytest.TestReport
+]:
+    """Attach failed case diagnostics before per-case cleanup removes its store."""
+    report = yield
+    isolation = current_isolation()
+    if report.failed and isolation is not None:
+        for container in isolation.containers:
+            report.sections.append((f"{container.name} logs", container.logs()))
+    return report
 
 
 @pytest.fixture
