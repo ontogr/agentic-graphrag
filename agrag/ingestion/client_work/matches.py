@@ -111,6 +111,16 @@ def pairs_from_resolution(
     return pairs
 
 
+async def _active_match_id(
+    handle: GraphStore | GraphStoreTransaction, a_id: UUID, b_id: UUID
+) -> str | None:
+    rows = await handle.execute_read(
+        fetch_active_matches_among_ids_query(),
+        {"ids": [str(a_id), str(b_id)], "job_id": None},
+    )
+    return str(rows[0]["match_id"]) if rows else None
+
+
 async def store_unverified_matches(
     graph_store: GraphStore,
     pairs: Sequence[UnverifiedPair],
@@ -385,14 +395,17 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
         )
         return _outcome(item_id, ItemStatus.APPLIED)
     if result.verdict == "no_match":
-        active = await graph_store.execute_read(
-            fetch_active_matches_among_ids_query(),
-            {"ids": [str(a_id), str(b_id)], "job_id": None},
-        )
+        active = await _active_match_id(graph_store, a_id, b_id)
         if active:
+
+            async def recheck_match(transaction: GraphStoreTransaction) -> None:
+                await recheck(transaction)
+                if await _active_match_id(transaction, a_id, b_id) != active:
+                    raise _PairInputsChangedError
+
             try:
                 rebuilt = await deactivate_match_and_rebuild(
-                    UUID(str(active[0]["match_id"])),
+                    UUID(active),
                     graph_store=graph_store,
                     schema=schema,
                     block_source=BlockSource.MODEL,
@@ -400,7 +413,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
                     vector_sync=vector_sync,
                     pending_pair_id=str(pair_id),
                     pending_reasoning=result.reasoning,
-                    pending_check=recheck,
+                    pending_check=recheck_match,
                 )
             except _PendingPairNoLongerPendingError:
                 return _outcome(
@@ -427,6 +440,8 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             if not pending_rows or pending_rows[0]["state"] != "pending":
                 raise _PendingPairNoLongerPendingError
             await recheck(transaction)
+            if await _active_match_id(transaction, a_id, b_id) is not None:
+                raise _PairInputsChangedError
             await write_keep_apart_blocks(
                 transaction,
                 [(a_id, b_id)],

@@ -47,7 +47,11 @@ from agrag.ingestion.resolve.resolver import (
     ResolutionGroup,
     ResolutionResult,
 )
-from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
+from agrag.ingestion.resolved_entities import (
+    MatchDecision,
+    matches_id,
+    write_matches_and_rebuild,
+)
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.schema.errors import StaleSchemaError
@@ -753,6 +757,108 @@ class TestClientEnrichmentWork:
             release.set()
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    @pytest.mark.parametrize("appears", [True, False], ids=["appears", "disappears"])
+    async def test_no_match_is_stale_when_active_match_changes(
+        self, appears: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent change to the active match leaves the pair pending."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Grace")
+        ids = [str(first.id), str(second.id)]
+        reached, release = asyncio.Event(), asyncio.Event()
+        original_transaction = store.run_in_transaction
+        original_deactivate = matches_module.deactivate_match_and_rebuild
+
+        async def create_match() -> None:
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=second.id,
+                        comparator="test",
+                        decided_at=datetime.now(UTC),
+                    )
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second],
+                llm_enabled=False,
+            )
+
+        async def pause_transaction(work: Any) -> Any:
+            if work.__name__ == "write_no_match":
+                reached.set()
+                await release.wait()
+            return await original_transaction(work)
+
+        async def pause_deactivate(*args: Any, **kwargs: Any) -> Any:
+            reached.set()
+            await release.wait()
+            return await original_deactivate(*args, **kwargs)
+
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            if not appears:
+                await create_match()
+            await store_unverified_matches(
+                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+            )
+            item = (await list_pending_matches(store, limit=10))[0]
+            if appears:
+                monkeypatch.setattr(store, "run_in_transaction", pause_transaction)
+            else:
+                monkeypatch.setattr(
+                    matches_module, "deactivate_match_and_rebuild", pause_deactivate
+                )
+            async with asyncio.timeout(20):
+                answer = asyncio.create_task(
+                    apply_match_verdict(
+                        store,
+                        item_id=item["item_id"],
+                        content_version=item["content_version"],
+                        output={"verdict": "no_match", "reasoning": "different"},
+                        schema=schema,
+                        embedder=_FixedEmbedder(),
+                    )
+                )
+                await reached.wait()
+                if appears:
+                    await create_match()
+                else:
+                    await original_deactivate(
+                        matches_id(first.id, second.id),
+                        graph_store=store,
+                        schema=schema,
+                        llm_enabled=False,
+                    )
+                release.set()
+                outcome = await answer
+            assert outcome["status"].value == "stale"
+            rows = await store.execute_read(
+                "MATCH (a)-[r]->(b) WHERE a.id IN $ids AND b.id IN $ids "
+                "AND ((type(r) = 'MATCHES' AND r.active = true) "
+                "OR type(r) = 'KEEP_APART') "
+                "RETURN type(r) AS kind",
+                {"ids": ids},
+            )
+            assert [row["kind"] for row in rows] == (["MATCHES"] if appears else [])
+            assert len(await list_pending_matches(store, limit=10)) == 1
+        finally:
+            release.set()
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(id IN n.member_ids WHERE id IN $ids) DETACH DELETE n",
+                {"ids": ids},
+            )
             await store.close()
 
     @pytest.mark.parametrize("first_answer", ["no_match", "match"])
