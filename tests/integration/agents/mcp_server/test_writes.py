@@ -17,8 +17,11 @@ from mcp import Client
 from mcp.types import ElicitResult
 
 import agrag.mcp_server.confirm as confirm_module
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import VersionStatus
 from agrag.common.data_models.task import EventKind
+from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
+from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import (
@@ -1243,18 +1246,32 @@ class TestClientWorkTools:
         self, evidence_env: EvidenceEnv
     ) -> None:
         """Listing pending work leaves missing indexes untouched."""
-        indexes = await evidence_env.store.list_indexes()
-        index = next(i for i in indexes if i.type == "FULLTEXT" and "Chunk" in i.labels)
-        await evidence_env.store.execute_write(f"DROP INDEX `{index.name}`")
-        server = build_server(
-            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        store = evidence_env.store
+        before = sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
         )
+        if isinstance(store, Neo4jGraphStore):
+            await store.execute_write(
+                "DROP INDEX "
+                f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
+                "IF EXISTS"
+            )
+        else:
+            await store.execute_write(
+                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
+                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
+            )
+        after = sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
+        )
+        assert before != after
+        server = build_server(store, BagOfWordsEmbedder(), McpServerSettings())
         async with Client(server) as client:
             result = await client.call_tool("list_pending_work", {"kind": "extraction"})
         assert result.is_error is False
-        assert index.name not in {
-            i.name for i in await evidence_env.store.list_indexes()
-        }
+        assert after == sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
+        )
 
     async def test_list_respects_request_deadline(
         self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
