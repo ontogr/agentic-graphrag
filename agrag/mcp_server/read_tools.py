@@ -778,16 +778,23 @@ def register_resource_read_tools(  # noqa: PLR0915
             store, settings.scope, timeout=settings.request_deadline_seconds
         )
         scope_ids = None if resolved.all_documents else resolved.node_ids
-        groups = await _await_scoped(
-            settings,
-            list_candidate_groups(
-                store,
-                CandidateQuery(state="approved"),
-                limit=_PATCH_CANDIDATE_LIMIT,
-                scope_ids=scope_ids,
-            ),
-        )
-        ids = [candidate_id for group in groups for candidate_id in group.ids]
+        ids = []
+        skip = 0
+        while True:
+            groups = await _await_scoped(
+                settings,
+                list_candidate_groups(
+                    store,
+                    CandidateQuery(state="approved"),
+                    limit=_PATCH_CANDIDATE_LIMIT,
+                    skip=skip,
+                    scope_ids=scope_ids,
+                ),
+            )
+            ids.extend(candidate_id for group in groups for candidate_id in group.ids)
+            if len(groups) < _PATCH_CANDIDATE_LIMIT:
+                break
+            skip += len(groups)
         patch = await _await_scoped(settings, candidate_patch(store, schema, ids=ids))
         return bounded_value(settings.max_response_chars, patch)
 
