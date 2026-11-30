@@ -40,6 +40,7 @@ from agrag.cypher.retention import (
     event_in_project_query,
     event_supports_query,
     flag_decisions_query,
+    lock_decisions_query,
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
@@ -104,8 +105,10 @@ async def _replay_result_json(
         )
         if not rows or not rows[0]["visible"]:
             return None
-    if claim["event_redacted"] or claim["decision_redacted"]:
-        return redact_stored_result(operation, result_json, REDACTION_MARKER)
+    if claim["event_redacted_at"] is not None or claim["decision_redacted"]:
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, claim["event_redacted_at"]
+        )
     # A linked task passed the visibility read above, so it still exists.
     if claim["task_id"] is not None:
         return result_json
@@ -122,7 +125,9 @@ async def _replay_result_json(
     else:
         return result_json
     if rows and rows[0]["redacted_at"] is not None:
-        return redact_stored_result(operation, result_json, REDACTION_MARKER)
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, rows[0]["redacted_at"]
+        )
     return result_json
 
 
@@ -136,17 +141,21 @@ def event_revision(event: Event) -> str:
     )
 
 
-def redact_stored_result(operation: str, result_json: str, marker: str) -> str:
+def redact_stored_result(
+    operation: str, result_json: str, marker: str, redacted_at: str | None
+) -> str:
     """Remove redacted text from a serialized write result.
 
-    Event payloads become the marker. Decision text and explanations become
-    empty, while identities and hashes stay as they were. An operation without
-    removable text is returned unchanged.
+    Event payloads become the marker and keep the redaction time. Decision text
+    and explanations become empty, while identities and hashes stay as they
+    were. An operation without removable text is returned unchanged.
 
     Args:
         operation: The stored ``Request.operation`` of the result.
         result_json: The stored serialized result.
         marker: The replacement text for a redacted event payload.
+        redacted_at: The event's redaction time, or None when no event is
+            redacted.
 
     Returns:
         Serialized result safe to replay after redaction.
@@ -156,6 +165,7 @@ def redact_stored_result(operation: str, result_json: str, marker: str) -> str:
         event = result.get("event")
         if event is not None:
             event["payload"] = marker
+            event["redacted_at"] = redacted_at
     elif operation in _DECISION_WRITES:
         decision = result.get("decision")
         if decision is not None:
@@ -276,10 +286,17 @@ class HistoryRetention:
             for row in await tx.execute_read(event_supports_query(), params)
         }
         while frontier:
+            decision_ids = sorted(frontier)
+            # Locking each decision before its dependents are read makes a
+            # citation of it wait for this redaction, so no dependent is missed.
+            await tx.execute_write(
+                lock_decisions_query(),
+                {"project_id": self._project_id, "decision_ids": decision_ids},
+            )
             affected.update(frontier)
             dependents = await tx.execute_read(
                 dependent_decisions_query(),
-                {**params, "decision_ids": sorted(frontier)},
+                {**params, "decision_ids": decision_ids},
             )
             frontier = {str(row["id"]) for row in dependents} - affected
         decorated = sorted(affected)
@@ -320,7 +337,10 @@ class HistoryRetention:
                 requests[str(row["id"])] = {
                     "id": str(row["id"]),
                     "result_json": redact_stored_result(
-                        str(row["operation"]), row["result_json"], REDACTION_MARKER
+                        str(row["operation"]),
+                        row["result_json"],
+                        REDACTION_MARKER,
+                        timestamp,
                     ),
                 }
 

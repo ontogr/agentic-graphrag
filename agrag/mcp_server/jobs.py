@@ -20,6 +20,7 @@ from agrag.cypher.cutover_job_write import acquire_lease_query, steal_terminal_j
 from agrag.cypher.mcp_jobs import (
     MCP_GRAPH_SCOPE_KEY,
     mcp_job_cancel_query,
+    mcp_job_fail_lost_lease_query,
     mcp_job_finish_query,
     mcp_job_get_query,
     mcp_job_mark_expired_query,
@@ -217,13 +218,27 @@ class JobManager:
         operation: Callable[[JobHandle], Awaitable[Any]],
         lease: _Lease,
     ) -> None:
-        """Run a job, renew its lease, and finalize or report its outcome."""
+        """Run a job, stop it if its lease is lost, and finalize its outcome."""
+        operation_task = asyncio.ensure_future(operation(handle))
         renewal = asyncio.create_task(self._renew(lease))
         try:
-            result = await operation(handle)
+            await asyncio.wait(
+                {operation_task, renewal}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not operation_task.done():
+                operation_task.cancel()
+                await asyncio.wait({operation_task})
+                _LOGGER.warning("MCP job %s lost its write lease", handle.job_id)
+                await self.store.execute_write(
+                    mcp_job_fail_lost_lease_query(),
+                    {"id": handle.job_id, "error": "lost the write lease"},
+                )
+                return
+            result = operation_task.result()
         except JobCancelledError:
             await self._finish(handle, McpJobState.CANCELLED, None)
         except asyncio.CancelledError:
+            operation_task.cancel()
             await self._finish(handle, McpJobState.INTERRUPTED, None)
             raise
         except Exception as error:
