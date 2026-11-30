@@ -5,6 +5,23 @@ import os
 import pytest
 
 
+_PROVIDER_PREFIXES = (
+    "LLM_",
+    "AGENT_LLM_",
+    "EXTRACTION_LLM_",
+    "EVAL_JUDGE_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "AZURE_OPENAI_",
+    "GEMINI_",
+)
+for _name in tuple(os.environ):
+    if _name.startswith(_PROVIDER_PREFIXES) or _name == "GOOGLE_API_KEY":
+        del os.environ[_name]
+os.environ["DEEPEVAL_DISABLE_DOTENV"] = "1"
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
+
 # Rerank stays off unless a test enables it, so no test downloads a
 # cross-encoder model and no test depends on a developer's .env.
 os.environ.setdefault("RETRIEVAL_RERANK_ENABLED", "false")
