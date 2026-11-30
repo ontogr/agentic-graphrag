@@ -347,6 +347,38 @@ class TestClientModelWork:
         assert outcome.accepted == 0
         assert any("stale" in error.message for error in outcome.errors)
 
+    async def test_refresh_clears_obsolete_pending_work(self, env: _Env) -> None:
+        """A successful refresh removes work that no longer needs review."""
+        key = env.key("obsolete")
+        text = f"Ada. {env.run}"
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, _RecordingEmbedder(), extractor)
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        refreshed = await _open(
+            env,
+            _RecordingEmbedder(),
+            extractor,
+            settings=ExtractionSettings(
+                mode="gliner", client_work=True, entity_threshold=0.9
+            ),
+        )
+        await refreshed.update(key, text=text, force=True)
+        batch = await refreshed.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert all(env.run not in str(work.input["text"]) for work in batch.items)
+        outcome = await refreshed.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                )
+            ],
+        )
+        assert outcome.accepted == 0
+
     async def test_no_op_update_keeps_applied_entities(self, env: _Env) -> None:
         """An unchanged update is a no-op and keeps applied entities."""
         embedder = _RecordingEmbedder()
