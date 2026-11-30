@@ -660,7 +660,7 @@ class TestCommunityDetectionIntegration:
 
         captured: dict[str, list] = {}
 
-        async def fake_summarize(communities):  # type: ignore[no-untyped-def]
+        async def fake_summarize(communities, type_descriptions):  # type: ignore[no-untyped-def]
             captured["inputs"] = communities
             return [
                 MagicMock(
@@ -679,13 +679,19 @@ class TestCommunityDetectionIntegration:
             failures = await generate_community_reports(
                 all_comms,
                 entities_by_id,
+                schema=self.schema,
                 batch_size=batch_size,
                 max_members_per_prompt=max_members,
             )
             assert failures == []
-            # Verify truncation: each input should have max_members entries.
+            # Verify truncation: each input should have max_members entries,
+            # and each member names its declared type.
             for inp in captured["inputs"]:
                 assert len(inp.entity_summaries) == max_members
+                assert all(
+                    summary.endswith(f"(type: {self.label})")
+                    for summary in inp.entity_summaries
+                )
         # Re-verify call count with AsyncMock.
         mock = AsyncMock(
             side_effect=[

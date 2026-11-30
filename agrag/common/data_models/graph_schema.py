@@ -2,10 +2,10 @@
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from difflib import get_close_matches
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -22,6 +22,10 @@ from agrag.common.data_models.structure import (
     SOURCE_LABEL,
     TABLE_LABEL,
 )
+
+
+_TYPE_CONTEXT_CHARS = 4096
+_TYPE_DESCRIPTION_CHARS = 500
 
 
 # Property names an entity type may not declare. These are keys that
@@ -387,6 +391,13 @@ def _validate_hierarchy(entities: list[EntityType]) -> None:
         )
 
 
+class SchemaTypeDescription(TypedDict):
+    """A declared entity type's name and description, as prompts receive it."""
+
+    name: str
+    description: str
+
+
 class GraphSchema(BaseModel):
     """A versioned contract of entity and relation types.
 
@@ -560,6 +571,41 @@ class GraphSchema(BaseModel):
             key=distances.__getitem__,
             default=None,
         )
+
+    def type_descriptions(self, labels: Iterable[str]) -> list[SchemaTypeDescription]:
+        """Return declared types for the given leaf labels, with descriptions.
+
+        Each leaf contributes its effective type (see ``visible_type``) and that
+        type's ancestors. Leaves with no declared type are ignored. Results
+        follow entity declaration order and carry no duplicates. Descriptions
+        are limited to 500 characters, with a 4,096-character budget for the
+        type context in one batch. The stored schema keeps its full descriptions.
+
+        Args:
+            labels: Leaf labels of the entities present in a model batch.
+
+        Returns:
+            Entries with ``name`` and ``description`` keys, one per declared type.
+        """
+        wanted: set[str] = set()
+        for label in labels:
+            effective = self.visible_type(label)
+            if effective is not None:
+                wanted.add(effective)
+                wanted.update(self.ancestors(effective))
+        entries: list[SchemaTypeDescription] = []
+        remaining = _TYPE_CONTEXT_CHARS
+        for entity in self.entities:
+            if entity.label not in wanted:
+                continue
+            # Count the list marker, separator and newline around each entry.
+            remaining -= len(entity.label) + len("- : \n")
+            if remaining <= 0:
+                break
+            description = entity.description[: min(remaining, _TYPE_DESCRIPTION_CHARS)]
+            entries.append({"name": entity.label, "description": description})
+            remaining -= len(description)
+        return entries
 
     def resolve(self) -> str:
         """Render entity details and relation patterns expanded over child types.

@@ -17,6 +17,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import MEMBER_OF_RELATION
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
@@ -279,6 +280,7 @@ async def resolve_batch(  # noqa: PLR0915
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     job_id: UUID | str | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
@@ -299,6 +301,8 @@ async def resolve_batch(  # noqa: PLR0915
         embedder: Embeds mention text for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Opens the phase spans and traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -416,6 +420,7 @@ async def resolve_batch(  # noqa: PLR0915
         candidates_by_index,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
         on_progress=on_progress,
@@ -470,6 +475,7 @@ async def resolve_persisted(
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
 ) -> tuple[ResolutionResult, list[StageFailure]]:
@@ -483,6 +489,8 @@ async def resolve_persisted(
         embedder: Embeds entity names for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -525,6 +533,7 @@ async def resolve_persisted(
         candidate_indices,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
@@ -555,6 +564,7 @@ async def resolve_created(
     tracer: Tracer | None,
     max_llm_pairs: int,
     error_policy: ErrorPolicy,
+    schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
 ) -> tuple[list[Entity], ResolutionResult, list[StageFailure]]:
@@ -572,6 +582,8 @@ async def resolve_created(
         embedder: Embeds entity names for candidate search and fuzzy review.
         vector_store: External dense candidate index. None uses graph indexes.
         entity_labels: The labels the schema defines.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
@@ -667,6 +679,7 @@ async def resolve_created(
         peers_by_index,
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
@@ -697,6 +710,7 @@ async def resolve_among(
     embedder: Embedder,
     tracer: Tracer | None,
     max_llm_pairs: int,
+    schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
 ) -> ResolutionResult:
     """Resolve a fixed set of persisted entities by comparing same-label pairs.
@@ -707,6 +721,8 @@ async def resolve_among(
         embedder: Embeds entity names for fuzzy review.
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
+        schema: Declared entity types. Each LLM request describes the types
+            present in its pairs, with their descriptions.
         llm_concurrency: Maximum simultaneous verification requests.
 
     Returns:
@@ -726,6 +742,7 @@ async def resolve_among(
         {index: peers for index, peers in candidates_by_index.items() if peers},
         embedder=embedder,
         tracer=tracer,
+        schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
@@ -744,6 +761,7 @@ def _build_resolver(
     embedder: Embedder,
     tracer: Tracer | None,
     max_llm_pairs: int,
+    schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
 ) -> Resolver:
@@ -751,7 +769,7 @@ def _build_resolver(
     comparators: list[Comparator] = [
         ExactMatch(),
         FuzzyMatch(),
-        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer),
+        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer, schema=schema),
     ]
     return Resolver(
         comparators=comparators,

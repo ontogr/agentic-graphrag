@@ -690,13 +690,19 @@ class TestResolutionMerge:
 
         class _Summarizer:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions: list[str], baml_options: dict[str, Any]
+                self,
+                descriptions: list[str],
+                type_descriptions: list[dict[str, str]],
+                baml_options: dict[str, Any],
             ) -> str:
                 return "SUMMARY of " + " + ".join(sorted(descriptions))
 
         class _BrokenSummarizer:
             async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions: list[str], baml_options: dict[str, Any]
+                self,
+                descriptions: list[str],
+                type_descriptions: list[dict[str, str]],
+                baml_options: dict[str, Any],
             ) -> str:
                 raise RuntimeError("summarizer down")
 
