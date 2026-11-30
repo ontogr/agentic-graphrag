@@ -52,7 +52,7 @@ def _entity(start: int, end: int) -> ExtractedEntity:
     )
 
 
-class _StubExtractor(Extractor):
+class _FakeExtractor(Extractor):
     """Return the first item's gold entities and nothing for later items."""
 
     def __init__(self, first: ExtractionGold) -> None:
@@ -106,7 +106,7 @@ class TestExtractionBenchmark:
 
         _, path = await run_extraction(
             "kpi_edgar",
-            _StubExtractor(first),
+            _FakeExtractor(first),
             extractor_model,
             [first, second],
             SCHEMA,
@@ -148,7 +148,7 @@ class TestExtractionBenchmark:
             "reports_dir": tmp_path / "reports",
         }
         original, _ = await run_extraction(
-            "kpi_edgar", _StubExtractor(item), labels, [item], SCHEMA, **options
+            "kpi_edgar", _FakeExtractor(item), labels, [item], SCHEMA, **options
         )
         changed_schema = SCHEMA.model_copy(
             update={
@@ -159,7 +159,7 @@ class TestExtractionBenchmark:
         )
         changed, _ = await run_extraction(
             "kpi_edgar",
-            _StubExtractor(item),
+            _FakeExtractor(item),
             labels,
             [item],
             changed_schema,
@@ -199,7 +199,7 @@ class TestExtractionBenchmark:
 
         record, _ = await run_extraction(
             "kpi_edgar",
-            _StubExtractor(item.model_copy(update={"gold": reversed_gold})),
+            _FakeExtractor(item.model_copy(update={"gold": reversed_gold})),
             {"model_id": "stub-model", "provider": "stub"},
             [item],
             SCHEMA,
