@@ -26,8 +26,8 @@ LLM summarization. On failure, fall back to concatenation. Inside
   LLM call spans below it.
 - **type_descriptions** (<code>Sequence\[[SchemaTypeDescription](../../common/data_models/graph_schema/SchemaTypeDescription.md)\] | None</code>) – Declared entity types for this batch, with their
   descriptions. Passed to the model as data.
-- **llm_enabled** (<code>bool</code>) – Whether a server-side LLM may summarize. False joins the
-  values and never reads LLM settings.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize. False joins the distinct
+  values without loading LLM settings or calling a model.
 
 **Returns:**
 

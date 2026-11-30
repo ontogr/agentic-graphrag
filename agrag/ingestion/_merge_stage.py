@@ -20,6 +20,10 @@ from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._stage_context import StageContext
+from agrag.ingestion.client_work.matches import (
+    pairs_from_resolution,
+    store_unverified_matches,
+)
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import (
     apply_merge,
@@ -138,6 +142,12 @@ async def merge_stage(
         rebuilt_components=rebuilt_components,
         llm_enabled=llm_enabled,
     )
+    if not llm_enabled:
+        await store_unverified_matches(
+            ctx.graph_store,
+            pairs_from_resolution(batch, mention_to_entity),
+            pending_job_id=pending_job_id,
+        )
     relation_records, relations_dropped = await _domain_relation_records(
         relations,
         mention_to_entity,
@@ -307,7 +317,7 @@ async def _rebuild_components(
     graph_schema: GraphSchema,
     pending_job_id: str | None,
     rebuilt_components: list[MatchComponent] | None,
-    llm_enabled: bool = True,
+    llm_enabled: bool,
 ) -> tuple[list[StageFailure], int]:
     """Rebuild each resolver component around its merged members.
 

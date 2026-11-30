@@ -1,8 +1,8 @@
 """Non-destructive match persistence and resolved-entity computation."""
 
 from collections import defaultdict
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from typing import Any
 from uuid import NAMESPACE_OID, UUID, uuid5
 
@@ -25,6 +25,10 @@ from agrag.common.data_models.resolved_entity import (
     ResolvedEntity,
 )
 from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.client_enrichment import (
+    set_unverified_match_state_query,
+    unverified_match_by_id_query,
+)
 from agrag.cypher.match_blocks import list_keep_apart_query
 from agrag.cypher.resolution_read import (
     fetch_active_match_neighbors_query,
@@ -150,6 +154,10 @@ class MatchDecision(BaseModel):
     decided_at: datetime
     similarity: float | None = None
     batch_id: UUID | None = None
+
+
+class _PendingPairNoLongerPendingError(Exception):
+    """The client pair was closed before its match write acquired the lock."""
 
 
 MatchComponent = tuple[list[MatchDecision], list[Entity]]
@@ -319,6 +327,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
     llm_enabled: bool = True,
+    pending_pair_id: str | None = None,
+    pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
 ) -> RebuildResult:
     """Persist admitted matches and rebuild each component they change.
 
@@ -345,8 +355,12 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         vector_sync: Removes stale resolved-entity vectors when set.
         model_blocks: Fresh no-match pairs to record as model blocks before
             the admission check runs.
-        llm_enabled: Whether description conflicts in a rebuilt resolved entity
-            may use a server-side LLM.
+        llm_enabled: Whether a model may summarize the derived entity's
+            description. False keeps this operation LLM-free.
+        pending_pair_id: Client-verification pair to check and close in the
+            match write transaction.
+        pending_check: Runs in that transaction under the match write lock,
+            before the first write. It raises to abort the write.
 
     Returns:
         The rebuilt resolved entities, the derived ids replaced, and the
@@ -377,10 +391,18 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
 
     decided_at = max(decision.decided_at for decision in decisions)
 
-    async def prepare(
+    async def prepare(  # noqa: PLR0912
         transaction: GraphStoreTransaction, staged: DeferredWrites | None
     ) -> tuple[list[list[Entity]], list[MatchDecision]]:
         await acquire_match_write_lock(transaction)
+        if pending_pair_id is not None:
+            pending_rows = await transaction.execute_read(
+                unverified_match_by_id_query(), {"pair_id": pending_pair_id}
+            )
+            if not pending_rows or pending_rows[0]["state"] != "pending":
+                raise _PendingPairNoLongerPendingError
+        if pending_check is not None:
+            await pending_check(transaction)
         if model_blocks:
             await write_keep_apart_blocks(
                 transaction,
@@ -499,6 +521,21 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 )
             )
             resolved_entities.append(resolved)
+        # The pair closes last, so a failed statement leaves it pending where
+        # the store cannot roll the earlier writes back.
+        admitted = [decision for decision in decisions if decision not in refused]
+        if pending_pair_id is not None and admitted:
+            close_rows = await transaction.execute_write(
+                set_unverified_match_state_query(),
+                {
+                    "pair_id": pending_pair_id,
+                    "verdict": "match",
+                    "reasoning": admitted[0].reasoning,
+                    "checked_at": admitted[0].decided_at.isoformat(),
+                },
+            )
+            if not close_rows or not close_rows[0].get("updated"):
+                raise _PendingPairNoLongerPendingError
         return RebuildResult(
             resolved_entities=resolved_entities,
             removed_entity_ids=list(dict.fromkeys(removed)),
@@ -571,6 +608,7 @@ async def rebuild_resolved_entities(
     schema: GraphSchema,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[RebuildResult]:
     """Rebuild the resolved entity of each committed component from its seeds.
 
@@ -590,6 +628,7 @@ async def rebuild_resolved_entities(
         schema: The schema the members belong to.
         tracer: Passed to description summarization.
         vector_sync: Removes vectors for resolved entities that no longer exist.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         One result per rebuilt component, in seed order.
@@ -626,7 +665,9 @@ async def rebuild_resolved_entities(
                 for row in decided_at_rows
                 if row.get("decided_at") is not None
             ]
-            resolved = await compute_resolved_entity(members, schema, tracer=tracer)
+            resolved = await compute_resolved_entity(
+                members, schema, tracer=tracer, llm_enabled=llm_enabled
+            )
             removed_ids = await _write_resolved_entity(
                 transaction,
                 resolved,
@@ -730,16 +771,29 @@ async def deactivate_match_and_rebuild(
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
     block_source: BlockSource | None = None,
+    llm_enabled: bool = True,
+    pending_pair_id: str | None = None,
+    pending_reasoning: str = "",
+    pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
 ) -> DeactivationResult:
     """Deactivate a match and rebuild the components it separated.
 
     When ``block_source`` is set, the two endpoints also get a keep apart
     block in the same transaction, so later adds and re-evaluations cannot
     restore the match. Re-evaluation leaves ``block_source`` unset.
+    ``llm_enabled`` controls whether rebuilt descriptions may use a model.
     """
 
-    async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:
+    async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:  # noqa: PLR0912
         await acquire_match_write_lock(transaction)
+        if pending_pair_id is not None:
+            pending_rows = await transaction.execute_read(
+                unverified_match_by_id_query(), {"pair_id": pending_pair_id}
+            )
+            if not pending_rows or pending_rows[0]["state"] != "pending":
+                raise _PendingPairNoLongerPendingError
+        if pending_check is not None:
+            await pending_check(transaction)
         endpoint_rows = await transaction.execute_read(
             fetch_match_endpoints_query(), {"match_id": str(match_id)}
         )
@@ -808,7 +862,9 @@ async def deactivate_match_and_rebuild(
         ):
             if len(members) < 2:
                 continue
-            resolved = await compute_resolved_entity(members, schema, tracer=tracer)
+            resolved = await compute_resolved_entity(
+                members, schema, tracer=tracer, llm_enabled=llm_enabled
+            )
             _raise_for_write_failure(
                 await transaction.upsert_nodes(
                     RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
@@ -832,6 +888,18 @@ async def deactivate_match_and_rebuild(
                 )
             )
             rebuilt.append(resolved)
+        if pending_pair_id is not None:
+            closed = await transaction.execute_write(
+                set_unverified_match_state_query(),
+                {
+                    "pair_id": pending_pair_id,
+                    "verdict": "no_match",
+                    "reasoning": pending_reasoning,
+                    "checked_at": datetime.now(UTC).isoformat(),
+                },
+            )
+            if not closed or not closed[0].get("updated"):
+                raise _PendingPairNoLongerPendingError
         rebuilt_ids = {entity.id for entity in rebuilt}
         return DeactivationResult(
             resolved_entities=rebuilt,
@@ -881,6 +949,7 @@ async def prune_orphaned_entities(
     schema: GraphSchema,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> PruningResult:
     """Delete candidates with no open-chunk evidence and rebuild clusters.
 
@@ -962,7 +1031,7 @@ async def prune_orphaned_entities(
                     replacement_rows, "removed_resolved_entity_ids"
                 )
                 resolved = await compute_resolved_entity(
-                    member_list, schema, tracer=tracer
+                    member_list, schema, tracer=tracer, llm_enabled=llm_enabled
                 )
                 _raise_for_write_failure(
                     await transaction.upsert_nodes(

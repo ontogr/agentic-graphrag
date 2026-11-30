@@ -32,8 +32,8 @@ property values and accepted merge-key aliases.
   replaying the job after a crash reproduces the same id. None
   keeps today's random-id behavior for callers outside a job.
 - **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
-- **llm_enabled** (<code>bool</code>) – Whether description conflicts may use a server-side LLM.
-  False keeps the joined value without loading LLM settings.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize descriptions. False keeps
+  the joined value and records its sources as pending work.
 
 **Returns:**
 

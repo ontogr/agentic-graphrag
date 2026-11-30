@@ -34,7 +34,7 @@ When you call `Graph.detect_communities`, Agentic GraphRAG weights each entity r
 
 For each group, the graph sums its internal relation weights. Groups with a total weight of at least 5 get an LLM report with a title, summary, rating, reason, and findings. Smaller groups get a simple report whose title lists the three top members and whose rating is half the internal weight, capped at 10. If the `llm` extra is not installed, or no LLM settings are set, the graph uses the simple report and logs a warning. If an LLM call fails, the graph uses the simple report for that batch and records one failure for each community in it.
 
-The graph embeds each report title and summary for retrieval. Applying the result replaces the previous communities rather than merging two partitions.
+The graph embeds each report title and summary for retrieval. Applying the result replaces the previous communities rather than merging two partitions. Through MCP, a heavy group keeps its simple report as pending until a client writes a report. The client supplies the title, summary, rating from 0 to 10, reason, and findings. A rating outside that range is refused. Detection creates new community ids, so a report for an earlier detection is stale.
 
 A dry run is the default. It returns the groups without reports.
 

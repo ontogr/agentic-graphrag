@@ -462,8 +462,7 @@ and the graph types the result may name.
 
 **Returns:**
 
-- <code>[PendingWorkBatch](../../common/data_models/client_work/PendingWorkBatch.md)</code> – The batch and how many items remain after it. Kinds that have no
-- <code>[PendingWorkBatch](../../common/data_models/client_work/PendingWorkBatch.md)</code> – work in this layer return an empty batch.
+- <code>[PendingWorkBatch](../../common/data_models/client_work/PendingWorkBatch.md)</code> – The batch and how many items remain after it.
 
 ## `llm_extractor` \{#agrag-ingestion-graph-Graph-llm_extractor}
 

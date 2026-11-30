@@ -47,6 +47,7 @@ async def finish_job(
     error_policy: ErrorPolicy = ErrorPolicy.RAISE,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[StageFailure]:
     """Run the cleanup phase of one committed Cutover Job.
 
@@ -75,6 +76,8 @@ async def finish_job(
             failure leaves the job in ``cleaning`` for a later open.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes vectors after graph cleanup completes.
+        llm_enabled: Whether a model may summarize descriptions and verify
+            ambiguous pairs during cleanup. False keeps cleanup LLM-free.
 
     Returns:
         The failures recorded while rebuilding and reconciling.
@@ -87,6 +90,7 @@ async def finish_job(
         tracer=tracer,
         error_policy=error_policy,
         vector_sync=vector_sync,
+        llm_enabled=llm_enabled,
     )
     failures.extend(
         await reconcile_created_entities(
@@ -99,6 +103,7 @@ async def finish_job(
             llm_concurrency=llm_concurrency,
             vector_store=vector_store,
             vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
         )
     )
     resolved_entity_candidates.extend(
@@ -107,6 +112,7 @@ async def finish_job(
             graph_store=graph_store,
             schema=schema,
             tracer=tracer,
+            llm_enabled=llm_enabled,
         )
     )
     if vector_sync is not None:
@@ -157,6 +163,7 @@ async def rebuild_seeded_components(
     tracer: Tracer,
     error_policy: ErrorPolicy,
     vector_sync: VectorSync | None,
+    llm_enabled: bool,
 ) -> tuple[list[StageFailure], list[UUID]]:
     """Rebuild committed components' resolved entities and embed them.
 
@@ -169,6 +176,7 @@ async def rebuild_seeded_components(
         error_policy: RAISE propagates the first failure; any other
             policy records it and continues.
         vector_sync: Synchronizes rebuilt resolved entities.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         The recorded failures and replaced resolved-entity ids.
@@ -188,6 +196,7 @@ async def rebuild_seeded_components(
                         graph_store=graph_store,
                         schema=schema,
                         tracer=tracer,
+                        llm_enabled=llm_enabled,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if error_policy is ErrorPolicy.RAISE:
@@ -228,6 +237,7 @@ async def prune_document_entities(
     graph_store: GraphStore,
     schema: GraphSchema,
     tracer: Tracer,
+    llm_enabled: bool,
 ) -> list[UUID]:
     """Prune entities that lost their last evidence.
 
@@ -237,6 +247,7 @@ async def prune_document_entities(
         graph_store: The store the job wrote to.
         schema: The graph schema.
         tracer: A tracer to record spans.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         Resolved-entity ids removed while pruning.
@@ -248,5 +259,6 @@ async def prune_document_entities(
         graph_store=graph_store,
         schema=schema,
         tracer=tracer,
+        llm_enabled=llm_enabled,
     )
     return result.removed_resolved_entity_ids

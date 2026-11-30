@@ -1,5 +1,6 @@
 """The Community model: a Leiden-detected entity cluster with an LLM report."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -38,6 +39,8 @@ class Community(DataPoint):
         endpoint_triples: JSON-encoded ``[source type, relation, target type]``
             inputs used to build the report. A report is hidden when one of its
             pairs is no longer allowed.
+        report_source: How the report text was made. ``pending`` means a client
+            may still write it. ``client`` means a client did.
     """
 
     title: str
@@ -51,6 +54,7 @@ class Community(DataPoint):
     member_types: list[str] = Field(default_factory=list)
     relation_types: list[str] = Field(default_factory=list)
     endpoint_triples: list[str] = Field(default_factory=list)
+    report_source: Literal["template", "pending", "llm", "client"] = "llm"
 
     @property
     def embedding_text(self) -> str:
@@ -70,6 +74,7 @@ class Community(DataPoint):
             "member_types": self.member_types,
             "relation_types": self.relation_types,
             "endpoint_triples": self.endpoint_triples,
+            "report_source": self.report_source,
             "created_at": self.created_at.isoformat(),
         }
         if self.embedding is not None:

@@ -7,7 +7,7 @@ from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.entity import Entity
 from agrag.cypher.entities import load_entities_by_id_query
-from agrag.graphdb.base import GraphStore
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.observability import get_tracer
 
@@ -16,7 +16,10 @@ LOAD_BATCH_SIZE = 1000
 
 
 async def load_entities(
-    graph_store: GraphStore, ids: Sequence[UUID], *, tracer: Tracer | None = None
+    graph_store: GraphStore | GraphStoreTransaction,
+    ids: Sequence[UUID],
+    *,
+    tracer: Tracer | None = None,
 ) -> dict[UUID, Entity]:
     """Load the committed entities stored under the given ids.
 

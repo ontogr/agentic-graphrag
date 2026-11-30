@@ -10,6 +10,7 @@ from typing import Any, Literal
 from agrag.common.data_models.candidate import CANDIDATE_EDGE_TYPES
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
+from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
     FIGURE_LABEL,
@@ -56,6 +57,7 @@ _NON_ENTITY_RELATIONS = _cypher_string_list(
     (
         "MENTIONED_IN",
         "MEMBER_OF",
+        UNVERIFIED_MATCH,
         *_STRUCTURE_RELATIONS,
         *_HISTORY_RELATIONS,
         *sorted(CANDIDATE_EDGE_TYPES),
