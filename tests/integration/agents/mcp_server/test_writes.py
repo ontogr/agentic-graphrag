@@ -24,6 +24,7 @@ from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from tests.integration._backend import await_indexes
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_SENTENCE,
     HARBOR_TEXT,
@@ -1261,6 +1262,8 @@ class TestClientWorkTools:
                 f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
                 f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
             )
+        # FalkorDB lists the old and the rebuilt index until the drop finishes.
+        await await_indexes(store)
         after = sorted(
             (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
         )
