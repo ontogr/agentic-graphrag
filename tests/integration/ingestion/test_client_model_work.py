@@ -347,6 +347,39 @@ class TestClientModelWork:
         assert outcome.accepted == 0
         assert any("stale" in error.message for error in outcome.errors)
 
+    async def test_schema_change_refuses_previously_listed_result(
+        self, env: _Env
+    ) -> None:
+        """A reply listed under an older schema is stale after reopening."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        await graph.add(documents=[_document(env.key("schema"), f"Ada. {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        schema = _schema(env)
+        schema.entities[0].description = "A changed person description."
+        reopened = await Graph.open(
+            schema=schema,
+            graph_store=env.store,
+            embedder=embedder,
+            extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=0,
+        )
+        outcome = await reopened.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 0
+        assert outcome.errors
+
     async def test_refresh_clears_obsolete_pending_work(self, env: _Env) -> None:
         """A successful refresh removes work that no longer needs review."""
         key = env.key("obsolete")

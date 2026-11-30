@@ -225,7 +225,7 @@ class _ResultNotAppliedError(Exception):
 
 
 def _item_refusal(
-    result: WorkResult, row: Mapping[str, Any] | None
+    result: WorkResult, row: Mapping[str, Any] | None, current_schema_fingerprint: str
 ) -> WorkResultError | None:
     """Return why the item's current state blocks ``result``, or None.
 
@@ -235,6 +235,7 @@ def _item_refusal(
         result: The submitted result.
         row: The item's current state from ``chunk_work_query``, or None when
             the item is missing or its document link is closed.
+        current_schema_fingerprint: Fingerprint of the schema used for the work.
 
     Returns:
         The error to report, or None when the result may apply or repeats an
@@ -251,6 +252,8 @@ def _item_refusal(
         str(row["content_hash"]),
         row["extraction_fingerprint"],
         row["schema_fingerprint"],
+        current_schema_fingerprint=current_schema_fingerprint,
+        prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
     )
     if version != result.content_version:
         return WorkResultError(
@@ -1652,6 +1655,10 @@ class Graph:
                         str(row["content_hash"]),
                         row.get("extraction_fingerprint"),
                         row.get("schema_fingerprint"),
+                        current_schema_fingerprint=stored_schema_fingerprint(
+                            self._schema
+                        ),
+                        prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
                     ),
                     input={
                         "text": row["text"],
@@ -1712,7 +1719,9 @@ class Graph:
         ] = []
         for result in results:
             row = by_id.get(result.item_id)
-            refusal = _item_refusal(result, row)
+            refusal = _item_refusal(
+                result, row, stored_schema_fingerprint(self._schema)
+            )
             if refusal is not None:
                 errors.append(refusal)
                 continue
@@ -1803,7 +1812,9 @@ class Graph:
                 chunk_work_query(), {"chunk_ids": [str(chunk.id)]}
             )
             current = current_rows[0] if current_rows else None
-            refusal = _item_refusal(result, current)
+            refusal = _item_refusal(
+                result, current, stored_schema_fingerprint(self._schema)
+            )
             if refusal is not None:
                 raise _ResultNotAppliedError(refusal)
             if current is not None and current["llm_state"] == "applied":
