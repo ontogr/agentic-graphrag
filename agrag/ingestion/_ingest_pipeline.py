@@ -497,6 +497,10 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                         outcomes[position] = validate_extraction(
                             combine_results(first, escalated), schema
                         )
+                    else:
+                        outcomes[position] = validate_extraction(
+                            keep_proposals(first, escalated), schema
+                        )
                     if client_work is not None and chunk.id in client_work:
                         llm_work[chunk.id] = client_work[chunk.id]
     report = report.model_copy(

@@ -1214,6 +1214,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 extraction_fingerprint=(
                     run.extraction_fingerprint if not failed_chunk_ids else None
                 ),
+                clear_missing_llm_work=extraction_settings.client_work,
                 llm_work=(
                     list(extracted.llm_work.values())
                     if extraction_settings.client_work
