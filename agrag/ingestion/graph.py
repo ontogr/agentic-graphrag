@@ -1264,6 +1264,7 @@ class Graph:
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
             error_policy=error_policy,
+            llm_enabled=self._llm_enabled,
         )
 
     def _log_escalation(self, report: EscalationReport) -> None:
@@ -1294,6 +1295,7 @@ class Graph:
             embedder=self._embedder,
             vector_sync=self._vector_sync,
             tracer=self._tracer,
+            llm_enabled=self._llm_enabled,
         )
 
     async def allow_match(self, entity_a_id: UUID, entity_b_id: UUID) -> None:

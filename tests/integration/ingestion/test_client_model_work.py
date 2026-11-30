@@ -12,6 +12,7 @@ record of the scenario.
 
 import asyncio
 import importlib.util
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import uuid4
@@ -20,14 +21,20 @@ import jsonschema
 import pytest
 
 from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
+from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import (
     PendingWorkKind,
     WorkResult,
 )
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
+from agrag.common.data_models.graph_schema import (
+    EntityType,
+    GraphSchema,
+    PropertySpec,
+)
 from agrag.cypher.client_work import chunk_work_query
 from agrag.cypher.cutover_job_write import acquire_lease_query
-from agrag.ingestion.extract import LLMExtractor
+from agrag.ingestion.extract import Extractor, LLMExtractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import build_test_store
@@ -52,6 +59,35 @@ class _FakeLLMExtractor(LLMExtractor):
     async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
+
+
+class _DescribedExtractor(Extractor):
+    """Extractor whose mentions carry the description their keyword maps to."""
+
+    def __init__(self, mentions: dict[str, tuple[str, str, str]]) -> None:
+        """Map each keyword to its (label, name, description)."""
+        self._mentions = mentions
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return one described mention per keyword found in the chunk."""
+        found: list[ExtractedEntity] = []
+        for keyword, (label, name, description) in self._mentions.items():
+            match = re.search(rf"\b{keyword}\b", chunk.text, re.IGNORECASE)
+            if match is None:
+                continue
+            found.append(
+                ExtractedEntity(
+                    chunk_id=chunk.id,
+                    label=label,
+                    text=name,
+                    char_start=match.start(),
+                    char_end=match.end(),
+                    properties={"description": description},
+                )
+            )
+        return ExtractionResult(
+            entities=found, relations=[], extractor_name="described"
+        )
 
 
 class _GatedLeaseStore:
@@ -98,12 +134,21 @@ class _GatedLeaseStore:
         return await self.store.execute_write(query, parameters, **options)
 
 
-def _schema(env: _Env) -> GraphSchema:
-    """Return a schema with one entity label and one relation type."""
+def _schema(env: _Env, *, with_description: bool = False) -> GraphSchema:
+    """Return a schema with one entity label and one relation type.
+
+    With ``with_description``, the label declares a string ``description``
+    property, so extracted descriptions reach the merge.
+    """
+    properties = (
+        {"description": PropertySpec(type="string")} if with_description else {}
+    )
     return GraphSchema(
         name="client_work",
         version="1",
-        entities=[EntityType(label=env.person, description="A person.")],
+        entities=[
+            EntityType(label=env.person, description="A person.", properties=properties)
+        ],
         relations=[],
     )
 
@@ -116,17 +161,19 @@ async def _open(
     graph_store: Any = None,
     settings: ExtractionSettings | None = None,
     llm_extractor: LLMExtractor | None = None,
+    max_llm_pairs: int = 0,
+    with_description: bool = False,
 ) -> Graph:
     """Open a graph in client mode on the run's store."""
     return await Graph.open(
-        schema=_schema(env),
+        schema=_schema(env, with_description=with_description),
         graph_store=graph_store if graph_store is not None else env.store,
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings
         or ExtractionSettings(mode="gliner", client_work=True),
         llm_extractor=llm_extractor,
-        max_llm_pairs=0,
+        max_llm_pairs=max_llm_pairs,
     )
 
 
@@ -397,6 +444,56 @@ class TestClientModelWork:
         result = await graph.update(key, text=text, force=True)
         assert result.no_op is False
         assert "Ada" in await _names(env)
+
+    async def test_client_mode_cleanup_merges_descriptions_without_llm(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Post-commit cleanup rebuilds a matched pair without calling an LLM."""
+        llm_calls: list[str] = []
+
+        def _record_llm_settings(*args: Any, **kwargs: Any) -> None:
+            llm_calls.append("load_extraction_llm_settings")
+            raise AssertionError("client mode must not load LLM settings")
+
+        monkeypatch.setattr(
+            "agrag.ingestion.extract.load_extraction_llm_settings",
+            _record_llm_settings,
+        )
+        embedder = _RecordingEmbedder()
+        extractor = _DescribedExtractor(
+            {
+                "lovelace": (
+                    env.person,
+                    "Ada Bartholomew Lovelace",
+                    "A mathematician.",
+                ),
+                "lovelac": (env.person, "Ada Bartholomew Lovelac", "A poet."),
+            }
+        )
+        graph = await _open(
+            env,
+            embedder,
+            extractor,
+            max_llm_pairs=5,
+            with_description=True,
+        )
+        await graph.add(
+            documents=[
+                _document(env.key("first"), f"Ada Bartholomew Lovelace. {env.run}")
+            ]
+        )
+        await graph.add(
+            documents=[
+                _document(env.key("second"), f"Ada Bartholomew Lovelac. {env.run}")
+            ]
+        )
+        resolved = await env.store.execute_read(
+            "MATCH (n)-[:RESOLVED_AS]->(r:ResolvedEntity) "
+            "WHERE $label IN labels(n) RETURN count(DISTINCT r) AS count",
+            {"label": env.person},
+        )
+        assert resolved[0]["count"] == 1
+        assert llm_calls == []
 
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""

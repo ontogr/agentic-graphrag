@@ -571,6 +571,7 @@ async def rebuild_resolved_entities(
     schema: GraphSchema,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[RebuildResult]:
     """Rebuild the resolved entity of each committed component from its seeds.
 
@@ -590,6 +591,7 @@ async def rebuild_resolved_entities(
         schema: The schema the members belong to.
         tracer: Passed to description summarization.
         vector_sync: Removes vectors for resolved entities that no longer exist.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         One result per rebuilt component, in seed order.
@@ -626,7 +628,9 @@ async def rebuild_resolved_entities(
                 for row in decided_at_rows
                 if row.get("decided_at") is not None
             ]
-            resolved = await compute_resolved_entity(members, schema, tracer=tracer)
+            resolved = await compute_resolved_entity(
+                members, schema, tracer=tracer, llm_enabled=llm_enabled
+            )
             removed_ids = await _write_resolved_entity(
                 transaction,
                 resolved,
@@ -730,12 +734,14 @@ async def deactivate_match_and_rebuild(
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
     block_source: BlockSource | None = None,
+    llm_enabled: bool = True,
 ) -> DeactivationResult:
     """Deactivate a match and rebuild the components it separated.
 
     When ``block_source`` is set, the two endpoints also get a keep apart
     block in the same transaction, so later adds and re-evaluations cannot
     restore the match. Re-evaluation leaves ``block_source`` unset.
+    ``llm_enabled`` controls whether rebuilt descriptions may use a model.
     """
 
     async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:
@@ -808,7 +814,9 @@ async def deactivate_match_and_rebuild(
         ):
             if len(members) < 2:
                 continue
-            resolved = await compute_resolved_entity(members, schema, tracer=tracer)
+            resolved = await compute_resolved_entity(
+                members, schema, tracer=tracer, llm_enabled=llm_enabled
+            )
             _raise_for_write_failure(
                 await transaction.upsert_nodes(
                     RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
@@ -881,6 +889,7 @@ async def prune_orphaned_entities(
     schema: GraphSchema,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> PruningResult:
     """Delete candidates with no open-chunk evidence and rebuild clusters.
 
@@ -962,7 +971,7 @@ async def prune_orphaned_entities(
                     replacement_rows, "removed_resolved_entity_ids"
                 )
                 resolved = await compute_resolved_entity(
-                    member_list, schema, tracer=tracer
+                    member_list, schema, tracer=tracer, llm_enabled=llm_enabled
                 )
                 _raise_for_write_failure(
                     await transaction.upsert_nodes(
