@@ -394,6 +394,38 @@ class TestClientModelWork:
         assert outcome.accepted == 0
         assert any("stale" in error.message for error in outcome.errors)
 
+    async def test_refresh_clears_obsolete_pending_work(self, env: _Env) -> None:
+        """A successful refresh removes work that no longer needs review."""
+        key = env.key("obsolete")
+        text = f"Ada. {env.run}"
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, _RecordingEmbedder(), extractor)
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        refreshed = await _open(
+            env,
+            _RecordingEmbedder(),
+            extractor,
+            settings=ExtractionSettings(
+                mode="gliner", client_work=True, entity_threshold=0.9
+            ),
+        )
+        await refreshed.update(key, text=text, force=True)
+        batch = await refreshed.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert all(env.run not in str(work.input["text"]) for work in batch.items)
+        outcome = await refreshed.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": []},
+                )
+            ],
+        )
+        assert outcome.accepted == 0
+
     async def test_no_op_update_keeps_applied_entities(self, env: _Env) -> None:
         """An unchanged update is a no-op and keeps applied entities."""
         embedder = _RecordingEmbedder()
@@ -705,6 +737,39 @@ class TestClientModelWork:
         )
         assert outcome.errors == []
         assert outcome.accepted == 1
+        rows = await env.store.execute_read(
+            f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk:Chunk) "
+            "WHERE chunk.text CONTAINS $run RETURN count(candidate) AS total",
+            {"run": env.run},
+        )
+        assert int(rows[0]["total"]) >= 1
+
+    async def test_forced_refresh_keeps_rejected_reply_proposals(
+        self, env: _Env
+    ) -> None:
+        """A forced refresh retains proposals from a rejected client reply."""
+        graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5),
+        )
+        key = env.key("refresh-proposal")
+        text = f"Ada met Bob. {env.run}"
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"proposed_entities": [{"label": "Vendor", "text": "Bob"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        await graph.update(key, text=text, force=True)
         rows = await env.store.execute_read(
             f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk:Chunk) "
             "WHERE chunk.text CONTAINS $run RETURN count(candidate) AS total",

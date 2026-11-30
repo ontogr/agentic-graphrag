@@ -131,6 +131,7 @@ class InPlaceRefresh:
     chunk_ids: Sequence[UUID]
     extraction_fingerprint: str | None
     llm_work: Sequence[ChunkLlmWork] = ()
+    clear_missing_llm_work: bool = False
 
 
 T = TypeVar("T")
@@ -533,9 +534,17 @@ async def apply_plan_after_fold(
                 "extraction_fingerprint": plan.in_place.extraction_fingerprint,
             },
         )
-    if plan.in_place is not None and plan.in_place.llm_work:
+    if plan.in_place is not None:
         items = [work.model_dump(mode="json") for work in plan.in_place.llm_work]
-        await txn.execute_write(set_chunk_llm_work_query(), {"items": items})
+        if plan.in_place.clear_missing_llm_work:
+            present = {work.chunk_id for work in plan.in_place.llm_work}
+            items.extend(
+                {"chunk_id": str(chunk_id)}
+                for chunk_id in plan.in_place.chunk_ids
+                if chunk_id not in present
+            )
+        if items:
+            await txn.execute_write(set_chunk_llm_work_query(), {"items": items})
     parts_closed = 0
     if plan.close_document_node_id is not None:
         parts_closed = await close_open_has_part_edges(
