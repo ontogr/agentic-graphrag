@@ -13,7 +13,7 @@ Explore relationships follows the stored relations around one entity and marks e
 | Built-in agent tool | `explore_relationships` |
 | MCP tool | `explore_relationships` |
 | Required inputs | `entity_id`. Python also needs `store` and `scope`. |
-| Optional inputs | `depth` (default 1), `relation_types`, `max_nodes` (default 25), `max_edges` (default 50) |
+| Optional inputs | `depth` (default 1), `relation_types`, `max_nodes` (default 25), `max_edges` (default 50). An unknown or graph-owned `relation_types` value returns an error that lists the declared types. |
 | Returns | An `ExplorationResult` with `nodes` and `edges` |
 | Needs | An `entity_id` from [entity search](./entity-search.mdx) |
 | Reads | Relations between entities, and the passages in scope that state them |
@@ -28,7 +28,7 @@ Each edge is one of two kinds.
 - An `assertion` has at least one visible passage in scope attached to the relation. The edge lists up to three of those passages as evidence ids. [Fetch evidence](./fetch-evidence.mdx) reads them.
 - A `path` means two entities are connected in the graph and no passage in scope states the relation. A conclusion drawn from a path needs its own support.
 
-An edge has `source_id` and `target_id` as stored, so the direction is the direction of the stored relation. A node has `entity_id`, `label`, `name`, and `depth`, which is the number of relations from the start entity.
+An edge has `source_id` and `target_id` as stored, so the direction is the direction of the stored relation. A node has `entity_id`, `label`, `name`, `depth`, and `properties`. `depth` is the number of relations from the start entity. `properties` holds the entity's schema properties without internal fields or the embedding.
 
 ## Example
 

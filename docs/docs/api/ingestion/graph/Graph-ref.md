@@ -11,6 +11,11 @@ Graph(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_
 
 A knowledge graph that a caller can open and add content to.
 
+A graph writes under the schema it was opened with. Pause writers before
+replacing a schema and reopen their graph handles against the new schema.
+A write whose fingerprint check detects a replacement raises
+`StaleSchemaError`. A write already past that check may still finish.
+
 **Functions:**
 
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
@@ -360,7 +365,7 @@ The model name of the LLM slot, or None when it is unset.
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
@@ -374,7 +379,11 @@ text. A brand-new database is fully ready,
 including the merge_key uniqueness constraints the global exact-match
 tier relies on, the embedding vector indexes native search needs, the
 entity name indexes that entity search reads, and the chunk full-text
-index that evidence search reads, before this call returns.
+index that evidence search reads, before this call returns. The
+`StoredSchema` label is registered before constraints are set up, so
+its id is unique and only one schema record can be published. Once the
+stores are ready, it publishes the schema against the fingerprint it
+observed, so a writer that started from an obsolete schema is refused.
 
 **Parameters:**
 
@@ -404,6 +413,8 @@ index that evidence search reads, before this call returns.
   label during resolution; see __init__.
 - **llm_concurrency** (<code>int</code>) – Maximum concurrent LLM verification requests per
   resolution call. Concurrent operations have separate limits.
+- **replace_schema** (<code>bool</code>) – Accept changes that remove or tighten the stored
+  schema. False raises `SchemaChangeError` for such changes.
 
 **Returns:**
 
@@ -412,6 +423,8 @@ index that evidence search reads, before this call returns.
 **Raises:**
 
 - <code>ValueError</code> – `llm_concurrency` is less than one.
+- <code>[SchemaChangeError](../../schema/errors/SchemaChangeError.md)</code> – The change removes or tightens the stored schema
+  and `replace_schema` is false.
 - <code>EmbeddingDimensionMismatchError</code> – A vector index in graph_store
   already exists with a different dimension than the embedder
   produces.

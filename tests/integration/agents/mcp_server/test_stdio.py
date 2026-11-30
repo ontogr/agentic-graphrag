@@ -82,6 +82,7 @@ class TestStdioSession:
             "entity_search",
             "explore_relationships",
             "fetch_evidence",
+            "get_schema",
             "navigate_document_tree",
             "search_evidence",
             "search_themes",

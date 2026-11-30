@@ -148,15 +148,17 @@ class ExplorationNode(BaseModel):
 
     Attributes:
         entity_id: The id of the entity node.
-        label: The entity label.
+        label: The entity's effective schema type.
         name: The entity name.
         depth: The number of relations from the start entity, at least one.
+        properties: The entity's declared properties, without internal fields.
     """
 
     entity_id: str
     label: str
     name: str
     depth: int
+    properties: dict[str, object] = Field(default_factory=dict)
 
 
 class ExplorationEdge(BaseModel):

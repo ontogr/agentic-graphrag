@@ -58,6 +58,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         CUTOVER_JOB_LABEL,
         "Candidate",
         "VectorPlacement",
+        "StoredSchema",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are
         # not imported because agrag.cypher.entities loads this package, so
         # the import would be circular. A unit test keeps the copies equal.
@@ -403,6 +404,9 @@ class GraphSchema(BaseModel):
         version: The schema version. Bump when types or patterns change.
         entities: The entity types this schema recognizes.
         relations: The relation types this schema recognizes.
+        retained_ancestry: Shortest distances to each ancestor of a removed
+            type when it was last declared. Reads use these distances to show
+            the nearest ancestor the current schema declares.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -411,6 +415,7 @@ class GraphSchema(BaseModel):
     version: str
     entities: list[EntityType]
     relations: list[RelationType]
+    retained_ancestry: dict[str, dict[str, int]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_entity_types(self) -> "GraphSchema":
@@ -462,6 +467,20 @@ class GraphSchema(BaseModel):
         Raises:
             ValueError: If the label is not declared or the hierarchy is invalid.
         """
+        return list(self.ancestor_distances(label))
+
+    def ancestor_distances(self, label: str) -> dict[str, int]:
+        """Return the shortest distance to each ancestor of a declared type.
+
+        Args:
+            label: A declared entity label.
+
+        Returns:
+            Ancestor labels in breadth-first order with their distance in edges.
+
+        Raises:
+            ValueError: If the label is not declared or the hierarchy is invalid.
+        """
         _validate_hierarchy(self.entities)
         by_label = {entity.label: entity for entity in self.entities}
         if label not in by_label:
@@ -469,16 +488,18 @@ class GraphSchema(BaseModel):
                 f"Unknown entity type '{label}'. Declared entity types: "
                 f"{sorted(by_label)}."
             )
-        found: list[str] = []
+        found: dict[str, int] = {}
         frontier = [label]
+        distance = 1
         while frontier:
             next_frontier: list[str] = []
             for current in frontier:
                 for parent in by_label[current].parents:
                     if parent not in found:
-                        found.append(parent)
+                        found[parent] = distance
                         next_frontier.append(parent)
             frontier = next_frontier
+            distance += 1
         return found
 
     def node_labels(self, label: str) -> list[str]:
@@ -514,6 +535,30 @@ class GraphSchema(BaseModel):
             return True
         return rel.symmetric and any(
             s in target_labels and t in source_labels for s, t in rel.patterns
+        )
+
+    def visible_type(self, leaf_label: str) -> str | None:
+        """Return the declared type an entity shows as, or None when hidden.
+
+        A declared type is shown as itself. A removed type is shown as the
+        nearest ancestor it was last declared under that is still declared.
+        If two ancestors are equally near, the first declared type wins.
+
+        Args:
+            leaf_label: The entity's own label, from its merge key or stored
+                type.
+
+        Returns:
+            The effective type, or None when no declared type applies.
+        """
+        declared = [entity.label for entity in self.entities]
+        if leaf_label in declared:
+            return leaf_label
+        distances = self.retained_ancestry.get(leaf_label, {})
+        return min(
+            (label for label in declared if label in distances),
+            key=distances.__getitem__,
+            default=None,
         )
 
     def resolve(self) -> str:
@@ -585,10 +630,6 @@ class GraphSchema(BaseModel):
             lines.append(
                 "Note: a pattern that names a type allows every child of that type."
             )
-            lines.append(
-                "Stored nodes carry only their leaf label. Queries for a parent "
-                "type must also match all descendant labels."
-            )
         return "\n".join(lines)
 
     def to_compact_summary(self) -> str:
@@ -617,8 +658,5 @@ class GraphSchema(BaseModel):
             mark = " [symmetric]" if relation.symmetric else ""
             lines.append(f"- {relation.label}: {patterns}{mark}")
         if any(entity.parents for entity in self.entities):
-            lines.append(
-                "Patterns naming a type also cover its descendants. Stored nodes "
-                "carry only their leaf label; parent queries must include descendants."
-            )
+            lines.append("Patterns naming a type also cover its descendants.")
         return "\n".join(lines)

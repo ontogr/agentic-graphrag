@@ -28,6 +28,7 @@ from agrag.ingestion.graph import Graph
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
+from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import make_document
 
@@ -164,6 +165,7 @@ class TestRetrievalE2E:
             ],
             relations=[],
         )
+        await publish_fixture_schema(self.store, self.schema)
         try:
             yield
         finally:

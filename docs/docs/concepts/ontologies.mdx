@@ -345,10 +345,12 @@ The schema can be written in three standard formats, which other tools can read.
 
 - Extraction receives the entity types, the relation types and their descriptions. Validation then drops each entity whose label the schema does not declare, and each relation whose label or pair of entity types the schema does not allow. [Extraction](./extraction.mdx) lists the steps.
 - Graph creation makes each entity type a node label. An entity whose type has parents also carries the labels of those parents, so a filter on `Organization` finds a `Vendor`. Each relation becomes a typed relationship between two entities. [Knowledge graph](./knowledge-graph.mdx) lists the node and edge kinds.
-- Retrieval runs entity search for each schema label, unless the call names labels. The relationship walk follows only the relation types that the schema declares, or the types named in `relation_types`. [How entity search and relations work](./how-entity-search-works.mdx) describes both searches.
+- Retrieval runs entity search for each schema label, unless the call names labels. The relationship walk follows only the relation types that the schema declares, or the types named in `relation_types`. [How entity search and relations work](./how-entity-search-works.mdx) describes both searches. `Graph.open` stores the schema in the graph, and reads use that stored copy. A later `Graph.open` that removes a type, parent, property or relation, or tightens a rule, raises `SchemaChangeError` unless you pass `replace_schema=True`. Additions and description changes need no flag. After such a change, entities of a removed type show as their nearest declared parent or are hidden.
 - Agents use the same labels and relation types when they call entity search and explore relationships. Each entity in a result carries its label and its schema properties. [Entity search](../tools/entity-search.mdx) lists the result fields.
 
 Results that fall outside the schema are kept as candidates for review, unless you turn candidate reporting off. Candidates stay out of ordinary retrieval. See [Candidates](./candidates.mdx).
+
+Before replacing a stored schema, pause new writes and wait for active writes to finish. A write that detects the replacement raises `StaleSchemaError`. An in-flight write that already checked the fingerprint can still commit under its original schema. Reopen the writers with the new schema before resuming.
 
 ## Building on a base schema
 

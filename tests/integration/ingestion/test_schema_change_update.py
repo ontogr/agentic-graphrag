@@ -11,6 +11,7 @@ database with other tests. Cleanup removes only what one run created. Each
 test writes a JSON artifact under ``reports/e2e/``.
 """
 
+import asyncio
 import hashlib
 import importlib.util
 import re
@@ -33,18 +34,27 @@ from agrag.common.data_models.extraction import (
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
+    PropertySpec,
     RelationType,
 )
 from agrag.common.schema_fingerprint import schema_fingerprint
 from agrag.cypher.entities import validate_identifier
+from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
 from agrag.embedding.base import Embedder
-from agrag.evidence import search_evidence
+from agrag.evidence import entity_search, search_evidence
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion import _cutover
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.loaders.types import ErrorPolicy
+from agrag.schema.errors import (
+    SchemaChangeError,
+    StaleSchemaError,
+    UnknownSchemaNameError,
+)
+from agrag.schema.stored import read_stored_schema, write_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
@@ -266,8 +276,14 @@ async def _open(
     embedder: _RecordingEmbedder,
     *,
     extraction_settings: ExtractionSettings | None = None,
+    replace_schema: bool = False,
+    graph_store: GraphStore | None = None,
 ) -> Graph:
-    """Open a graph on this run's store with local-only extraction settings."""
+    """Open a graph on this run's store with local-only extraction settings.
+
+    A failed open closes the store it was given, so a test that expects a
+    refusal passes its own store and keeps ``env.store`` usable.
+    """
     settings = (
         extraction_settings
         if extraction_settings is not None
@@ -275,10 +291,11 @@ async def _open(
     )
     return await Graph.open(
         schema=schema,
-        graph_store=env.store,
+        graph_store=graph_store if graph_store is not None else env.store,
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings,
+        replace_schema=replace_schema,
     )
 
 
@@ -380,6 +397,7 @@ async def _cleanup(env: _Env) -> None:
         "MATCH (j:CutoverJob) WHERE j.document_key STARTS WITH $prefix DETACH DELETE j",
         {"prefix": env.key("")},
     )
+    await store.execute_write("MATCH (s:StoredSchema) DETACH DELETE s")
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
@@ -411,6 +429,293 @@ class TestSchemaChangeUpdate:
             finally:
                 await store.close()
 
+    async def test_open_stores_the_schema_it_was_given(self, env: _Env) -> None:
+        """Opening a graph stores the exact schema the caller supplied."""
+        schema = _schema(env)
+
+        await _open(env, schema, _KeywordExtractor(_full(env)), _RecordingEmbedder())
+
+        assert await read_stored_schema(env.store) == schema
+
+    async def test_concurrent_first_publications_keep_one_schema(
+        self, env: _Env
+    ) -> None:
+        """Concurrent publishers cannot overwrite each other's schema descriptions."""
+        await env.store.register_labels([STORED_SCHEMA_LABEL])
+        await env.store.setup_constraints()
+        first = _schema(env, person_description="A human being.")
+        second = _schema(env, person_description="A living person.")
+
+        results = await asyncio.gather(
+            write_stored_schema(env.store, first),
+            write_stored_schema(env.store, second),
+            return_exceptions=True,
+        )
+
+        assert sum(result is None for result in results) == 1
+        assert sum(isinstance(result, StaleSchemaError) for result in results) == 1
+        winner = first if results[0] is None else second
+        assert await read_stored_schema(env.store) == winner
+
+    async def test_removing_a_type_is_refused_without_replace(self, env: _Env) -> None:
+        """A second open that removes a type raises with the removed name."""
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+
+        with pytest.raises(SchemaChangeError) as caught:
+            await _open(
+                env,
+                _schema(env, with_place=False),
+                _KeywordExtractor(_people(env)),
+                _RecordingEmbedder(),
+                graph_store=build_test_store(),
+            )
+
+        assert any(env.place in change for change in caught.value.changes)
+
+    async def test_replace_schema_accepts_the_removal(self, env: _Env) -> None:
+        """With replace_schema the removal is stored and the label is unknown."""
+        await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await _open(
+            env,
+            _schema(env, with_place=False),
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert env.place not in {entity.label for entity in stored.entities}
+        with pytest.raises(UnknownSchemaNameError, match=env.place):
+            await entity_search(
+                env.store,
+                _RecordingEmbedder(),
+                "Paris",
+                scope=frozenset({env.key("doc")}),
+                labels=[env.place],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+
+    async def test_description_and_enum_widening_update_the_stored_copy(
+        self, env: _Env
+    ) -> None:
+        """A description edit or an enum widening replaces the stored copy.
+
+        Neither change needs ``replace_schema``.
+        """
+
+        def with_status(enum: list[str] | None, description: str) -> GraphSchema:
+            person = EntityType(
+                label=env.person,
+                description=description,
+                properties={"status": PropertySpec(type="string", enum=enum)},
+            )
+            return GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[person, EntityType(label=env.place, description="A place.")],
+                relations=[],
+            )
+
+        await _open(
+            env,
+            with_status(["active", "retired"], "A person."),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
+
+        await _open(
+            env,
+            with_status(None, "A human being."),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        person = next(
+            entity for entity in stored.entities if entity.label == env.person
+        )
+        assert person.description == "A human being."
+        assert person.properties["status"].enum is None
+
+    async def test_addition_opens_without_the_flag(self, env: _Env) -> None:
+        """Additions open without the flag, and existing nodes gain new ancestors.
+
+        Place gains the parent Person, which already has the parent Mentor. The
+        Paris node written before the change must carry the Mentor label too.
+        """
+        mentor = EntityType(label=env.mentors, description="A mentor.")
+        person = EntityType(
+            label=env.person, description="A person.", parents=[env.mentors]
+        )
+        graph = await _open(
+            env,
+            GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[
+                    mentor,
+                    person,
+                    EntityType(label=env.place, description="A place."),
+                ],
+                relations=[],
+            ),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
+        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
+
+        await _open(
+            env,
+            GraphSchema(
+                name="schema_change",
+                version="1",
+                entities=[
+                    mentor,
+                    person,
+                    EntityType(
+                        label=env.place,
+                        description="A place.",
+                        parents=[env.person],
+                    ),
+                ],
+                relations=[],
+            ),
+            _KeywordExtractor(_full(env)),
+            _RecordingEmbedder(),
+        )
+
+        stored = await read_stored_schema(env.store)
+        assert stored is not None
+        assert {entity.label for entity in stored.entities} == {
+            env.mentors,
+            env.person,
+            env.place,
+        }
+        found = await entity_search(
+            env.store,
+            _RecordingEmbedder(),
+            "Paris",
+            scope=frozenset({env.key("doc")}),
+            labels=[env.mentors],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+        assert [hit.name for hit in found.hits] == ["Paris"]
+
+    async def test_add_held_before_commit_is_refused_after_replacement(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An add that started before a replacement writes no document."""
+        graph = await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        commit = _cutover._commit_pending_writes
+        held = asyncio.Event()
+        released = asyncio.Event()
+
+        async def hold_commit(**kwargs: Any) -> int:
+            held.set()
+            await asyncio.wait_for(released.wait(), timeout=120)
+            return await commit(**kwargs)
+
+        monkeypatch.setattr(_cutover, "_commit_pending_writes", hold_commit)
+        key = env.key("held")
+        add = asyncio.create_task(
+            graph.add(documents=[_document(key, env.text(_BODY))])
+        )
+        try:
+            await asyncio.wait_for(held.wait(), timeout=120)
+            await _open(
+                env,
+                _schema(env, with_place=False),
+                _KeywordExtractor(_people(env)),
+                _RecordingEmbedder(),
+                replace_schema=True,
+            )
+        finally:
+            released.set()
+
+        with pytest.raises(StaleSchemaError, match="Reopen the graph"):
+            await add
+        documents = await env.store.execute_read(
+            "MATCH (d:Document {document_key: $key}) RETURN count(d) AS count",
+            {"key": key},
+        )
+        assert documents == [{"count": 0}]
+
+    async def test_stale_graph_refuses_writes_after_replacement(
+        self, env: _Env
+    ) -> None:
+        """A handle opened before a replacement cannot write under the old schema."""
+        stale = await _open(
+            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await _open(
+            env,
+            _schema(env, with_place=False),
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        with pytest.raises(StaleSchemaError, match="Reopen the graph"):
+            await stale.add(text=f"Ada met Bob in Paris. ref {env.run}")
+
+    async def test_removed_type_shows_retained_ancestor(self, env: _Env) -> None:
+        """Equally near retained ancestors are ordered by schema declaration."""
+        nested = GraphSchema(
+            name="schema_change",
+            version="1",
+            entities=[
+                EntityType(label=env.mentors, description="A mentor."),
+                EntityType(label=env.person, description="A person."),
+                EntityType(
+                    label=env.place,
+                    description="A place.",
+                    parents=[env.person, env.mentors],
+                ),
+            ],
+            relations=[],
+        )
+        graph = await _open(
+            env, nested, _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        )
+        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
+
+        reduced = GraphSchema(
+            name="schema_change",
+            version="2",
+            entities=[
+                EntityType(label=env.mentors, description="A mentor."),
+                EntityType(label=env.person, description="A person."),
+            ],
+            relations=[],
+        )
+        await _open(
+            env,
+            reduced,
+            _KeywordExtractor(_people(env)),
+            _RecordingEmbedder(),
+            replace_schema=True,
+        )
+
+        found = await entity_search(
+            env.store,
+            _RecordingEmbedder(),
+            "Paris",
+            scope=frozenset({env.key("doc")}),
+            labels=[env.person, env.mentors],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+        paris = [hit for hit in found.hits if hit.name == "Paris"]
+        assert len(paris) == 1
+        assert paris[0].label == env.mentors
+
     async def test_structure_change_with_same_text_writes_new_chunks(
         self, env: _Env
     ) -> None:
@@ -426,7 +731,11 @@ class TestSchemaChangeUpdate:
         second_schema = _schema(env, with_place=False)
         second_embedder = _RecordingEmbedder()
         second = await _open(
-            env, second_schema, _KeywordExtractor(_people(env)), second_embedder
+            env,
+            second_schema,
+            _KeywordExtractor(_people(env)),
+            second_embedder,
+            replace_schema=True,
         )
         result = await second.update(key, text=text)
 

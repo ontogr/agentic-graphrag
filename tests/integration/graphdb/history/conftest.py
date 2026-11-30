@@ -15,7 +15,8 @@ import pytest
 
 from agrag.chunking import Chunker
 from agrag.common.data_models.decision import DECISION_LABEL
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.task import EVENT_LABEL
 from agrag.cypher.schema import fulltext_index_name
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
@@ -159,7 +160,15 @@ async def documents(store: GraphStore) -> AsyncGenerator[DocumentEnv, None]:
     dimensions, which only the bag-of-words embedder matches.
     """
     run = uuid4().hex[:8]
-    schema = GraphSchema(name="history", version="1", entities=[], relations=[])
+    schema = GraphSchema(
+        name="history",
+        version="1",
+        entities=[
+            EntityType(label=EVENT_LABEL, description="A generic knowledge event."),
+            EntityType(label=DECISION_LABEL, description="A generic decision."),
+        ],
+        relations=[],
+    )
     graph = await Graph.open(
         schema=schema,
         graph_store=store,
