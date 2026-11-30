@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from agrag.common.data_models.decision import EventSupportInput
-from agrag.common.data_models.task import EventKind, WriteErrorCode
+from agrag.common.data_models.task import EventKind, StepState, WriteErrorCode
 from agrag.common.data_models.write_result import (
     WriteErrorCode as DecisionWriteErrorCode,
 )
@@ -70,6 +70,55 @@ class TestScopeLeaks:
 
         assert result.found is False
         assert payloads == []
+
+    @pytest.mark.parametrize("read", ["list_steps", "get_task"])
+    async def test_private_step_written_after_visibility_check_is_not_returned(
+        self,
+        store: GraphStore,
+        project: str,
+        documents,
+        monkeypatch: pytest.MonkeyPatch,
+        read: str,
+    ) -> None:
+        """A step of a task that turns private after the check stays hidden."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="wide",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("shared", "Shared goal")
+        original_read = store.execute_read
+        inject = True
+
+        async def read_then_write(query, parameters=None):
+            nonlocal inject
+            rows = await original_read(query, parameters)
+            if inject:
+                inject = False
+                await wide.record_read_keys("shared", [documents.harbor])
+                recorded = await wide.set_step(
+                    "shared", "harbor review", StepState.IN_PROGRESS
+                )
+                assert recorded.recorded
+            return rows
+
+        monkeypatch.setattr(store, "execute_read", read_then_write)
+
+        if read == "list_steps":
+            result = await narrow.list_steps("shared", StepState.IN_PROGRESS)
+            assert result.steps == []
+        else:
+            lookup = await narrow.get_task("shared")
+            assert lookup.view is not None
+            assert sum(lookup.view.step_counts.values()) == 0
+            assert all(not steps for steps in lookup.view.steps.values())
 
     async def test_create_task_does_not_return_a_hidden_existing_task(
         self, store: GraphStore, project: str, documents
