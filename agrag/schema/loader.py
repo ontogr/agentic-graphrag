@@ -59,6 +59,9 @@ _NAMED_SCHEMAS: dict[str, GraphSchema] = {
     "legal": LEGAL.apply(DEFAULT_SCHEMA),
 }
 
+# The shipped names callers may use instead of a schema document.
+SHIPPED_SCHEMA_NAMES = frozenset(_NAMED_SCHEMAS)
+
 
 class _Raw(NamedTuple):
     data: JsonObject

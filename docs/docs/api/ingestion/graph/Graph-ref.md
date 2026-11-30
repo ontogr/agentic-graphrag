@@ -26,6 +26,7 @@ A write whose fingerprint check detects a replacement raises
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
+- [**list_documents**](#agrag-ingestion-graph-Graph-list_documents) – List one current-version summary per stored document.
 - [**list_match_blocks**](#agrag-ingestion-graph-Graph-list_match_blocks) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](#agrag-ingestion-graph-Graph-list_matches) – Return committed match records in decided-time order.
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
@@ -396,6 +397,14 @@ The extraction mode this graph uses.
 ```python
 extraction_settings = settings
 ```
+
+## `list_documents` \{#agrag-ingestion-graph-Graph-list_documents}
+
+```python
+list_documents() -> list[DocumentSummary]
+```
+
+List one current-version summary per stored document.
 
 ## `list_match_blocks` \{#agrag-ingestion-graph-Graph-list_match_blocks}
 

@@ -19,7 +19,7 @@ from agrag.chunking import Chunker
 from agrag.common.data_models.candidate_review import SchemaPatch
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
-from agrag.common.data_models.document import DOCUMENT_LABEL, Document
+from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
 from agrag.common.data_models.evidence import SourceStatus
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
@@ -46,6 +46,7 @@ from agrag.common.schema_fingerprint import (
     RunRecord,
     run_record,
 )
+from agrag.cypher.documents import document_list_query
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
@@ -961,6 +962,11 @@ class Graph:
             vector_store=self._vector_store,
             dimensions=await self._embedder.dimensions(),
         )
+
+    async def list_documents(self) -> list[DocumentSummary]:
+        """List one current-version summary per stored document."""
+        rows = await self._graph_store.execute_read(document_list_query(), {})
+        return [DocumentSummary.model_validate(row) for row in rows]
 
     async def purge_document(self, document_key: str) -> UpdateResult:
         """Hard-delete every stored version of a document and its evidence.

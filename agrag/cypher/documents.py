@@ -213,6 +213,23 @@ def flag_decisions_for_activation_query() -> str:
     )
 
 
+def document_list_query() -> str:
+    """Build Cypher reading one summary row per current stored document.
+
+    Returns:
+        Parameterless Cypher with ``document_key``, ``activation_seq`` and
+        ``content_hash`` columns, ordered by document key.
+    """
+    return (
+        f"MATCH (d:{validate_identifier(DOCUMENT_LABEL)}) "
+        f"WHERE {pending_filter_clause('d')} "
+        "RETURN DISTINCT d.document_key AS document_key, "
+        "coalesce(d.activation_seq, 0) AS activation_seq, "
+        "d.current_content_hash AS content_hash "
+        "ORDER BY document_key"
+    )
+
+
 def source_status_query() -> str:
     """Build Cypher reading committed source, activation and job state."""
     return (

@@ -18,6 +18,7 @@ from agrag.common.data_models.task import (
     REQUEST_LABEL,
     STEP_LABEL,
     TASK_LABEL,
+    Event,
 )
 from agrag.cypher.history import (
     claim_request_query,
@@ -40,10 +41,10 @@ from agrag.cypher.retention import (
     event_supports_query,
     flag_decisions_query,
     lock_decisions_query,
+    lock_task_in_project_query,
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
-    task_in_project_query,
 )
 from agrag.cypher.scope import scope_parameters
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -130,6 +131,16 @@ async def _replay_result_json(
     return result_json
 
 
+def event_revision(event: Event) -> str:
+    """Serialize an event so an approval can bind to its exact state."""
+    return json.dumps(
+        event.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
 def redact_stored_result(
     operation: str, result_json: str, marker: str, redacted_at: str | None
 ) -> str:
@@ -205,18 +216,25 @@ class HistoryRetention:
         self._schema_lock = asyncio.Lock()
 
     async def redact_event(
-        self, event_id: str, request_id: str | None = None
+        self,
+        event_id: str,
+        request_id: str | None = None,
+        *,
+        expected_revision: str | None = None,
     ) -> RetentionResult:
         """Replace an event body while keeping its identity and payload hash.
 
         The event remains in sequence and receives a ``redacted_at`` timestamp.
-        A retry with the same request id replays the first result.
+        A retry with the same request id replays the first result. When an
+        approved revision is supplied, it is checked against the event inside
+        the write transaction, so a changed event cannot be redacted under a
+        stale approval.
         """
         return await self._write(
             "redact_event",
             {"event_id": event_id},
             request_id,
-            lambda tx: self._redact(tx, event_id),
+            lambda tx: self._redact(tx, event_id, expected_revision),
         )
 
     async def delete_task(
@@ -224,27 +242,42 @@ class HistoryRetention:
         name: str,
         include_decisions: bool = True,
         request_id: str | None = None,
+        *,
+        expected_task_id: str | None = None,
+        expected_created_at: datetime | None = None,
     ) -> RetentionResult:
         """Delete a task and its events and steps, and optionally its decisions.
 
         Decisions in other tasks that cite deleted events or decisions are
         directly flagged ``needs_review``. Their ids are returned; no
-        transitive review propagation or queueing is performed here.
+        transitive review propagation or queueing is performed here. When an
+        approved task id or creation time is supplied, the task is locked and
+        the delete is refused unless the stored task still matches it. A task
+        deleted and recreated under the same name is refused.
         """
         return await self._write(
             "delete_task",
             {"name": name, "include_decisions": include_decisions},
             request_id,
-            lambda tx: self._delete_task(tx, name, include_decisions),
+            lambda tx: self._delete_task(
+                tx, name, include_decisions, expected_task_id, expected_created_at
+            ),
         )
 
     async def _redact(
-        self, tx: GraphStoreTransaction, event_id: str
+        self,
+        tx: GraphStoreTransaction,
+        event_id: str,
+        expected_revision: str | None,
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "event_id": event_id}
         rows = await tx.execute_read(event_in_project_query(), params)
         if not rows:
             raise _RetentionRefusedError(RetentionErrorCode.EVENT_NOT_FOUND)
+        if expected_revision is not None:
+            event = Event.model_validate(rows[0])
+            if event_revision(event) != expected_revision:
+                raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
         timestamp = rows[0]["redacted_at"] or datetime.now(UTC).isoformat()
         await tx.execute_write(
             begin_event_redaction_query(),
@@ -330,13 +363,23 @@ class HistoryRetention:
         return RetentionResult(recorded=True, affected_decision_ids=decorated)
 
     async def _delete_task(
-        self, tx: GraphStoreTransaction, name: str, include_decisions: bool
+        self,
+        tx: GraphStoreTransaction,
+        name: str,
+        include_decisions: bool,
+        expected_task_id: str | None,
+        expected_created_at: datetime | None,
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "name": name}
-        task_rows = await tx.execute_read(task_in_project_query(), params)
+        task_rows = await tx.execute_write(lock_task_in_project_query(), params)
         if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
         task_id = str(task_rows[0]["id"])
+        created_at = datetime.fromisoformat(task_rows[0]["created_at"])
+        if expected_task_id is not None and task_id != expected_task_id:
+            raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
+        if expected_created_at is not None and created_at != expected_created_at:
+            raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
         dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
         affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
         for decision_id in affected:

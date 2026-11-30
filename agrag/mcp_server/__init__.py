@@ -1,14 +1,14 @@
-"""Local MCP server for the evidence operations, served over stdio.
+"""Local MCP server for the evidence and history operations, served over stdio.
 
-The server exposes bounded evidence search, navigation and citation tools.
-With ``MCP_PROJECT_ID`` and ``MCP_AGENT_ID`` set it also exposes
-project-scoped task and decision reads. Writes need
-``MCP_READ_ONLY=false`` and both ids; the server starts read-only by
-default. Decision rejection also needs ``MCP_ALLOW_REJECT=true``. The
-document scope comes only from server configuration, so a tool call cannot
-widen it. The server needs the
-``mcp`` and ``neo4j`` extras. Install them with ``uv sync --extra mcp --extra
-neo4j``.
+The server registers its tools for every client. It exposes bounded evidence
+search, navigation and citation tools, project-scoped task and decision tools,
+and destructive operations that ask for confirmation. ``MCP_READ_ONLY`` and
+the document scope restrict what a tool may do; no setting unlocks a tool.
+Destructive tools preview the change and require a confirmation token when the
+client cannot answer a form-elicitation prompt. The document scope comes only
+from server configuration, so a tool call cannot widen it. The server needs
+the ``mcp`` and ``neo4j`` extras. Install them with ``uv sync --extra mcp
+--extra neo4j``.
 
 A client starts the server with a configuration entry such as this one:
 

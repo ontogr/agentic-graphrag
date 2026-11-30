@@ -70,8 +70,9 @@ _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
 class _HookedStore(Neo4jGraphStore):
     """A Neo4j store whose reads can be delayed, failed or filtered.
 
-    Reads and connections go through the wrapped store, which the test corpus
-    was written with. These evidence tests do not wrap task or decision writes.
+    Reads, writes and connections go through the wrapped store, which the test
+    corpus was written with. The server's startup job recovery writes through
+    this store, so it must reach the same live driver as the reads.
 
     Args:
         inner: The store that answers the reads.
@@ -105,6 +106,12 @@ class _HookedStore(Neo4jGraphStore):
     async def connect(self) -> None:
         """Connect the wrapped store."""
         await self._inner.connect()
+
+    async def execute_write(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Run writes on the wrapped store, which owns the live driver."""
+        return await self._inner.execute_write(query, parameters)
 
     async def execute_read(
         self,
@@ -222,8 +229,7 @@ class TestToolListing:
         async with Client(_server(evidence_env.store, evidence_env)) as client:
             listing = await client.list_tools()
 
-        names = sorted(tool.name for tool in listing.tools)
-        assert {
+        evidence_names = {
             "check_citations",
             "explore_relationships",
             "fetch_evidence",
@@ -232,13 +238,32 @@ class TestToolListing:
             "navigate_document_tree",
             "search_evidence",
             "search_themes",
-        } <= set(names)
+        }
+        names = sorted(tool.name for tool in listing.tools)
+        assert evidence_names <= set(names)
         for tool in listing.tools:
             assert tool.input_schema is not None
             assert tool.output_schema is not None
             assert tool.annotations is not None
-            assert tool.annotations.read_only_hint is True
+            if tool.name in evidence_names:
+                assert tool.annotations.read_only_hint is True
             assert "scope" not in tool.input_schema["properties"]
+
+    async def test_list_documents_returns_scoped_documents_and_status(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """The document tool validates both its list and its status result."""
+        async with Client(_server(evidence_env.store, evidence_env)) as client:
+            listed = await _structured(client, "list_documents", {})
+            status = await _structured(
+                client, "list_documents", {"document_key": evidence_env.keep}
+            )
+
+        keys = [document["document_key"] for document in listed["result"]]
+        assert evidence_env.keep in keys
+        assert evidence_env.harbor in keys
+        assert evidence_env.viber not in keys
+        assert status["document_key"] == evidence_env.keep
 
     async def test_get_schema_returns_the_stored_schema(
         self, evidence_env: EvidenceEnv
@@ -256,7 +281,10 @@ class TestToolListing:
             result = await _structured(client, "get_schema", {})
 
         assert result is not None
-        assert [entity["label"] for entity in result["entities"]] == ["Company"]
+        assert result["format"] == "agrag"
+        assert [entity["label"] for entity in result["schema"]["entities"]] == [
+            "Company"
+        ]
 
     async def test_unknown_label_is_reported_as_a_tool_error(
         self, evidence_env: EvidenceEnv
@@ -270,10 +298,10 @@ class TestToolListing:
         assert response.is_error
         assert "Company" in str(response.content)
 
-    async def test_lists_history_and_decision_reads_when_project_and_agent_are_set(
+    async def test_registers_every_tool_with_default_settings(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Add project-scoped history and decision reads to the evidence tools."""
+        """Register history, writes and reads with no enabling settings."""
         settings = _settings(evidence_env).model_copy(
             update={"project_id": "project-a", "agent_id": "assistant-a"}
         )
@@ -283,24 +311,42 @@ class TestToolListing:
 
         names = sorted(tool.name for tool in listing.tools)
         assert names == [
+            "cancel_job",
             "check_citations",
+            "continue_decision_review",
+            "create_task",
+            "delete_task",
             "entity_search",
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
+            "get_candidate_patch",
             "get_decision",
+            "get_job",
             "get_schema",
             "get_task",
+            "list_candidates",
             "list_conflicts",
             "list_decisions",
             "list_decisions_for_review",
+            "list_documents",
             "list_events",
+            "list_matches",
             "list_steps",
             "list_support_history",
             "navigate_document_tree",
+            "preview_communities",
+            "preview_schema_source",
+            "reaffirm_decision",
+            "record_decision",
+            "record_event",
+            "redact_event",
+            "reject_decision",
             "search_decisions",
             "search_evidence",
             "search_themes",
+            "set_step",
+            "supersede_decision",
         ]
 
 

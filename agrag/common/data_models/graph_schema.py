@@ -14,6 +14,7 @@ from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
+from agrag.common.data_models.mcp_job import MCP_JOB_LABEL
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
@@ -62,6 +63,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         CUTOVER_JOB_LABEL,
         "Candidate",
         "VectorPlacement",
+        MCP_JOB_LABEL,
         "StoredSchema",
         "MatchLock",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are

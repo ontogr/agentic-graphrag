@@ -613,7 +613,9 @@ class ConversationHistory:
             conflicts=conflicts,
             conflicts_truncated=len(conflict_keys) > 10,
         )
-        return TaskLookup(found=True, view=view)
+        return TaskLookup(
+            found=True, view=view, task_id=str(task.id), created_at=task.created_at
+        )
 
     async def list_steps(
         self,
