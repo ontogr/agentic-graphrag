@@ -16,7 +16,8 @@ span citation is also valid when its range lies inside a fetched span of the
 same document and content hash. A wider range is `not_fetched`. A chunk
 citation must equal a fetched id. A citation of a document outside the scope
 is `unavailable`, even when the caller fetched it earlier. A string that
-does not decode is `malformed`.
+does not decode is `malformed`. When the document scope cannot be read,
+every cited id is `failed`.
 
 Pass only the ids whose fetch returned `ok`. An id from a `truncated` or
 `partial` outcome names more text than the caller received.

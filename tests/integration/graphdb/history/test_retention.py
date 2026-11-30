@@ -461,7 +461,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=3):
+            async with _failing_writes(store, fail_on_write=4):
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
@@ -516,7 +516,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=3):
+            async with _failing_writes(store, fail_on_write=4):
                 await retention.redact_event(str(event.event.id))
 
         partial = await history.get_decision(decision.decision.id)
@@ -750,6 +750,7 @@ class TestHistoryRetention:
         assert replayed.decision.conclusion == ""
         assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
 
+    @pytest.mark.neo4j_only
     async def test_decision_holding_an_event_lock_cannot_escape_redaction(
         self, store: GraphStore, project
     ):
@@ -820,6 +821,7 @@ class TestHistoryRetention:
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
 
+    @pytest.mark.neo4j_only
     async def test_decision_citing_an_affected_decision_cannot_escape_redaction(
         self, store: GraphStore, project
     ):
