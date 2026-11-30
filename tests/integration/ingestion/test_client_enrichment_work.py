@@ -680,6 +680,80 @@ class TestClientEnrichmentWork:
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
 
+    @pytest.mark.parametrize("verdict", ["match", "no_match", "uncertain"])
+    async def test_verdict_is_stale_when_pair_changes_before_its_write(
+        self, verdict: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pair that changes after the first check takes no verdict."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+        original_match_write = matches_module.write_matches_and_rebuild
+        original_run_in_transaction = store.run_in_transaction
+
+        async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
+            reached.set()
+            await release.wait()
+            return await original_match_write(*args, **kwargs)
+
+        async def pause_transaction(work: Any) -> Any:
+            reached.set()
+            await release.wait()
+            return await original_run_in_transaction(work)
+
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+            item = (await list_pending_matches(store, limit=10))[0]
+            if verdict == "match":
+                monkeypatch.setattr(
+                    matches_module, "write_matches_and_rebuild", pause_match_write
+                )
+            else:
+                monkeypatch.setattr(store, "run_in_transaction", pause_transaction)
+
+            async with asyncio.timeout(20):
+                answer = asyncio.create_task(
+                    apply_match_verdict(
+                        store,
+                        item_id=item["item_id"],
+                        content_version=item["content_version"],
+                        output={"verdict": verdict, "reasoning": verdict},
+                        schema=_schema(label),
+                        embedder=_FixedEmbedder(),
+                    )
+                )
+                await reached.wait()
+                await store.execute_write(
+                    f"MATCH (n:{label} {{id: $id}}) SET n.name = 'Grace Hopper'",
+                    {"id": str(first.id)},
+                )
+                release.set()
+                outcome = await answer
+
+            assert outcome["status"].value == "stale"
+            rows = await store.execute_read(
+                f"MATCH (a:{label})-[r]->(b:{label}) "
+                "WHERE type(r) IN ['MATCHES', 'KEEP_APART'] "
+                "RETURN count(r) AS written"
+            )
+            assert rows[0]["written"] == 0
+            assert len(await list_pending_matches(store, limit=10)) == 1
+        finally:
+            release.set()
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
     @pytest.mark.parametrize("first_answer", ["no_match", "match"])
     async def test_concurrent_match_and_no_match_write_only_one_answer(  # noqa: PLR0915
         self, first_answer: str, monkeypatch: pytest.MonkeyPatch

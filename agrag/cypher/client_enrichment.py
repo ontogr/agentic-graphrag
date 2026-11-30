@@ -266,3 +266,14 @@ def lock_community_report_inputs_query() -> str:
     SET n.id = n.id
     RETURN c.id AS id
     """
+
+
+def lock_pair_inputs_query() -> str:
+    """Build Cypher locking the two entities a match verdict is about.
+
+    Expects ``$ids``. Returns ``locked``, the number of entities found.
+    """
+    return (
+        f"MATCH (n:{NODE_IDENTITY_LABEL}) WHERE n.id IN $ids "
+        "SET n.id = n.id RETURN count(n) AS locked"
+    )

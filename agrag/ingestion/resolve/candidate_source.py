@@ -9,7 +9,7 @@ from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelati
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.cypher.entities import fetch_entity_neighbors_query
 from agrag.embedding.base import Embedder
-from agrag.graphdb.base import GraphStore
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import record_stage_failure
@@ -74,7 +74,7 @@ def _append_neighbor(
 async def fetch_persisted_neighbors(
     entity_ids: Sequence[UUID],
     *,
-    graph_store: GraphStore,
+    graph_store: GraphStore | GraphStoreTransaction,
     exclude_relation_types: Sequence[str],
     max_neighbors: int = MAX_NEIGHBORS_PER_ENTITY,
 ) -> dict[UUID, list[str]]:

@@ -6,7 +6,7 @@ sidebar_label: deactivate_match_and_rebuild
 # `agrag.ingestion.resolved_entities.deactivate_match_and_rebuild` \{#agrag-ingestion-resolved_entities-deactivate_match_and_rebuild}
 
 ```python
-deactivate_match_and_rebuild(match_id:UUID, *, graph_store:GraphStore, schema:GraphSchema, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, block_source:BlockSource | None = None, llm_enabled:bool = True, pending_pair_id:str | None = None, pending_reasoning:str = '') -> DeactivationResult
+deactivate_match_and_rebuild(match_id:UUID, *, graph_store:GraphStore, schema:GraphSchema, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, block_source:BlockSource | None = None, llm_enabled:bool = True, pending_pair_id:str | None = None, pending_reasoning:str = '', pending_check:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None) -> DeactivationResult
 ```
 
 Deactivate a match and rebuild the components it separated.

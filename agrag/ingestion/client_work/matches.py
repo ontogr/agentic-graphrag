@@ -18,6 +18,7 @@ from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.common.fingerprint import fingerprint_of
 from agrag.common.graph_rows import node_properties
 from agrag.cypher.client_enrichment import (
+    lock_pair_inputs_query,
     pending_match_pairs_query,
     set_unverified_match_state_query,
     unverified_match_by_id_query,
@@ -47,6 +48,10 @@ from agrag.ingestion.resolved_entities import (
 )
 from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
 from agrag.loaders.types import ErrorPolicy
+
+
+class _PairInputsChangedError(Exception):
+    """The pair's text or neighbors changed before its verdict was written."""
 
 
 class MatchResult(BaseModel):
@@ -153,7 +158,10 @@ def _outcome(item_id: str, status: ItemStatus, error: str = "") -> ItemOutcome:
 
 
 async def _pair_facts(
-    graph_store: GraphStore, a_id: UUID, b_id: UUID, similarity: float
+    graph_store: GraphStore | GraphStoreTransaction,
+    a_id: UUID,
+    b_id: UUID,
+    similarity: float,
 ) -> dict[str, object]:
     """Collect the text and neighbor context one pair's verdict depends on."""
     entities = await load_entities(graph_store, [a_id, b_id])
@@ -321,6 +329,14 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             f"this pair was already checked as {row['verdict']}",
         )
 
+    async def recheck(transaction: GraphStoreTransaction) -> None:
+        await transaction.execute_write(
+            lock_pair_inputs_query(), {"ids": [str(a_id), str(b_id)]}
+        )
+        current = await _pair_facts(transaction, a_id, b_id, similarity)
+        if fingerprint_of(current) != content_version:
+            raise _PairInputsChangedError
+
     if result.verdict == "match":
         members = await load_entities(graph_store, [a_id, b_id])
         member_list = [
@@ -346,11 +362,14 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
                 llm_enabled=False,
                 vector_sync=vector_sync,
                 pending_pair_id=str(pair_id),
+                pending_check=recheck,
             )
         except _PendingPairNoLongerPendingError:
             return _outcome(
                 item_id, ItemStatus.STALE, "the pair was checked concurrently"
             )
+        except _PairInputsChangedError:
+            return _outcome(item_id, ItemStatus.STALE, "the pair's inputs have changed")
         if written.refused_decisions:
             return _outcome(
                 item_id,
@@ -381,10 +400,15 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
                     vector_sync=vector_sync,
                     pending_pair_id=str(pair_id),
                     pending_reasoning=result.reasoning,
+                    pending_check=recheck,
                 )
             except _PendingPairNoLongerPendingError:
                 return _outcome(
                     item_id, ItemStatus.STALE, "the pair was checked concurrently"
+                )
+            except _PairInputsChangedError:
+                return _outcome(
+                    item_id, ItemStatus.STALE, "the pair's inputs have changed"
                 )
             await embed_resolved_entities(
                 rebuilt.resolved_entities,
@@ -402,6 +426,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             )
             if not pending_rows or pending_rows[0]["state"] != "pending":
                 raise _PendingPairNoLongerPendingError
+            await recheck(transaction)
             await write_keep_apart_blocks(
                 transaction,
                 [(a_id, b_id)],
@@ -427,17 +452,29 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             return _outcome(
                 item_id, ItemStatus.STALE, "the pair was checked concurrently"
             )
+        except _PairInputsChangedError:
+            return _outcome(item_id, ItemStatus.STALE, "the pair's inputs have changed")
         return _outcome(item_id, ItemStatus.APPLIED)
 
-    updated = await graph_store.execute_write(
-        set_unverified_match_state_query(),
-        {
-            "pair_id": str(pair_id),
-            "verdict": result.verdict,
-            "reasoning": result.reasoning,
-            "checked_at": datetime.now(UTC).isoformat(),
-        },
-    )
-    if not updated or not updated[0].get("updated"):
+    async def close_uncertain(transaction: GraphStoreTransaction) -> None:
+        await acquire_match_write_lock(transaction)
+        await recheck(transaction)
+        updated = await transaction.execute_write(
+            set_unverified_match_state_query(),
+            {
+                "pair_id": str(pair_id),
+                "verdict": result.verdict,
+                "reasoning": result.reasoning,
+                "checked_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        if not updated or not updated[0].get("updated"):
+            raise _PendingPairNoLongerPendingError
+
+    try:
+        await graph_store.run_in_transaction(close_uncertain)
+    except _PendingPairNoLongerPendingError:
         return _outcome(item_id, ItemStatus.STALE, "the pair was checked concurrently")
+    except _PairInputsChangedError:
+        return _outcome(item_id, ItemStatus.STALE, "the pair's inputs have changed")
     return _outcome(item_id, ItemStatus.APPLIED)
