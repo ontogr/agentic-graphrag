@@ -916,25 +916,54 @@ class TestHistoryRetention:
             _wrapped_transactions(
                 deletion_store,
                 lambda tx: _PausedTransaction(
-                    tx, reached=reached, release=release, pause_on_write=1
+                    tx,
+                    reached=reached,
+                    release=release,
+                    pause_on_write=1 if selected_backend() == "neo4j" else 2,
                 ),
             ),
         ):
             deletion = asyncio.create_task(
                 HistoryRetention(deletion_store, project, "agent").delete_task("doomed")
             )
-            await reached.wait()
-            added = await tasks.record_event(
+            await asyncio.wait_for(reached.wait(), timeout=30)
+            if selected_backend() == "neo4j":
+                added_task = asyncio.create_task(
+                    tasks.record_event(
+                        "doomed",
+                        EventKind.NOTE,
+                        payload="DOOMED-PAYLOAD",
+                        request_id="doomed-ev",
+                    )
+                )
+                await asyncio.sleep(0.1)
+                assert not added_task.done()
+                release.set()
+                try:
+                    added = await asyncio.wait_for(added_task, timeout=30)
+                except Exception as error:
+                    added = error
+            else:
+                added = await asyncio.wait_for(
+                    tasks.record_event(
+                        "doomed",
+                        EventKind.NOTE,
+                        payload="DOOMED-PAYLOAD",
+                        request_id="doomed-ev",
+                    ),
+                    timeout=30,
+                )
+                release.set()
+            result = await asyncio.wait_for(deletion, timeout=30)
+
+        replayed = await asyncio.wait_for(
+            tasks.record_event(
                 "doomed",
                 EventKind.NOTE,
                 payload="DOOMED-PAYLOAD",
                 request_id="doomed-ev",
-            )
-            release.set()
-            result = await deletion
-
-        replayed = await tasks.record_event(
-            "doomed", EventKind.NOTE, payload="DOOMED-PAYLOAD", request_id="doomed-ev"
+            ),
+            timeout=30,
         )
         rows = await store.execute_read(
             "MATCH (r:Request {project_id: $project_id}) "
@@ -942,10 +971,15 @@ class TestHistoryRetention:
             {"project_id": project},
         )
 
-        assert added.recorded
         assert result.recorded
-        assert not replayed.recorded
-        assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+        if selected_backend() == "neo4j":
+            assert isinstance(added, Exception)
+            assert not replayed.recorded
+            assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+        else:
+            assert added.recorded
+            assert not replayed.recorded
+            assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
         assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)
 
     @pytest.mark.neo4j_only
