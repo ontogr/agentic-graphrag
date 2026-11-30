@@ -973,13 +973,12 @@ class TestHistoryRetention:
 
         assert result.recorded
         if selected_backend() == "neo4j":
-            assert isinstance(added, Exception)
-            assert not replayed.recorded
-            assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+            # The append waits on the task lock and then finds the node deleted.
+            assert "EntityNotFound" in str(added)
         else:
             assert added.recorded
-            assert not replayed.recorded
-            assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
+        assert not replayed.recorded
+        assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
         assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)
 
     @pytest.mark.neo4j_only
