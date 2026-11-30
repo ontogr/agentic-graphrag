@@ -5,8 +5,9 @@ kpi_edgar_test_slice.jsonl and schema.json are derived from KPI-EDGAR:
 https://github.com/tobideusser/kpi-edgar
 
 KPI-EDGAR is released under the MIT License. Copyright (c) 2022 Tobias Deusser,
-Syed Musharraf Ali, Lars Hillebrand. The licence text is in the LICENSE.md file
-of that repository. The sentences come from public 10-K filings on SEC EDGAR.
+Syed Musharraf Ali, Lars Hillebrand. The licence text is in LICENSE.md next to
+this file, copied unchanged from that repository. The sentences come from public
+10-K filings on SEC EDGAR.
 
 Paper: T. Deusser, S. M. Ali, L. Hillebrand, D. Nurchalifah, B. Jacob,
 C. Bauckhage, R. Sifa. "KPI-EDGAR: A Novel Dataset and Accompanying Metric for
