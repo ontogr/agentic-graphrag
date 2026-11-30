@@ -226,12 +226,11 @@ async def run_destructive(
         and outcome.data.confirm
     ):
         elicitation_key = _elicitation_key(ctx)
-        approval_key = (
-            elicitation_key if elicitation_key in session.confirmations else digest
-        )
+        approval_key = elicitation_key
         approval = session.confirmations.get(approval_key)
         if (
             approval is None
+            or approval.digest != digest
             or approval.revision != revision
             or digest in session.consumed_states
             or approval.expires_at <= time.monotonic()
