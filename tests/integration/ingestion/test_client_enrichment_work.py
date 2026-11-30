@@ -36,6 +36,7 @@ from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge, no_llm_descriptions
+from agrag.ingestion.resolve import resolver as resolver_module
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.vector_sync import VectorSync
 from tests.integration._backend import build_test_store
@@ -1229,6 +1230,148 @@ class TestClientEnrichmentWork:
             assert llm_calls == []
         finally:
             await store.execute_write("MATCH (n:Person) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_consolidate_skips_resolution_llm(
+        self, monkeypatch
+    ) -> None:
+        """Client-mode consolidation does not load server LLM settings."""
+        store = build_test_store()
+        await store.connect()
+        llm_calls: list[str] = []
+
+        def _fail_if_called() -> None:
+            llm_calls.append("resolution")
+            raise RuntimeError("the server LLM must not be called in client mode")
+
+        monkeypatch.setattr(
+            resolver_module, "load_extraction_llm_settings", _fail_if_called
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=5,
+        )
+        first = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Ada Lovelace",
+            embedding=_BAND_VECTORS["Ada Lovelace"],
+        )
+        second = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Ada Byron",
+            embedding=_BAND_VECTORS["Ada Byron"],
+        )
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+
+            report = await graph.consolidate()
+
+            assert report.would_match == []
+            assert llm_calls == []
+        finally:
+            await store.execute_write("MATCH (n:Person) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_reevaluate_skips_resolution_llm(
+        self, monkeypatch
+    ) -> None:
+        """Client-mode reevaluation does not load server LLM settings."""
+        store = build_test_store()
+        await store.connect()
+        llm_calls: list[str] = []
+
+        def _fail_if_called() -> None:
+            llm_calls.append("resolution")
+            raise RuntimeError("the server LLM must not be called in client mode")
+
+        monkeypatch.setattr(
+            resolver_module, "load_extraction_llm_settings", _fail_if_called
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=5,
+        )
+        first = Entity(id=uuid4(), label="Person", name="Ada Lovelace")
+        second = Entity(id=uuid4(), label="Person", name="Ada Byron")
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+
+            report = await graph.reevaluate([first.id, second.id])
+
+            assert report.matches_added == []
+            assert llm_calls == []
+        finally:
+            await store.execute_write("MATCH (n:Person) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_add_skips_resolution_llm_during_cleanup(
+        self, monkeypatch
+    ) -> None:
+        """Client-mode cleanup leaves ambiguous pairs for client review."""
+        store = build_test_store()
+        await store.connect()
+        llm_calls: list[str] = []
+
+        def _fail_if_called() -> None:
+            llm_calls.append("resolution")
+            raise RuntimeError("the server LLM must not be called in client mode")
+
+        monkeypatch.setattr(
+            resolver_module, "load_extraction_llm_settings", _fail_if_called
+        )
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        run = uuid4().hex[:8]
+        key = f"enrichment://{run}"
+        graph = await Graph.open(
+            schema=_schema(label),
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_KeywordExtractor(
+                {"lovelace": (label, "Ada Lovelace"), "byron": (label, "Ada Byron")}
+            ),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=5,
+        )
+        try:
+            await graph.add(
+                documents=[
+                    _document(key, f"Ada Lovelace met Ada Byron. Reference {run}.")
+                ]
+            )
+
+            assert llm_calls == []
+            pending = await list_pending_matches(store, limit=10)
+            assert len(pending) == 1
+            entities = cast(list[dict[str, str]], pending[0]["input"]["entities"])
+            assert sorted(entity["name"] for entity in entities) == [
+                "Ada Byron",
+                "Ada Lovelace",
+            ]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.execute_write(
+                "MATCH (c:Chunk) WHERE c.text CONTAINS $run DETACH DELETE c",
+                {"run": run},
+            )
+            await store.execute_write(
+                "MATCH (d:Document {document_key: $key}) DETACH DELETE d",
+                {"key": key},
+            )
             await store.close()
 
     async def test_client_mode_stores_a_review_band_pair_as_pending_work(self) -> None:

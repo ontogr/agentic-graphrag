@@ -490,6 +490,7 @@ async def resolve_persisted(
     schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    llm_enabled: bool = True,
 ) -> tuple[ResolutionResult, list[StageFailure]]:
     """Resolve persisted entities against each other.
 
@@ -506,6 +507,7 @@ async def resolve_persisted(
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         error_policy: RAISE propagates candidate-read failures.
             Other policies record candidate-read failures and leave those
             entities out of this pass. Telemetry reads never change the result.
@@ -548,6 +550,7 @@ async def resolve_persisted(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(entities)},
@@ -580,6 +583,7 @@ async def resolve_created(
     schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    llm_enabled: bool = True,
 ) -> tuple[list[Entity], ResolutionResult, list[StageFailure]]:
     """Resolve newly committed entities against everything committed.
 
@@ -600,6 +604,7 @@ async def resolve_created(
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         error_policy: RAISE propagates candidate-read failures.
             Other policies record candidate-read failures and leave those
             entities out of this pass. Telemetry reads never change the result.
@@ -695,6 +700,7 @@ async def resolve_created(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(pool)},
@@ -727,6 +733,7 @@ async def resolve_among(
     schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     graph_store: GraphStore | None = None,
+    llm_enabled: bool = True,
 ) -> ResolutionResult:
     """Resolve a fixed set of persisted entities by comparing same-label pairs.
 
@@ -739,6 +746,7 @@ async def resolve_among(
         schema: Declared entity types. Each LLM request describes the types
             present in its pairs, with their descriptions.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         graph_store: When set, blocks already stored for a pair keep it out
             of the comparison.
 
@@ -762,6 +770,7 @@ async def resolve_among(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     blocked: set[tuple[int, int]] = set()
     if graph_store is not None:

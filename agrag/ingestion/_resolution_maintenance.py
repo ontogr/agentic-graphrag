@@ -272,6 +272,7 @@ async def reconcile_created_entities(
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
                 error_policy=ErrorPolicy.SKIP,
+                llm_enabled=llm_enabled,
             )
             decisions = [
                 MatchDecision(
@@ -367,6 +368,7 @@ async def consolidate(
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
                 error_policy=ErrorPolicy.SKIP,
+                llm_enabled=llm_enabled,
             )
             candidate_read_failures.extend(candidate_failures)
             ambiguous_count += resolution_result.ambiguous_count
@@ -472,6 +474,7 @@ async def reevaluate(  # noqa: PLR0915
             schema=schema,
             llm_concurrency=llm_concurrency,
             graph_store=graph_store,
+            llm_enabled=llm_enabled,
         )
         no_match_pairs = [
             (unique_ids[left], unique_ids[right])
