@@ -1,8 +1,9 @@
 """List and change the review state of candidate groups."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from agrag.candidates.patch import (
@@ -21,7 +22,11 @@ from agrag.common.data_models.candidate_review import (
     ReviewOutcome,
     states_that_reach,
 )
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import (
+    RESERVED_ENTITY_LABELS,
+    RESERVED_RELATION_TYPES,
+    GraphSchema,
+)
 from agrag.common.text import normalize_text
 from agrag.cypher.candidate_review import (
     alias_owners_query,
@@ -31,11 +36,15 @@ from agrag.cypher.candidate_review import (
     list_candidates_query,
     load_candidates_query,
     match_prunable_query,
+    pending_group_candidates_query,
+    relabel_candidate_records_query,
+    relabel_candidates_query,
     select_candidate_ids_query,
     select_candidate_keys_query,
     transition_candidates_query,
 )
-from agrag.graphdb.base import GraphStore
+from agrag.cypher.entities import validate_identifier_syntax
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 
 
 # The largest row count every graph backend accepts in a LIMIT clause.
@@ -68,7 +77,8 @@ async def _select_keys(
 
 def _is_covered(group: CandidateGroup, schema: GraphSchema) -> bool:
     record = group.candidate
-    if group.state != "pending":
+    # A proposal waits for a reviewer even after the schema declares its type.
+    if group.state != "pending" or record.reason == "proposed_type":
         return False
     if record.kind == "entity":
         return any(entity.label == record.label for entity in schema.entities)
@@ -111,6 +121,58 @@ def _resolve_endpoint(
     if endpoint_type(labels[owner], schema) is None:
         return None, "endpoint_type_not_in_schema"
     return owner, None
+
+
+async def _resolve_group_rows(
+    graph_store: GraphStore,
+    schema: GraphSchema,
+    eligible: Sequence[CandidateRecord],
+    *,
+    keys: dict[UUID, str],
+) -> tuple[list[dict[str, str | None]], dict[str, str]]:
+    """Resolve approval rows and check each whole group they belong to.
+
+    Approval moves every candidate that shares a key, so one member with an
+    unresolvable endpoint blocks its whole group, including selected records.
+
+    Returns:
+        Approval rows for unblocked records, and skip reasons for the rest.
+    """
+    group_rows = await graph_store.execute_read(
+        pending_group_candidates_query(), {"keys": sorted(set(keys.values()))}
+    )
+    members: list[CandidateRecord] = []
+    member_keys: dict[UUID, str] = {}
+    for row in group_rows:
+        member = CandidateRecord.model_validate(row["candidate"])
+        members.append(member)
+        member_keys[member.id] = str(row["stored_key"])
+    resolved = await _resolve_endpoints(
+        graph_store,
+        schema,
+        members,
+        keys=member_keys,
+        batch_entities=members,
+    )
+    blocked: dict[str, str] = {}
+    for member in members:
+        result = resolved[member.id]
+        if isinstance(result, str):
+            blocked.setdefault(member_keys[member.id], result)
+    rows: list[dict[str, str | None]] = []
+    skipped: dict[str, str] = {}
+    for record in eligible:
+        result = resolved.get(record.id)
+        key = keys[record.id]
+        if result is None:
+            skipped[str(record.id)] = "no longer pending"
+        elif key in blocked:
+            skipped[str(record.id)] = blocked[key]
+        elif isinstance(result, str):
+            skipped[str(record.id)] = result
+        else:
+            rows.append(result)
+    return rows, skipped
 
 
 async def list_candidates(
@@ -235,6 +297,163 @@ async def reject_candidates(
     )
 
 
+def _endpoint_moves(
+    records: Sequence[CandidateRecord], moved_ids: set[UUID], from_label: str
+) -> set[tuple[str, str]]:
+    """Return the entity text and label pairs whose renamed group has no twin left.
+
+    An unresolved endpoint follows a rename only when every entity with that
+    text and the old label moved. A twin left under the old label blocks it.
+    """
+    moved = {
+        (normalize_text(record.text), record.label)
+        for record in records
+        if record.id in moved_ids
+    }
+    blocked = {
+        (normalize_text(record.text), record.label)
+        for record in records
+        if record.kind == "entity"
+        and record.label == from_label
+        and record.id not in moved_ids
+    }
+    return moved - blocked
+
+
+def _relabel_endpoint_values(
+    record: CandidateRecord,
+    endpoint_moves: set[tuple[str, str]],
+    from_label: str,
+    to_label: str,
+) -> dict[str, str] | None:
+    if record.state != "pending" or record.kind not in ("relation", "property"):
+        return None
+    values: dict[str, str] = {}
+    if (
+        record.source_entity_id is None
+        and record.source_label == from_label
+        and record.source_text is not None
+        and (normalize_text(record.source_text), from_label) in endpoint_moves
+    ):
+        values["source_label"] = to_label
+    if (
+        record.target_entity_id is None
+        and record.target_label == from_label
+        and record.target_text is not None
+        and (normalize_text(record.target_text), from_label) in endpoint_moves
+    ):
+        values["target_label"] = to_label
+    return values or None
+
+
+async def relabel_candidates(
+    graph_store: GraphStore,
+    *,
+    kind: Literal["entity", "relation"],
+    from_label: str,
+    to_label: str,
+) -> ReviewOutcome:
+    """Rename pending candidate groups and matching unresolved entity endpoints.
+
+    Pending groups whose new key has already been reviewed remain unchanged.
+    Groups at a pending destination merge by sharing the recomputed key.
+
+    Args:
+        graph_store: Store containing the candidate groups.
+        kind: Candidate kind to rename.
+        from_label: Current candidate label.
+        to_label: Replacement label.
+
+    Returns:
+        Source keys moved and source keys skipped with their reasons.
+
+    Raises:
+        ValueError: If ``to_label`` is malformed or reserved, or both labels
+            are equal.
+    """
+    validate_identifier_syntax(to_label)
+    reserved_labels = (
+        RESERVED_ENTITY_LABELS if kind == "entity" else RESERVED_RELATION_TYPES
+    )
+    if to_label in reserved_labels:
+        raise ValueError(f"{to_label!r} is a reserved graph label")
+    if from_label == to_label:
+        raise ValueError("from_label and to_label must differ")
+
+    async def work(transaction: GraphStoreTransaction) -> ReviewOutcome:
+        rows = await transaction.execute_read(
+            relabel_candidate_records_query(),
+            {"kind": kind, "from_label": from_label, "to_label": to_label},
+        )
+        records: list[CandidateRecord] = []
+        stored_keys: dict[UUID, str] = {}
+        for row in rows:
+            record = CandidateRecord.model_validate(row["candidate"])
+            records.append(record)
+            stored_keys[record.id] = str(row["key"])
+        destinations: dict[str, set[str]] = {}
+        for record in records:
+            destinations.setdefault(stored_keys[record.id], set()).add(record.state)
+
+        sources = [
+            record
+            for record in records
+            if record.kind == kind
+            and record.label == from_label
+            and record.state == "pending"
+        ]
+        skipped: dict[str, str] = {}
+        moving: dict[UUID, str] = {}
+        for record in sources:
+            new_key = record.model_copy(update={"label": to_label}).key
+            if destinations.get(new_key, set()) & {"approved", "rejected"}:
+                skipped[stored_keys[record.id]] = "destination is approved or rejected"
+                continue
+            moving[record.id] = new_key
+
+        moved_ids: set[UUID] = set()
+        if moving:
+            written = await transaction.execute_write(
+                relabel_candidates_query(),
+                {
+                    "rows": [
+                        {"id": str(record_id), "label": to_label, "key": new_key}
+                        for record_id, new_key in moving.items()
+                    ]
+                },
+            )
+            moved_ids = {UUID(str(row["id"])) for row in written}
+        changed: list[str] = []
+        for record in sources:
+            if record.id not in moving:
+                continue
+            key = stored_keys[record.id]
+            if record.id in moved_ids:
+                if key not in changed:
+                    changed.append(key)
+            else:
+                skipped[key] = "destination is approved or rejected"
+
+        endpoint_moves = _endpoint_moves(records, moved_ids, from_label)
+        endpoint_rows = [
+            {"id": str(record.id), "key": stored_keys[record.id], **values}
+            for record in records
+            if (
+                values := _relabel_endpoint_values(
+                    record, endpoint_moves, from_label, to_label
+                )
+            )
+            is not None
+        ]
+        if endpoint_rows:
+            await transaction.execute_write(
+                relabel_candidates_query(), {"rows": endpoint_rows}
+            )
+        return ReviewOutcome(changed=changed, skipped=skipped)
+
+    return await graph_store.run_in_transaction(work)
+
+
 async def prune_candidates(
     graph_store: GraphStore,
     *,
@@ -292,7 +511,7 @@ async def prune_candidates(
     return PruneReport(matched=matched, deleted=deleted, applied=True)
 
 
-async def approve_candidates(
+async def approve_candidates(  # noqa: PLR0912
     graph_store: GraphStore,
     schema: GraphSchema,
     *,
@@ -301,6 +520,7 @@ async def approve_candidates(
     output: Path | None = None,
     overwrite: bool = False,
     now: datetime | None = None,
+    type_descriptions: Mapping[str, Mapping[str, str]] | None = None,
 ) -> ApprovalResult:
     """Approve resolvable candidates and plan a deterministic schema patch.
 
@@ -316,6 +536,7 @@ async def approve_candidates(
         output: Optional path for the patch JSON file.
         overwrite: Whether to replace an existing output file.
         now: Decision and patch creation time, or current UTC time.
+        type_descriptions: Descriptions for new entity and relation labels.
 
     Returns:
         Approval results and a patch when at least one group changes state.
@@ -354,19 +575,28 @@ async def approve_candidates(
             skipped[str(candidate_id)] = f"state is {loaded_record[0].state}"
         else:
             pending.append(loaded_record[0])
-    resolved = await _resolve_endpoints(
+    declared = {
+        "entity": {entity.label for entity in schema.entities},
+        "relation": {relation.label for relation in schema.relations},
+    }
+    eligible: list[CandidateRecord] = []
+    for record in pending:
+        description = (type_descriptions or {}).get(record.kind, {}).get(record.label)
+        if (
+            record.kind in declared
+            and record.label not in declared[record.kind]
+            and not (description and description.strip())
+        ):
+            skipped[str(record.id)] = "description_required"
+        else:
+            eligible.append(record)
+    rows, group_skipped = await _resolve_group_rows(
         graph_store,
         schema,
-        pending,
-        keys={record.id: records[record.id][1] for record in pending},
+        eligible,
+        keys={record.id: records[record.id][1] for record in eligible},
     )
-    rows: list[dict[str, str | None]] = []
-    for record in pending:
-        result = resolved.get(record.id)
-        if isinstance(result, str):
-            skipped[str(record.id)] = result
-        elif result is not None:
-            rows.append(result)
+    skipped.update(group_skipped)
     moved = await move_candidates(graph_store, rows, to_state="approved", now=now)
     skipped.update(moved.skipped)
     outcome = ReviewOutcome(changed=moved.changed, skipped=skipped)
@@ -376,20 +606,32 @@ async def approve_candidates(
         approved_group_ids_query(), {"keys": moved.changed}
     )
     approved_ids = [UUID(str(row["id"])) for row in approved_rows]
-    patch = await candidate_patch(graph_store, schema, ids=approved_ids, now=now)
+    patch = await candidate_patch(
+        graph_store,
+        schema,
+        ids=approved_ids,
+        now=now,
+        type_descriptions=type_descriptions,
+    )
     path = write_patch(patch, output, overwrite=overwrite) if output else None
     return ApprovalResult(
         outcome=outcome, patch=patch, path=str(path) if path else None
     )
 
 
-async def _resolve_endpoints(
+async def _resolve_endpoints(  # noqa: PLR0912
     graph_store: GraphStore,
     schema: GraphSchema,
     records: Sequence[CandidateRecord],
     *,
     keys: dict[UUID, str],
+    batch_entities: Sequence[CandidateRecord] = (),
 ) -> dict[UUID, dict[str, str | None] | str]:
+    proposed = {
+        (candidate.label, normalize_text(candidate.text))
+        for candidate in batch_entities
+        if candidate.kind == "entity"
+    }
     needs: set[str] = set()
     merge_keys: set[str] = set()
     for record in records:
@@ -446,6 +688,14 @@ async def _resolve_endpoints(
                 schema,
                 expected_type=expected_type,
             )
+            # A relation or property may name an entity that this call approves
+            # but that conversion has not created yet.
+            if (
+                reason == "endpoint_unresolved"
+                and entity_id is None
+                and (expected_type, normalize_text(text or "")) in proposed
+            ):
+                reason = None
             if reason:
                 break
             row[f"{side}_entity_id"] = owner

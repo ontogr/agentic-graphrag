@@ -26,6 +26,7 @@ from agrag.graphdb import build_graph_store
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     try:
         groups = await list_candidates(
             store, CandidateQuery(kind="relation", min_count=2)
@@ -48,6 +49,36 @@ asyncio.run(main())
 
 Candidate IDs can change when a source document is re-extracted. Review and approve the current IDs before that happens, or approve by a filter.
 
+## Rename a candidate label
+
+Use `relabel_candidates` to move pending groups to a corrected entity or relation label. The function recomputes each group key. If the destination key is already approved or rejected, the group stays unchanged and appears in `skipped`. Pending destination groups merge by sharing the same key. For entity renames, matching unresolved relation and property endpoints follow the rename when their normalized text and old type identify a moved entity group.
+
+```python notest
+import asyncio
+
+from agrag.candidates import relabel_candidates
+from agrag.graphdb import build_graph_store
+
+
+async def main() -> None:
+    store = build_graph_store("neo4j")
+    await store.connect()
+    try:
+        outcome = await relabel_candidates(
+            store,
+            kind="entity",
+            from_label="Component",
+            to_label="Part",
+        )
+        print(outcome.changed)
+        print(outcome.skipped)
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
 ## Approve candidates and write a patch
 
 Approve only candidates that are supported by their source text. This example approves matching `WORKS_FOR` relations and writes `patch.json`.
@@ -63,6 +94,7 @@ from agrag.schema import load_schema
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     schema = load_schema("schema.yaml")
     try:
         result = await approve_candidates(
@@ -82,22 +114,9 @@ asyncio.run(main())
 
 The approval step writes a patch describing schema changes and the candidate IDs to convert. It does not edit `schema.yaml`. Candidates with unresolved or ambiguous endpoints remain pending and appear in the skipped results. Use `reject_candidates` for items that are wrong. Rejected records remain in the graph and suppress the same candidate in later extraction runs.
 
-## Apply the schema patch
+## Apply the patch and convert approved candidates
 
-Open `patch.json` and add its changes to your schema. A relation whose label already exists adds allowed endpoint pairs under `add_patterns`. For example:
-
-```yaml
-relations:
-  - label: WORKS_FOR
-    add_patterns:
-      - [Person, Project]
-```
-
-Use the schema loader's format for new entity and relation declarations. Add descriptions for new entity types because the extractor uses those descriptions. Raise the schema version after you apply the changes. See the [schema file format](../reference/schema-file-format.mdx).
-
-## Convert approved candidates
-
-Open the graph with the updated schema, then pass the patch file to `Graph.convert_candidates`.
+Open the graph with the schema used to approve the candidates. Pass the patch file to `Graph.apply_patch` to publish the additions and convert the approved candidates.
 
 ```python notest
 import asyncio
@@ -111,6 +130,7 @@ from agrag.schema import load_schema
 
 async def main() -> None:
     store = build_graph_store("neo4j")
+    await store.connect()
     graph = await Graph.open(
         schema=load_schema("schema.yaml"),
         graph_store=store,
@@ -118,7 +138,10 @@ async def main() -> None:
         extractor=GlinerExtractor(),
     )
     try:
-        report = await graph.convert_candidates(Path("patch.json"))
+        report = await graph.apply_patch(
+            Path("patch.json"),
+            export_to=Path("schema-updated.yaml"),
+        )
         print(report)
     finally:
         await store.close()
@@ -127,7 +150,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Conversion checks that the open graph's schema contains the patch changes. If the schema is missing an addition, `Graph.convert_candidates` raises `PatchNotAppliedError` before it writes graph data. On Neo4j, conversion runs its graph changes in one transaction. On FalkorDB, earlier statements remain if a later statement fails. See [atomicity](./configure-storage-backends.mdx#atomicity). A second call skips candidate IDs already converted.
+The method increments numeric schema versions. Pass `version` for a non-numeric schema version. An existing export file requires `overwrite=True`. If publication succeeds and conversion or export fails, retry against the published schema to finish without advancing its version again.
+
+Use `Graph.convert_candidates` when you have already applied the patch to the schema. On Neo4j, conversion runs its graph changes in one transaction. On FalkorDB, earlier statements remain if a later statement fails. A second call skips candidate IDs already converted. See [atomicity](./configure-storage-backends.mdx#atomicity).
 
 An entity candidate becomes an entity node and keeps its ID. A matching entity with the same name and type receives its evidence instead. A relation candidate becomes an edge. A property candidate becomes a property on its entity.
 
