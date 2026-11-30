@@ -24,6 +24,7 @@ from agrag.cypher.client_enrichment import (
     write_unverified_matches_query,
 )
 from agrag.cypher.entities import load_chunks_by_id_query
+from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
@@ -37,6 +38,7 @@ from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     _PendingPairNoLongerPendingError,
+    deactivate_match_and_rebuild,
     write_matches_and_rebuild,
 )
 from agrag.ingestion.vector_sync import VectorSync
@@ -338,6 +340,34 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
         )
         return _outcome(item_id, ItemStatus.APPLIED)
     if result.verdict == "no_match":
+        active = await graph_store.execute_read(
+            fetch_active_matches_among_ids_query(),
+            {"ids": [str(a_id), str(b_id)], "job_id": None},
+        )
+        if active:
+            try:
+                rebuilt = await deactivate_match_and_rebuild(
+                    UUID(str(active[0]["match_id"])),
+                    graph_store=graph_store,
+                    schema=schema,
+                    block_source=BlockSource.MODEL,
+                    llm_enabled=False,
+                    vector_sync=vector_sync,
+                    pending_pair_id=str(pair_id),
+                    pending_reasoning=result.reasoning,
+                )
+            except _PendingPairNoLongerPendingError:
+                return _outcome(
+                    item_id, ItemStatus.STALE, "the pair was checked concurrently"
+                )
+            await embed_resolved_entities(
+                rebuilt.resolved_entities,
+                embedder=embedder,
+                graph_store=graph_store,
+                error_policy=ErrorPolicy.RAISE,
+                vector_sync=vector_sync,
+            )
+            return _outcome(item_id, ItemStatus.APPLIED)
 
         async def write_no_match(transaction: GraphStoreTransaction) -> bool:
             await acquire_match_write_lock(transaction)

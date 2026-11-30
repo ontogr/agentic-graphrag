@@ -172,6 +172,76 @@ class TestClientEnrichmentWork:
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
 
+    async def test_no_match_splits_existing_match(self) -> None:
+        """A rejected existing match is deactivated and its group split."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Grace")
+        ids = [str(first.id), str(second.id)]
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=second.id,
+                        comparator="test",
+                        decided_at=datetime.now(UTC),
+                    )
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second],
+                llm_enabled=False,
+            )
+            await store_unverified_matches(
+                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+            )
+            item = (await list_pending_matches(store, limit=10))[0]
+            outcome = await apply_match_verdict(
+                store,
+                item_id=item["item_id"],
+                content_version=item["content_version"],
+                output={"verdict": "no_match", "reasoning": "different people"},
+                schema=schema,
+                embedder=_FixedEmbedder(),
+            )
+            assert outcome["status"] == "applied"
+            rows = await store.execute_read(
+                "MATCH (a)-[m:MATCHES]->(b) WHERE a.id IN $ids AND b.id IN $ids "
+                "AND m.active = true RETURN count(m) AS count",
+                {"ids": ids},
+            )
+            assert rows[0]["count"] == 0
+            rows = await store.execute_read(
+                "MATCH (a)-[b:KEEP_APART]-(c) WHERE a.id IN $ids AND c.id IN $ids "
+                "RETURN count(b) AS count",
+                {"ids": ids},
+            )
+            assert rows[0]["count"] > 0
+            rows = await store.execute_read(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(id IN n.member_ids WHERE id IN $ids) "
+                "RETURN n.id AS id",
+                {"ids": ids},
+            )
+            assert len(rows) == 0
+            assert await list_pending_matches(store, limit=10) == []
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(id IN n.member_ids WHERE id IN $ids) "
+                "DETACH DELETE n",
+                {"ids": ids},
+            )
+            await store.close()
+
     async def test_client_mode_reevaluate_keeps_deactivation_llm_disabled(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

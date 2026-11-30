@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import NAMESPACE_OID, UUID, uuid5
 
@@ -765,6 +765,8 @@ async def deactivate_match_and_rebuild(
     vector_sync: VectorSync | None = None,
     block_source: BlockSource | None = None,
     llm_enabled: bool = True,
+    pending_pair_id: str | None = None,
+    pending_reasoning: str = "",
 ) -> DeactivationResult:
     """Deactivate a match and rebuild the components it separated.
 
@@ -774,8 +776,25 @@ async def deactivate_match_and_rebuild(
     ``llm_enabled`` controls whether rebuilt descriptions may use a model.
     """
 
-    async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:
+    async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:  # noqa: PLR0912
         await acquire_match_write_lock(transaction)
+        if pending_pair_id is not None:
+            pending_rows = await transaction.execute_read(
+                unverified_match_by_id_query(), {"pair_id": pending_pair_id}
+            )
+            if not pending_rows or pending_rows[0]["state"] != "pending":
+                raise _PendingPairNoLongerPendingError
+            closed = await transaction.execute_write(
+                set_unverified_match_state_query(),
+                {
+                    "pair_id": pending_pair_id,
+                    "verdict": "no_match",
+                    "reasoning": pending_reasoning,
+                    "checked_at": datetime.now(UTC).isoformat(),
+                },
+            )
+            if not closed or not closed[0].get("updated"):
+                raise _PendingPairNoLongerPendingError
         endpoint_rows = await transaction.execute_read(
             fetch_match_endpoints_query(), {"match_id": str(match_id)}
         )
