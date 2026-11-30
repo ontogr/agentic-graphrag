@@ -115,6 +115,37 @@ class GraphSlot:
                     self._graph = None
             raise
 
+    async def dry_run(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
+        """Run a read-only action on a graph built from the stored schema.
+
+        The graph is not opened, so nothing is provisioned, published, or
+        recovered while the action runs.
+
+        Args:
+            action: The read to run. It receives an unopened graph for the
+                stored schema.
+
+        Returns:
+            The result of the action.
+
+        Raises:
+            ToolError: The graph has no stored schema yet.
+        """
+        stored = await read_stored_schema(self._store)
+        if stored is None:
+            raise ToolError(NO_SCHEMA_MESSAGE)
+        graph = Graph(
+            schema=stored,
+            graph_store=self._store,
+            embedder=self._embedder,
+            vector_store=self._vector_store,
+            extractor=self._extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            max_llm_pairs=0,
+        )
+        with no_llm_descriptions():
+            return await action(graph)
+
     async def _open(
         self,
         schema: GraphSchema,

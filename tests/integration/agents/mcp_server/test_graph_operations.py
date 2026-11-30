@@ -19,6 +19,7 @@ from agrag.common.data_models.candidate import CandidateState
 from agrag.common.data_models.candidate_review import CandidateQuery, CandidateRecord
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.cutover_job_write import acquire_lease_query
 from agrag.cypher.match_blocks import fetch_keep_apart_query
 from agrag.cypher.mcp_jobs import MCP_GRAPH_SCOPE_KEY
 from agrag.cypher.resolution_read import list_matches_query
@@ -389,6 +390,33 @@ class TestMcpGraphOperations:
         assert job["state"] == "done"
         assert len(job["result"]["would_match"]) == 1
         assert job["result"]["applied"] is True
+
+    async def test_consolidation_preview_leaves_a_stale_cutover_job_alone(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A consolidation preview writes nothing, even when a job lease expired."""
+        now = datetime.now(UTC)
+        await seeded_store.execute_write(
+            acquire_lease_query(),
+            {
+                "job_id": str(uuid4()),
+                "document_key": "notes/stale.txt",
+                "verb": "add",
+                "lease_token": str(uuid4()),
+                "lease_expires_at": int((now - timedelta(hours=1)).timestamp() * 1000),
+                "affected_entity_ids": [],
+                "created_at": now.isoformat(),
+            },
+        )
+        async with Client(graph_server(seeded_store)) as client:
+            preview = await client.call_tool("consolidate_entities", {})
+        jobs = await seeded_store.execute_read(
+            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS status",
+            {"key": "notes/stale.txt"},
+        )
+
+        assert preview.is_error is False, text_of(preview)
+        assert jobs == [{"status": "pending"}]
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),

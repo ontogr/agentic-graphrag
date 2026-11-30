@@ -296,7 +296,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         """Dry-run consolidation and bind approval to its matched pairs."""
         await require_graph_scope()
         await require_schema()
-        report = await slot.write(lambda graph: graph.consolidate(apply=False))
+        report = await slot.dry_run(lambda graph: graph.consolidate(apply=False))
         text = report.model_dump_json()
         pairs: list[str] = []
         for match in report.would_match:
