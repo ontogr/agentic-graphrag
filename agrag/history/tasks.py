@@ -22,6 +22,7 @@ from agrag.common.data_models.decision import (
     DecisionSupport,
     DocumentSupport,
     EventSupport,
+    Support,
     SupportInput,
 )
 from agrag.common.data_models.evidence import FetchOutcome
@@ -655,7 +656,23 @@ class ConversationHistory:
         )
 
     async def _validate_step_result(self, step: StepSummary) -> StepSummary:
-        """Check the saved support identities before exposing a reusable result."""
+        """Check the saved support identities before exposing a reusable result.
+
+        A support outside the scope is removed, and the result is unavailable, so
+        the reader learns neither its task name nor its state.
+        """
+        visible_supports = [
+            support
+            for support in step.result_supports
+            if await self._support_is_visible(support)
+        ]
+        if len(visible_supports) != len(step.result_supports):
+            return step.model_copy(
+                update={
+                    "result_supports": visible_supports,
+                    "result_validity": StepResultValidity.UNAVAILABLE,
+                }
+            )
         if step.result_validity is not StepResultValidity.REUSABLE:
             return step
         validity = StepResultValidity.REUSABLE
@@ -696,6 +713,30 @@ class ConversationHistory:
             if validity is not StepResultValidity.REUSABLE:
                 break
         return step.model_copy(update={"result_validity": validity})
+
+    async def _support_is_visible(self, support: Support) -> bool:
+        """Return whether the scope lets this reader see a saved support's source."""
+        scope = self._scope
+        if scope is None or scope.all_documents:
+            return True
+        if isinstance(support, DocumentSupport):
+            return support.document_key in scope.keys or any(
+                support.document_key.startswith(prefix) for prefix in scope.prefixes
+            )
+        if isinstance(support, EventSupport):
+            row = await _find_task_row(
+                self._store, self._project_id, support.task_name, scope=scope
+            )
+            return row is not None and bool(row["visible"])
+        if isinstance(support, DecisionSupport):
+            parent = await DecisionTraces(
+                self._store,
+                project_id=self._project_id,
+                agent_id=self._agent_id,
+                scope=self._scope_keys,
+            ).get_decision(support.decision_id)
+            return parent.found
+        return True
 
     async def list_events(
         self, task_name: str, *, after_seq: int = 0, limit: int = 50
