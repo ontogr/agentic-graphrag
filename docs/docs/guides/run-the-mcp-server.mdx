@@ -25,6 +25,8 @@ The default scope is `*`, which selects all documents. Set `MCP_SCOPE_DOCUMENT_K
 
 Each entry is an exact document key, a folder prefix that ends in `/`, or `*` for every document. A prefix selects all documents whose keys start with it, so `/home/you/notes/` selects every document under that folder. The server checks the entries at startup and writes a warning to stderr for any entry that matches no stored document. Startup still succeeds, because the store may hold no documents yet. Search results also list unmatched entries in `unmatched_scope`, so an empty result can be distinguished from an empty store.
 
+The scope does not limit crash recovery. A write that opens the graph, which is the first write and the first write after the stored schema changes, finishes or rolls back every unfinished write job, including jobs for documents outside the scope. Recovery only completes work that was already started, returns nothing to the caller, and a recovery error does not fail the write.
+
 The server refuses to start when the list holds no key. Blank entries and entries that hold only spaces do not count. The server writes this line to stderr and exits with status 2:
 
 ```text

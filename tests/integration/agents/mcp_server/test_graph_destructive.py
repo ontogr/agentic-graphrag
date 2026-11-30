@@ -228,6 +228,37 @@ class TestMcpDestructiveGraphTools:
             != stored.structured_content["schema"]["name"]
         )
 
+    async def test_cached_graph_uses_schema_replaced_by_another_server(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A server writes under a schema that another server published."""
+        async with (
+            Client(graph_server(seeded_store)) as first,
+            Client(graph_server(seeded_store)) as second,
+        ):
+            await run_job(
+                first,
+                "add_document",
+                {"document_key": "first", "text": "First document."},
+            )
+            preview = await second.call_tool("replace_schema", {"schema": "operations"})
+            token = preview.structured_content["confirmation_token"]
+            applied = await second.call_tool(
+                "replace_schema", {"schema": "operations", "confirmation_token": token}
+            )
+            replacement = await finish_job(second, applied.structured_content["id"])
+            assert replacement["state"] == "done"
+            write = await run_job(
+                first,
+                "add_document",
+                {"document_key": "second", "text": "Second document."},
+            )
+            assert write["state"] == "done", write
+            stored = await read_stored_schema(seeded_store)
+
+        assert stored is not None
+        assert stored.name == load_schema("operations").name
+
     async def test_replace_schema_refuses_a_schema_published_after_the_preview(
         self, seeded_store: GraphStore
     ) -> None:
