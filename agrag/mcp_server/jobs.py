@@ -218,7 +218,12 @@ class JobManager:
         operation: Callable[[JobHandle], Awaitable[Any]],
         lease: _Lease,
     ) -> None:
-        """Run a job, stop it if its lease is lost, and finalize its outcome."""
+        """Run a job, stop it if its lease is lost, and finalize its outcome.
+
+        Cancelling the operation does not undo a graph write already sent to
+        the database. Such a write can still commit after the job is marked
+        failed.
+        """
         operation_task = asyncio.ensure_future(operation(handle))
         renewal = asyncio.create_task(self._renew(lease))
         try:

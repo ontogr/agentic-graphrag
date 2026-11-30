@@ -4,6 +4,7 @@ The check confirms traceability only. A ``valid`` verdict means the citation nam
 text that was fetched in scope. It does not show that the text supports a claim.
 """
 
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -22,6 +23,7 @@ from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore
 
 
+_LOGGER = logging.getLogger(__name__)
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
 _CITATION_LIKE = re.compile(r"ev\w*:|\bE\d+\b|^\d+$", re.I)
 
@@ -80,7 +82,8 @@ async def check_citations(
     same document and content hash. A wider range is ``not_fetched``. A chunk
     citation must equal a fetched id. A citation of a document outside the scope
     is ``unavailable``, even when the caller fetched it earlier. A string that
-    does not decode is ``malformed``.
+    does not decode is ``malformed``. When the document scope cannot be read,
+    every cited id is ``failed``.
 
     Pass only the ids whose fetch returned ``ok``. An id from a ``truncated`` or
     ``partial`` outcome names more text than the caller received.
@@ -97,9 +100,19 @@ async def check_citations(
     Returns:
         One check for each cited id, in the same order.
     """
-    resolved = (
-        await resolve_document_scope(store, scope, timeout=timeout) if scope else None
-    )
+    resolved: ResolvedScope | None = None
+    if scope:
+        try:
+            resolved = await resolve_document_scope(store, scope, timeout=timeout)
+        except Exception:
+            _LOGGER.exception("Citation document scope read failed")
+            return CitationResult(
+                checks=[
+                    CitationCheck(cited_id=cited_id, verdict=CitationVerdict.FAILED)
+                    for cited_id in evidence_ids
+                ],
+                truncated=False,
+            )
     fetched_exact: set[str] = set()
     fetched_spans: dict[tuple[UUID, str], list[tuple[int, int]]] = defaultdict(list)
     for evidence_id in fetched_ids:

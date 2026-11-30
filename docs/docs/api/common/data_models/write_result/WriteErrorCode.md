@@ -19,6 +19,7 @@ Fixed error codes returned by decision trace writes.
 - [**EXPLANATION_REQUIRED**](#agrag-common-data_models-write_result-WriteErrorCode-EXPLANATION_REQUIRED) –
 - [**INVALID_REQUEST_ID**](#agrag-common-data_models-write_result-WriteErrorCode-INVALID_REQUEST_ID) –
 - [**REQUEST_ID_REUSED**](#agrag-common-data_models-write_result-WriteErrorCode-REQUEST_ID_REUSED) –
+- [**REVISION_CHANGED**](#agrag-common-data_models-write_result-WriteErrorCode-REVISION_CHANGED) –
 - [**SUPERSEDE_TARGET_INVALID**](#agrag-common-data_models-write_result-WriteErrorCode-SUPERSEDE_TARGET_INVALID) –
 - [**SUPPORT_DECISION_NOT_ACTIVE**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DECISION_NOT_ACTIVE) –
 - [**SUPPORT_DECISION_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DECISION_NOT_FOUND) –
@@ -78,6 +79,12 @@ INVALID_REQUEST_ID = 'invalid_request_id'
 
 ```python
 REQUEST_ID_REUSED = 'request_id_reused'
+```
+
+## `REVISION_CHANGED` \{#agrag-common-data_models-write_result-WriteErrorCode-REVISION_CHANGED}
+
+```python
+REVISION_CHANGED = 'revision_changed'
 ```
 
 ## `SUPERSEDE_TARGET_INVALID` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPERSEDE_TARGET_INVALID}
