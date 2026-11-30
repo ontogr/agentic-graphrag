@@ -1,4 +1,4 @@
-.PHONY: bench-lite bench bench-dry bench-clean test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -170,8 +170,10 @@ test-cov-map-suites:
 test-all: test test-integration test-e2e
 
 # Benchmark runs are manual, cost real model calls, and never run in CI. See
-# docs/docs/benchmarks/run-benchmarks.mdx.
+# benchmarks/README.md.
 MODE ?= lite
+FIXTURE ?= benchmarks/fixtures/extraction/kpi_edgar
+EXTRACTOR ?= llm
 
 bench-lite:
 	uv run python -m benchmarks run $(DOMAIN) --mode lite
@@ -181,6 +183,9 @@ bench:
 
 bench-dry:
 	uv run python -m benchmarks dry-run $(DOMAIN) --mode $(MODE)
+
+bench-extraction:
+	uv run python -m benchmarks extraction $(FIXTURE) --extractor $(EXTRACTOR)
 
 bench-clean:
 	uv run python -m benchmarks clean

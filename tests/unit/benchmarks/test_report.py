@@ -7,13 +7,21 @@ from benchmarks.harness.runner import RunOptions, run
 from tests.unit.benchmarks.fakes import DOMAIN, Behaviour, make_environment
 
 
-async def _record(tmp_path, *, model: str, created_at: str, chunk_size: int = 1000):
+async def _record(
+    tmp_path,
+    *,
+    model: str,
+    created_at: str,
+    chunk_size: int = 1000,
+    judge: str = "judge",
+    upstream: dict | None = None,
+):
     env, _ = make_environment(
         tmp_path,
         Behaviour(),
         models={
             "agent": {"model_id": model, "provider": "p"},
-            "judge": {"model_id": "judge", "provider": "p", "temperature": 0.0},
+            "judge": {"model_id": judge, "provider": "p", "temperature": 0.0},
             "extractor": {"model_id": model, "provider": "p"},
             "embedder": {"model": "e"},
         },
@@ -22,11 +30,31 @@ async def _record(tmp_path, *, model: str, created_at: str, chunk_size: int = 10
     record, _ = await run(
         "fake", DOMAIN, "lite", RunOptions(max_llm_calls=1000, max_tokens=10**6), env
     )
-    return record.model_copy(update={"created_at": created_at})
+    record = record.model_copy(update={"created_at": created_at})
+    if upstream is not None:
+        record = record.model_copy(
+            update={"dataset": record.dataset.model_copy(update={"upstream": upstream})}
+        )
+    return record
 
 
 def _rows(table: str) -> list[str]:
     return [line for line in table.splitlines() if line.startswith("| fake")]
+
+
+def _cells(table: str) -> list[dict[str, str]]:
+    lines = table.splitlines()
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    return [
+        dict(
+            zip(
+                header,
+                (cell.strip() for cell in line.strip("|").split("|")),
+                strict=True,
+            )
+        )
+        for line in _rows(table)
+    ]
 
 
 class TestReport:
@@ -79,3 +107,53 @@ class TestReport:
 
         assert [r.run_id for r in loaded] == [record.run_id]
         assert isinstance(loaded[0], RunRecord)
+
+    async def test_shows_the_dataset_name_and_revision(self, tmp_path):
+        """Shows the dataset name and its pinned revision."""
+        record = await _record(
+            tmp_path / "a",
+            model="m",
+            created_at="2026-01-01T00:00:00",
+            upstream={"revision": "abc123def4567890"},
+        )
+
+        cell = _cells(report([record]))[0]
+
+        assert cell["dataset"] == "fake"
+        assert cell["revision"] == "abc123def456"
+
+    async def test_keeps_dataset_revisions_apart(self, tmp_path):
+        """Two revisions of the same dataset are different rows."""
+        first = await _record(
+            tmp_path / "a",
+            model="m",
+            created_at="2026-01-01T00:00:00",
+            upstream={"revision": "abc123def4567890"},
+        )
+        other = await _record(
+            tmp_path / "b",
+            model="m",
+            created_at="2026-02-01T00:00:00",
+            upstream={"revision": "fedcba9876543210"},
+        )
+
+        assert len(_rows(report([first, other]))) == 2
+
+    async def test_marks_a_run_whose_judge_is_the_agent_model(self, tmp_path):
+        """The same model cell marks runs judged by the answering model."""
+        self_judged = await _record(
+            tmp_path / "a",
+            model="m",
+            judge="m",
+            created_at="2026-01-01T00:00:00",
+        )
+        other_judged = await _record(
+            tmp_path / "b",
+            model="m",
+            judge="other",
+            created_at="2026-02-01T00:00:00",
+        )
+
+        cells = _cells(report([self_judged, other_judged]))
+
+        assert {row["same model"] for row in cells} == {"yes", "no"}

@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
 
+from agrag.eval.extraction import MicroScores, TypeScores
 from benchmarks.models import Mode
 
 
@@ -21,6 +22,7 @@ RESULTS_DIR = REPO_ROOT / "benchmarks" / "results"
 REPORTS_DIR = REPO_ROOT / "reports" / "benchmarks"
 TRACE_NAME = "trace.jsonl.gz"
 RECORD_NAME = "record.json"
+EXTRACTION_RECORD_NAME = "extraction_record.json"
 _FLOAT_PLACES = 4
 
 
@@ -245,6 +247,38 @@ class RunRecord(BaseModel):
         return not self.code.git_dirty and self.usage.usage_complete
 
 
+class ExtractionRecord(BaseModel):
+    """The committed summary of one extraction run.
+
+    Attributes:
+        schema_version: Record format version.
+        run_id: Run identifier and directory name.
+        created_at: ISO time of the run.
+        dataset: Labeled set name.
+        dataset_sha256: Hash of the labeled set file.
+        schema_sha256: Hash of the schema the extractor worked to.
+        extractor: Model id and provider of the extractor.
+        extractor_settings: Settings that shape the extractor's output.
+        code: Code identity, with the commit.
+        items: Number of labeled chunks.
+        scores: Dataset micro scores, exact and relaxed.
+        per_type: Exact scores and example count per entity type.
+    """
+
+    schema_version: int = 1
+    run_id: str
+    created_at: str
+    dataset: str
+    dataset_sha256: str
+    schema_sha256: str
+    extractor: ModelInfo
+    extractor_settings: dict[str, Any]
+    code: CodeIdentity
+    items: int
+    scores: MicroScores
+    per_type: dict[str, TypeScores]
+
+
 def sha256_file(path: Path) -> str:
     """Return the SHA-256 of a file's bytes."""
     digest = hashlib.sha256()
@@ -350,6 +384,25 @@ def write_record(
         record.trace = TraceRef(path=TRACE_NAME, sha256=sha256_file(trace))
     payload = _round_floats(record.model_dump(mode="json"))
     path = directory / RECORD_NAME
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def write_extraction_record(record: ExtractionRecord, directory: Path) -> Path:
+    """Write an extraction record into ``directory``.
+
+    Args:
+        record: The summary to write.
+        directory: The run directory.
+
+    Returns:
+        The path of the written record.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = _round_floats(record.model_dump(mode="json"))
+    path = directory / EXTRACTION_RECORD_NAME
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
