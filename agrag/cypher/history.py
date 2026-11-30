@@ -262,7 +262,7 @@ def find_task_query() -> str:
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $name}) "
-        f"RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
+        "RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
         "t.goal AS goal, t.status AS status, t.event_seq AS event_seq, "
         "t.author AS author, t.created_at AS created_at, "
         f"{visible_task_clause('t')} AS visible"
@@ -307,6 +307,7 @@ def append_event_query() -> str:
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id}) "
+        "SET t.id = t.id "
         "SET t.event_seq = coalesce(t.event_seq, 0) + 1 "
         "WITH t, t.event_seq AS seq "
         f"CREATE (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
@@ -334,15 +335,20 @@ def set_event_id_query() -> str:
 def event_by_seq_query() -> str:
     """Build Cypher finding one event of a task by its sequence number.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$seq``. Returns no row when the event does not exist in that project.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$seq``
+        and the scope parameters. Returns no row when the event does not exist
+        in that project or its task is outside the scope.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: $seq}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -353,16 +359,19 @@ def event_by_seq_query() -> str:
 def events_page_query() -> str:
     """Build Cypher reading one page of a task's events in sequence order.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``,
-        ``$after_seq`` and ``$limit``. Returns the event fields in sequence
-        order, starting after ``$after_seq``.
+        ``$after_seq``, ``$limit`` and the scope parameters. Returns the event
+        fields in sequence order, starting after ``$after_seq``.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE e.seq > $after_seq "
+        f"WHERE e.seq > $after_seq AND {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -402,14 +411,19 @@ def upsert_step_query() -> str:
 def step_state_counts_query() -> str:
     """Build Cypher counting a task's steps in each state.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id`` and ``$task_id``. Returns
-        one row per state that has steps, with ``state`` and ``count``.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns one row per state that has steps, with
+        ``state`` and ``count``. A task outside the scope gives no rows.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN s.state AS state, count(s) AS count"
     )
 
@@ -418,11 +432,13 @@ def step_page_query() -> str:
     """Build Cypher reading the first steps of a task in view order.
 
     The order follows ``STEP_STATE_ORDER``, then the step name. Steps that
-    still need work come before completed steps.
+    still need work come before completed steps. The task must be visible under
+    the scope parameters set by ``scope_parameters``.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$limit``. Returns the summary fields of each step.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$limit``
+        and the scope parameters. Returns the summary fields of each step, and
+        no rows for a task outside the scope.
     """
     ranks = " ".join(
         f"WHEN '{state.value}' THEN {rank}"
@@ -432,6 +448,7 @@ def step_page_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
@@ -452,12 +469,21 @@ def step_page_query() -> str:
 
 
 def steps_in_state_page_query() -> str:
-    """Build Cypher reading one page of a task's steps in one state, by name."""
+    """Build Cypher reading one page of a task's steps in one state, by name.
+
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$state``,
+        ``$after_name``, ``$limit`` and the scope parameters.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE s.state = $state AND ($after_name IS NULL OR s.name > $after_name) "
+        f"WHERE {visible_task_clause('t')} AND s.state = $state "
+        "AND ($after_name IS NULL OR s.name > $after_name) "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
@@ -486,8 +512,9 @@ def claim_request_query() -> str:
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$request_id``, ``$id``,
         ``$operation`` and ``$payload_sha256``. Returns the stored digest,
-        ``result_json`` (null when this call created the claim), and whether the
-        linked event or decision has been redacted.
+        ``result_json`` (null when this call created the claim), the linked
+        event's ``redacted_at`` (null when it is not redacted), and whether the
+        linked decision has been redacted.
     """
     return (
         f"MERGE (r:{_REQUEST} "
@@ -501,7 +528,7 @@ def claim_request_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.decision_id}}) "
         "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json, "
         "r.task_id AS task_id, "
-        "e.redacted_at IS NOT NULL AS event_redacted, "
+        "e.redacted_at AS event_redacted_at, "
         "d.redacted_at IS NOT NULL AS decision_redacted"
     )
 
@@ -531,7 +558,8 @@ def union_task_read_keys_query() -> str:
     """Build the write that adds read keys to one task.
 
     The task must already carry a document list; older tasks that have no list
-    are left alone. The list is deduplicated in the same statement as the write.
+    are left alone. The task is locked before its list is read, so concurrent
+    calls cannot overwrite each other's additions.
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
@@ -541,9 +569,26 @@ def union_task_read_keys_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name}) "
         "WHERE t.read_document_keys IS NOT NULL "
+        "SET t.id = t.id "
+        "WITH t "
         "UNWIND ($keys + t.read_document_keys) AS k "
         "WITH t, collect(DISTINCT k) AS keys "
         "SET t.read_document_keys = keys"
+    )
+
+
+def visible_task_by_id_query() -> str:
+    """Build a read that reports whether one task is visible by its id.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns ``visible``, or no row when the task is
+        absent.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "id: $task_id, project_id: $project_id}) "
+        f"RETURN {visible_task_clause('t')} AS visible"
     )
 
 
@@ -566,19 +611,24 @@ def union_task_read_decision_ids_query() -> str:
     """Build the write that adds delivered decision ids to one task.
 
     Only tasks that already carry a decision-id list are updated. Older tasks
-    are left alone, and the ids are deduplicated in the same statement.
+    are left alone and report ``stored`` as 0. The ids are deduplicated in the
+    same statement. The list is locked before it is read, so concurrent writers
+    merge into the latest value instead of overwriting one another.
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
-        ``$ids``.
+        ``$ids``. Returns ``stored``, the number of tasks updated.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name}) "
         "WHERE t.read_decision_ids IS NOT NULL "
+        "SET t.read_decision_ids = t.read_decision_ids + [] "
+        "WITH t "
         "UNWIND ($ids + t.read_decision_ids) AS id "
         "WITH t, collect(DISTINCT id) AS ids "
-        "SET t.read_decision_ids = ids"
+        "SET t.read_decision_ids = ids "
+        "RETURN count(t) AS stored"
     )
 
 

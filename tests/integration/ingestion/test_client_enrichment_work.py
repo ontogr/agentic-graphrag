@@ -2,6 +2,7 @@
 
 import importlib.util
 from collections.abc import Sequence
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -507,7 +508,10 @@ class TestClientEnrichmentWork:
             )
             items = await list_pending_matches(store, limit=10)
             names = sorted(
-                str(entity["name"]) for entity in items[0]["input"]["entities"]
+                str(entity["name"])
+                for entity in cast(
+                    list[dict[str, object]], items[0]["input"]["entities"]
+                )
             )
             assert names == ["Ada", "Ada Lovelace"]
         finally:
@@ -538,7 +542,7 @@ class TestClientEnrichmentWork:
             await store.upsert_nodes(label, [member.to_node_record()])
             await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
             items = await list_pending_communities(store, limit=8, schema=schema)
-            summaries = items[0]["input"]["entity_summaries"]
+            summaries = cast(list[object], items[0]["input"]["entity_summaries"])
             assert any("Ada" in str(summary) for summary in summaries)
         finally:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
@@ -1252,7 +1256,8 @@ class TestClientEnrichmentWork:
             )
             pending = await list_pending_matches(store, limit=10)
             assert len(pending) == 1
-            names = sorted(entity["name"] for entity in pending[0]["input"]["entities"])
+            entities = cast(list[dict[str, str]], pending[0]["input"]["entities"])
+            names = sorted(entity["name"] for entity in entities)
             assert names == ["Ada Byron", "Ada Lovelace"]
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")

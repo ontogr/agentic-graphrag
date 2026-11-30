@@ -21,9 +21,9 @@ One retrieval-sized piece of a Document.
   still names the text it came from.
 - [**index**](#agrag-common-data_models-chunk-Chunk-index) (<code>int</code>) – The position of the chunk within its document, from 0.
 - [**text**](#agrag-common-data_models-chunk-Chunk-text) (<code>str</code>) – The chunk text, including any headings placed inline.
-- [**body_text**](#agrag-common-data_models-chunk-Chunk-body_text) (<code>str</code>) – The text aligned to the provenance offsets. It omits headings
-  that are part of `text`. Defaults to `text` when no heading was
-  placed inline.
+- [**body_text**](#agrag-common-data_models-chunk-Chunk-body_text) (<code>str</code>) – The text aligned to the provenance offsets. It includes any
+  heading that falls inside that range and omits headings placed before
+  it. Defaults to `text` when no heading was placed inline.
 - [**provenance**](#agrag-common-data_models-chunk-Chunk-provenance) (<code>[TextProvenance](../provenance/TextProvenance.md) | [PageProvenance](../provenance/PageProvenance.md)</code>) – The location of this chunk in its source. A text source gives
   character offsets. A source with page layout gives pages and boxes, and
   a source with neither gives no page spans.

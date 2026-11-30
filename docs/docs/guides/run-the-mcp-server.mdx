@@ -80,7 +80,7 @@ The [tools reference](../reference/tools.mdx#evidence-tools) lists the parameter
 
 ## Inspect the graph
 
-`list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `get_candidate_patch` builds a patch from approved candidates in scope without writing anything, and `preview_communities` dry-runs community detection without writing or calling a model. `get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `format` to choose. `preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#graph-and-schema-reads) lists the parameters.
+`list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `get_candidate_patch` builds a patch from approved candidates in scope without writing anything, and `preview_communities` dry-runs community detection without writing or calling a model. `get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `format` to choose. `preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#mcp-server-tools) lists the parameters.
 
 ## Use conversation history and decisions
 
@@ -96,11 +96,15 @@ Document scope applies to evidence reads, and to history and decision reads. A t
 
 ## Confirm destructive actions
 
-`reject_decision`, `redact_event`, and `delete_task` preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
+`reject_decision`, `redact_event`, `delete_task`, and every graph destructive tool preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
+
+The approval check covers writes that go through the server. A process that writes to the graph directly, outside the server, is not stopped and can change the graph after the preview. Pause those writers until the job finishes.
 
 ## Follow a job
 
 Some operations return a job ID while work runs in the background. Call `get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Use `cancel_job` to request cancellation at the next safe point.
+
+A job holds the graph write lease while it runs. If the server loses that lease, the job stops and `get_job` reports `failed` with the error `lost the write lease`. A graph write that was already sent to the database can still finish after the job reports `failed`. Check the graph before you run the operation again.
 
 ## Give clients the workflow guides
 
@@ -138,7 +142,7 @@ The [Configuration reference](../reference/configuration.mdx#mcp-server) lists e
 
 ## Write and ingest documents
 
-A writable server can set the first schema with `set_initial_schema` and add or change documents with `add_document`, `update_document`, and `add_file`. Install the `extract` extra so the server can use the local GLiNER model. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
+A writable server can publish the first schema with `apply_schema_additions` and add or change documents with `add_document`, `update_document`, and `add_file`. Install the `extract` extra so the server can use the local GLiNER model. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
 
 `add_file` reads a UTF-8 file from the working directory or from a directory in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server opens each path beneath a matching root one component at a time. Parent paths, glob patterns, symbolic links, and files outside every root are refused.
 

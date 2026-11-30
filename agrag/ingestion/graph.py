@@ -591,6 +591,7 @@ class Graph:
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
         replace_schema: bool = False,
         expect_absent: bool = False,
+        expect_fingerprint: str | None = None,
         close_stores_on_error: bool = True,
     ) -> "Graph":
         """Open a graph, connecting and fully provisioning graph_store.
@@ -642,6 +643,10 @@ class Graph:
             expect_absent: Require that no schema is stored, both when the open
                 starts and when it publishes. True makes a first-only
                 publication fail if another writer published a schema first.
+            expect_fingerprint: The fingerprint of the stored schema that the
+                caller approved. The open fails when the store holds another
+                schema, and publication commits only while the store still holds
+                this one. None uses the schema the open observes.
             close_stores_on_error: Close the graph store, and the vector store
                 when present, if provisioning fails. Set False when the caller
                 shares those stores with active readers.
@@ -658,7 +663,9 @@ class Graph:
                 produces.
             VectorPlacementError: The graph records a different embedding model
                 or probe, or holds content with no placement record.
-            StaleSchemaError: ``expect_absent`` is true but a schema is stored.
+            StaleSchemaError: ``expect_absent`` is true but a schema is stored, or
+                the stored schema is not ``expect_fingerprint`` when the open
+                starts or when it publishes.
             Exception: Whatever connect(), registration, constraint/index
                 setup, or vector-index provisioning raises. The stores are
                 closed first unless ``close_stores_on_error`` is false.
@@ -676,6 +683,13 @@ class Graph:
                 )
                 if expect_absent and stored is not None:
                     raise StaleSchemaError(expected=None, current=stored_fingerprint)
+                if (
+                    expect_fingerprint is not None
+                    and stored_fingerprint != expect_fingerprint
+                ):
+                    raise StaleSchemaError(
+                        expected=expect_fingerprint, current=stored_fingerprint
+                    )
                 expected_fingerprint = (
                     NO_SCHEMA_FINGERPRINT if expect_absent else stored_fingerprint
                 )

@@ -708,29 +708,48 @@ def register_resource_read_tools(  # noqa: PLR0915
         """List scoped matches or blocks without changing either."""
         if kind == "blocks" and entity_id is not None:
             raise ToolError("entity_id applies only to active matches")
-        operation = (
-            read_match_blocks(store, limit=limit, after=after)
-            if kind == "blocks"
-            else read_matches(store, entity_id=entity_id, limit=limit, after=after)
-        )
-        rows = await _await_scoped(settings, operation)
-        visible = await _visible_entity_ids(
-            store,
-            settings,
-            (
-                endpoint
-                for row in rows
-                for endpoint in (row.first_entity_id, row.second_entity_id)
-            ),
-        )
-        kept = [
-            row
-            for row in rows
-            if str(row.first_entity_id) in visible
-            and str(row.second_entity_id) in visible
-        ]
+
+        async def scan() -> list[MatchRecord | MatchBlock]:
+            cursor = after
+            kept: list[MatchRecord | MatchBlock] = []
+            while len(kept) < limit:
+                operation = (
+                    read_match_blocks(store, limit=limit, after=cursor)
+                    if kind == "blocks"
+                    else read_matches(
+                        store, entity_id=entity_id, limit=limit, after=cursor
+                    )
+                )
+                rows = await operation
+                if not rows:
+                    break
+                visible = await _visible_entity_ids(
+                    store,
+                    settings,
+                    (
+                        endpoint
+                        for row in rows
+                        for endpoint in (row.first_entity_id, row.second_entity_id)
+                    ),
+                )
+                kept.extend(
+                    row
+                    for row in rows
+                    if str(row.first_entity_id) in visible
+                    and str(row.second_entity_id) in visible
+                )
+                last = rows[-1]
+                if isinstance(last, MatchBlock):
+                    cursor = (last.created_at.isoformat(), str(last.id))
+                else:
+                    cursor = (last.decided_at.isoformat(), str(last.id))
+                if len(rows) < limit:
+                    break
+            return kept[:limit]
+
+        result = await _await_scoped(settings, scan())
         return bounded_value(
-            settings.max_response_chars, {"kind": kind, "result": kept}
+            settings.max_response_chars, {"kind": kind, "result": result}
         )
 
     @server.tool(
@@ -849,9 +868,10 @@ async def _bounded_decision_read(
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
             response = bounded_value(settings.max_response_chars, value)
-            await attribute_decision_read(
-                history, task_name, delivered_decision_ids(value)
-            )
+            if not settings.read_only:
+                await attribute_decision_read(
+                    history, task_name, delivered_decision_ids(value)
+                )
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
     return response

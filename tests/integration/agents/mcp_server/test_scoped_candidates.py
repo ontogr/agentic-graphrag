@@ -10,6 +10,7 @@ from agrag.common.data_models.candidate import CandidateRecord
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from tests.integration.agents.mcp_server._graph_client import text_of
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
@@ -118,3 +119,66 @@ class TestMcpScopedCandidates:
             assert len(hits) == 1
             assert hits[0]["count"] == 3
             assert hits[0]["chunk_id"] == str(visible)
+
+    async def test_review_refuses_a_group_fully_inside_a_narrow_scope(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A narrow scope cannot run a group-wide review, even of visible records."""
+        label = f"ScopedVisible{uuid4().hex[:12]}"
+        visible = await _chunk_id(evidence_env.store, evidence_env.keep)
+        record = CandidateRecord(
+            kind="entity",
+            label=label,
+            text=f"visible {label}",
+            reason="entity_band",
+            chunk_id=visible,
+            count=2,
+        )
+        await evidence_env.store.upsert_candidates([record])
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), self._settings(evidence_env)
+        )
+        try:
+            async with Client(server) as client:
+                preview = await client.call_tool(
+                    "review_candidates", {"keys": [record.key], "action": "reject"}
+                )
+        finally:
+            await evidence_env.store.execute_write(
+                "MATCH (c:Candidate {id: $id}) DETACH DELETE c",
+                {"id": str(record.id)},
+            )
+
+        assert preview.is_error is True
+        assert "scope must be '*'" in text_of(preview)
+
+    @pytest.mark.parametrize("action", ["move", "reject"])
+    async def test_review_refuses_a_group_with_hidden_records(
+        self,
+        evidence_env: EvidenceEnv,
+        candidates: tuple[str, str, UUID, UUID],
+        action: str,
+    ) -> None:
+        """A scoped review cannot change a group that also has hidden records."""
+        label, _, _, _ = candidates
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), self._settings(evidence_env)
+        )
+        async with Client(server) as client:
+            listed = await client.call_tool("list_candidates", {"limit": 100})
+            key = next(
+                group["key"]
+                for group in listed.structured_content["result"]
+                if group["candidate"]["label"] == label
+            )
+            preview = await client.call_tool(
+                "review_candidates", {"keys": [key], "action": action}
+            )
+        states = await evidence_env.store.execute_read(
+            "MATCH (c:Candidate {key: $key}) RETURN c.state AS state",
+            {"key": key},
+        )
+
+        assert preview.is_error is True
+        assert "scope must be '*'" in text_of(preview)
+        assert sorted(row["state"] for row in states) == ["pending", "pending"]

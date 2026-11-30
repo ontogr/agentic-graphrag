@@ -12,6 +12,7 @@ import pytest
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
+from agrag.schema.loader import load_schema
 from agrag.schema.stored import read_stored_schema
 from tests.integration._backend import isolated_test_store
 from tests.integration.retrieval.evidence._corpus import (
@@ -45,6 +46,27 @@ class TestGraphBootstrap:
                     expect_absent=True,
                     close_stores_on_error=False,
                 )
+
+    async def test_first_only_open_publishes_the_schema_on_an_empty_graph(
+        self,
+    ) -> None:
+        """A first-only open on an empty graph publishes the schema it was given."""
+        async with isolated_test_store() as (store, _):
+            graph = await Graph.open(
+                schema="default",
+                graph_store=store,
+                embedder=BagOfWordsEmbedder(),
+                extractor=NoEntityExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
+                expect_absent=True,
+            )
+
+            stored = await read_stored_schema(store)
+            assert graph is not None
+            assert stored is not None
+            assert {entity.label for entity in stored.entities} == {
+                entity.label for entity in load_schema("default").entities
+            }
 
     async def test_failed_open_keeps_a_shared_store_usable(self) -> None:
         """A failed open leaves the shared store connected when closing is off."""

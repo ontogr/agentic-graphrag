@@ -76,13 +76,63 @@ def mcp_job_finish_query() -> str:
     )
 
 
+def mcp_job_fail_lost_lease_query() -> str:
+    """Build Cypher failing a job whose graph-scope lease was taken from it.
+
+    The lock now belongs to another holder, so this writes only the job record.
+    """
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        "WHERE job.state IN ['pending', 'running'] "
+        "SET job.state = 'failed', job.error = $error, job.progress = '' "
+        "RETURN job.id AS id"
+    )
+
+
 def mcp_job_renew_lease_query() -> str:
-    """Build Cypher renewing the graph-scope lease while its token still holds."""
+    """Build Cypher renewing the graph-scope lease and its job's deadline.
+
+    The job's lease expiry drives progress checks and startup recovery, so it
+    must move with the lock. The update applies only while the token still
+    holds and the job has not finished.
+    """
     return (
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $scope_key}}) "
         "WHERE lock.lease_token = $lease_token "
         "SET lock.lease_expires_at = $lease_expires_at "
+        f"WITH lock MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        "WHERE job.state IN ['pending', 'running'] "
+        "SET job.lease_expires_at = $lease_expires_at "
         "RETURN lock.id AS id"
+    )
+
+
+def mcp_job_steal_expired_lease_query() -> str:
+    """Build Cypher taking over an expired graph-scope lease after a crash.
+
+    A worker that dies mid-job leaves the shared lock pending with an expired
+    lease. Recovery claims it under the new caller's token and resets the
+    cutover fields, so a later job can start instead of seeing a live lease.
+
+    Returns:
+        Parameterized Cypher expecting ``$document_key``,
+        ``$expected_lease_token``, ``$job_id``, ``$verb``, ``$lease_token``,
+        ``$lease_expires_at``, ``$affected_entity_ids`` and ``$created_at``.
+        Returns the new lease token when the claim applied, no row otherwise.
+    """
+    return (
+        f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
+        f"{job_lock_clause('lock')}"
+        "WHERE lock.lease_token = $expected_lease_token "
+        "AND lock.lease_expires_at < timestamp() "
+        "SET lock.id = $job_id, lock.status = 'pending', lock.verb = $verb, "
+        "lock.lease_token = $lease_token, "
+        "lock.lease_expires_at = $lease_expires_at, "
+        "lock.affected_entity_ids = $affected_entity_ids, "
+        "lock.created_at = $created_at, lock.commit_started = false, "
+        "lock.commit_docs_applied = false, lock.commit_plan = null, "
+        "lock.commit_replayed = 0, lock.parts_closed = null "
+        "RETURN lock.lease_token AS lease_token"
     )
 
 

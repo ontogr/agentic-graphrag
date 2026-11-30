@@ -138,6 +138,16 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
     return Decision.model_validate(raw)
 
 
+def decision_revision(lookup: DecisionLookup) -> str:
+    """Serialize a decision read so an approval can bind to its exact state."""
+    return json.dumps(
+        lookup.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
 def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> set[str]:
     """Return the document keys of readable fetch outcomes."""
     return {key for outcome in outcomes if (key := outcome.document_key)}
@@ -340,16 +350,26 @@ class DecisionTraces:
         )
 
     async def reject_decision(
-        self, decision_id: UUID, reason: str, *, request_id: str | None = None
+        self,
+        decision_id: UUID,
+        reason: str,
+        *,
+        request_id: str | None = None,
+        expected_revision: str | None = None,
     ) -> RejectDecisionResult:
-        """Mark a decision rejected without changing its recorded conclusion."""
+        """Mark a decision rejected without changing its recorded conclusion.
+
+        When an approved revision is supplied, it is checked against the decision
+        inside the write transaction, so a decision changed after approval is not
+        rejected under the old approval.
+        """
         args = {"id": str(decision_id), "reason": reason}
         return await self._write(
             "reject_decision",
             args,
             request_id,
             RejectDecisionResult,
-            lambda tx: self._reject(tx, decision_id, reason),
+            lambda tx: self._reject(tx, decision_id, reason, expected_revision),
         )
 
     async def reaffirm_decision(
@@ -773,7 +793,11 @@ class DecisionTraces:
         )
 
     async def _reject(
-        self, tx: GraphStoreTransaction, decision_id: UUID, reason: str
+        self,
+        tx: GraphStoreTransaction,
+        decision_id: UUID,
+        reason: str,
+        expected_revision: str | None,
     ) -> RejectDecisionResult:
         lookup = await self._get_decision_tx(tx, str(decision_id))
         if lookup is None:
@@ -800,6 +824,11 @@ class DecisionTraces:
         lookup = await self._get_decision_tx(tx, str(decision_id))
         if lookup is None:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
+        if expected_revision is not None and (
+            decision_revision(DecisionLookup(found=True, decision=lookup))
+            != expected_revision
+        ):
+            raise _DecisionRefusedError(WriteErrorCode.REVISION_CHANGED)
         if lookup.status is not DecisionStatus.ACTIVE:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_ACTIVE)
         await tx.execute_write(
@@ -1154,13 +1183,18 @@ class DecisionTraces:
     async def _event_support(
         self, tx: GraphStoreTransaction, source: EventSupportInput
     ) -> dict[str, Any]:
-        """Resolve an event of a visible task inside this project."""
-        rows = await tx.execute_read(
+        """Resolve an event of a visible task inside this project.
+
+        The no-op write takes an event lock so redaction cannot collect
+        dependents between the redaction check and the decision write.
+        """
+        rows = await tx.execute_write(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "project_id: $project_id, name: $name})"
             f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
             "seq: $seq}) "
             f"WHERE {visible_task_clause('t')} "
+            "SET e.id = e.id "
             "RETURN e.id AS id, e.redacted_at AS redacted_at",
             {
                 "project_id": self._project_id,
@@ -1226,8 +1260,12 @@ class DecisionTraces:
                 from agrag.history.retention import _replay_result_json  # noqa: PLC0415
 
                 result_json = await _replay_result_json(
-                    tx, self._project_id, operation, claim
+                    tx, self._project_id, operation, claim, scope=self._scope
                 )
+                if result_json is None:
+                    return result_type(
+                        recorded=False, error=WriteErrorCode.DECISION_NOT_FOUND
+                    )
                 return result_type.model_validate_json(result_json)
             result = await effect(tx)
             links = {"task_id": None, "event_id": None, "decision_id": None}

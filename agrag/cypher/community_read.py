@@ -9,6 +9,15 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.evidence import _CHUNK_FIELDS
 
 
+def community_count_query() -> str:
+    """Count committed community nodes for a bounded preview revision."""
+    return (
+        f"MATCH (community:{COMMUNITY_LABEL}) "
+        f"WHERE {pending_filter_clause('community')} "
+        "RETURN count(community) AS count"
+    )
+
+
 def communities_for_entities_query(where_clause: str = "") -> str:
     """Build Cypher finding communities overlapping given entity ids.
 
