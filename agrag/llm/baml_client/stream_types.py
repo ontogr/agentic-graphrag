@@ -49,6 +49,7 @@ class CommunityInput(BaseModel):
     relation_summaries: typing.List[str]
 
 class CommunityReport(BaseModel):
+    community_number: typing.Optional[int] = Field(default=None, description='The N of the "Community N" label in the input that this report describes.')
     title: typing.Optional[str] = None
     summary: typing.Optional[str] = None
     rating: typing.Optional[float] = Field(default=None, description='Importance or relevance of this community to the corpus, 0-10.')

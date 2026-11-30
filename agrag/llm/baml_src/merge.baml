@@ -1,5 +1,5 @@
 function SummarizeDescriptions(descriptions: string[]) -> string {
-  client "openai/gpt-4o-mini"
+  client FailingLoopback
   prompt #"
     {{ _.role("system") }}
     You are a knowledge-graph analyst. Below are two or more descriptions of

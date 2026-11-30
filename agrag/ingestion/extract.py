@@ -14,7 +14,7 @@ from uuid import UUID
 
 from dotenv import load_dotenv
 from opentelemetry.trace import Tracer
-from pydantic import Field
+from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.candidate import CandidateRecord
@@ -560,6 +560,33 @@ class ExtractionLLMSettings(BaseSettings):
         return cls(clients=[client])
 
 
+def load_extraction_llm_settings() -> ExtractionLLMSettings | None:
+    """Return extraction LLM settings, or None when no endpoint is configured.
+
+    ``EXTRACTION_LLM_*`` is read first. Only a missing client list falls back
+    to ``LLM_BASE_URL``, ``LLM_API_KEY`` and ``LLM_MODEL_ID``.
+
+    Returns:
+        Settings for the configured endpoint, or None when neither source is set.
+
+    Raises:
+        SettingsError: The configured client list cannot be decoded.
+        ValidationError: A supplied setting is invalid.
+    """
+    try:
+        return ExtractionLLMSettings()
+    except ValidationError as error:
+        if any(
+            detail["type"] != "missing" or detail["loc"] != ("clients",)
+            for detail in error.errors()
+        ):
+            raise
+    try:
+        return ExtractionLLMSettings.from_openai_compatible_env()
+    except RuntimeError:
+        return None
+
+
 class GlinerExtractor(Extractor):
     """Extracts entities and relations with a local GLiNER2.5 model.
 
@@ -792,8 +819,8 @@ class BAMLExtractor(LLMExtractor):
     extra and a reachable LLM endpoint.
 
     Args:
-        settings: LLM client configuration. Defaults to ``ExtractionLLMSettings()``,
-            loaded from the environment or ``.env``. Ignored when ``client`` is
+        settings: LLM client configuration. Uses the extraction client list or
+            OpenAI-compatible endpoint when omitted. Ignored when ``client`` is
             given. An injected client also disables ``settings.retry`` because
             its caller owns retry behavior.
         client: An already-built BAML client exposing
@@ -847,6 +874,7 @@ class BAMLExtractor(LLMExtractor):
         Raises:
             ExtractorMissingExtraError: The ``llm`` package extra is not
                 installed.
+            RuntimeError: No LLM endpoint is configured.
             UnparsableExtractionError: The reply holds no JSON answer, such as
                 prose or a cut-off object.
             ValueError: ``chunk.id`` is ``None``.
@@ -868,7 +896,12 @@ class BAMLExtractor(LLMExtractor):
                 )
 
                 client = self._default_client()
-                settings = self.settings or ExtractionLLMSettings()
+                settings = self.settings or load_extraction_llm_settings()
+                if settings is None:
+                    raise RuntimeError(
+                        "Extraction needs LLM settings: set EXTRACTION_LLM_CLIENTS, "
+                        "or LLM_BASE_URL and LLM_MODEL_ID."
+                    )
                 registry = build_client_registry(
                     settings.clients,
                     strategy=settings.strategy,

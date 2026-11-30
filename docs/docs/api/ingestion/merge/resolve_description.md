@@ -17,7 +17,9 @@ LLM summarization. On failure, fall back to concatenation.
 **Parameters:**
 
 - **candidates** (<code>list\[object\]</code>) – Candidate values in encounter order.
-- **settings** (<code>Any | None</code>) – LLM settings for summarization. None uses defaults.
+- **settings** (<code>Any | None</code>) – LLM settings for summarization. When omitted, load them from
+  the environment. With no configured endpoint, join the descriptions
+  and report a stage failure.
 - **client** (<code>Any | None</code>) – An already-built BAML client for tests.
 - **tracer** (<code>Tracer | None</code>) – Opens the `agrag.merge.resolve_description` span and the
   LLM call spans below it.

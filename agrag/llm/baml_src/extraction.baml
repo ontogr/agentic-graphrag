@@ -44,7 +44,7 @@ function ExtractEntitiesAndRelations(
   section: string?,
   candidates: CandidateEntity[]?
 ) -> BAMLExtractionResult {
-  client "openai/gpt-4o-mini"
+  client FailingLoopback
   prompt #"
     {{ _.role("system") }}
     You extract entities and relations from text.

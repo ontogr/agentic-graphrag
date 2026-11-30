@@ -19,6 +19,7 @@ The Extractor interface: reads one Chunk and produces an ExtractionResult.
 
 **Functions:**
 
+- [**load_extraction_llm_settings**](load_extraction_llm_settings.md) – Return extraction LLM settings, or None when no endpoint is configured.
 - [**validate_extraction**](validate_extraction.md) – Drop entities and relations that the schema does not declare.
 
 **Attributes:**

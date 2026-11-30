@@ -18,7 +18,11 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.text import normalize_text as _normalize
 from agrag.embedding.base import Embedder
-from agrag.ingestion.extract import ExtractionLLMSettings, ExtractorMissingExtraError
+from agrag.ingestion.extract import (
+    ExtractionLLMSettings,
+    ExtractorMissingExtraError,
+    load_extraction_llm_settings,
+)
 from agrag.ingestion.resolve.candidate_source import CandidateSource
 from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
@@ -415,23 +419,16 @@ class LLMVerify(Comparator):
         return b
 
     def _load_settings(self) -> ExtractionLLMSettings | None:
-        """Return LLM settings, trying the two environment sources once."""
+        """Return LLM settings once, recording why they are unavailable."""
         if self._resolved_settings is not None:
             return self._resolved_settings
         if self.unavailable_reason is not None:
             return None
-        try:
-            self._resolved_settings = ExtractionLLMSettings()
-        except Exception:  # noqa: BLE001
-            try:
-                self._resolved_settings = (
-                    ExtractionLLMSettings.from_openai_compatible_env()
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable_reason = (
-                    "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and "
-                    f"LLM_MODEL_ID ({type(exc).__name__})"
-                )
+        self._resolved_settings = load_extraction_llm_settings()
+        if self._resolved_settings is None:
+            self.unavailable_reason = (
+                "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_ID"
+            )
         return self._resolved_settings
 
     def _context_for(self, entity: ExtractedEntity) -> str:
