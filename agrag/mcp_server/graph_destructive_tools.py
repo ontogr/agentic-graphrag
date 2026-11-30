@@ -257,7 +257,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         for key in keys:
             group = visible.get(key)
             if group is None:
-                raise ToolError("the candidate key is outside the configured scope")
+                raise ToolError(
+                    "the candidate key does not exist or cannot take this action"
+                )
             rows.append({"key": key, "state": group.state})
         return rows
 

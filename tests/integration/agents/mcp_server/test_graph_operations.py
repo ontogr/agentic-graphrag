@@ -246,6 +246,18 @@ class TestMcpGraphOperations:
         assert "block" in lifted_preview["preview"]
         assert remaining == []
 
+    async def test_review_refuses_an_unknown_candidate_key_on_the_full_scope(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """An unknown candidate key is reported as unknown, not as out of scope."""
+        async with Client(graph_server(seeded_store)) as client:
+            refused = await client.call_tool(
+                "review_candidates", {"keys": ["missing"], "action": "reject"}
+            )
+
+        assert refused.is_error is True
+        assert "does not exist" in text_of(refused)
+
     async def test_candidate_review_and_prune_change_only_after_approval(
         self, seeded_store: GraphStore
     ) -> None:
