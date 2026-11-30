@@ -372,6 +372,32 @@ class TestClientModelWork:
         assert result.no_op is True
         assert await _names(env) == before
 
+    async def test_forced_update_after_applied_client_result_keeps_entities(
+        self, env: _Env
+    ) -> None:
+        """A forced in-place update re-reads an applied client reply without error."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        key = env.key("forced")
+        text = f"Ada. {env.run}"
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        result = await graph.update(key, text=text, force=True)
+        assert result.no_op is False
+        assert "Ada" in await _names(env)
+
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""
         store = build_test_store()
