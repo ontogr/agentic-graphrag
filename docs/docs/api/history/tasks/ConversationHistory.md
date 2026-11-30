@@ -84,8 +84,8 @@ bodies.
 
 **Returns:**
 
-- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – The view when the task exists in this project. Otherwise
-- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – `found` is false.
+- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – The view when the task exists in this project and is visible under
+- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – the scope when the view is read. Otherwise `found` is false.
 
 ## `list_events` \{#agrag-history-tasks-ConversationHistory-list_events}
 

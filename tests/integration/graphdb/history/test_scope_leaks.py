@@ -5,7 +5,12 @@ import asyncio
 import pytest
 
 from agrag.common.data_models.decision import EventSupportInput
-from agrag.common.data_models.task import EventKind, StepState, WriteErrorCode
+from agrag.common.data_models.task import (
+    EventKind,
+    StepResultBasis,
+    StepState,
+    WriteErrorCode,
+)
 from agrag.common.data_models.write_result import (
     WriteErrorCode as DecisionWriteErrorCode,
 )
@@ -116,9 +121,47 @@ class TestScopeLeaks:
             assert result.steps == []
         else:
             lookup = await narrow.get_task("shared")
-            assert lookup.view is not None
-            assert sum(lookup.view.step_counts.values()) == 0
-            assert all(not steps for steps in lookup.view.steps.values())
+            assert lookup.found is False
+            assert lookup.view is None
+
+    async def test_hidden_event_support_is_reported_unavailable(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A support whose task became private shows neither its task nor state."""
+        wide = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="wide",
+            scope=frozenset({documents.keep, documents.harbor}),
+        )
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+        await wide.create_task("source", "Source goal")
+        source = await wide.record_event("source", EventKind.MESSAGE, payload="text")
+        await wide.create_task("shared", "Shared goal")
+        result = await wide.record_event(
+            "shared", EventKind.MESSAGE, payload="shared result"
+        )
+        assert source.event is not None and result.event is not None
+        recorded = await wide.set_step(
+            "shared",
+            "review",
+            StepState.COMPLETED,
+            result_event_seq=result.event.seq,
+            result_basis=StepResultBasis.SUPPORTED,
+            supports=[EventSupportInput(task_name="source", seq=source.event.seq)],
+        )
+        assert recorded.recorded
+        await wide.record_read_keys("source", [documents.harbor])
+
+        page = await narrow.list_steps("shared", StepState.COMPLETED)
+
+        assert [step.result_validity for step in page.steps] == ["unavailable"]
+        assert [step.result_supports for step in page.steps] == [[]]
 
     async def test_create_task_does_not_return_a_hidden_existing_task(
         self, store: GraphStore, project: str, documents
