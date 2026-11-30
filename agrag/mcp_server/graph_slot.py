@@ -14,7 +14,7 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
-from agrag.schema.stored import read_stored_schema
+from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
 from agrag.vectordb.base import VectorStore
 
 
@@ -25,9 +25,9 @@ _ResultT = TypeVar("_ResultT")
 class GraphSlot:
     """Hold the graph that writes use and open it from the stored schema.
 
-    The first write opens the graph from the schema the store holds. A write
-    that finds the schema replaced by another handle drops the cached graph,
-    so the next write opens the new schema.
+    The first write opens the graph from the schema the store holds. Each later
+    write opens it again when the stored schema changed in the meantime, for
+    example because another server replaced it.
     """
 
     def __init__(
@@ -50,6 +50,7 @@ class GraphSlot:
         self._vector_store = vector_store
         self._extractor = extractor
         self._graph: Graph | None = None
+        self._fingerprint: str | None = None
         self._lock = asyncio.Lock()
 
     async def has_schema(self) -> bool:
@@ -84,6 +85,10 @@ class GraphSlot:
                 replace_schema=replace_schema,
                 expect_fingerprint=expected_fingerprint,
             )
+            stored = await read_stored_schema(self._store)
+            self._fingerprint = (
+                None if stored is None else stored_schema_fingerprint(stored)
+            )
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -101,11 +106,13 @@ class GraphSlot:
                 The next write opens the stored schema again.
         """
         async with self._lock:
-            if self._graph is None:
-                stored = await read_stored_schema(self._store)
-                if stored is None:
-                    raise ToolError(NO_SCHEMA_MESSAGE)
+            stored = await read_stored_schema(self._store)
+            if stored is None:
+                raise ToolError(NO_SCHEMA_MESSAGE)
+            fingerprint = stored_schema_fingerprint(stored)
+            if self._graph is None or fingerprint != self._fingerprint:
                 self._graph = await self._open(stored)
+                self._fingerprint = fingerprint
             graph = self._graph
         try:
             with no_llm_descriptions():
