@@ -76,6 +76,19 @@ def mcp_job_finish_query() -> str:
     )
 
 
+def mcp_job_fail_lost_lease_query() -> str:
+    """Build Cypher failing a job whose graph-scope lease was taken from it.
+
+    The lock now belongs to another holder, so this writes only the job record.
+    """
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        "WHERE job.state IN ['pending', 'running'] "
+        "SET job.state = 'failed', job.error = $error, job.progress = '' "
+        "RETURN job.id AS id"
+    )
+
+
 def mcp_job_renew_lease_query() -> str:
     """Build Cypher renewing the graph-scope lease and its job's deadline.
 
