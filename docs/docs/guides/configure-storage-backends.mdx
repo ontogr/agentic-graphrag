@@ -236,7 +236,7 @@ MCP_SCOPE_DOCUMENT_KEYS=/full/path/to/your-document.md
 EMBEDDING_MODEL=ibm-granite/granite-embedding-small-english-r2
 ```
 
-For Neo4j, set `MCP_GRAPH_STORE=neo4j` and use `NEO4J_*` connection values. Neo4j is the MCP default if the selector is omitted. Keep the database, document keys, and embedding model consistent with ingestion. [Run the MCP server](./run-the-mcp-server.mdx) to configure the client and enable history or decision writes when needed.
+For Neo4j, set `MCP_GRAPH_STORE=neo4j` and use `NEO4J_*` connection values. Neo4j is the MCP default if the selector is omitted. Keep the database, document keys, and embedding model consistent with ingestion. [Run the MCP server](./run-the-mcp-server.mdx#choose-the-documents-the-server-can-read) for the scope grammar and to configure the client and enable history or decision writes when needed.
 
 ## Configure the embedder
 

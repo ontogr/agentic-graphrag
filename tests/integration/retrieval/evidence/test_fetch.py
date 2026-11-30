@@ -334,7 +334,10 @@ class TestHeadedChunkSpans:
 
         narrower = span_evidence_id(key, text, start + 4, end - 4)
         checks = await check_citations(
-            [narrower], [outcome.evidence_id], scope=frozenset({key})
+            evidence_env.store,
+            [narrower],
+            [outcome.evidence_id],
+            scope=frozenset({key}),
         )
         assert checks.checks[0].verdict is CitationVerdict.VALID
 
@@ -387,7 +390,9 @@ class TestHeadedChunkSpans:
         assert fetched.text == HEADED_BODY[0]
 
         narrower = span_evidence_id(key, HEADED_TEXT, start + 4, end - 4)
-        checks = await check_citations([narrower], [span_id], scope=scope)
+        checks = await check_citations(
+            evidence_env.store, [narrower], [span_id], scope=scope
+        )
         assert checks.checks[0].verdict is CitationVerdict.VALID
 
 
@@ -517,3 +522,18 @@ class TestFetchScopeAndLimits:
         assert outcome.status is FetchStatus.TRUNCATED
         assert outcome.text == GOLD_SENTENCE[:10]
         assert outcome.covered_range == (_GOLD_START, _GOLD_START + 10)
+
+    async def test_folder_prefix_allows_fetch_of_documents_under_it(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A fetch succeeds when a folder prefix covers the passage's document."""
+        evidence_id = span_evidence_id(
+            evidence_env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END
+        )
+
+        outcome = await _fetch_one(
+            evidence_env, evidence_id, scope_keys=frozenset({evidence_env.key("")})
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == GOLD_SENTENCE

@@ -361,6 +361,20 @@ class TestThemeIndexReadiness:
 class TestSearchThemes:
     """search_themes returns scoped, fetchable passages for detected themes."""
 
+    async def test_result_lists_an_unmatched_scope_entry(
+        self, themes_env: ThemesEnv
+    ) -> None:
+        """A scope key that matches no document is reported on the result."""
+        wrong = f"{themes_env.team_key}-missing"
+        result = await search_themes(
+            themes_env.store,
+            _TeamEmbedder(),
+            "acme team",
+            scope=frozenset({themes_env.team_key, wrong}),
+        )
+
+        assert result.unmatched_scope == [wrong]
+
     async def test_no_match_before_the_first_detection_run(
         self, themes_env: ThemesEnv
     ) -> None:

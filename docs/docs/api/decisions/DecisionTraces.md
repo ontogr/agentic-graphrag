@@ -6,7 +6,7 @@ sidebar_label: DecisionTraces
 # `agrag.decisions.DecisionTraces` \{#agrag-decisions-DecisionTraces}
 
 ```python
-DecisionTraces(store:GraphStore, *, project_id:str, agent_id:str) -> None
+DecisionTraces(store:GraphStore, *, project_id:str, agent_id:str, scope:frozenset[str] | None = None) -> None
 ```
 
 Write and search durable decisions for one configured project.
@@ -14,9 +14,9 @@ Write and search durable decisions for one configured project.
 **Functions:**
 
 - [**continue_decision_review**](#agrag-decisions-DecisionTraces-continue_decision_review) – Expand at most `limit` queued decisions by one dependency hop each.
-- [**get_decision**](#agrag-decisions-DecisionTraces-get_decision) – Read a decision only when it belongs to this project.
+- [**get_decision**](#agrag-decisions-DecisionTraces-get_decision) – Read a decision only when its task is visible in this project.
 - [**list_conflicts**](#agrag-decisions-DecisionTraces-list_conflicts) – List active same-choice decisions with different conclusions.
-- [**list_decisions**](#agrag-decisions-DecisionTraces-list_decisions) – List decisions for a task, including lifecycle history by default.
+- [**list_decisions**](#agrag-decisions-DecisionTraces-list_decisions) – List decisions for a visible task, including history by default.
 - [**list_decisions_for_review**](#agrag-decisions-DecisionTraces-list_decisions_for_review) – List active decisions that need a look, within this project's bounds.
 - [**list_support_history**](#agrag-decisions-DecisionTraces-list_support_history) – Read exact historical support associations and who reviewed them.
 - [**reaffirm_decision**](#agrag-decisions-DecisionTraces-reaffirm_decision) – Confirm a decision still stands on the current version of its documents.
@@ -25,6 +25,13 @@ Write and search durable decisions for one configured project.
 - [**resolve_supports**](#agrag-decisions-DecisionTraces-resolve_supports) – Resolve typed supports in a caller-owned transaction.
 - [**search_decisions**](#agrag-decisions-DecisionTraces-search_decisions) – Find same-project decisions as precedents, with their task context.
 - [**supersede_decision**](#agrag-decisions-DecisionTraces-supersede_decision) – Record a same-choice replacement and preserve the old decision.
+
+**Parameters:**
+
+- **store** (<code>[GraphStore](../graphdb/base/GraphStore.md)</code>) – The graph store holding decisions and their tasks.
+- **project_id** (<code>str</code>) – The project every operation is scoped to.
+- **agent_id** (<code>str</code>) – The author recorded on new decisions.
+- **scope** (<code>frozenset\[str\] | None</code>) – Document scope for reads and writes. None allows every task.
 
 ## `continue_decision_review` \{#agrag-decisions-DecisionTraces-continue_decision_review}
 
@@ -40,7 +47,7 @@ Expand at most `limit` queued decisions by one dependency hop each.
 get_decision(decision_id:UUID) -> DecisionLookup
 ```
 
-Read a decision only when it belongs to this project.
+Read a decision only when its task is visible in this project.
 
 ## `list_conflicts` \{#agrag-decisions-DecisionTraces-list_conflicts}
 
@@ -56,7 +63,7 @@ List active same-choice decisions with different conclusions.
 list_decisions(task_name:str, *, include_history:bool = True) -> DecisionPageLookup
 ```
 
-List decisions for a task, including lifecycle history by default.
+List decisions for a visible task, including history by default.
 
 ## `list_decisions_for_review` \{#agrag-decisions-DecisionTraces-list_decisions_for_review}
 
@@ -164,6 +171,9 @@ search_decisions(query:str, *, task_name:str | None = None, limit:int = 20) -> l
 ```
 
 Find same-project decisions as precedents, with their task context.
+
+Visibility is applied inside the query before the row limit, so a
+hidden decision cannot push a visible one out of the page.
 
 ## `supersede_decision` \{#agrag-decisions-DecisionTraces-supersede_decision}
 

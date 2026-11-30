@@ -26,6 +26,7 @@ from agrag.common.data_models.task import (
     TASK_LABEL,
 )
 from agrag.cypher.entities import validate_identifier
+from agrag.cypher.scope import visible_task_clause
 
 
 _PROJECT = validate_identifier(PROJECT_LABEL)
@@ -96,11 +97,16 @@ def create_decision_query(*, text_copy_set: str = "") -> str:
 
 
 def decision_by_id_query() -> str:
-    """Build a project-scoped decision read with its supports."""
+    """Build a project-scoped decision read with its supports.
+
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: $id}}) "
+        f"WHERE {visible_task_clause('t')} "
         f"OPTIONAL MATCH (p:{_PROJECT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, project_id: $project_id}}) "
         f"OPTIONAL MATCH (d)-[:{_HAS_SUPPORT}]->"
@@ -135,7 +141,8 @@ def decision_page_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name})"
         f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE $include_history OR d.status = 'active' "
+        f"WHERE ({visible_task_clause('t')}) "
+        "AND ($include_history OR d.status = 'active') "
         f"WITH t, d, $project_id AS project_id "
         f"OPTIONAL MATCH (p:{_PROJECT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, project_id: project_id}}) "
@@ -149,6 +156,38 @@ def decision_page_query() -> str:
     )
 
 
+def task_decision_page_query() -> str:
+    """Build a bounded read of one task's active decisions for its resume view."""
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $task_id})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "status: 'active'}) "
+        f"MATCH (p:{_PROJECT} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
+        f"WHERE {visible_task_clause('t')} "
+        f"OPTIONAL MATCH (d)-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, current: true}}) "
+        "WITH t, d, p, s ORDER BY s.current DESC, s.ordinal "
+        "WITH t, d, p, collect(s) AS supports "
+        "RETURN d AS decision, supports, t.name AS task_name, "
+        "p.review_incomplete AS review_incomplete "
+        "ORDER BY d.created_at DESC LIMIT $limit"
+    )
+
+
+def task_decision_count_query() -> str:
+    """Build the count of one task's active decisions for its resume view."""
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, id: $task_id})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "status: 'active'}) "
+        f"WHERE {visible_task_clause('t')} "
+        "RETURN count(d) AS count"
+    )
+
+
 def task_review_decisions_query() -> str:
     """Build a bounded read of active decisions that need review for a task."""
     return (
@@ -158,8 +197,8 @@ def task_review_decisions_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, status: 'active'}}) "
         f"MATCH (p:{_PROJECT} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id}) "
-        "WHERE (d.review_state = 'needs_review' OR "
-        "p.review_incomplete) "
+        f"WHERE {visible_task_clause('t')} "
+        "AND (d.review_state = 'needs_review' OR p.review_incomplete) "
         f"OPTIONAL MATCH (d)-[:{_HAS_SUPPORT}]->"
         f"(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true, current: true}}) "
         "WITH t, d, p, s ORDER BY s.current DESC, s.ordinal "
@@ -181,7 +220,9 @@ def task_conflict_keys_query() -> str:
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(candidate:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
         "status: 'active', choice_key: d.choice_key}) "
-        "WHERE other.id <> t.id AND candidate.conclusion <> d.conclusion "
+        f"WHERE {visible_task_clause('t')} "
+        f"AND {visible_task_clause('other')} "
+        "AND other.id <> t.id AND candidate.conclusion <> d.conclusion "
         "RETURN DISTINCT d.choice_key AS choice_key "
         "ORDER BY choice_key LIMIT $limit"
     )
@@ -194,7 +235,7 @@ def task_conflict_decisions_query() -> str:
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
         "status: 'active'}) "
-        "WHERE d.choice_key IN $choice_keys "
+        f"WHERE {visible_task_clause('t')} AND d.choice_key IN $choice_keys "
         f"WITH t, d, $project_id AS project_id "
         f"OPTIONAL MATCH (p:{_PROJECT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, project_id: project_id}}) "
@@ -212,15 +253,18 @@ def find_task_query() -> str:
     """Build Cypher reading one task by its project and name.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id`` and ``$name``. Returns no
-        row when the project has no task of that name.
+        Parameterized Cypher expecting ``$project_id`` and ``$name`` and the
+        scope parameters. Returns no row when the project has no task of that
+        name. ``visible`` tells a reader whether the task may be shown; a
+        writer uses the row to refuse a duplicate name even when hidden.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $name}) "
         "RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
         "t.goal AS goal, t.status AS status, t.event_seq AS event_seq, "
-        "t.author AS author, t.created_at AS created_at"
+        "t.author AS author, t.created_at AS created_at, "
+        f"{visible_task_clause('t')} AS visible"
     )
 
 
@@ -240,7 +284,7 @@ def create_task_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
         "goal: $goal, status: $status, event_seq: 0, author: $author, "
-        "created_at: $created_at}) "
+        "created_at: $created_at, read_document_keys: []}) "
         "RETURN t.id AS id"
     )
 
@@ -289,15 +333,20 @@ def set_event_id_query() -> str:
 def event_by_seq_query() -> str:
     """Build Cypher finding one event of a task by its sequence number.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$seq``. Returns no row when the event does not exist in that project.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$seq``
+        and the scope parameters. Returns no row when the event does not exist
+        in that project or its task is outside the scope.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: $seq}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -308,16 +357,19 @@ def event_by_seq_query() -> str:
 def events_page_query() -> str:
     """Build Cypher reading one page of a task's events in sequence order.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``,
-        ``$after_seq`` and ``$limit``. Returns the event fields in sequence
-        order, starting after ``$after_seq``.
+        ``$after_seq``, ``$limit`` and the scope parameters. Returns the event
+        fields in sequence order, starting after ``$after_seq``.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE e.seq > $after_seq "
+        f"WHERE e.seq > $after_seq AND {visible_task_clause('t')} "
         "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
         "e.role AS role, e.name AS name, e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
@@ -357,14 +409,19 @@ def upsert_step_query() -> str:
 def step_state_counts_query() -> str:
     """Build Cypher counting a task's steps in each state.
 
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
     Returns:
-        Parameterized Cypher expecting ``$project_id`` and ``$task_id``. Returns
-        one row per state that has steps, with ``state`` and ``count``.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns one row per state that has steps, with
+        ``state`` and ``count``. A task outside the scope gives no rows.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         "RETURN s.state AS state, count(s) AS count"
     )
 
@@ -373,11 +430,13 @@ def step_page_query() -> str:
     """Build Cypher reading the first steps of a task in view order.
 
     The order follows ``STEP_STATE_ORDER``, then the step name. Steps that
-    still need work come before completed steps.
+    still need work come before completed steps. The task must be visible under
+    the scope parameters set by ``scope_parameters``.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and
-        ``$limit``. Returns the summary fields of each step.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$limit``
+        and the scope parameters. Returns the summary fields of each step, and
+        no rows for a task outside the scope.
     """
     ranks = " ".join(
         f"WHEN '{state.value}' THEN {rank}"
@@ -387,6 +446,7 @@ def step_page_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
@@ -407,12 +467,21 @@ def step_page_query() -> str:
 
 
 def steps_in_state_page_query() -> str:
-    """Build Cypher reading one page of a task's steps in one state, by name."""
+    """Build Cypher reading one page of a task's steps in one state, by name.
+
+    The task must be visible under the scope parameters set by
+    ``scope_parameters``.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$state``,
+        ``$after_name``, ``$limit`` and the scope parameters.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        "WHERE s.state = $state AND ($after_name IS NULL OR s.name > $after_name) "
+        f"WHERE {visible_task_clause('t')} AND s.state = $state "
+        "AND ($after_name IS NULL OR s.name > $after_name) "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
@@ -480,4 +549,103 @@ def store_request_result_query() -> str:
         "SET r.result_json = $result_json, r.task_id = $task_id, "
         "r.event_id = $event_id, r.decision_id = $decision_id "
         "RETURN count(r) AS stored"
+    )
+
+
+def union_task_read_keys_query() -> str:
+    """Build the write that adds read keys to one task.
+
+    The task must already carry a document list; older tasks that have no list
+    are left alone. The task is locked before its list is read, so concurrent
+    calls cannot overwrite each other's additions.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
+        ``$keys``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: $task_name}) "
+        "WHERE t.read_document_keys IS NOT NULL "
+        "SET t.id = t.id "
+        "WITH t "
+        "UNWIND ($keys + t.read_document_keys) AS k "
+        "WITH t, collect(DISTINCT k) AS keys "
+        "SET t.read_document_keys = keys"
+    )
+
+
+def visible_task_by_id_query() -> str:
+    """Build a read that reports whether one task is visible by its id.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_id`` and the
+        scope parameters. Returns ``visible``, or no row when the task is
+        absent.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "id: $task_id, project_id: $project_id}) "
+        f"RETURN {visible_task_clause('t')} AS visible"
+    )
+
+
+def forget_task_read_keys_query() -> str:
+    """Build the write that removes one task's document list.
+
+    A task without a list shows only to a reader that selects every document.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$task_name``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: $task_name}) "
+        "REMOVE t.read_document_keys"
+    )
+
+
+def support_source_read_keys_query() -> str:
+    """Build the read of read keys recorded on the tasks behind cited supports.
+
+    Cited events are named by task name and sequence, and cited decisions by
+    id. Repeating the call with the ids returned by ``cited_decision_ids_query``
+    closes over transitive citations; a caller keeps a visited set to stop
+    cycles.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$event_refs`` and
+        ``$decision_ids``. Each row holds ``keys``.
+    """
+    event_leg = (
+        "UNWIND $event_refs AS ref "
+        f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: ref.task_name})"
+        f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "seq: ref.seq}) "
+        "RETURN DISTINCT owner.read_document_keys AS keys"
+    )
+    decision_leg = (
+        "UNWIND $decision_ids AS decision_id "
+        f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"project_id: $project_id}})-[:{_MADE}]->"
+        f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: decision_id}}) "
+        "RETURN DISTINCT owner.read_document_keys AS keys"
+    )
+    return f"{event_leg} UNION {decision_leg}"
+
+
+def cited_decision_ids_query() -> str:
+    """Build the read of decision ids cited by a set of decisions.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$decision_ids``.
+        Each row holds ``decision_id``.
+    """
+    return (
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id})"
+        f"-[:{_HAS_SUPPORT}]->(s:{_SUPPORT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
+        "WHERE d.id IN $decision_ids AND s.target_decision_id IS NOT NULL "
+        "RETURN DISTINCT s.target_decision_id AS decision_id"
     )

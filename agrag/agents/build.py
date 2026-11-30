@@ -75,8 +75,12 @@ def build_agent(
     if tracer is not None:
         require_tracing()
     settings = agent_settings or AgentSettings()
-    history = ConversationHistory(graph_store, project_id=project_id, agent_id=agent_id)
-    decisions = DecisionTraces(graph_store, project_id=project_id, agent_id=agent_id)
+    history = ConversationHistory(
+        graph_store, project_id=project_id, agent_id=agent_id, scope=scope
+    )
+    decisions = DecisionTraces(
+        graph_store, project_id=project_id, agent_id=agent_id, scope=scope
+    )
     middleware = build_model_middleware(
         llm_settings.clients,
         strategy=llm_settings.strategy,
@@ -188,7 +192,6 @@ class _TaskAgent:
             self._history,
             task_name,
             max_chars=self._settings.max_result_characters,
-            scope=self._scope,
         )
         ensure_harness_profile(self._provider)
         agent = create_deep_agent(
@@ -245,7 +248,7 @@ class _TaskAgent:
         valid_citations = []
         if citations or malformed:
             citation_result = await check_citations(
-                citations, fetched_ids, scope=self._scope
+                self._graph_store, citations, fetched_ids, scope=self._scope
             )
             invalid = [
                 check.cited_id
@@ -300,7 +303,10 @@ class _TaskAgent:
                         )
                         support_status = final.support_status
                         citation_result = await check_citations(
-                            citations, fetched_ids, scope=self._scope
+                            self._graph_store,
+                            citations,
+                            fetched_ids,
+                            scope=self._scope,
                         )
                         invalid = [
                             check.cited_id
@@ -377,7 +383,6 @@ async def _completed_results(
     task_name: str,
     *,
     max_chars: int,
-    scope: frozenset[str],
 ) -> str:
     """Render the stored result of each completed step, up to a character bound."""
     lines: list[str] = []
@@ -388,12 +393,7 @@ async def _completed_results(
             task_name, StepState.COMPLETED, after_name=after_name, limit=50
         )
         for step in page.steps:
-            outside_scope = any(
-                isinstance(support, DocumentSupport)
-                and support.document_key not in scope
-                for support in step.result_supports
-            )
-            if step.result_validity.value != "reusable" or outside_scope:
+            if step.result_validity.value != "reusable":
                 refs = [
                     f"{_support_reference(support)}"
                     f"{' (historical)' if not support.current else ''}"

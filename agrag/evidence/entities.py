@@ -51,13 +51,14 @@ from agrag.embedding.base import Embedder
 from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     IndexSpec,
+    ResolvedScope,
     chunk_location,
     chunk_reference,
     embedding_matches,
     indexes_ready,
     lucene_terms,
+    resolve_document_scope,
     run_with_timeout,
-    scope_node_ids,
     stored_chunk,
     stores_ready,
 )
@@ -73,7 +74,7 @@ from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.search import reciprocal_rank_fusion
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
-from agrag.schema.errors import UnknownSchemaNameError
+from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
@@ -249,17 +250,34 @@ async def entity_search(  # noqa: PLR0911
     if not scope:
         return EntityResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
+    try:
+        schema = await require_stored_schema(store, timeout=timeout)
+    except StoredSchemaMissingError:
+        raise
+    except Exception:
+        _LOGGER.exception("Entity schema read failed")
+        return EntityResult(status=EvidenceSearchStatus.FAILED)
     entity_labels = _search_labels(schema, labels)
-    if not entity_labels:
-        return EntityResult(status=EvidenceSearchStatus.NO_MATCH)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Entity document scope read failed")
+        return EntityResult(status=EvidenceSearchStatus.FAILED)
+    unmatched = list(resolved.unmatched)
+    if not resolved.all_documents and not resolved.node_ids:
+        return EntityResult(
+            status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
+        )
+
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
         _LOGGER.exception("Entity label discovery failed")
         return EntityResult(status=EvidenceSearchStatus.FAILED)
     if not entity_labels:
-        return EntityResult(status=EvidenceSearchStatus.NO_MATCH)
+        return EntityResult(
+            status=EvidenceSearchStatus.NO_MATCH, unmatched_scope=unmatched
+        )
 
     legs = _search_legs(mode, vector_store)
     legs, guard_failure, index_state, error = await _semantic_fallback(
@@ -292,7 +310,7 @@ async def entity_search(  # noqa: PLR0911
         retrieval=retrieval,
         limit=limit,
         candidate_cap=candidate_cap,
-        scope=scope,
+        resolved=resolved,
         support_limit=support_limit,
         timeout=timeout,
     )
@@ -321,6 +339,7 @@ async def entity_search(  # noqa: PLR0911
         truncated=truncated and len(hits) < limit,
         index_state=index_state,
         failures=([guard_failure] if guard_failure else []) + outcome.leg_failures,
+        unmatched_scope=unmatched,
     )
 
 
@@ -355,7 +374,7 @@ async def _leg_outcome(
     retrieval: RetrievalSettings,
     limit: int,
     candidate_cap: int,
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     support_limit: int,
     timeout: float | None,
 ) -> _LegOutcome:
@@ -405,7 +424,7 @@ async def _leg_outcome(
             visible = await _load_visible(
                 store,
                 candidate_ids,
-                scope,
+                resolved,
                 support_limit,
                 schema=schema,
                 # A node can keep a label from a parent link that the schema no
@@ -606,7 +625,7 @@ def _result_status(
     return EvidenceSearchStatus.NO_MATCH
 
 
-async def explore_relationships(
+async def explore_relationships(  # noqa: PLR0911
     store: GraphStore,
     entity_id: str,
     *,
@@ -670,11 +689,29 @@ async def explore_relationships(
     if not scope:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
+    try:
+        schema = await require_stored_schema(store, timeout=timeout)
+    except StoredSchemaMissingError:
+        raise
+    except Exception:
+        _LOGGER.exception("Exploration schema read failed")
+        return ExplorationResult(
+            status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
     types = _relation_types(schema, relation_types)
     try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Exploration document scope read failed")
+        return ExplorationResult(
+            status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
+    if not resolved.all_documents and not resolved.node_ids:
+        return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
+
+    try:
         visible = await _load_visible(
-            store, {entity_id}, scope, 1, schema=schema, timeout=timeout
+            store, {entity_id}, resolved, 1, schema=schema, timeout=timeout
         )
     except Exception:
         _LOGGER.exception("Entity support query failed for an exploration")
@@ -689,7 +726,7 @@ async def explore_relationships(
             store,
             entity_id,
             schema=schema,
-            scope=scope,
+            resolved=resolved,
             relation_types=types,
             depth=depth,
             max_nodes=max_nodes,
@@ -856,7 +893,7 @@ def _ranked(candidates: list[_Candidate], *, ceiling: bool) -> _Ranked:
 async def _load_visible(
     store: GraphStore,
     entity_ids: Iterable[str],
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     support_limit: int,
     *,
     schema: GraphSchema,
@@ -878,7 +915,8 @@ async def _load_visible(
         entity_mentions_query(),
         {
             "entity_ids": ids,
-            "scope_ids": sorted(scope_node_ids(scope)),
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": resolved.all_documents,
             "support_limit": support_limit,
         },
         timeout=timeout,
@@ -986,7 +1024,7 @@ async def _walk(
     start: str,
     *,
     schema: GraphSchema,
-    scope: frozenset[str],
+    resolved: ResolvedScope,
     relation_types: Sequence[str],
     depth: int,
     max_nodes: int,
@@ -998,7 +1036,8 @@ async def _walk(
     One extra step after ``depth`` looks for connections from the last entities
     to entities not yet reached. It only sets the depth bound, and it adds nothing.
     """
-    scope_ids = sorted(scope_node_ids(scope))
+    scope_ids = sorted(resolved.node_ids)
+    all_documents = resolved.all_documents
     types = list(relation_types)
     visited = {start}
     frontier = [start]
@@ -1013,6 +1052,7 @@ async def _walk(
                 "node_ids": frontier,
                 "relation_types": types,
                 "scope_ids": scope_ids,
+                "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
                 "row_limit": _EXPLORE_ROW_LIMIT + 1,
             },

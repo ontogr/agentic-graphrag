@@ -29,6 +29,7 @@ Run the check before you return an answer that cites evidence. The check is mech
 | `not_fetched` | The id is in scope and was not fetched, or its range reaches past every fetched span. A chunk id must equal a fetched id. |
 | `unavailable` | The id names a document outside the scope, even when the caller fetched it earlier. |
 | `malformed` | The string does not decode. |
+| `failed` | The document scope could not be read, so the check could not run for this id. Retry the check. |
 
 Pass only ids whose fetch returned `ok`. An id from a `partial` or `truncated` outcome names more text than the caller received, so it is not citable.
 
@@ -58,7 +59,7 @@ The fetch was `truncated`, so no id counts as fetched. Fetch again with a full b
 outcomes = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
 fetched = [o.evidence_id for o in outcomes if o.status is FetchStatus.OK]
 cited_ids = [retention_id, table_id, "ev1:c:oops"]
-checks = await check_citations(cited_ids, fetched, scope=scope)
+checks = await check_citations(store, cited_ids, fetched, scope=scope)
 for check in checks:
     print(f"{short(check.cited_id):<28} {check.verdict.value}")
 ```
@@ -77,7 +78,7 @@ The same id is `unavailable` when the check runs with a different scope:
 
 ```python notest
 elsewhere = await check_citations(
-    [retention_id], fetched, scope=frozenset({"/elsewhere.md"})
+    store, [retention_id], fetched, scope=frozenset({"/elsewhere.md"})
 )
 print("other scope:", elsewhere[0].verdict.value)
 ```

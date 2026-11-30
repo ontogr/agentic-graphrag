@@ -98,7 +98,7 @@ _PYTHON_CONTRACT: dict[str, tuple[dict[str, Any], set[str]]] = {
     ),
     "check_citations": (
         {"evidence_ids": inspect.Parameter.empty},
-        {"fetched_ids", "scope"},
+        {"store", "fetched_ids", "scope", "timeout"},
     ),
 }
 
@@ -297,7 +297,9 @@ class TestParity:
             for outcome in python_fetch.outcomes
             if outcome.status.value == "ok"
         ]
-        python_checks = await check_citations(ids, fetched_ok, scope=scope)
+        python_checks = await check_citations(
+            evidence_env.store, ids, fetched_ok, scope=scope
+        )
 
         agent_tools = _agent_tools(evidence_env)
         agent_fetch = FetchResult.model_validate_json(

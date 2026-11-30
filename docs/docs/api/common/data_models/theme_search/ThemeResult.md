@@ -18,6 +18,8 @@ The result of one theme search call.
 - [**index_state**](#agrag-common-data_models-theme_search-ThemeResult-index_state) (<code>[IndexState](../evidence/IndexState.md) | None</code>) – Whether the needed index was ready. None when no index was
   checked.
 - [**failures**](#agrag-common-data_models-theme_search-ThemeResult-failures) (<code>list\[[LegFailure](../evidence/LegFailure.md)\]</code>) – The legs that failed. Empty when every leg ran.
+- [**unmatched_scope**](#agrag-common-data_models-theme_search-ThemeResult-unmatched_scope) (<code>list\[str\]</code>) – Scope keys and prefixes that matched no stored
+  document.
 
 ## `failures` \{#agrag-common-data_models-theme_search-ThemeResult-failures}
 
@@ -47,4 +49,10 @@ themes: list[ThemeHit] = Field(default_factory=list)
 
 ```python
 truncated: bool = False
+```
+
+## `unmatched_scope` \{#agrag-common-data_models-theme_search-ThemeResult-unmatched_scope}
+
+```python
+unmatched_scope: list[str] = Field(default_factory=list)
 ```

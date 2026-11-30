@@ -9,6 +9,7 @@ from typing import Any
 from uuid import NAMESPACE_OID, uuid5
 
 from agrag.common.data_models.retention import RetentionErrorCode, RetentionResult
+from agrag.common.data_models.scope import DocumentScope
 from agrag.common.data_models.task import (
     EVENT_LABEL,
     HAS_EVENT,
@@ -22,6 +23,7 @@ from agrag.cypher.history import (
     claim_request_query,
     history_unique_constraints,
     store_request_result_query,
+    visible_task_by_id_query,
 )
 from agrag.cypher.retention import (
     begin_event_redaction_query,
@@ -41,9 +43,9 @@ from agrag.cypher.retention import (
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
-    task_exists_query,
     task_in_project_query,
 )
+from agrag.cypher.scope import scope_parameters
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 
@@ -80,22 +82,35 @@ async def _replay_result_json(
     project_id: str,
     operation: str,
     claim: Mapping[str, Any],
-) -> str:
-    """Return a replay result after checking its subject's redaction state."""
+    *,
+    scope: DocumentScope | None = None,
+) -> str | None:
+    """Return a replay result, or None when its task is outside the scope.
+
+    Redacted text is removed before the result is returned. The scope check
+    covers both linked tasks and tasks found in older stored results.
+    """
     result_json = claim["result_json"]
+    links = _result_links(operation, result_json)
+    task_id = claim["task_id"] or links.get("task_id")
+    if task_id is not None:
+        rows = await tx.execute_read(
+            visible_task_by_id_query(),
+            {
+                "project_id": project_id,
+                "task_id": task_id,
+                **scope_parameters(scope),
+            },
+        )
+        if not rows or not rows[0]["visible"]:
+            return None
     if claim["event_redacted_at"] is not None or claim["decision_redacted"]:
         return redact_stored_result(
             operation, result_json, REDACTION_MARKER, claim["event_redacted_at"]
         )
+    # A linked task passed the visibility read above, so it still exists.
     if claim["task_id"] is not None:
-        rows = await tx.execute_read(
-            task_exists_query(),
-            {"project_id": project_id, "task_id": claim["task_id"]},
-        )
-        if not rows or not rows[0]["exists"]:
-            return redact_stored_result(operation, result_json, REDACTION_MARKER, None)
         return result_json
-    links = _result_links(operation, result_json)
     if "event_id" in links:
         rows = await tx.execute_read(
             event_in_project_query(),

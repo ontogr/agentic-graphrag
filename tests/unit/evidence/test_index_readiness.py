@@ -28,7 +28,7 @@ class TestIndexReadiness:
             "search phrase",
             mode=EvidenceSearchMode.SEMANTIC,
             limit=5,
-            scope=frozenset({"doc://one"}),
+            scope=frozenset({"*"}),
         )
 
         assert result.status is EvidenceSearchStatus.INDEX_NOT_READY

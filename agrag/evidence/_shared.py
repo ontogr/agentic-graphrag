@@ -18,7 +18,9 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE, IndexInfo
 from agrag.common.data_models.provenance import PageProvenance, TextProvenance
+from agrag.common.data_models.scope import parse_document_scope
 from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.documents import document_scope_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
@@ -107,16 +109,70 @@ async def embedding_matches(
     return stored_dimensions == await embedder.dimensions()
 
 
-def scope_node_ids(scope: Iterable[str]) -> frozenset[str]:
-    """Return the Document node id string of each document key in scope.
+@dataclass(frozen=True)
+class ResolvedScope:
+    """The documents a scope allows, and the entries that matched none.
+
+    Attributes:
+        all_documents: True when the scope selects every document.
+        node_ids: Document node ids the scope allows. Empty when all documents
+            are allowed.
+        unmatched: Scope entries that matched no stored document, in a stable
+            order. It is empty when all documents are allowed.
+    """
+
+    all_documents: bool
+    node_ids: frozenset[str]
+    unmatched: tuple[str, ...]
+
+    def allows(self, document_node_id: str) -> bool:
+        """Return whether a document node id is in scope."""
+        return self.all_documents or document_node_id in self.node_ids
+
+
+async def resolve_document_scope(
+    store: GraphStore, scope: Iterable[str], *, timeout: float | None = None
+) -> ResolvedScope:
+    """Resolve a document scope against the stored documents.
+
+    An ``*`` entry resolves without a store read. Otherwise exact keys are
+    converted to document node ids and folder prefixes are matched against
+    stored document keys. A key or prefix that matches no document is reported
+    in ``unmatched`` so a caller can tell a wrong key from an empty result.
 
     Args:
-        scope: Document keys.
+        store: The graph store holding the documents.
+        scope: Document keys, folder prefixes or ``*``.
+        timeout: Server-side transaction timeout in seconds. None uses the
+            server's default.
 
     Returns:
-        The node ids as lowercase UUID strings, matching ``Chunk.document_id``.
+        The resolved scope.
     """
-    return frozenset(str(Document.node_id_for(document_key=key)) for key in scope)
+    parsed = parse_document_scope(scope)
+    if parsed.all_documents:
+        return ResolvedScope(True, frozenset(), ())
+    exact_ids = {
+        str(Document.node_id_for(document_key=key)): key for key in sorted(parsed.keys)
+    }
+    rows = await store.execute_read(
+        document_scope_query(),
+        {"exact_ids": sorted(exact_ids), "prefixes": sorted(parsed.prefixes)},
+        timeout=timeout,
+    )
+    node_ids = frozenset(str(row["id"]) for row in rows)
+    document_keys = [str(row["key"]) for row in rows]
+    unmatched = [
+        document_key
+        for node_id, document_key in exact_ids.items()
+        if node_id not in node_ids
+    ]
+    unmatched.extend(
+        prefix
+        for prefix in sorted(parsed.prefixes)
+        if not any(key.startswith(prefix) for key in document_keys)
+    )
+    return ResolvedScope(False, node_ids, tuple(unmatched))
 
 
 def chunk_from_row(properties: Mapping[str, Any]) -> Chunk:

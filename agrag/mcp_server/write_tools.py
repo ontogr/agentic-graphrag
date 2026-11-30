@@ -70,9 +70,13 @@ def register_write_tools(
         store,
         project_id=settings.project_id,
         agent_id=settings.agent_id,
+        scope=settings.scope,
     )
     decisions = DecisionTraces(
-        store, project_id=settings.project_id, agent_id=settings.agent_id
+        store,
+        project_id=settings.project_id,
+        agent_id=settings.agent_id,
+        scope=settings.scope,
     )
     deadline = settings.request_deadline_seconds
 

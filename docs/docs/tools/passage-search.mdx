@@ -119,6 +119,7 @@ A call returns an `EvidenceSearchResult`.
 | `index_state` | `ready` or `not_ready`. |
 | `failures` | The searches that failed, each with the mode and a message. |
 | `reranked` | True when a cross-encoder reordered the hits. See [How passage search works](../concepts/how-passage-search-works.mdx#hybrid-fusion). |
+| `unmatched_scope` | Scope keys and folder prefixes that matched no stored document. An empty list can also mean a wrong key. |
 
 Each hit has these fields.
 

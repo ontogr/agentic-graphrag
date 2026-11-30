@@ -35,6 +35,7 @@ Shared data models used by agrag components.
 - [**relation**](relation/index.md) – The canonical, deduped graph relationship that merge mechanics produces.
 - [**resolved_entity**](resolved_entity/index.md) – Identity clusters for non-destructive entity resolution.
 - [**retention**](retention/index.md) – Models for project-scoped event redaction and task deletion.
+- [**scope**](scope/index.md) – Document scope grammar shared by the evidence and history reads.
 - [**search_result**](search_result/index.md) – One retrieved item, tagged with source and relevance score.
 - [**stage_failure**](stage_failure/index.md) – Per-stage failure record and its per-call cap.
 - [**structure**](structure/index.md) – Stable keys, node ids, reading order and ancestry for the sections of a Document.

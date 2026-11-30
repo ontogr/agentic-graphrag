@@ -115,7 +115,7 @@ def theme_passages_query() -> str:
         "-[mention:MENTIONED_IN]->(entity) "
         "WHERE part.invalid_at IS NULL "
         "AND chunk.content_hash = document.current_content_hash "
-        "AND document.id IN $scope_ids "
+        "AND ($all_documents OR document.id IN $scope_ids) "
         f"AND {pending_filter_clause('document')} "
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "

@@ -103,7 +103,7 @@ An entity hit has these fields.
 | `legs` | The searches that found the entity. |
 | `support` | Up to three passages that mention the entity, each with `evidence_id`, `document_key`, and `location`. |
 
-The result also has `status`, `truncated`, `index_state`, and `failures`, with the same meanings as in the [passage search result](./passage-search.mdx#result). An `unsupported` entity comes back with an empty `support` list. The entity is in the graph, but no current text states it, so treat it as a lead to check.
+The result also has `status`, `truncated`, `index_state`, and `failures`, with the same meanings as in the [passage search result](./passage-search.mdx#result). Its `unmatched_scope` lists scope keys and folder prefixes that matched no stored document. An `unsupported` entity comes back with an empty `support` list. The entity is in the graph, but no current text states it, so treat it as a lead to check.
 
 <details>
 <summary>Full JSON of the first hit</summary>

@@ -345,3 +345,57 @@ async def test_unknown_entity_label_returns_the_error_text() -> None:
         )
         await store.execute_write("MATCH (s:StoredSchema) DETACH DELETE s")
         await store.close()
+
+
+async def test_fetch_evidence_notes_only_the_bound_task() -> None:
+    """A model-supplied task name cannot direct the fetch note to another task."""
+    run = uuid4().hex
+    harbor_key = f"evidence://{run}/harbor"
+    store = build_test_store()
+    graph = await Graph.open(
+        schema=GraphSchema(name="core-tools", version="1", entities=[], relations=[]),
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        extractor=NoEntityExtractor(),
+        chunker=Chunker(size=60),
+    )
+    await await_indexes(store)
+    await graph.add(documents=[make_document(harbor_key, HARBOR_TEXT)])
+    project_id = f"core-tools-{uuid4().hex}"
+    bound_task = f"task-{uuid4().hex}"
+    other_task = f"task-{uuid4().hex}"
+    history = ConversationHistory(
+        store, project_id=project_id, agent_id="core-tools-test"
+    )
+    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
+    tools, _ = make_core_tools(
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        scope=frozenset({harbor_key}),
+        task_name=bound_task,
+        history=history,
+        decisions=decisions,
+        fetched_ids=[],
+        fetched_outcomes=[],
+        max_chars=12_000,
+        max_tool_calls=30,
+        retrieval_settings=RetrievalSettings(),
+    )
+    tool_by_name = {item.name: item for item in tools}
+    await history.create_task(bound_task, "Review source evidence.")
+    await history.create_task(other_task, "Unrelated work.")
+    found = json.loads(
+        await tool_by_name["search_evidence"].ainvoke(
+            {"query": "harbor lighthouse", "mode": EvidenceSearchMode.LEXICAL.value}
+        )
+    )
+    evidence_id = found["hits"][0]["evidence_id"]
+
+    await tool_by_name["fetch_evidence"].ainvoke(
+        {"evidence_ids": [evidence_id], "task_name": other_task}
+    )
+
+    other_events = await history.list_events(other_task)
+    bound_events = await history.list_events(bound_task)
+    assert [event.name for event in other_events.events] == []
+    assert [event.name for event in bound_events.events] == ["fetched_evidence"]

@@ -41,8 +41,8 @@ from agrag.evidence._shared import (
     embedding_matches,
     indexes_ready,
     lucene_terms,
+    resolve_document_scope,
     run_with_timeout,
-    scope_node_ids,
     stores_ready,
 )
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
@@ -109,7 +109,7 @@ def reciprocal_rank_fusion(
     return dict(scores)
 
 
-async def search_evidence(
+async def search_evidence(  # noqa: PLR0911
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -165,10 +165,23 @@ async def search_evidence(
         return EvidenceSearchResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
     try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Evidence document scope read failed")
+        return EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
+    unmatched = list(resolved.unmatched)
+    if not resolved.all_documents and not resolved.node_ids:
+        return EvidenceSearchResult(
+            status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
+        )
+
+    try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
         _LOGGER.exception("Evidence index state read failed")
-        return EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
+        return EvidenceSearchResult(
+            status=EvidenceSearchStatus.FAILED, unmatched_scope=unmatched
+        )
 
     semantic_failure = await _semantic_guard_failure(
         embedder,
@@ -183,14 +196,16 @@ async def search_evidence(
             legs = [EvidenceSearchLeg.LEXICAL]
         else:
             return EvidenceSearchResult(
-                status=EvidenceSearchStatus.FAILED, failures=[semantic_failure]
+                status=EvidenceSearchStatus.FAILED,
+                failures=[semantic_failure],
+                unmatched_scope=unmatched,
             )
 
     index_state, error = await _readiness(
         store, legs, vector_store=vector_store, indexes=indexes, timeout=timeout
     )
     if error is not None:
-        return error
+        return error.model_copy(update={"unmatched_scope": unmatched})
 
     wanted = (
         max(limit, retrieval.rerank_candidates)
@@ -203,7 +218,8 @@ async def search_evidence(
         legs,
         query,
         mode=mode,
-        scope_ids=sorted(scope_node_ids(scope)),
+        scope_ids=sorted(resolved.node_ids),
+        all_documents=resolved.all_documents,
         wanted=wanted,
         vector_store=vector_store,
         alpha=retrieval.hybrid_alpha,
@@ -228,6 +244,7 @@ async def search_evidence(
         index_state=index_state,
         failures=failures,
         reranked=reranked,
+        unmatched_scope=unmatched,
     )
 
 
@@ -290,6 +307,7 @@ async def _gather_legs(
     *,
     mode: EvidenceSearchMode,
     scope_ids: list[str],
+    all_documents: bool,
     wanted: int,
     vector_store: VectorStore | None,
     alpha: float,
@@ -305,6 +323,7 @@ async def _gather_legs(
                 query,
                 mode=mode,
                 scope_ids=scope_ids,
+                all_documents=all_documents,
                 wanted=wanted,
                 vector_store=vector_store,
                 alpha=alpha,
@@ -457,6 +476,7 @@ async def _run_leg(
     *,
     mode: EvidenceSearchMode,
     scope_ids: list[str],
+    all_documents: bool,
     wanted: int,
     vector_store: VectorStore | None,
     alpha: float,
@@ -481,7 +501,12 @@ async def _run_leg(
         async def read(count: int) -> _RowSequence:
             return await store.execute_read(
                 statement,
-                {**parameters, "k": count, "scope_ids": scope_ids},
+                {
+                    **parameters,
+                    "k": count,
+                    "scope_ids": scope_ids,
+                    "all_documents": all_documents,
+                },
                 timeout=timeout,
             )
 
@@ -501,6 +526,7 @@ async def _run_leg(
             query,
             mode=mode,
             scope_ids=scope_ids,
+            all_documents=all_documents,
             wanted=wanted,
             alpha=alpha,
             timeout=timeout,
@@ -514,7 +540,12 @@ async def _run_leg(
     async def read(count: int) -> _RowSequence:
         return await store.execute_read(
             statement,
-            {**parameters, "k": count, "scope_ids": scope_ids},
+            {
+                **parameters,
+                "k": count,
+                "scope_ids": scope_ids,
+                "all_documents": all_documents,
+            },
             timeout=timeout,
         )
 
@@ -570,11 +601,17 @@ async def _run_external_semantic_leg(
     *,
     mode: EvidenceSearchMode,
     scope_ids: list[str],
+    all_documents: bool,
     wanted: int,
     alpha: float,
     timeout: float | None,
 ) -> tuple[list[_Visible], bool]:
-    """Fetch external vector candidates at most twice, then join them to the graph."""
+    """Fetch external vector candidates at most twice, then join them to the graph.
+
+    Out-of-scope store hits still take candidate slots. The leg refills up to a
+    bounded ceiling and reports truncation when the ceiling is reached before
+    ``wanted`` in-scope passages are visible.
+    """
     ceiling = min(_MAX_CANDIDATES, vector_store.max_results)
     statement = semantic_candidates_from_rows_query()
 
@@ -599,6 +636,7 @@ async def _run_external_semantic_leg(
                         {"id": str(hit.id), "score": hit.score} for hit in store_hits
                     ],
                     "scope_ids": scope_ids,
+                    "all_documents": all_documents,
                 },
                 timeout=timeout,
             )

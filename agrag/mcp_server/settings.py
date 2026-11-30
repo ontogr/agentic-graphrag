@@ -22,8 +22,9 @@ class McpServerSettings(BaseSettings):
             environment variables. Env: ``MCP_GRAPH_STORE``.
         vector_store: Optional exclusive vector index. None keeps graph-native
             placement. Env: ``MCP_VECTOR_STORE``.
-        scope_document_keys: Comma-separated keys of the documents the server
-            may read. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
+        scope_document_keys: Comma-separated document keys the server may read.
+            An entry is an exact key, a folder prefix ending in ``/``, or ``*``
+            for every document. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
         max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
         max_snippet_chars: The most characters of a hit snippet. Env:
             ``MCP_MAX_SNIPPET_CHARS``.

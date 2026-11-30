@@ -1,0 +1,135 @@
+"""Cypher builders for the decision reads exposed by ``DecisionTraces``."""
+
+from agrag.common.data_models.decision import (
+    DECISION_LABEL,
+    HAS_SUPPORT,
+    MADE,
+    SUPPORT_LABEL,
+)
+from agrag.common.data_models.task import (
+    HISTORY_RECORD_PROPERTY,
+    PROJECT_LABEL,
+    TASK_LABEL,
+)
+from agrag.cypher.scope import visible_task_clause
+
+
+_TASK = TASK_LABEL
+_DECISION = DECISION_LABEL
+_SUPPORT = SUPPORT_LABEL
+_MADE = MADE
+_HAS_SUPPORT = HAS_SUPPORT
+_MARKER = HISTORY_RECORD_PROPERTY
+_PROJECT = PROJECT_LABEL
+
+
+def decision_review_page_query() -> str:
+    """Build a bounded page of active decisions that need review.
+
+    Expects the scope parameters, ``$project_id``, ``$task_name`` and ``$limit``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"MATCH (p:{_PROJECT} {{{_MARKER}: true, project_id: $project_id}}) "
+        f"WHERE {visible_task_clause('t')} "
+        "AND (d.review_state = 'needs_review' OR p.review_incomplete) "
+        "AND ($task_name IS NULL OR t.name = $task_name) "
+        f"OPTIONAL MATCH (d)-[:{_HAS_SUPPORT}]->"
+        f"(s:{_SUPPORT} {{{_MARKER}: true, current: true}}) "
+        "WITH t, d, p, s ORDER BY s.current DESC, s.ordinal "
+        "WITH t, d, p, collect(s) AS supports "
+        "RETURN d AS decision, supports, t.name AS task_name, "
+        "p.review_incomplete AS review_incomplete "
+        "ORDER BY d.created_at DESC LIMIT $limit"
+    )
+
+
+def decision_review_count_query() -> str:
+    """Build the count of active decisions that need review.
+
+    The visibility predicate is applied before the count, so a task hidden by
+    the scope does not contribute to it.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"MATCH (p:{_PROJECT} {{{_MARKER}: true, project_id: $project_id}}) "
+        f"WHERE {visible_task_clause('t')} "
+        "AND (d.review_state = 'needs_review' OR p.review_incomplete) "
+        "AND ($task_name IS NULL OR t.name = $task_name) "
+        "RETURN count(d) AS count"
+    )
+
+
+def decision_count_query() -> str:
+    """Build the count of one task's decisions under the current scope."""
+    return (
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, "
+        "project_id: $project_id, name: $task_name})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true}}) "
+        f"WHERE {visible_task_clause('t')} "
+        "AND ($include_history OR d.status = 'active') "
+        "RETURN count(d) AS count"
+    )
+
+
+def decision_search_query(search_call: str) -> str:
+    """Build the full-text decision search with task visibility.
+
+    Args:
+        search_call: The index search fragment from
+            ``GraphStore.fulltext_search_call``.
+    """
+    return (
+        f"{search_call} "
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
+        f"-[:{_MADE}]->(node) "
+        f"WHERE node:{_DECISION} AND node.{_MARKER} = true "
+        f"AND {visible_task_clause('t')} "
+        "AND node.status = 'active' "
+        "AND ($task_name IS NULL OR t.name = $task_name) "
+        f"OPTIONAL MATCH (node)-[:{_HAS_SUPPORT}]->"
+        f"(s:{_SUPPORT} {{{_MARKER}: true, current: true}}) "
+        f"OPTIONAL MATCH (p:{_PROJECT} {{{_MARKER}: true, "
+        "project_id: $project_id}) "
+        "WITH node, score, t, p, s ORDER BY s.current DESC, s.ordinal "
+        "WITH node, score, t, p, collect(s) AS supports "
+        "RETURN node AS decision, supports, t.name AS task_name, "
+        "t.goal AS task_goal, score, "
+        "coalesce(p.review_incomplete, false) AS review_incomplete "
+        "ORDER BY score DESC LIMIT $limit"
+    )
+
+
+def conflict_keys_query() -> str:
+    """Build the read of choice keys with conflicting visible decisions."""
+    return (
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"WHERE {visible_task_clause('t')} "
+        "WITH d.choice_key AS choice_key, collect(d) AS decisions, "
+        "collect(DISTINCT d.conclusion) AS conclusions, "
+        "collect(DISTINCT t.name) AS task_names "
+        "WITH choice_key, decisions, conclusions, task_names "
+        "WHERE size(conclusions) > 1 AND size(task_names) > 1 "
+        "RETURN choice_key, [item IN decisions[..51] | item.id] AS ids, "
+        "size(decisions) AS count ORDER BY choice_key LIMIT 51"
+    )
+
+
+def conflict_decisions_query() -> str:
+    """Build the read of visible decisions for conflicting choice keys."""
+    return (
+        f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true}}) "
+        f"WHERE {visible_task_clause('t')} AND d.id IN $ids "
+        f"OPTIONAL MATCH (p:{_PROJECT} {{{_MARKER}: true, "
+        "project_id: $project_id}) "
+        f"OPTIONAL MATCH (d)-[:{_HAS_SUPPORT}]->"
+        f"(s:{_SUPPORT} {{{_MARKER}: true, current: true}}) "
+        "WITH d, t, p, s ORDER BY s.current DESC, s.ordinal "
+        "WITH d, t, p, collect(s) AS supports "
+        "RETURN d AS decision, supports, t.name AS task_name, "
+        "coalesce(p.review_incomplete, false) AS review_incomplete"
+    )

@@ -55,7 +55,7 @@ The agent works on one task in one project, and the caller fixes both. Its task 
 
 | Tool group | Built-in agent | MCP server |
 |---|---|---|
-| Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. |
+| Evidence tools | On. The `scope` argument of `build_agent` sets the readable documents. | On. `MCP_SCOPE_DOCUMENT_KEYS` sets the readable documents. Each entry is an exact key, a folder prefix ending in `/`, or `*` for all documents. |
 | Task and decision read tools | On. `build_agent` sets the project and the agent. | On when both `MCP_PROJECT_ID` and `MCP_AGENT_ID` are set. |
 | Task and decision write tools | On. | On when the read conditions hold and `MCP_READ_ONLY` is `false`. |
 | `reject_decision` | Not offered. | On when the write conditions hold and `MCP_ALLOW_REJECT` is `true`. |

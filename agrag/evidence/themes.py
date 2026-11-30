@@ -37,8 +37,8 @@ from agrag.evidence._shared import (
     chunk_location,
     chunk_reference,
     embedding_matches,
+    resolve_document_scope,
     run_with_timeout,
-    scope_node_ids,
     stored_chunk,
     stores_ready,
 )
@@ -46,6 +46,7 @@ from agrag.evidence.contract import DEFAULT_SUPPORT_LIMIT, DEFAULT_THEME_LIMIT
 from agrag.evidence.ids import encode_evidence_id
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
+from agrag.schema.errors import StoredSchemaMissingError
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
@@ -56,7 +57,7 @@ _EMBEDDING_PROPERTY = "embedding"
 _MAX_ENTITIES = 5
 
 
-async def search_themes(
+async def search_themes(  # noqa: PLR0911, PLR0912
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -108,7 +109,24 @@ async def search_themes(
     if not scope:
         return ThemeResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
+    try:
+        schema = await require_stored_schema(store, timeout=timeout)
+    except StoredSchemaMissingError:
+        raise
+    except Exception:
+        _LOGGER.exception("Theme schema read failed")
+        return ThemeResult(status=EvidenceSearchStatus.FAILED)
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Theme document scope read failed")
+        return ThemeResult(status=EvidenceSearchStatus.FAILED)
+    unmatched = list(resolved.unmatched)
+    if not resolved.all_documents and not resolved.node_ids:
+        return ThemeResult(
+            status=EvidenceSearchStatus.EMPTY_SCOPE, unmatched_scope=unmatched
+        )
+
     try:
         indexes = await store.list_indexes(timeout=timeout)
     except Exception:
@@ -138,7 +156,9 @@ async def search_themes(
         )
     if index_state is IndexState.NOT_READY:
         return ThemeResult(
-            status=EvidenceSearchStatus.INDEX_NOT_READY, index_state=index_state
+            status=EvidenceSearchStatus.INDEX_NOT_READY,
+            index_state=index_state,
+            unmatched_scope=unmatched,
         )
 
     candidate_count = min(limit * 3, 100)
@@ -155,7 +175,8 @@ async def search_themes(
             theme_passages_query(),
             {
                 "community_ids": [candidate.theme_id for candidate in candidates],
-                "scope_ids": sorted(scope_node_ids(scope)),
+                "scope_ids": sorted(resolved.node_ids),
+                "all_documents": resolved.all_documents,
                 "support_limit": support_limit,
             },
             timeout=timeout,
@@ -168,6 +189,7 @@ async def search_themes(
             failures=[
                 LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_FAILED_MESSAGE)
             ],
+            unmatched_scope=unmatched,
         )
 
     themes = _combine(candidates, rows, schema=schema, limit=limit)
@@ -177,6 +199,7 @@ async def search_themes(
         themes=themes,
         truncated=truncated,
         index_state=index_state,
+        unmatched_scope=unmatched,
     )
 
 

@@ -37,7 +37,7 @@ from agrag.evidence._shared import (
     choose_chunk_set,
     chunk_location,
     chunk_reference,
-    scope_node_ids,
+    resolve_document_scope,
     source_range,
     stored_chunk,
 )
@@ -67,7 +67,7 @@ class _Passage:
     heading_path: list[str]
 
 
-async def navigate_document_tree(
+async def navigate_document_tree(  # noqa: PLR0911
     store: GraphStore,
     evidence_id: str,
     relation: NavigationRelation,
@@ -124,7 +124,16 @@ async def navigate_document_tree(
         reference = decode_evidence_id(evidence_id)
     except MalformedEvidenceIdError as exc:
         return NavigationResult(status=NavigationStatus.MALFORMED, detail=str(exc))
-    if str(reference.document_node_id) not in scope_node_ids(scope):
+    if not scope:
+        return _unavailable()
+    try:
+        resolved = await resolve_document_scope(store, scope, timeout=timeout)
+    except Exception:
+        _LOGGER.exception("Navigation document scope read failed")
+        return NavigationResult(
+            status=NavigationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
+    if not resolved.allows(str(reference.document_node_id)):
         return _unavailable()
 
     is_chunk = reference.kind is EvidenceKind.CHUNK

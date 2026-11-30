@@ -9,6 +9,8 @@ description: Fields, types, defaults, limits, state values, error codes, and exc
 
 ## Tasks and events
 
+Each task records the keys of the documents it read. A task that read a document outside the configured scope is hidden from history and decision reads, and so is every decision it made. Tasks written before this release have no document list. They show only when scope is `*`.
+
 ### Task
 
 | Field | Type | Meaning |
