@@ -100,7 +100,10 @@ class CommunityDetectionMissingExtraError(Exception):
 
 
 async def fetch_relation_edges(
-    graph_store: GraphStore, *, schema: GraphSchema, page_size: int = 5000
+    graph_store: GraphStore | GraphStoreTransaction,
+    *,
+    schema: GraphSchema,
+    page_size: int = 5000,
 ) -> list[WeightedEdge]:
     """Return current-schema entity relations as weighted edge tuples.
 

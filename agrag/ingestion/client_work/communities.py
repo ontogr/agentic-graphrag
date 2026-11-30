@@ -18,10 +18,11 @@ from agrag.common.fingerprint import fingerprint_of
 from agrag.cypher.client_enrichment import (
     apply_community_report_query,
     community_by_id_query,
+    lock_community_report_inputs_query,
     pending_communities_query,
 )
 from agrag.embedding.base import Embedder
-from agrag.graphdb.base import GraphStore
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion.community import (
     _DEFAULT_MAX_MEMBERS_PER_PROMPT,
@@ -65,7 +66,7 @@ def _stored_report_matches(
 
 
 async def _report_facts(
-    graph_store: GraphStore,
+    graph_store: GraphStore | GraphStoreTransaction,
     community_id: str,
     member_ids: list[str],
     schema: GraphSchema,
@@ -224,22 +225,40 @@ async def apply_community_report(  # noqa: PLR0911
         reason = failures[0].error_message if failures else "no vector was produced"
         return _outcome(item_id, ItemStatus.FAILED, f"embedding failed: {reason}")
 
-    written = await graph_store.execute_write(
-        apply_community_report_query(graph_store.vector_value("$vector")),
-        {
-            "community_id": item_id,
-            "title": result.title,
-            "summary": result.summary,
-            "rating": result.rating,
-            "rating_explanation": result.rating_explanation,
-            "findings": result.findings,
-            "vector": community.embedding,
-        },
-    )
-    if not written or not written[0].get("updated"):
-        return _outcome(
-            item_id, ItemStatus.STALE, "the report was applied concurrently"
+    async def write_report(tx: GraphStoreTransaction) -> ItemOutcome:
+        await tx.execute_write(
+            lock_community_report_inputs_query(), {"community_id": item_id}
         )
+        current = await tx.execute_read(
+            community_by_id_query(), {"community_id": item_id}
+        )
+        if not current:
+            return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
+        current_members = [str(value) for value in current[0].get("member_ids") or []]
+        facts = await _report_facts(tx, item_id, current_members, schema)
+        if fingerprint_of(facts) != content_version:
+            return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
+        written = await tx.execute_write(
+            apply_community_report_query(tx.vector_value("$vector")),
+            {
+                "community_id": item_id,
+                "title": result.title,
+                "summary": result.summary,
+                "rating": result.rating,
+                "rating_explanation": result.rating_explanation,
+                "findings": result.findings,
+                "vector": community.embedding,
+            },
+        )
+        if not written or not written[0].get("updated"):
+            return _outcome(
+                item_id, ItemStatus.STALE, "the report was applied concurrently"
+            )
+        return _outcome(item_id, ItemStatus.APPLIED)
+
+    outcome = await graph_store.run_in_transaction(write_report)
+    if outcome["status"] != ItemStatus.APPLIED:
+        return outcome
     await _mirror_committed(
         vector_sync, VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))
     )

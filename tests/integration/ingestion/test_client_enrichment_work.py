@@ -971,6 +971,73 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
+    async def test_report_is_stale_when_member_changes_during_embedding(self) -> None:
+        """Reject a report if a member changes while its embedding is computed."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(
+            id=uuid4(), label=label, name="Ada", properties={"description": "old"}
+        )
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            report_source="pending",
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class PausingEmbedder(_FixedEmbedder):
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                started.set()
+                await asyncio.wait_for(release.wait(), timeout=10)
+                return await super().embed(texts)
+
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            item = (await list_pending_communities(store, limit=8, schema=schema))[0]
+            task = asyncio.create_task(
+                apply_community_report(
+                    store,
+                    item_id=item["item_id"],
+                    content_version=item["content_version"],
+                    output={
+                        "title": "New",
+                        "summary": "Old facts",
+                        "rating": 5.0,
+                        "rating_explanation": "group",
+                        "findings": [],
+                    },
+                    embedder=PausingEmbedder(),
+                    schema=schema,
+                )
+            )
+            await asyncio.wait_for(started.wait(), timeout=10)
+            await store.execute_write(
+                f"MATCH (n:{label} {{id: $id}}) SET n.description = $description",
+                {"id": str(member.id), "description": "changed"},
+            )
+            release.set()
+            outcome = await asyncio.wait_for(task, timeout=10)
+            assert outcome["status"] == "stale"
+            rows = await store.execute_read(
+                f"MATCH (c:{COMMUNITY_LABEL} {{id: $id}}) "
+                "RETURN c.title AS title, c.report_source AS source",
+                {"id": str(community.id)},
+            )
+            assert rows == [{"title": "", "source": "pending"}]
+        finally:
+            release.set()
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
     async def test_applied_report_replaces_the_stored_embedding(self) -> None:
         """A client report replaces the template vector stored on the community."""
         store = build_test_store()

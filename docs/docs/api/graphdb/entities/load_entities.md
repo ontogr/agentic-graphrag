@@ -6,7 +6,7 @@ sidebar_label: load_entities
 # `agrag.graphdb.entities.load_entities` \{#agrag-graphdb-entities-load_entities}
 
 ```python
-load_entities(graph_store:GraphStore, ids:Sequence[UUID], *, tracer:Tracer | None = None) -> dict[UUID, Entity]
+load_entities(graph_store:GraphStore | GraphStoreTransaction, ids:Sequence[UUID], *, tracer:Tracer | None = None) -> dict[UUID, Entity]
 ```
 
 Load the committed entities stored under the given ids.
@@ -16,7 +16,7 @@ Cutover Job wrote are not returned.
 
 **Parameters:**
 
-- **graph_store** (<code>[GraphStore](../base/GraphStore.md)</code>) – Where the entities live.
+- **graph_store** (<code>[GraphStore](../base/GraphStore.md) | [GraphStoreTransaction](../base/GraphStoreTransaction.md)</code>) – Where the entities live.
 - **ids** (<code>Sequence\[UUID\]</code>) – The entity ids to load. Duplicates are read once.
 - **tracer** (<code>Tracer | None</code>) – Opens the loading span. None opens no recorded span.
 

@@ -254,3 +254,15 @@ def apply_community_report_query(vector_value: str) -> str:
         "c.report_source = 'client' "
         "RETURN count(c) AS updated"
     )
+
+
+def lock_community_report_inputs_query() -> str:
+    """Lock a community and its current member nodes."""
+    return """
+    MATCH (c:Community {id: $community_id})
+    SET c.id = c.id
+    WITH c
+    OPTIONAL MATCH (n) WHERE n.id IN coalesce(c.member_ids, [])
+    SET n.id = n.id
+    RETURN c.id AS id
+    """
