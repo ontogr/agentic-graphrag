@@ -116,9 +116,8 @@ class TestScopeLeaks:
             assert result.steps == []
         else:
             lookup = await narrow.get_task("shared")
-            assert lookup.view is not None
-            assert sum(lookup.view.step_counts.values()) == 0
-            assert all(not steps for steps in lookup.view.steps.values())
+            assert lookup.found is False
+            assert lookup.view is None
 
     async def test_create_task_does_not_return_a_hidden_existing_task(
         self, store: GraphStore, project: str, documents

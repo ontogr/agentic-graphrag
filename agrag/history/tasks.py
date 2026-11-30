@@ -529,8 +529,8 @@ class ConversationHistory:
             task_name: The task name.
 
         Returns:
-            The view when the task exists in this project. Otherwise
-            ``found`` is false.
+            The view when the task exists in this project and is visible under
+            the scope when the view is read. Otherwise ``found`` is false.
         """
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -594,6 +594,11 @@ class ConversationHistory:
             )
             for key in keys
         ]
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
+        if task is None:
+            return TaskLookup(found=False)
         view = build_task_view(
             task_name=task.name,
             goal=task.goal,
