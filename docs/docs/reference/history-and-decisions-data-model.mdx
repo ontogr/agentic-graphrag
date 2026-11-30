@@ -101,7 +101,7 @@ The bounded resume view. It never includes event bodies.
 
 | Model | Fields | Meaning |
 | --- | --- | --- |
-| `TaskLookup` | `found: bool`, `view: TaskView \| None` | The result of `get_task`. `view` is `None` when `found` is `False`. |
+| `TaskLookup` | `found: bool`, `view: TaskView \| None`, `task_id: str \| None`, `created_at: datetime \| None` | The result of `get_task`. `view`, `task_id`, and `created_at` are `None` when `found` is `False`. `delete_task` approval is tied to `task_id` and `created_at`, so a task deleted and recreated under the same name needs a new preview. |
 | `EventPage` | `found: bool`, `events: list[Event]`, `truncated: bool`, `next_after_seq: int \| None` | One page of events in sequence order. |
 | `EventLookup` | `found: bool`, `event: Event \| None` | The result of `fetch_event`. |
 

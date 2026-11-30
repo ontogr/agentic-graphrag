@@ -66,3 +66,14 @@ class TestMcpServerSettingsScope:
 
         assert settings.read_only is True
         assert settings.project_id == "default"
+
+    @pytest.mark.parametrize(
+        ("field", "raw"),
+        [("project_id", ""), ("project_id", "  "), ("agent_id", ""), ("agent_id", " ")],
+    )
+    def test_refuses_a_blank_identity_when_writes_are_enabled(
+        self, field: str, raw: str
+    ) -> None:
+        """Refuse a blank project or agent id, so no write is recorded under it."""
+        with pytest.raises(ValidationError, match="must not be blank"):
+            McpServerSettings(**{field: raw}, _env_file=None)

@@ -41,10 +41,10 @@ from agrag.cypher.retention import (
     event_supports_query,
     flag_decisions_query,
     lock_decisions_query,
+    lock_task_in_project_query,
     requests_linked_query,
     rewrite_request_results_query,
     task_dependent_decisions_query,
-    task_in_project_query,
 )
 from agrag.cypher.scope import scope_parameters
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -244,20 +244,24 @@ class HistoryRetention:
         request_id: str | None = None,
         *,
         expected_task_id: str | None = None,
+        expected_created_at: datetime | None = None,
     ) -> RetentionResult:
         """Delete a task and its events and steps, and optionally its decisions.
 
         Decisions in other tasks that cite deleted events or decisions are
         directly flagged ``needs_review``. Their ids are returned; no
         transitive review propagation or queueing is performed here. When an
-        approved task id is supplied, the delete is refused if the current
-        task with that name is a different one.
+        approved task id or creation time is supplied, the task is locked and
+        the delete is refused unless the stored task still matches it. A task
+        deleted and recreated under the same name is refused.
         """
         return await self._write(
             "delete_task",
             {"name": name, "include_decisions": include_decisions},
             request_id,
-            lambda tx: self._delete_task(tx, name, include_decisions, expected_task_id),
+            lambda tx: self._delete_task(
+                tx, name, include_decisions, expected_task_id, expected_created_at
+            ),
         )
 
     async def _redact(
@@ -364,13 +368,17 @@ class HistoryRetention:
         name: str,
         include_decisions: bool,
         expected_task_id: str | None,
+        expected_created_at: datetime | None,
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "name": name}
-        task_rows = await tx.execute_read(task_in_project_query(), params)
+        task_rows = await tx.execute_write(lock_task_in_project_query(), params)
         if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
         task_id = str(task_rows[0]["id"])
+        created_at = datetime.fromisoformat(task_rows[0]["created_at"])
         if expected_task_id is not None and task_id != expected_task_id:
+            raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
+        if expected_created_at is not None and created_at != expected_created_at:
             raise _RetentionRefusedError(RetentionErrorCode.REVISION_CHANGED)
         dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
         affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
