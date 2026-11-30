@@ -1256,6 +1256,24 @@ class TestClientWorkTools:
             i.name for i in await evidence_env.store.list_indexes()
         }
 
+    async def test_list_respects_request_deadline(
+        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A slow schema read cannot hold the client past the deadline."""
+        original = evidence_env.store.execute_read
+
+        async def slow_read(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(0.2)
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(evidence_env.store, "execute_read", slow_read)
+        settings = McpServerSettings(request_deadline_seconds=0.05)
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+        assert result.is_error is True
+        assert "deadline" in str(result.content)
+
     async def test_list_refuses_unknown_kind(self, evidence_env: EvidenceEnv) -> None:
         """An unknown kind names the kinds the tool accepts."""
         server = build_server(
