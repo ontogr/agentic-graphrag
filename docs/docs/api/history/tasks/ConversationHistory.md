@@ -84,8 +84,8 @@ bodies.
 
 **Returns:**
 
-- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – The view when the task exists in this project. Otherwise
-- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – `found` is false.
+- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – The view when the task exists in this project and is visible under
+- <code>[TaskLookup](../../common/data_models/task/TaskLookup.md)</code> – the scope when the view is read. Otherwise `found` is false.
 
 ## `list_events` \{#agrag-history-tasks-ConversationHistory-list_events}
 
@@ -132,7 +132,9 @@ record when the agent run that received them fails later.
 
 **Returns:**
 
-- <code>bool</code> – True when the ids were recorded, False for a missing or hidden task.
+- <code>bool</code> – True when the ids were recorded. False for a missing or hidden task,
+- <code>bool</code> – and for a task created before decision reads were tracked, which
+- <code>bool</code> – keeps no id list.
 
 ## `record_event` \{#agrag-history-tasks-ConversationHistory-record_event}
 

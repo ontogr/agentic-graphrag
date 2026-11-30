@@ -49,5 +49,5 @@ An entity with passages in scope and no visible passage is returned with kind
 **Raises:**
 
 - <code>ValueError</code> – `limit` or `support_limit` is not positive.
-- <code>StoredSchemaMissingError</code> – The graph has no stored schema.
+- <code>[StoredSchemaMissingError](../../schema/errors/StoredSchemaMissingError.md)</code> – The graph has no stored schema.
 - <code>[UnknownSchemaNameError](../../schema/errors/UnknownSchemaNameError.md)</code> – A supplied label is not declared.

@@ -52,7 +52,8 @@ class McpServerSettings(BaseSettings):
             ``MCP_READ_ONLY``.
 
     Raises:
-        ValueError: The document scope names no document key.
+        ValueError: The document scope names no document key, or writes are
+            enabled with a blank project or agent id.
     """
 
     model_config = SettingsConfigDict(
@@ -81,6 +82,15 @@ class McpServerSettings(BaseSettings):
         """Reject a scope that names no document key."""
         if not self.scope:
             raise ValueError("scope_document_keys must list at least one document key")
+        return self
+
+    @model_validator(mode="after")
+    def _require_identities_for_writes(self) -> "McpServerSettings":
+        """Reject blank trusted identities while writes are enabled."""
+        if not self.read_only and (
+            not self.project_id.strip() or not self.agent_id.strip()
+        ):
+            raise ValueError("project_id and agent_id must not be blank")
         return self
 
     @property

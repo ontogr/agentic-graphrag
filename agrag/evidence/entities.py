@@ -74,7 +74,7 @@ from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.search import reciprocal_rank_fusion
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
-from agrag.schema.errors import UnknownSchemaNameError
+from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.stored import require_stored_schema
 from agrag.vectordb.base import VectorStore
 
@@ -250,7 +250,13 @@ async def entity_search(  # noqa: PLR0911
     if not scope:
         return EntityResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
+    try:
+        schema = await require_stored_schema(store, timeout=timeout)
+    except StoredSchemaMissingError:
+        raise
+    except Exception:
+        _LOGGER.exception("Entity schema read failed")
+        return EntityResult(status=EvidenceSearchStatus.FAILED)
     entity_labels = _search_labels(schema, labels)
     try:
         resolved = await resolve_document_scope(store, scope, timeout=timeout)
@@ -683,7 +689,15 @@ async def explore_relationships(  # noqa: PLR0911
     if not scope:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
-    schema = await require_stored_schema(store, timeout=timeout)
+    try:
+        schema = await require_stored_schema(store, timeout=timeout)
+    except StoredSchemaMissingError:
+        raise
+    except Exception:
+        _LOGGER.exception("Exploration schema read failed")
+        return ExplorationResult(
+            status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
+        )
     types = _relation_types(schema, relation_types)
     try:
         resolved = await resolve_document_scope(store, scope, timeout=timeout)

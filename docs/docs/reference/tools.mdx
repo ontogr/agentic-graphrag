@@ -267,7 +267,7 @@ These MCP tools read graph state without writing or calling a model. They take n
 | `preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
 | `get_schema` | `format` | `agrag`, `json_schema`, `jsonld`, `shacl` | `agrag` | Returns `format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
 
-`get_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
+`get_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. Its Python counterpart is `candidate_patch` in `agrag.candidates.patch`, so the MCP name differs from the Python name. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
 
 ## Task and decision tools
 

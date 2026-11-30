@@ -249,14 +249,18 @@ class TaskLookup(BaseModel):
     Attributes:
         found: Whether a task with that name exists in the project.
         view: The resume view, or None when the task is not found.
-        task_id: The stored task id, or None when the task is not found. It
-            identifies the task a deletion approval applies to.
+        task_id: The stored task id, or None when the task is not found. The id
+            is derived from the name, so it is the same for a recreated task.
+        created_at: When the stored task was created, or None when the task is
+            not found. Together with ``task_id`` it identifies the task a
+            deletion approval applies to.
     """
 
     model_config = ConfigDict(frozen=True)
     found: bool
     view: TaskView | None = None
     task_id: str | None = None
+    created_at: datetime | None = None
 
 
 class EventPage(BaseModel):
