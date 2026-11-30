@@ -647,6 +647,39 @@ class TestClientModelWork:
         )
         assert int(rows[0]["total"]) >= 1
 
+    async def test_forced_refresh_keeps_rejected_reply_proposals(
+        self, env: _Env
+    ) -> None:
+        """A forced refresh retains proposals from a rejected client reply."""
+        graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5),
+        )
+        key = env.key("refresh-proposal")
+        text = f"Ada met Bob. {env.run}"
+        await graph.add(documents=[_document(key, text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        item = next(item for item in batch.items if env.run in str(item.input["text"]))
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"proposed_entities": [{"label": "Vendor", "text": "Bob"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        await graph.update(key, text=text, force=True)
+        rows = await env.store.execute_read(
+            f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk:Chunk) "
+            "WHERE chunk.text CONTAINS $run RETURN count(candidate) AS total",
+            {"run": env.run},
+        )
+        assert int(rows[0]["total"]) >= 1
+
     async def test_competing_answers_for_one_chunk_apply_once(self, env: _Env) -> None:
         """Two answers read as pending together: only one is applied."""
         embedder = _RecordingEmbedder()
