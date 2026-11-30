@@ -110,9 +110,12 @@ async def note_decision_read(
         return
     run_state.decisions_read.extend(new_ids)
     try:
-        await history.record_decision_reads(task_name, new_ids)
+        saved = await history.record_decision_reads(task_name, new_ids)
     except Exception as exc:  # noqa: BLE001 - a store error must flag the run
         run_state.fail_recording(f"decision reads: {exc!r}")
+        return
+    if not saved:
+        run_state.fail_recording(f"decision reads for {task_name}: not saved")
 
 
 async def _note_source_reads(
@@ -239,7 +242,7 @@ def make_core_tools(  # noqa: PLR0915
             if valid_ids:
                 await record_event_or_flag(
                     history,
-                    task_name or bound_task_name,
+                    bound_task_name or task_name,
                     run_state,
                     EventKind.NOTE,
                     name="fetched_evidence",

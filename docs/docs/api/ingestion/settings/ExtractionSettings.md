@@ -64,7 +64,7 @@ candidates_enabled: bool = True
 ## `client_work` \{#agrag-ingestion-settings-ExtractionSettings-client_work}
 
 ```python
-client_work: bool = Field(default=False, exclude=True)
+client_work: bool = False
 ```
 
 ## `dtype` \{#agrag-ingestion-settings-ExtractionSettings-dtype}

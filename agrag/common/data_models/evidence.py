@@ -425,12 +425,15 @@ class CitationVerdict(StrEnum):
             every fetched span.
         UNAVAILABLE: The id names a document outside the scope.
         MALFORMED: The id does not decode.
+        FAILED: The document scope could not be read, so the id could not be
+            checked.
     """
 
     VALID = "valid"
     NOT_FETCHED = "not_fetched"
     UNAVAILABLE = "unavailable"
     MALFORMED = "malformed"
+    FAILED = "failed"
 
 
 class CitationCheck(BaseModel):

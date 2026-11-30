@@ -20,6 +20,7 @@ from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._stage_context import StageContext
+from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import (
     apply_merge,
     compute_merge,
@@ -330,7 +331,12 @@ async def _rebuild_components(
         for left, right in batch.result.no_match_pairs
         if left in mention_to_entity and right in mention_to_entity
     ]
-    for decisions in decisions_by_component(batch.result.matches, mention_to_entity):
+    components = decisions_by_component(batch.result.matches, mention_to_entity)
+    if model_blocks and not components:
+        await write_model_blocks(
+            ctx.graph_store, model_blocks, pending_job_id=pending_job_id
+        )
+    for decisions in components:
         member_ids = {decision.entity_a_id for decision in decisions} | {
             decision.entity_b_id for decision in decisions
         }

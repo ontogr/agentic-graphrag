@@ -163,6 +163,33 @@ class TestInstallSkills:
         assert outside.read_text(encoding="utf-8") == "leave me alone\n"
         assert outside not in [change.path for change in changes]
 
+    def test_agents_folder_linked_to_claude_folder_removes_a_file_once(
+        self, tmp_path: Path
+    ) -> None:
+        """Two client folders that share one directory install each file once."""
+        source = tmp_path / "source"
+        skill = source / "agrag-mcp"
+        references = skill / "references"
+        references.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            "---\nname: agrag-mcp\ndescription: Skill.\n---\n\nBody.\n",
+            encoding="utf-8",
+        )
+        (references / "old.md").write_text("Old note.\n", encoding="utf-8")
+        project = tmp_path / "project"
+        shared = project / ".claude" / "skills"
+        shared.mkdir(parents=True)
+        (project / ".agents").mkdir()
+        (project / ".agents" / "skills").symlink_to(shared, target_is_directory=True)
+        install_skills(project, source=source)
+        (references / "old.md").unlink()
+
+        changes = install_skills(project, source=source)
+
+        assert not (shared / "agrag-mcp" / "references" / "old.md").exists()
+        removed = [change for change in changes if change.action == "removed"]
+        assert [change.path.name for change in removed] == ["old.md"]
+
     @pytest.mark.parametrize("victim_is_packaged", [False, True])
     def test_a_symlinked_record_cannot_overwrite_its_target(
         self, tmp_path: Path, victim_is_packaged: bool
@@ -189,6 +216,26 @@ class TestInstallSkills:
 
         assert victim.read_text(encoding="utf-8") == "leave me alone\n"
         assert not (project / ".agents" / "skills").exists()
+
+    @pytest.mark.parametrize(
+        "linked", [".claude", ".claude/skills", ".agents", ".agents/skills"]
+    )
+    def test_a_symlinked_client_folder_cannot_redirect_the_install(
+        self, tmp_path: Path, linked: str
+    ) -> None:
+        """A client folder linked outside the project is refused before any write."""
+        project = tmp_path / "project"
+        project.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        link = project / linked
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(ValueError, match="escapes"):
+            install_skills(project)
+
+        assert list(outside.iterdir()) == []
 
     def test_an_unsafe_packaged_path_prevents_every_write(self, tmp_path: Path) -> None:
         """An escaping file in one skill stops all writes, including earlier skills."""

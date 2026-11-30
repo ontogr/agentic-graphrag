@@ -148,10 +148,14 @@ current fetches. All checks and writes share one graph transaction.
 ## `reject_decision` \{#agrag-decisions-DecisionTraces-reject_decision}
 
 ```python
-reject_decision(decision_id:UUID, reason:str, *, request_id:str | None = None) -> RejectDecisionResult
+reject_decision(decision_id:UUID, reason:str, *, request_id:str | None = None, expected_revision:str | None = None) -> RejectDecisionResult
 ```
 
 Mark a decision rejected without changing its recorded conclusion.
+
+When an approved revision is supplied, it is checked against the decision
+inside the write transaction, so a decision changed after approval is not
+rejected under the old approval.
 
 ## `resolve_supports` \{#agrag-decisions-DecisionTraces-resolve_supports}
 

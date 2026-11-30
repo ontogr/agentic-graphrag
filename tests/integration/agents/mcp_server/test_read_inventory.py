@@ -1,5 +1,6 @@
 """Focused behavior tests for the MCP graph and schema read tools."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -33,6 +34,43 @@ async def _structured(
     result = await client.call_tool(name, arguments)
     assert not result.is_error, result.content
     return result.structured_content
+
+
+async def _seed_hidden_then_visible(
+    store: GraphStore,
+    *,
+    visible_chunk: UUID,
+    hidden_chunk: UUID,
+    relation: str,
+    time_property: str,
+) -> list[str]:
+    """Seed matches or blocks whose first pages are all outside the scope."""
+    ids: list[str] = []
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    for index in range(4):
+        edge_id = uuid4()
+        first, second = uuid4(), uuid4()
+        chunk = hidden_chunk if index < 3 else visible_chunk
+        decided_at = (base + timedelta(seconds=index)).isoformat()
+        await store.execute_write(
+            f"CREATE (a:_Node {{id: $first, name: 'a'}})-"
+            f"[m:{relation} {{id: $edge, active: true, comparator: 'exact', "
+            f"score: 1.0, source: 'model', reason: null, "
+            f"{time_property}: $at}}]->"
+            "(b:_Node {id: $second, name: 'b'}) "
+            "WITH a, b MATCH (chunk:Chunk {id: $chunk}) "
+            "CREATE (chunk)-[:MENTIONED_IN]->(a) "
+            "CREATE (chunk)-[:MENTIONED_IN]->(b)",
+            {
+                "first": str(first),
+                "second": str(second),
+                "edge": str(edge_id),
+                "at": decided_at,
+                "chunk": str(chunk),
+            },
+        )
+        ids.append(str(edge_id))
+    return ids
 
 
 class TestReadInventory:
@@ -170,6 +208,45 @@ class TestReadInventory:
         assert blocks == {"kind": "blocks", "result": []}
         assert refused.is_error is True
         assert "entity_id applies only to active matches" in str(refused.content)
+
+    async def test_list_matches_scans_past_hidden_rows(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Visible matches are returned even when earlier pages are hidden."""
+        store = evidence_env.store
+        visible = await _chunk_id(store, evidence_env.keep)
+        hidden = await _chunk_id(store, evidence_env.harbor)
+        match_ids = await _seed_hidden_then_visible(
+            store,
+            visible_chunk=visible,
+            hidden_chunk=hidden,
+            relation="MATCHES",
+            time_property="decided_at",
+        )
+        block_ids = await _seed_hidden_then_visible(
+            store,
+            visible_chunk=visible,
+            hidden_chunk=hidden,
+            relation="KEEP_APART",
+            time_property="created_at",
+        )
+        try:
+            async with Client(self._server(evidence_env)) as client:
+                matches = await _structured(client, "list_matches", {"limit": 2})
+                blocks = await _structured(
+                    client, "list_matches", {"kind": "blocks", "limit": 2}
+                )
+        finally:
+            await store.execute_write(
+                "MATCH ()-[m:MATCHES|KEEP_APART]->() WHERE m.id IN $ids DELETE m",
+                {"ids": match_ids + block_ids},
+            )
+            await store.execute_write(
+                "MATCH (n:_Node) WHERE n.name IN ['a', 'b'] DETACH DELETE n"
+            )
+
+        assert [row["id"] for row in matches["result"]] == [match_ids[-1]]
+        assert [row["id"] for row in blocks["result"]] == [block_ids[-1]]
 
     async def test_preview_communities_is_a_dry_run(
         self, evidence_env: EvidenceEnv

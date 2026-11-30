@@ -18,7 +18,7 @@ from agrag.schema.stored import read_stored_schema
 from agrag.vectordb.base import VectorStore
 
 
-NO_SCHEMA_MESSAGE = "the graph has no schema yet; call set_initial_schema first"
+NO_SCHEMA_MESSAGE = "the graph has no schema yet; call apply_schema_additions first"
 _ResultT = TypeVar("_ResultT")
 
 
@@ -61,7 +61,7 @@ class GraphSlot:
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
-        expect_absent: bool = False,
+        expected_fingerprint: str | None = None,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
 
@@ -69,17 +69,20 @@ class GraphSlot:
             schema: The schema to publish.
             replace_schema: Accept a change that removes or tightens the stored
                 schema. False refuses such a change.
-            expect_absent: Publish only while the store still has no schema.
-                A schema published by another writer fails the install.
+            expected_fingerprint: Fingerprint the stored schema must still have
+                when the publication commits. None checks the publication against
+                the schema the open observes.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
                 and replace_schema is false.
-            StaleSchemaError: expect_absent is true but a schema is stored.
+            StaleSchemaError: The stored schema is not the expected one.
         """
         async with self._lock:
             self._graph = await self._open(
-                schema, replace_schema=replace_schema, expect_absent=expect_absent
+                schema,
+                replace_schema=replace_schema,
+                expect_fingerprint=expected_fingerprint,
             )
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
@@ -113,12 +116,43 @@ class GraphSlot:
                     self._graph = None
             raise
 
+    async def dry_run(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
+        """Run a read-only action on a graph built from the stored schema.
+
+        The graph is not opened, so nothing is provisioned, published, or
+        recovered while the action runs.
+
+        Args:
+            action: The read to run. It receives an unopened graph for the
+                stored schema.
+
+        Returns:
+            The result of the action.
+
+        Raises:
+            ToolError: The graph has no stored schema yet.
+        """
+        stored = await read_stored_schema(self._store)
+        if stored is None:
+            raise ToolError(NO_SCHEMA_MESSAGE)
+        graph = Graph(
+            schema=stored,
+            graph_store=self._store,
+            embedder=self._embedder,
+            vector_store=self._vector_store,
+            extractor=self._extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            max_llm_pairs=0,
+        )
+        with no_llm_descriptions():
+            return await action(graph)
+
     async def _open(
         self,
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
-        expect_absent: bool = False,
+        expect_fingerprint: str | None = None,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
@@ -135,6 +169,6 @@ class GraphSlot:
                 extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
-                expect_absent=expect_absent,
+                expect_fingerprint=expect_fingerprint,
                 close_stores_on_error=False,
             )

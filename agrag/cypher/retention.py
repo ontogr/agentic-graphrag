@@ -59,6 +59,27 @@ def event_supports_query() -> str:
     )
 
 
+def begin_event_redaction_query() -> str:
+    """Mark an event redacted before its decision dependents are collected.
+
+    Setting the timestamp first makes event support checks refuse new decisions
+    that cite the event, so a decision written during redaction is included in
+    the dependents collected afterwards.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$event_id``,
+        ``$marker`` and ``$redacted_at``.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"project_id: $project_id}})-[:{_HAS_EVENT}]->"
+        f"(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, id: $event_id}}) "
+        "SET e.payload = $marker, "
+        "e.redacted_at = coalesce(e.redacted_at, $redacted_at), "
+        "e.redaction_pending = true RETURN e.id AS id"
+    )
+
+
 def begin_redaction_query(*, copy_set: str = "") -> str:
     """Mark an event redaction, clear its decisions and flag them for review.
 
@@ -129,6 +150,20 @@ def clear_redaction_query() -> str:
     )
 
 
+def lock_decisions_query() -> str:
+    """Take the write lock on decisions before their dependents are read.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$decision_ids``.
+    """
+    return (
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
+        "WHERE d.id IN $decision_ids "
+        "SET d.id = d.id RETURN count(d) AS locked"
+    )
+
+
 def dependent_decisions_query() -> str:
     """List decisions that cite one of the given decisions as a support."""
     return (
@@ -168,11 +203,21 @@ def decision_redaction_query() -> str:
     )
 
 
-def task_in_project_query() -> str:
-    """Find a task id by name inside the configured project."""
+def lock_task_in_project_query() -> str:
+    """Lock a task by name and return its stored id and creation time.
+
+    The no-op SET takes the task node's write lock until the transaction ends.
+    A concurrent delete or recreate of the task then waits instead of changing
+    the identity that was just checked.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$name``. Returns
+        ``id`` and ``created_at`` for the task, or no row when it is absent.
+    """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "project_id: $project_id, name: $name}) RETURN t.id AS id"
+        "project_id: $project_id, name: $name}) "
+        "SET t.id = t.id RETURN t.id AS id, t.created_at AS created_at"
     )
 
 

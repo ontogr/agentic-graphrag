@@ -714,6 +714,69 @@ class TestMcpScopeAttribution:
         assert hidden.structured_content["found"] is False
 
 
+class TestMcpReadOnlyAttribution:
+    """A read-only server delivers decisions without saving them to a task."""
+
+    async def test_read_only_decision_read_leaves_saved_ids_unchanged(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """Listing a task's decisions in read-only mode writes nothing."""
+        project_id, agent_id = history_identity
+        writable = McpServerSettings(
+            scope_document_keys=evidence_env.keep,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=False,
+        )
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), writable)
+        ) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "reader",
+                    "goal": "Review the log",
+                    "request_id": "reader-create",
+                },
+            )
+            await client.call_tool(
+                "record_event",
+                {
+                    "task_name": "reader",
+                    "kind": "note",
+                    "payload": "Keep the log",
+                    "request_id": "reader-note",
+                },
+            )
+            await client.call_tool(
+                "record_decision",
+                {
+                    "task_name": "reader",
+                    "choice_key": "reader-choice",
+                    "conclusion": "Keep the log.",
+                    "rationale": "The note says so.",
+                    "supports": [{"task_name": "reader", "seq": 1}],
+                    "assumptions": [],
+                    "open_questions": [],
+                    "request_id": "reader-decision",
+                },
+            )
+
+        read_only = writable.model_copy(update={"read_only": True})
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), read_only)
+        ) as client:
+            listed = await client.call_tool("list_decisions", {"task_name": "reader"})
+
+        assert listed.structured_content["page"]["decisions"]
+        saved = await evidence_env.store.execute_read(
+            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "name: 'reader'}) RETURN t.read_decision_ids AS ids",
+            {"project_id": project_id},
+        )
+        assert saved[0]["ids"] == []
+
+
 class TestMcpDestructiveConfirmation:
     """A destructive call changes state only with a current, single-use approval."""
 
@@ -1145,3 +1208,57 @@ class TestClientWorkTools:
         assert result.is_error is True
         text = " ".join(str(block.text) for block in result.content if block)
         assert "20" in text
+    async def test_delete_task_token_does_not_delete_a_recreated_task(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A token approved for one task never deletes a later task with its name."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        goal = "Hold the same goal"
+
+        async with Client(server) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "delete-target",
+                    "goal": goal,
+                    "request_id": "create-original",
+                },
+            )
+            arguments = {
+                "task_name": "delete-target",
+                "request_id": "delete-with-token",
+            }
+            preview = await client.call_tool("delete_task", arguments)
+            token = preview.structured_content["confirmation_token"]
+
+            removal = {
+                "task_name": "delete-target",
+                "request_id": "remove-original",
+            }
+            removed = await client.call_tool("delete_task", removal)
+            removed_token = removed.structured_content["confirmation_token"]
+            assert (
+                await client.call_tool(
+                    "delete_task", {**removal, "confirmation_token": removed_token}
+                )
+            ).structured_content["recorded"] is True
+
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "delete-target",
+                    "goal": goal,
+                    "request_id": "create-replacement",
+                },
+            )
+            reused = await client.call_tool(
+                "delete_task", {**arguments, "confirmation_token": token}
+            )
+            after = await client.call_tool("get_task", {"task_name": "delete-target"})
+
+        assert reused.is_error is True
+        assert after.structured_content["found"] is True

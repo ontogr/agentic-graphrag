@@ -1,0 +1,16 @@
+Notice: FinanceBench planted-error cases
+
+full-subset.json holds ten cases on FinanceBench questions. Each case names a question
+id, the correct value with its aliases, and a wrong value. The question ids and correct
+values come from the FinanceBench annotations. The wrong values, aliases, conclusions
+and rationales were written for this benchmark.
+
+Source: FinanceBench, published by Patronus AI, at
+https://huggingface.co/datasets/PatronusAI/financebench and
+https://github.com/patronus-ai/financebench. The question ids and correct values match
+the commit pinned in benchmarks/datasets/financial.py.
+
+Licence: the Hugging Face dataset card states CC-BY-NC-4.0. The correct values and
+aliases keep that licence and it forbids commercial use. This folder is not covered by
+the Apache-2.0 licence of the agrag repository. Run traces that include these cases
+follow the terms listed in benchmarks/results/NOTICE.

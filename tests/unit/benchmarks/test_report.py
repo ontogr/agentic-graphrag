@@ -117,10 +117,10 @@ class TestReport:
             upstream={"revision": "abc123def4567890"},
         )
 
-        row = _rows(report([record]))[0]
+        cell = _cells(report([record]))[0]
 
-        assert "fake" in row
-        assert "abc123def456" in row
+        assert cell["dataset"] == "fake"
+        assert cell["revision"] == "abc123def456"
 
     async def test_keeps_dataset_revisions_apart(self, tmp_path):
         """Two revisions of the same dataset are different rows."""

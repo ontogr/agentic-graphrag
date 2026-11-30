@@ -289,6 +289,7 @@ class _Run:
                 "the document mixes units with text offsets and units with none"
             )
         self._is_text = bool(units) and all(offsets)
+        self._text = document.text
         self._sections = document.sections
         self._version = version_id(document)
         self._content_hash = document.content_hash
@@ -495,9 +496,6 @@ class _Run:
         if not pieces:
             return
         text = _SEPARATOR.join(piece.text for piece in pieces)
-        body_text = _SEPARATOR.join(
-            piece.text for piece in pieces if not piece.is_heading
-        )
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
@@ -505,9 +503,15 @@ class _Run:
             if not starts or not ends:
                 raise ChunkingError("a text chunk holds no text offsets")
             provenance = TextProvenance(char_start=min(starts), char_end=max(ends))
+            # The source slice keeps any heading that sits between two pieces, so
+            # the body length matches the offsets and fetch can slice it.
+            body_text = self._text[provenance.char_start : provenance.char_end]
         else:
             provenance = PageProvenance(
                 page_spans=_by_page([span for piece in pieces for span in piece.pages])
+            )
+            body_text = _SEPARATOR.join(
+                piece.text for piece in pieces if not piece.is_heading
             )
         covered = sorted({piece.section for piece in pieces if not piece.is_heading})
         self._emit(text, provenance, covered, pieces[0].position, body_text=body_text)

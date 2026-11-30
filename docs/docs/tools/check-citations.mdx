@@ -29,6 +29,7 @@ Run the check before you return an answer that cites evidence. The check is mech
 | `not_fetched` | The id is in scope and was not fetched, or its range reaches past every fetched span. A chunk id must equal a fetched id. |
 | `unavailable` | The id names a document outside the scope, even when the caller fetched it earlier. |
 | `malformed` | The string does not decode. |
+| `failed` | The document scope could not be read, so the check could not run for this id. Retry the check. |
 
 Pass only ids whose fetch returned `ok`. An id from a `partial` or `truncated` outcome names more text than the caller received, so it is not citable.
 

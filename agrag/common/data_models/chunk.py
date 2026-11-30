@@ -58,9 +58,9 @@ class Chunk(DataPoint):
             still names the text it came from.
         index: The position of the chunk within its document, from 0.
         text: The chunk text, including any headings placed inline.
-        body_text: The text aligned to the provenance offsets. It omits headings
-            that are part of ``text``. Defaults to ``text`` when no heading was
-            placed inline.
+        body_text: The text aligned to the provenance offsets. It includes any
+            heading that falls inside that range and omits headings placed before
+            it. Defaults to ``text`` when no heading was placed inline.
         provenance: The location of this chunk in its source. A text source gives
             character offsets. A source with page layout gives pages and boxes, and
             a source with neither gives no page spans.
