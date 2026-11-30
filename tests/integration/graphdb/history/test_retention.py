@@ -730,6 +730,7 @@ class TestHistoryRetention:
         assert replayed.decision.conclusion == ""
         assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
 
+    @pytest.mark.neo4j_only
     async def test_decision_holding_an_event_lock_cannot_escape_redaction(
         self, store: GraphStore, project
     ):
