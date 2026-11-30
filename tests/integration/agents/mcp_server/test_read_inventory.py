@@ -193,6 +193,41 @@ class TestReadInventory:
                 {"ids": [str(record.id) for record in records]},
             )
 
+    async def test_get_candidate_patch_includes_all_approved_groups(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Include approved groups beyond the first page."""
+        token = uuid4().hex[:10]
+        await publish_fixture_schema(
+            evidence_env.store,
+            GraphSchema(name="mcp-patch-pages", version="1", entities=[], relations=[]),
+        )
+        chunk_id = await _chunk_id(evidence_env.store, evidence_env.keep)
+        records = [
+            CandidateRecord(
+                kind="entity",
+                label=f"Page{token}{index}",
+                text=f"page {token} {index}",
+                reason="entity_band",
+                chunk_id=chunk_id,
+                state="approved",
+                count=3,
+            )
+            for index in range(501)
+        ]
+        await evidence_env.store.upsert_candidates(records)
+        try:
+            async with Client(
+                self._server(evidence_env, max_response_chars=1000000)
+            ) as client:
+                patch = await _structured(client, "get_candidate_patch", {})
+            assert set(patch["candidate_ids"]) == {str(record.id) for record in records}
+        finally:
+            await evidence_env.store.execute_write(
+                "MATCH (c:Candidate) WHERE c.id IN $ids DETACH DELETE c",
+                {"ids": [str(record.id) for record in records]},
+            )
+
     async def test_list_matches_keeps_only_visible_endpoints(
         self, evidence_env: EvidenceEnv
     ) -> None:
