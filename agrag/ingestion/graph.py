@@ -1821,6 +1821,7 @@ class Graph:
                 job_id=job_id,
                 deferred=deferred,
                 candidates=merged.candidates,
+                rebuilt_components=components,
                 reuse_chunks=True,
                 llm_enabled=False,
                 write_candidates=self.extraction_settings.candidates_enabled,

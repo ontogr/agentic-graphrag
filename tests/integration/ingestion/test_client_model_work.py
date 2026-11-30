@@ -407,6 +407,59 @@ class TestClientModelWork:
         assert states[0]["state"] == "applied"
         assert "Ada" in await _names(env)
 
+    async def test_submission_rebuilds_extended_resolved_group(self, env: _Env) -> None:
+        """A submitted match replaces the old resolved node for its group."""
+        initial_graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor(
+                {"first": (env.person, "Quasar"), "second": (env.person, "Quasars")},
+                confidence=0.5,
+            ),
+            settings=ExtractionSettings(mode="gliner", client_work=False),
+        )
+        await initial_graph.add(
+            documents=[_document(env.key("matched"), f"first second. {env.run}")]
+        )
+
+        graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor({"bob": (env.person, "Bob")}, confidence=0.5),
+        )
+        await graph.add(
+            documents=[_document(env.key("extend"), f"Bob met Quasarr. {env.run}")]
+        )
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Quasarr"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        rows = await env.store.execute_read(
+            f"MATCH (e:{env.person})-[:RESOLVED_AS]->(r:ResolvedEntity) "
+            "WHERE e.name IN $names "
+            "RETURN collect(DISTINCT e.name) AS names, "
+            "collect(DISTINCT e.id) AS entity_ids",
+            {"names": ["Quasar", "Quasars", "Quasarr"]},
+        )
+        assert len(rows) == 1
+        assert set(rows[0]["names"]) == {"Quasar", "Quasars", "Quasarr"}
+        resolved = await env.store.execute_read(
+            "MATCH (r:ResolvedEntity) "
+            "WHERE any(id IN r.member_ids WHERE id IN $entity_ids) "
+            "RETURN r.id AS id",
+            {"entity_ids": rows[0]["entity_ids"]},
+        )
+        assert len(resolved) == 1
+
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""
         store = build_test_store()
