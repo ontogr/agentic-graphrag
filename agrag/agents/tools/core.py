@@ -220,7 +220,7 @@ def make_core_tools(  # noqa: PLR0915
             if valid_ids:
                 await record_event_or_flag(
                     history,
-                    task_name or bound_task_name,
+                    bound_task_name or task_name,
                     run_state,
                     EventKind.NOTE,
                     name="fetched_evidence",
