@@ -13,6 +13,7 @@ import pytest
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.navigation import NavigationRelation
 from agrag.evidence import (
+    check_citations,
     entity_search,
     explore_relationships,
     fetch_evidence,
@@ -146,3 +147,15 @@ class TestScopeReadFailure:
         )
 
         assert result.status == "failed"
+
+    async def test_citation_check_returns_failed_verdicts(
+        self, failing_scope_read: tuple[EvidenceEnv, str]
+    ) -> None:
+        """A citation check reports a failed verdict for each cited id."""
+        env, evidence_id = failing_scope_read
+
+        result = await check_citations(
+            env.store, [evidence_id], [evidence_id], scope=frozenset({env.keep})
+        )
+
+        assert [check.verdict for check in result.checks] == ["failed"]
