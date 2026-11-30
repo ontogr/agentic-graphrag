@@ -914,7 +914,7 @@ class TestHistoryRetention:
             _wrapped_transactions(
                 deletion_store,
                 lambda tx: _PausedTransaction(
-                    tx, reached=reached, release=release, pause_on_write=2
+                    tx, reached=reached, release=release, pause_on_write=1
                 ),
             ),
         ):
@@ -945,3 +945,40 @@ class TestHistoryRetention:
         assert not replayed.recorded
         assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
         assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)
+
+    @pytest.mark.neo4j_only
+    async def test_approved_delete_spares_a_task_recreated_mid_delete(
+        self, store: GraphStore, project
+    ):
+        """A delete approved for one task never removes its same-named successor."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("swapped", "approved work")
+        approved = await tasks.get_task("swapped")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as deletion_store,
+            _wrapped_transactions(
+                deletion_store,
+                lambda tx: _PausedTransaction(tx, reached=reached, release=release),
+            ),
+        ):
+            deletion = asyncio.create_task(
+                HistoryRetention(deletion_store, project, "agent").delete_task(
+                    "swapped",
+                    expected_task_id=approved.task_id,
+                    expected_created_at=approved.created_at,
+                )
+            )
+            await asyncio.wait_for(reached.wait(), timeout=30)
+            await HistoryRetention(store, project, "agent").delete_task("swapped")
+            await tasks.create_task("swapped", "approved work")
+            release.set()
+            result = await asyncio.wait_for(deletion, timeout=30)
+
+        after = await tasks.get_task("swapped")
+
+        assert not result.recorded
+        assert result.error is RetentionErrorCode.REVISION_CHANGED
+        assert after.found

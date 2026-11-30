@@ -30,6 +30,7 @@ from agrag.common.data_models.task import (
     StepKind,
     StepResultBasis,
     StepState,
+    TaskLookup,
 )
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
@@ -525,12 +526,13 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
 
         async def apply(revision: str) -> RetentionResult:
-            task_id = json.loads(revision).get("task_id")
+            approved = TaskLookup.model_validate_json(revision)
             return await retention.delete_task(
                 task_name,
                 include_decisions=include_decisions,
                 request_id=request_id,
-                expected_task_id=task_id,
+                expected_task_id=approved.task_id,
+                expected_created_at=approved.created_at,
             )
 
         return await run_destructive(
