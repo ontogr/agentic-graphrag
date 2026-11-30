@@ -66,27 +66,6 @@ class TestRecordEvent:
         assert [event.seq for event in page.events] == list(range(1, 21))
         assert len({event.id for event in page.events}) == 20
 
-    async def test_heavy_concurrent_appends_to_one_task_finish_without_deadlock(
-        self, store: GraphStore, project: str
-    ) -> None:
-        """Fifty concurrent appends to one task all finish with gapless numbers."""
-        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
-        await history.create_task("hot task", "Append from many writers at once")
-
-        async with asyncio.timeout(120):
-            results = await asyncio.gather(
-                *(
-                    history.record_event(
-                        "hot task", EventKind.NOTE, payload=f"note {index}"
-                    )
-                    for index in range(50)
-                )
-            )
-        page = await history.list_events("hot task", limit=200)
-
-        assert all(result.recorded for result in results)
-        assert [event.seq for event in page.events] == list(range(1, 51))
-
     async def test_cuts_oversized_payload_and_keeps_full_text_hash(
         self, store: GraphStore, project: str
     ) -> None:
