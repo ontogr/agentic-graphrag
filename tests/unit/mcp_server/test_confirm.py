@@ -53,6 +53,7 @@ def _context(session: Any) -> Any:
         elicitation=ElicitationCapability(form=FormElicitationCapability())
     )
     return SimpleNamespace(
+        request_id="test-request",
         client_capabilities=capabilities,
         request_context=SimpleNamespace(lifespan_context=session),
     )
