@@ -60,7 +60,7 @@ Enterprise knowledge already has a defined structure. Platforms such as Palantir
 - **Graph creation:** Each entity type becomes a node label, and a type with parents also carries the labels of its parents. Relations become typed relationships between the allowed pairs, and each label gets its own indexes.
 - **Retrieval:** Entity search and relationship exploration read the schema stored in the graph. They search and follow only the labels and relation types it declares. Each entity shows its own type, or the nearest declared parent.
 - **Agents:** The built-in agent and any MCP client use the same labels and relation types, and every entity they get back carries its schema label and properties.
-- **Change:** Anything the models find outside the schema is saved as a candidate with links to its source passages. Approving one returns a schema patch to apply.
+- **Change:** The models can propose entity and relation types that your schema does not declare. A proposal that appears in its source passage is saved as a candidate with a link to that passage. Approving one returns a schema patch to apply.
 
 #### Ontologies
 
@@ -91,7 +91,7 @@ Each entity type and relation, with the pairs it joins, is defined in the [defau
 Extraction reads each chunk and returns typed entities and the relationships between them, all declared in your schema.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction.svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction.svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
 </p>
 
 - **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `gliner` (local model only), `hybrid` (the default), or `llm` (LLM only).

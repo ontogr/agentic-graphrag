@@ -21,7 +21,7 @@ text. Relation endpoints need an entity id or unresolved text.
 - [**text**](#agrag-common-data_models-candidate-CandidateRecord-text) (<code>str</code>) – Entity surface text or property value. Empty for relations.
 - [**source_text**](#agrag-common-data_models-candidate-CandidateRecord-source_text) (<code>str | None</code>) – Unresolved source endpoint or property holder text.
 - [**target_text**](#agrag-common-data_models-candidate-CandidateRecord-target_text) (<code>str | None</code>) – Unresolved target endpoint text.
-- [**confidence**](#agrag-common-data_models-candidate-CandidateRecord-confidence) (<code>float</code>) – Extractor score from 0 to 1. Use 0 for an unscored item.
+- [**confidence**](#agrag-common-data_models-candidate-CandidateRecord-confidence) (<code>float | None</code>) – Extractor score from 0 to 1, or None when none exists.
 - [**reason**](#agrag-common-data_models-candidate-CandidateRecord-reason) (<code>[CandidateReason](CandidateReason.md)</code>) – Why the extractor rejected the item.
 - [**chunk_id**](#agrag-common-data_models-candidate-CandidateRecord-chunk_id) (<code>UUID</code>) – Evidence chunk id.
 - [**source_entity_id**](#agrag-common-data_models-candidate-CandidateRecord-source_entity_id) (<code>UUID | None</code>) – Source endpoint or property holder, when resolved.
@@ -41,7 +41,7 @@ chunk_id: UUID
 ## `confidence` \{#agrag-common-data_models-candidate-CandidateRecord-confidence}
 
 ```python
-confidence: float = Field(ge=0.0, le=1.0)
+confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 ```
 
 ## `count` \{#agrag-common-data_models-candidate-CandidateRecord-count}
