@@ -260,6 +260,7 @@ class TestHistoryRetention:
             "notes", EventKind.NOTE, payload="private text", request_id="event-1"
         )
         assert replayed_event.event.payload == "[REDACTED]"
+        assert replayed_event.event.redacted_at == exact.event.redacted_at
         assert str(decision.decision.id) in result.affected_decision_ids
         current = await DecisionTraces(
             store, project_id=project, agent_id="agent"
@@ -818,6 +819,86 @@ class TestHistoryRetention:
         assert after.decision.conclusion == ""
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
+
+    async def test_decision_citing_an_affected_decision_cannot_escape_redaction(
+        self, store: GraphStore, project
+    ):
+        """A decision citing an affected decision keeps none of the removed text."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("source", "source work")
+        await tasks.create_task("consumer", "consumer work")
+        event = await tasks.record_event(
+            "source", EventKind.NOTE, payload="PARENT-PAYLOAD"
+        )
+        history = DecisionTraces(store, project_id=project, agent_id="agent")
+        parent = await history.record_decision(
+            "consumer",
+            "parent",
+            "PARENT-CONCLUSION",
+            "reason",
+            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        )
+        assert parent.decision is not None
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as redaction_store,
+            _wrapped_transactions(
+                redaction_store,
+                lambda tx: _PausedBeforeQueryTransaction(
+                    tx,
+                    reached=reached,
+                    release=release,
+                    fragment="SET d.conclusion = ''",
+                ),
+            ),
+        ):
+            redaction = asyncio.create_task(
+                HistoryRetention(redaction_store, project, "agent").redact_event(
+                    str(event.event.id)
+                )
+            )
+            await reached.wait()
+            citing = asyncio.create_task(
+                history.record_decision(
+                    "consumer",
+                    "citing",
+                    "CITING-CONCLUSION",
+                    "reason",
+                    supports=[
+                        DecisionSupportInput(decision_id=str(parent.decision.id))
+                    ],
+                    request_id="citing-decision",
+                )
+            )
+            # A citation that waits for the redaction lock stays blocked here.
+            # Release redaction once that wait is visible.
+            await asyncio.wait({citing}, timeout=2.0)
+            release.set()
+            result = await redaction
+            await citing
+
+        decision_rows = await store.execute_read(
+            "MATCH (d:Decision {project_id: $project_id}) "
+            "RETURN d.conclusion AS conclusion",
+            {"project_id": project},
+        )
+        request_rows = await store.execute_read(
+            "MATCH (r:Request {project_id: $project_id}) "
+            "RETURN r.result_json AS result_json",
+            {"project_id": project},
+        )
+
+        assert result.recorded
+        assert str(parent.decision.id) in result.affected_decision_ids
+        assert all(
+            "CITING-CONCLUSION" not in row["conclusion"] for row in decision_rows
+        )
+        assert all(
+            "CITING-CONCLUSION" not in (row["result_json"] or "")
+            for row in request_rows
+        )
 
     async def test_event_recorded_during_deletion_cannot_be_replayed(
         self, store: GraphStore, project
