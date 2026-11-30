@@ -1239,6 +1239,23 @@ class TestMcpRetentionTools:
 class TestClientWorkTools:
     """The pending-work tools report correctable errors to the client."""
 
+    async def test_list_does_not_create_indexes(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Listing pending work leaves missing indexes untouched."""
+        indexes = await evidence_env.store.list_indexes()
+        index = next(i for i in indexes if i.type == "FULLTEXT" and "Chunk" in i.labels)
+        await evidence_env.store.execute_write(f"DROP INDEX `{index.name}`")
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+        assert result.is_error is False
+        assert index.name not in {
+            i.name for i in await evidence_env.store.list_indexes()
+        }
+
     async def test_list_refuses_unknown_kind(self, evidence_env: EvidenceEnv) -> None:
         """An unknown kind names the kinds the tool accepts."""
         server = build_server(

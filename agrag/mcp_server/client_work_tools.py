@@ -91,7 +91,7 @@ def register_client_work_tools(
         default, maximum = _LIMITS[parsed]
         del default
         effective = min(limit, maximum)
-        batch = await slot.write(
+        batch = await slot.dry_run(
             lambda graph: graph.list_pending_work(parsed, limit=effective)
         )
         return bounded_value(settings.max_response_chars, batch)
