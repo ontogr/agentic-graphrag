@@ -12,6 +12,7 @@ from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
+from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
@@ -33,7 +34,9 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge, no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
+from agrag.ingestion.vector_sync import VectorSync
 from tests.integration._backend import build_test_store
+from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.ingestion.test_schema_change_update import (
     _document,
     _KeywordExtractor,
@@ -896,6 +899,112 @@ class TestClientEnrichmentWork:
             assert outcome.errors == []
             assert await list_pending_descriptions(store, limit=10) == []
         finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_applied_report_reaches_the_external_vector_store(self) -> None:
+        """A client report is also written to the external community vectors."""
+        store = build_test_store()
+        await store.connect()
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.COMMUNITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
+        sync = VectorSync(
+            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
+        )
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+            embedding=[0.9] * FAKE_EMBEDDING_DIMENSIONS,
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            outcome = await apply_community_report(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={
+                    "title": "A new report",
+                    "summary": "Ada works here",
+                    "rating": 5.0,
+                    "rating_explanation": "small group",
+                    "findings": [],
+                },
+                embedder=_FixedEmbedder(),
+                schema=schema,
+                vector_sync=sync,
+            )
+            assert outcome["status"] == "applied"
+            hits = await vector_store.search(
+                VectorKind.COMMUNITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
+            )
+            assert community.id in [hit.id for hit in hits]
+        finally:
+            await vector_store.delete_collection(VectorKind.COMMUNITY)
+            await vector_store.close()
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_applied_description_reaches_the_external_vector_store(
+        self,
+    ) -> None:
+        """A client summary is also written to the external entity vectors."""
+        store = build_test_store()
+        await store.connect()
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.ENTITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
+        sync = VectorSync(
+            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
+        )
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            items = await list_pending_descriptions(store, limit=10)
+            outcome = await apply_description_summary(
+                store,
+                item_id=items[0]["item_id"],
+                content_version=items[0]["content_version"],
+                output={"description": "Acme builds things"},
+                embedder=_FixedEmbedder(),
+                vector_sync=sync,
+            )
+            assert outcome["status"] == "applied"
+            hits = await vector_store.search(
+                VectorKind.ENTITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
+            )
+            assert entity.id in [hit.id for hit in hits]
+        finally:
+            await vector_store.delete_collection(VectorKind.ENTITY)
+            await vector_store.close()
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 

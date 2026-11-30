@@ -9,6 +9,7 @@ from agrag.common.data_models.client_enrichment import (
     ItemStatus,
     PendingItem,
 )
+from agrag.common.data_models.vector_record import VectorKind, VectorTarget
 from agrag.common.fingerprint import fingerprint_of
 from agrag.cypher.client_enrichment import (
     apply_description_summary_query,
@@ -18,6 +19,7 @@ from agrag.cypher.client_enrichment import (
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
+from agrag.ingestion.vector_sync import VectorSync
 
 
 class DescriptionResult(BaseModel):
@@ -78,6 +80,7 @@ async def apply_description_summary(  # noqa: PLR0911
     content_version: str,
     output: object,
     embedder: Embedder,
+    vector_sync: VectorSync | None = None,
 ) -> ItemOutcome:
     """Apply a summary against its exact sources, then re-embed the entity.
 
@@ -87,6 +90,8 @@ async def apply_description_summary(  # noqa: PLR0911
         content_version: Version the client saw when it listed the item.
         output: The client's result, validated here before any write.
         embedder: Local embedder used for the refreshed embedding text.
+        vector_sync: Mirrors the applied summary into the external vector store
+            when set.
 
     Returns:
         The durable outcome for this item.
@@ -148,4 +153,12 @@ async def apply_description_summary(  # noqa: PLR0911
         return _outcome(
             item_id, ItemStatus.STALE, "the summary was applied concurrently"
         )
+    if vector_sync is not None:
+        failures = await vector_sync.sync_committed(
+            [VectorTarget(kind=VectorKind.ENTITY, id=UUID(item_id))]
+        )
+        if failures:
+            raise RuntimeError(
+                f"external vector sync failed: {failures[0].error_message}"
+            )
     return _outcome(item_id, ItemStatus.APPLIED)

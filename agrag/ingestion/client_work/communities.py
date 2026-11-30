@@ -13,6 +13,7 @@ from agrag.common.data_models.client_enrichment import (
 )
 from agrag.common.data_models.community import Community
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.vector_record import VectorKind, VectorTarget
 from agrag.common.fingerprint import fingerprint_of
 from agrag.cypher.client_enrichment import (
     apply_community_report_query,
@@ -30,6 +31,7 @@ from agrag.ingestion.community import (
     embed_communities,
     fetch_relation_edges,
 )
+from agrag.ingestion.vector_sync import VectorSync
 
 
 class CommunityReportResult(BaseModel):
@@ -141,6 +143,7 @@ async def apply_community_report(  # noqa: PLR0911
     output: object,
     embedder: Embedder,
     schema: GraphSchema,
+    vector_sync: VectorSync | None = None,
 ) -> ItemOutcome:
     """Apply one client report and refresh the community embedding.
 
@@ -151,6 +154,8 @@ async def apply_community_report(  # noqa: PLR0911
         output: The client's result, validated here before any write.
         embedder: Local embedder used for the refreshed report text.
         schema: Active schema, used to rebuild the report's type context.
+        vector_sync: Mirrors the applied report into the external vector store
+            when set.
 
     Returns:
         The durable outcome for this item.
@@ -221,4 +226,12 @@ async def apply_community_report(  # noqa: PLR0911
         return _outcome(
             item_id, ItemStatus.STALE, "the report was applied concurrently"
         )
+    if vector_sync is not None:
+        failures = await vector_sync.sync_committed(
+            [VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))]
+        )
+        if failures:
+            raise RuntimeError(
+                f"external vector sync failed: {failures[0].error_message}"
+            )
     return _outcome(item_id, ItemStatus.APPLIED)

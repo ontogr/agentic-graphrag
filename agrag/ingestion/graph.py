@@ -1793,6 +1793,7 @@ class Graph:
                 output=result.output,
                 schema=self._schema,
                 embedder=self._embedder,
+                vector_sync=self._vector_sync,
             )
             status = outcome["status"]
             if status is ItemStatus.APPLIED:
