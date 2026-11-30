@@ -16,6 +16,10 @@ from agrag.common.data_models.provenance import PageProvenance, TextProvenance
 # The fixed system label every Chunk node is written with.
 CHUNK_LABEL = "Chunk"
 
+# The properties the chunk full-text index covers. Heading words reach search
+# through ``heading_text`` even when a heading stays out of the chunk body.
+CHUNK_FULLTEXT_PROPERTIES: tuple[str, ...] = ("text", "heading_text")
+
 
 def _clean_heading(heading: str) -> str:
     """Make a heading safe to place in a prompt line."""
@@ -35,7 +39,10 @@ class Chunk(DataPoint):
             stays on the chunk after the document changes, so a superseded chunk
             still names the text it came from.
         index: The position of the chunk within its document, from 0.
-        text: The chunk text.
+        text: The chunk text, including any headings placed inline.
+        body_text: The text aligned to the provenance offsets. It includes any
+            heading that falls inside that range and omits headings placed before
+            it. Defaults to ``text`` when no heading was placed inline.
         provenance: The location of this chunk in its source. A text source gives
             character offsets. A source with page layout gives pages and boxes, and
             a source with neither gives no page spans.
@@ -60,6 +67,7 @@ class Chunk(DataPoint):
     content_hash: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     index: int = 0
     text: str
+    body_text: str = ""
     provenance: TextProvenance | PageProvenance = Field(discriminator="kind")
     heading_path: list[str] = Field(default_factory=list)
     content_kind: Literal["text", "table"] = "text"
@@ -69,6 +77,13 @@ class Chunk(DataPoint):
     extraction_fingerprint: str | None = None
     embedding: list[float] | None = None
     section_ids: list[UUID] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_body_text(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("body_text"):
+            return {**data, "body_text": data.get("text", "")}
+        return data
 
     @model_validator(mode="after")
     def _check_section_refs(self) -> "Chunk":
@@ -121,13 +136,29 @@ class Chunk(DataPoint):
 
     @property
     def contextual_text(self) -> str:
-        """The text with its heading path above it, for embedding.
+        """The text with its heading path above it, for embedding and reranking.
 
-        The stored text and its offsets do not change. A chunk with no heading path
-        returns its text.
+        A chunk whose body already carries the headings returns its text unchanged.
+        Heading context is added only when headings live in metadata, as with a
+        table or a heading too long to fit in the body. When only outer headings
+        are missing, they go above the text. When a heading is missing below an
+        inline one, the whole path goes above the text to keep its order. Offsets
+        do not change.
         """
-        label = self.section_label()
-        return self.text if label is None else f"{label}\n\n{self.text}"
+        headings = self.heading_path
+        if headings and self.body_text != self.text:
+            padded_text = f"\n\n{self.text}\n\n"
+            missing = [
+                heading
+                for heading in headings
+                if f"\n\n{heading}\n\n" not in padded_text
+            ]
+            if missing == headings[: len(missing)]:
+                headings = missing
+        if not headings:
+            return self.text
+        label = " > ".join(_clean_heading(heading) for heading in headings)
+        return f"{label}\n\n{self.text}"
 
     def section_label(self) -> str | None:
         """Return the heading path as one line, or ``None`` when the path is empty.
@@ -162,7 +193,9 @@ class Chunk(DataPoint):
             "content_kind": self.content_kind,
             "created_at": self.created_at.isoformat(),
         }
-        if isinstance(self.provenance, TextProvenance) and len(self.text) == (
+        if self.body_text != self.text:
+            properties["body_text"] = self.body_text
+        if isinstance(self.provenance, TextProvenance) and len(self.body_text) == (
             self.provenance.char_end - self.provenance.char_start
         ):
             properties["char_start"] = self.provenance.char_start
@@ -177,6 +210,9 @@ class Chunk(DataPoint):
             properties["extraction_fingerprint"] = self.extraction_fingerprint
         if self.section_ids:
             properties["section_ids"] = [str(i) for i in self.section_ids]
+        label = self.section_label()
+        if label is not None:
+            properties["heading_text"] = label
         if self.embedding is not None:
             properties["embedding"] = self.embedding
         return NodeRecord(id=self.id, labels=[CHUNK_LABEL], properties=properties)

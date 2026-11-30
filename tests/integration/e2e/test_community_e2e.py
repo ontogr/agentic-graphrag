@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from dotenv import load_dotenv
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
@@ -267,7 +267,9 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
         )
     for lbl in (person_label, org_label):
         await store.ensure_fulltext_index(label=lbl, properties=["name"])
-    await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+    await store.ensure_fulltext_index(
+        label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+    )
     await await_indexes(store)
     await publish_fixture_schema(store, schema)
     # Seed two 3-node stars (2 persons + 1 org each), 4 relations.

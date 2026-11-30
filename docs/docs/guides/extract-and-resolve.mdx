@@ -63,7 +63,7 @@ To record what the extractor does, pass a `tracer` to it. See [Trace an agent ru
 
 ## Give the model the section heading
 
-When a chunk has a heading path, `BAMLExtractor` sends it as a separate `section` line above the text block, for example `Guide > Setup`. The prompt says that the line is context only. `BAMLExtractor` looks for each name in the chunk text only. It drops a name that appears only in the heading. Set `include_heading_path=False` to turn this off:
+When a chunk has a heading path, `BAMLExtractor` sends it as a separate `section` line above the text block, for example `Guide > Setup`. The prompt says that the line is context only. `BAMLExtractor` looks for each name in the chunk text only. A heading that leads the chunk is part of that text, so a name in it can be found. A heading kept only in `heading_path`, as above a table, is not searched. Set `include_heading_path=False` to turn this off:
 
 {/* pmd-metadata: fixture:llm_env */}
 

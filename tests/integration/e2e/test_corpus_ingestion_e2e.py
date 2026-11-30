@@ -27,7 +27,7 @@ from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
@@ -251,7 +251,9 @@ async def env(tmp_path: Path) -> AsyncGenerator[_Env, None]:
         )
     # The store is built directly, so the Chunk full-text index the lexical
     # leg needs is created here rather than by Graph.open.
-    await store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+    await store.ensure_fulltext_index(
+        label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+    )
     await await_indexes(store)
     graph = Graph(
         schema=schema,

@@ -26,6 +26,7 @@ from agrag.common.data_models.document import (
 from agrag.common.data_models.evidence import EvidenceKind, EvidenceReference
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.provenance import BoundingBox, PageSpan
 from agrag.embedding.base import Embedder
 from agrag.evidence.ids import encode_evidence_id
 from agrag.ingestion.extract import Extractor
@@ -252,4 +253,84 @@ def make_headed_document(key: str) -> Document:
         char_count=len(HEADED_TEXT),
         line_count=HEADED_TEXT.count("\n") + 1,
         sections=[section],
+    )
+
+
+def make_table_document(key: str, heading: str, rows: list[list[str]]) -> Document:
+    """Build a document with one headed section that holds a small table.
+
+    The table has page provenance and no text offsets, so its chunk is found
+    through the heading path rather than through heading text in the body.
+    """
+    span = PageSpan(page_no=1, bbox=BoundingBox(x0=0, y0=0, x1=1, y1=1))
+    section = DocumentSection(
+        heading=heading,
+        depth=1,
+        units=[
+            Unit(
+                kind=UnitKind.TABLE,
+                text="",
+                rows=rows,
+                header_rows=1,
+                pages=[span],
+            )
+        ],
+    )
+    return Document(
+        text=heading,
+        title=key.rsplit("/", 1)[-1],
+        uri=key,
+        document_key=key,
+        source_format=SourceFormat.MARKDOWN,
+        family=DocumentFamily.PROSE,
+        content_hash=sha256_of(heading),
+        loader_name="inline",
+        encoding="utf-8",
+        char_count=len(heading),
+        line_count=1,
+        sections=[section],
+    )
+
+
+def make_sectioned_document(
+    key: str, sections: list[tuple[str, list[str]]]
+) -> Document:
+    """Build a document with headed sections whose units carry text offsets.
+
+    Each section is a ``(heading, paragraphs)`` pair. The heading line is part
+    of the document text but no unit covers it. Paragraphs are unique so their
+    offsets can be located in the joined text.
+    """
+    blocks = [
+        "\n\n".join([heading, *paragraphs]) if heading else "\n\n".join(paragraphs)
+        for heading, paragraphs in sections
+    ]
+    text = "\n\n".join(blocks)
+    document_sections: list[DocumentSection] = []
+    for heading, paragraphs in sections:
+        units: list[Unit] = []
+        for paragraph in paragraphs:
+            start = text.index(paragraph)
+            units.append(
+                Unit(
+                    kind=UnitKind.PARAGRAPH,
+                    text=paragraph,
+                    char_start=start,
+                    char_end=start + len(paragraph),
+                )
+            )
+        document_sections.append(DocumentSection(heading=heading, depth=1, units=units))
+    return Document(
+        text=text,
+        title=key.rsplit("/", 1)[-1],
+        uri=key,
+        document_key=key,
+        source_format=SourceFormat.MARKDOWN,
+        family=DocumentFamily.PROSE,
+        content_hash=sha256_of(text),
+        loader_name="inline",
+        encoding="utf-8",
+        char_count=len(text),
+        line_count=text.count("\n") + 1,
+        sections=document_sections,
     )

@@ -8,6 +8,7 @@ import pytest
 from agrag.chunking import chunker as chunker_module
 from agrag.chunking.chunker import Chunker, ChunkingError
 from agrag.common.data_models.document import (
+    Document,
     DocumentSection,
     Unit,
     UnitKind,
@@ -128,8 +129,8 @@ class TestSplit:
         wrong = SimpleNamespace(text="ab", start_index=0, end_index=0, token_count=1)
         monkeypatch.setattr(
             chunker_module,
-            "RecursiveChunker",
-            lambda **_: _SplitterThatReturns([wrong]),
+            "_recursive_splitter",
+            lambda *_: _SplitterThatReturns([wrong]),
         )
         chunker = Chunker(size=40, min_size=10)
 
@@ -205,6 +206,55 @@ class TestPacking:
         assert isinstance(provenance, TextProvenance)
         assert (provenance.char_start, provenance.char_end) == (0, len("hello world"))
 
+    def test_heading_joins_body_at_the_half_size_limit_and_not_above_it(self) -> None:
+        """A heading joins a body at half a chunk, and stays metadata one token up."""
+        chunker = _chunker(size=40, min_size=10)
+        separator = chunker.count_tokens("\n\n")
+        headroom = chunker.size // 2 - separator
+        at_limit = " ".join(["keep"] * headroom)
+        above_limit = " ".join(["keep"] * (headroom + 1))
+        assert chunker.count_tokens(at_limit) + separator == chunker.size // 2
+        assert chunker.count_tokens(above_limit) + separator == chunker.size // 2 + 1
+
+        def document(heading: str) -> Document:
+            section = DocumentSection(
+                heading=heading, depth=1, units=[page_unit(_words(10), 1)]
+            )
+            return sectioned_document([section])
+
+        at_limit_chunks = chunker.chunk(document(at_limit)).chunks
+        above_limit_chunks = chunker.chunk(document(above_limit)).chunks
+
+        assert len(at_limit_chunks) == len(above_limit_chunks) == 1
+        assert at_limit_chunks[0].text == f"{at_limit}\n\n{_words(10)}"
+        assert at_limit_chunks[0].body_text == _words(10)
+        assert at_limit_chunks[0].heading_path == [at_limit]
+        assert above_limit_chunks[0].text == _words(10)
+        assert above_limit_chunks[0].heading_path == [above_limit]
+
+    @pytest.mark.parametrize("omitted", [0, 1])
+    def test_a_heading_left_out_of_the_text_stays_in_the_path(
+        self, omitted: int
+    ) -> None:
+        """A merged chunk never drops the only record of a long heading."""
+        chunker = _chunker(size=40, min_size=30)
+        long_heading = _words(25, "long")
+        headings = ["Short", "Other"]
+        headings[omitted] = long_heading
+        sections = [
+            DocumentSection(
+                heading=heading,
+                depth=1,
+                units=[page_unit(_words(5, f"body{index}"), 1)],
+            )
+            for index, heading in enumerate(headings)
+        ]
+
+        chunks = chunker.chunk(sectioned_document(sections)).chunks
+
+        holding = [c for c in chunks if f"body{omitted}" in c.text]
+        assert [c.heading_path for c in holding] == [[long_heading]]
+
     def test_joined_chunks_hold_to_the_size(self) -> None:
         """Joined chunks hold to the size."""
         section = DocumentSection(
@@ -274,6 +324,21 @@ class TestMerging:
 
         assert len(chunks) == 1
         assert chunks[0].heading_path == ["Top"]
+
+    def test_empty_sibling_heading_does_not_enter_next_section(self) -> None:
+        """Only the current section and its ancestors contribute headings."""
+        sections = [
+            DocumentSection(heading="Parent", depth=1),
+            DocumentSection(heading="Empty sibling", depth=2, parent=0),
+            DocumentSection(
+                heading="Current", depth=2, parent=0, units=[page_unit("body", 1)]
+            ),
+        ]
+
+        chunks = _chunker().chunk(sectioned_document(sections)).chunks
+
+        assert [chunk.text for chunk in chunks] == ["Parent\n\nCurrent\n\nbody"]
+        assert chunks[0].heading_path == ["Parent", "Current"]
 
     def test_a_chunk_inside_one_section_has_that_section_path(self) -> None:
         """A chunk inside one section has that section path."""

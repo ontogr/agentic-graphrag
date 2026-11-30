@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from dotenv import load_dotenv
 
-from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -246,7 +246,9 @@ class TestRetrievalE2E:
             )
         for label in (self.drug_label, self.condition_label):
             await self.store.ensure_fulltext_index(label=label, properties=["name"])
-        await self.store.ensure_fulltext_index(label=CHUNK_LABEL, properties=["text"])
+        await self.store.ensure_fulltext_index(
+            label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
+        )
         # New indexes populate asynchronously; search reports
         # INDEX_NOT_READY until they are ONLINE.
         await await_indexes(self.store)

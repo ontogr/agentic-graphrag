@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
     SourceIndexStatus,
     SourceState,
@@ -17,7 +17,7 @@ from agrag.vectordb.base import VectorStore
 
 
 _INDEXES = (
-    fulltext_index_name(CHUNK_LABEL, ["text"]),
+    fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES),
     vector_index_name(CHUNK_LABEL, "embedding"),
 )
 

@@ -38,8 +38,8 @@ from agrag.evidence._shared import (
     chunk_location,
     chunk_reference,
     scope_node_ids,
+    source_range,
     stored_chunk,
-    text_range,
 )
 from agrag.evidence.contract import (
     DEFAULT_NAV_LIMIT,
@@ -228,12 +228,12 @@ def _anchor(
     if start is None:
         raise ValueError("a span reference needs char_start")
     chunk_set = choose_chunk_set(
-        [row for row in rows if text_range(row.chunk) is not None]
+        [row for row in rows if source_range(row.chunk) is not None]
     )
     if chunk_set is None:
         return None
     for row in chunk_set:
-        bounds = text_range(row.chunk)
+        bounds = source_range(row.chunk)
         if bounds is not None and bounds[0] <= start < bounds[1]:
             return row
     return None

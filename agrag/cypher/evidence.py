@@ -22,7 +22,7 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
 # Chunk fields that evidence reads. The embedding is left out, and the text of a
 # candidate is returned only when its document was found to be visible.
 _CHUNK_FIELDS = (
-    "{.id, .document_id, .content_hash, .index, .text, .provenance, "
+    "{.id, .document_id, .content_hash, .index, .text, .body_text, .provenance, "
     ".heading_path, .content_kind, .chunker, .chunker_hash, "
     ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at}"
 )

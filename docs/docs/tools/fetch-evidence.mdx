@@ -147,6 +147,7 @@ An outcome has these fields.
 | `text` | The exact stored text, or `null` when no text is returned. |
 | `document_key`, `title`, `uri` | The document the text belongs to. `uri` is set only for a valid HTTP or HTTPS address, so it is `null` for a local file. |
 | `location` | Page numbers, and character offsets when the loader recorded them. |
+| `heading_path` | The headings above the text, from the outermost to the innermost. For a span, the heading path of the chunk where the range starts. |
 | `content_hash` | The full content hash of the version. |
 | `status_of_version` | `current` when the hash is the document's current hash, and `superseded` when the document has changed since. |
 | `covered_range` | The offsets of the returned text, when it is a range. |
@@ -186,6 +187,7 @@ This is `outcomes[0].model_dump_json(indent=2)` for the first example.
   "title": "Acme Robotics engineering notes",
   "uri": null,
   "location": { "char_start": null, "char_end": null, "page_numbers": [] },
+  "heading_path": ["Acme Robotics engineering notes", "Data retention"],
   "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
   "status_of_version": "current",
   "observed_activation_seq": 1,
