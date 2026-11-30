@@ -377,6 +377,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     settings: ExtractionSettings,
     llm_extractor: LLMExtractor | None = None,
     client_results: Mapping[UUID, ExtractionResult] | None = None,
+    client_work: Mapping[UUID, ChunkLlmWork] | None = None,
     tracer: Tracer | None = None,
 ) -> ExtractionBatch:
     """Extract a batch in the mode that the settings and the LLM slot resolve to.
@@ -409,6 +410,8 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
         client_results: Previously accepted results keyed by chunk id. In
             client mode these are combined with the fresh local results so an
             in-place update keeps work the client already returned.
+        client_work: The applied work records for those results, retained when
+            the unchanged chunks are refreshed in place.
         tracer: The tracer for the extraction spans.
 
     Returns:
@@ -494,6 +497,8 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                         outcomes[position] = validate_extraction(
                             combine_results(first, escalated), schema
                         )
+                    if client_work is not None and chunk.id in client_work:
+                        llm_work[chunk.id] = client_work[chunk.id]
     report = report.model_copy(
         update={"mode": mode, "primary_seconds": primary_seconds}
     )
