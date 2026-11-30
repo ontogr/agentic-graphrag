@@ -441,7 +441,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=3):
+            async with _failing_writes(store, fail_on_write=4):
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
@@ -496,7 +496,7 @@ class TestHistoryRetention:
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
-            async with _failing_writes(store, fail_on_write=3):
+            async with _failing_writes(store, fail_on_write=4):
                 await retention.redact_event(str(event.event.id))
 
         partial = await history.get_decision(decision.decision.id)
