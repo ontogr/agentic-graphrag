@@ -73,6 +73,17 @@ async def list_pending_descriptions(
     return items
 
 
+async def _mirror_committed(
+    vector_sync: VectorSync | None, target: VectorTarget
+) -> None:
+    """Re-embed one committed entity in the external store when one is set."""
+    if vector_sync is None:
+        return
+    failures = await vector_sync.sync_committed([target])
+    if failures:
+        raise RuntimeError(f"external vector sync failed: {failures[0].error_message}")
+
+
 async def apply_description_summary(  # noqa: PLR0911
     graph_store: GraphStore,
     *,
@@ -121,6 +132,9 @@ async def apply_description_summary(  # noqa: PLR0911
 
     if row["state"] == "summarized":
         if row["description"] == result.description:
+            await _mirror_committed(
+                vector_sync, VectorTarget(kind=VectorKind.ENTITY, id=UUID(item_id))
+            )
             return _outcome(item_id, ItemStatus.UNCHANGED)
         return _outcome(
             item_id,
@@ -153,12 +167,7 @@ async def apply_description_summary(  # noqa: PLR0911
         return _outcome(
             item_id, ItemStatus.STALE, "the summary was applied concurrently"
         )
-    if vector_sync is not None:
-        failures = await vector_sync.sync_committed(
-            [VectorTarget(kind=VectorKind.ENTITY, id=UUID(item_id))]
-        )
-        if failures:
-            raise RuntimeError(
-                f"external vector sync failed: {failures[0].error_message}"
-            )
+    await _mirror_committed(
+        vector_sync, VectorTarget(kind=VectorKind.ENTITY, id=UUID(item_id))
+    )
     return _outcome(item_id, ItemStatus.APPLIED)

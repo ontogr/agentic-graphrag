@@ -135,6 +135,17 @@ async def list_pending_communities(
     return items
 
 
+async def _mirror_committed(
+    vector_sync: VectorSync | None, target: VectorTarget
+) -> None:
+    """Re-embed one committed community in the external store when one is set."""
+    if vector_sync is None:
+        return
+    failures = await vector_sync.sync_committed([target])
+    if failures:
+        raise RuntimeError(f"external vector sync failed: {failures[0].error_message}")
+
+
 async def apply_community_report(  # noqa: PLR0911
     graph_store: GraphStore,
     *,
@@ -186,6 +197,9 @@ async def apply_community_report(  # noqa: PLR0911
         return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
     if row["report_source"] == "client":
         if _stored_report_matches(row, result):
+            await _mirror_committed(
+                vector_sync, VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))
+            )
             return _outcome(item_id, ItemStatus.UNCHANGED)
         return _outcome(
             item_id,
@@ -226,12 +240,7 @@ async def apply_community_report(  # noqa: PLR0911
         return _outcome(
             item_id, ItemStatus.STALE, "the report was applied concurrently"
         )
-    if vector_sync is not None:
-        failures = await vector_sync.sync_committed(
-            [VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))]
-        )
-        if failures:
-            raise RuntimeError(
-                f"external vector sync failed: {failures[0].error_message}"
-            )
+    await _mirror_committed(
+        vector_sync, VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))
+    )
     return _outcome(item_id, ItemStatus.APPLIED)

@@ -1008,6 +1008,122 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
+    async def test_retried_description_summary_syncs_the_external_vector(
+        self,
+    ) -> None:
+        """A retry after a failed vector sync repairs the external entity vector."""
+        store = build_test_store()
+        await store.connect()
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.ENTITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
+        sync = VectorSync(
+            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
+        )
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        entity = Entity(
+            id=uuid4(),
+            label=label,
+            name="Acme",
+            properties={"description": "first | second"},
+            description_sources=["first", "second"],
+            description_state="pending",
+        )
+        try:
+            await store.upsert_nodes(label, [entity.to_node_record()])
+            items = await list_pending_descriptions(store, limit=10)
+            apply_kwargs = {
+                "item_id": items[0]["item_id"],
+                "content_version": items[0]["content_version"],
+                "output": {"description": "Acme builds things"},
+                "embedder": _FixedEmbedder(),
+                "vector_sync": sync,
+            }
+            vector_store.fail_next_upsert = True
+            with pytest.raises(RuntimeError, match="external vector sync failed"):
+                await apply_description_summary(store, **apply_kwargs)
+
+            retry = await apply_description_summary(store, **apply_kwargs)
+
+            assert retry["status"] == "unchanged"
+            hits = await vector_store.search(
+                VectorKind.ENTITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
+            )
+            assert entity.id in [hit.id for hit in hits]
+        finally:
+            await vector_store.delete_collection(VectorKind.ENTITY)
+            await vector_store.close()
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_retried_community_report_syncs_the_external_vector(self) -> None:
+        """A retry after a failed vector sync repairs the external community vector."""
+        store = build_test_store()
+        await store.connect()
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.COMMUNITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
+        sync = VectorSync(
+            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
+        )
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        member = Entity(id=uuid4(), label=label, name="Ada")
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0.0,
+            rating_explanation="",
+            member_ids=[member.id],
+            internal_weight=7.0,
+            report_source="pending",
+            embedding=[0.9] * FAKE_EMBEDDING_DIMENSIONS,
+        )
+        try:
+            await store.upsert_nodes(label, [member.to_node_record()])
+            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
+            items = await list_pending_communities(store, limit=8, schema=schema)
+            apply_kwargs = {
+                "item_id": items[0]["item_id"],
+                "content_version": items[0]["content_version"],
+                "output": {
+                    "title": "A new report",
+                    "summary": "Ada works here",
+                    "rating": 5.0,
+                    "rating_explanation": "small group",
+                    "findings": [],
+                },
+                "embedder": _FixedEmbedder(),
+                "schema": schema,
+                "vector_sync": sync,
+            }
+            vector_store.fail_next_upsert = True
+            with pytest.raises(RuntimeError, match="external vector sync failed"):
+                await apply_community_report(store, **apply_kwargs)
+
+            retry = await apply_community_report(store, **apply_kwargs)
+
+            assert retry["status"] == "unchanged"
+            hits = await vector_store.search(
+                VectorKind.COMMUNITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
+            )
+            assert community.id in [hit.id for hit in hits]
+        finally:
+            await vector_store.delete_collection(VectorKind.COMMUNITY)
+            await vector_store.close()
+            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
     async def test_client_mode_stores_a_review_band_pair_as_pending_work(self) -> None:
         """Client-mode ingestion stores an undecided pair for a client to check."""
         store = build_test_store()
