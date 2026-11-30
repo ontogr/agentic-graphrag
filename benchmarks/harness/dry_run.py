@@ -47,6 +47,7 @@ def dry_run(
     chunking: Chunker,
     cost: CostModel,
     judge_calls_per_question: int,
+    agent_answers_per_question: int = 1,
 ) -> DryRun:
     """Estimate the calls and tokens of a run from chunk counts and question counts.
 
@@ -59,16 +60,22 @@ def dry_run(
         chunking: The chunking the run uses.
         cost: The measured cost model.
         judge_calls_per_question: The judge calls one question needs.
+        agent_answers_per_question: How many times each question is answered.
+            Ingest is counted once, whatever this value.
     """
     chunks = {c.id: count_chunks(documents[c.id], chunking) for c in manifest.corpora}
     total_chunks = sum(chunks.values())
     n_questions = len(manifest.questions)
-    calls = math.ceil(total_chunks * cost.calls_per_chunk) + n_questions * (
-        cost.agent_calls_per_question + judge_calls_per_question
+    n_answers = n_questions * agent_answers_per_question
+    calls = (
+        math.ceil(total_chunks * cost.calls_per_chunk)
+        + n_answers * cost.agent_calls_per_question
+        + n_questions * judge_calls_per_question
     )
-    tokens = total_chunks * cost.tokens_per_chunk + n_questions * (
-        cost.agent_tokens_per_question
-        + judge_calls_per_question * cost.judge_tokens_per_call
+    tokens = (
+        total_chunks * cost.tokens_per_chunk
+        + n_answers * cost.agent_tokens_per_question
+        + n_questions * judge_calls_per_question * cost.judge_tokens_per_call
     )
     return DryRun(chunks=chunks, llm_calls=calls, tokens=tokens)
 

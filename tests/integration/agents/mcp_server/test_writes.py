@@ -715,6 +715,69 @@ class TestMcpScopeAttribution:
         assert hidden.structured_content["found"] is False
 
 
+class TestMcpReadOnlyAttribution:
+    """A read-only server delivers decisions without saving them to a task."""
+
+    async def test_read_only_decision_read_leaves_saved_ids_unchanged(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """Listing a task's decisions in read-only mode writes nothing."""
+        project_id, agent_id = history_identity
+        writable = McpServerSettings(
+            scope_document_keys=evidence_env.keep,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=False,
+        )
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), writable)
+        ) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "reader",
+                    "goal": "Review the log",
+                    "request_id": "reader-create",
+                },
+            )
+            await client.call_tool(
+                "record_event",
+                {
+                    "task_name": "reader",
+                    "kind": "note",
+                    "payload": "Keep the log",
+                    "request_id": "reader-note",
+                },
+            )
+            await client.call_tool(
+                "record_decision",
+                {
+                    "task_name": "reader",
+                    "choice_key": "reader-choice",
+                    "conclusion": "Keep the log.",
+                    "rationale": "The note says so.",
+                    "supports": [{"task_name": "reader", "seq": 1}],
+                    "assumptions": [],
+                    "open_questions": [],
+                    "request_id": "reader-decision",
+                },
+            )
+
+        read_only = writable.model_copy(update={"read_only": True})
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), read_only)
+        ) as client:
+            listed = await client.call_tool("list_decisions", {"task_name": "reader"})
+
+        assert listed.structured_content["page"]["decisions"]
+        saved = await evidence_env.store.execute_read(
+            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "name: 'reader'}) RETURN t.read_decision_ids AS ids",
+            {"project_id": project_id},
+        )
+        assert saved[0]["ids"] == []
+
+
 class TestMcpDestructiveConfirmation:
     """A destructive call changes state only with a current, single-use approval."""
 

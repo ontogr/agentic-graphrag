@@ -76,6 +76,7 @@ from agrag.cypher.history import (
     task_decision_count_query,
     task_decision_page_query,
     task_review_decisions_query,
+    union_task_read_decision_ids_query,
     union_task_read_keys_query,
     upsert_step_query,
     visible_task_by_id_query,
@@ -413,6 +414,45 @@ class ConversationHistory:
                 },
             )
             return True
+
+        return bool(await self._store.run_in_transaction(work))
+
+    async def record_decision_reads(
+        self, task_name: str, decision_ids: Sequence[str]
+    ) -> bool:
+        """Persist decision ids delivered to a task without writing an event.
+
+        A task hidden by the scope is not attributed. This keeps reads on
+        record when the agent run that received them fails later.
+
+        Args:
+            task_name: The task the decision content contributed to.
+            decision_ids: Ids of the decisions whose content was delivered.
+
+        Returns:
+            True when the ids were recorded. False for a missing or hidden task,
+            and for a task created before decision reads were tracked, which
+            keeps no id list.
+        """
+        if not decision_ids:
+            return False
+        task = await _find_task(
+            self._store, self._project_id, task_name, scope=self._scope
+        )
+        if task is None:
+            return False
+        await self._ensure_schema()
+
+        async def work(tx: GraphStoreTransaction) -> bool:
+            rows = await tx.execute_write(
+                union_task_read_decision_ids_query(),
+                {
+                    "project_id": self._project_id,
+                    "task_name": task_name,
+                    "ids": sorted(set(decision_ids)),
+                },
+            )
+            return bool(rows and rows[0]["stored"])
 
         return bool(await self._store.run_in_transaction(work))
 

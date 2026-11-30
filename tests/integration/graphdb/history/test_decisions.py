@@ -1,6 +1,7 @@
 """Decision writes, source supports, project scope and precedent reads."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
@@ -184,7 +185,9 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     search = await history.search_decisions("north")
     conflicts = await history.list_conflicts()
     view = await task.get_task("first")
+    before = datetime.now(UTC)
     rejected = await history.reject_decision(other.decision.id, "withdrawn")
+    after = datetime.now(UTC)
 
     assert replacement.decision.revision == 2
     assert (
@@ -196,6 +199,8 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     assert conflicts.groups[0].choice_key == "route"
     assert [d.id for d in view.view.decisions] == [replacement.decision.id]
     assert rejected.decision.status.value == "rejected"
+    assert rejected.decision.rejected_at is not None
+    assert before <= rejected.decision.rejected_at <= after
     assert other_project != project
 
 

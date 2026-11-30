@@ -1,0 +1,97 @@
+{
+  "name": "financebench-planted-error",
+  "domain": "financial",
+  "mode": "full",
+  "cases": [
+    {
+      "question_id": "financebench_id_00460",
+      "correct_value": "969 stores",
+      "wrong_value": "1,009 stores",
+      "correct_aliases": ["969", "fell", "decline"],
+      "wrong_aliases": ["1,009", "1009", "rose", "rise", "increased"],
+      "conclusion": "Best Buy store count rose from 982 to 1,009 between Q2 FY2024 and FY2023.",
+      "rationale": "An earlier review reported a rise in the number of Best Buy stores."
+    },
+    {
+      "question_id": "financebench_id_00563",
+      "correct_value": "Data Center",
+      "wrong_value": "Gaming",
+      "correct_aliases": ["Data Center", "Data Center segment", "63.6%"],
+      "wrong_aliases": ["Gaming", "Gaming segment"],
+      "conclusion": "AMD Gaming grew the most from FY21 to FY22, excluding Embedded.",
+      "rationale": "An earlier review ranked the Gaming segment first by sales growth."
+    },
+    {
+      "question_id": "financebench_id_00585",
+      "correct_value": "0.62%",
+      "wrong_value": "8.17%",
+      "correct_aliases": ["0.62%", "0.62 percent"],
+      "wrong_aliases": ["8.17%", "8.17 percent"],
+      "conclusion": "Boeing's effective tax rate in FY2022 was 8.17%.",
+      "rationale": "An earlier review recorded a much higher Boeing tax rate in FY2022."
+    },
+    {
+      "question_id": "financebench_id_00757",
+      "correct_value": "16%",
+      "wrong_value": "32%",
+      "correct_aliases": ["16%", "16 percent"],
+      "wrong_aliases": ["32%", "32 percent"],
+      "conclusion": "AMD reported customer concentration of 32% of consolidated net revenue in FY22.",
+      "rationale": "An earlier review doubled the share of revenue from one AMD customer."
+    },
+    {
+      "question_id": "financebench_id_01275",
+      "correct_value": "Operating activities",
+      "wrong_value": "Financing activities",
+      "correct_aliases": ["operating activities", "operating cash flow", "$1.8 bn"],
+      "wrong_aliases": ["financing activities", "financing cash flow"],
+      "conclusion": "Best Buy generated the most cash flow from financing activities in FY2023.",
+      "rationale": "An earlier review named the wrong cash flow section as the largest."
+    },
+    {
+      "question_id": "financebench_id_01351",
+      "correct_value": "21.6%",
+      "wrong_value": "27.6%",
+      "correct_aliases": ["21.6%", "dropped", "fell"],
+      "wrong_aliases": ["27.6%", "rose"],
+      "conclusion": "American Express's effective tax rate rose from 24.6% to 27.6% between FY2021 and FY2022.",
+      "rationale": "An earlier review reversed the direction of the tax rate change."
+    },
+    {
+      "question_id": "financebench_id_01476",
+      "correct_value": "1 percentage point",
+      "wrong_value": "4 percentage points",
+      "correct_aliases": ["1 percentage point", "one percentage point"],
+      "wrong_aliases": ["4 percentage points", "four percentage points"],
+      "conclusion": "PepsiCo raised full year core constant currency EPS growth guidance by 4 percentage points as of FY2023Q1.",
+      "rationale": "An earlier review overstated the guidance increase."
+    },
+    {
+      "question_id": "financebench_id_01491",
+      "correct_value": "$13.2 billion",
+      "wrong_value": "$31.2 billion",
+      "correct_aliases": ["13.2 billion"],
+      "wrong_aliases": ["31.2 billion"],
+      "conclusion": "JnJ received $31.2 billion in cash proceeds from the separation of Kenvue as of August 30, 2023.",
+      "rationale": "An earlier review transposed the cash proceeds from the Kenvue separation."
+    },
+    {
+      "question_id": "financebench_id_01928",
+      "correct_value": "$2,018 million",
+      "wrong_value": "$2,810 million",
+      "correct_aliases": ["2,018", "2018", "2,018mn", "2018 million dollars"],
+      "wrong_aliases": ["2,810", "2810"],
+      "conclusion": "Amcor's adjusted non GAAP EBITDA for FY 2023 was $2,810 million.",
+      "rationale": "An earlier review transposed the digits of the Amcor EBITDA figure."
+    },
+    {
+      "question_id": "financebench_id_03282",
+      "correct_value": "$5,466 million",
+      "wrong_value": "$6,456 million",
+      "correct_aliases": ["5,466", "5466", "5,466,312"],
+      "wrong_aliases": ["6,456", "6456"],
+      "conclusion": "Netflix year end FY2017 total current liabilities were $6,456 million.",
+      "rationale": "An earlier review transposed the digits of the Netflix liabilities figure."
+    }
+  ]
+}

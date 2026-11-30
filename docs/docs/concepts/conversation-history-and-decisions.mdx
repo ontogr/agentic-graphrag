@@ -53,7 +53,7 @@ A decision records a conclusion for one choice inside one task. It stores the co
 
 Each decision belongs to a choice key. A choice key has one active decision at a time. To change that decision, call `supersede_decision` with a non-blank explanation. The new decision gets the next revision number, and the old decision becomes `superseded`. The conclusion of a recorded decision never changes.
 
-To retire a decision without a replacement, call `reject_decision` with a reason. The decision keeps its record and its supports, and its status becomes `rejected`. Only active decisions are reused.
+To retire a decision without a replacement, call `reject_decision` with a reason. The decision keeps its record and its supports, and its status becomes `rejected`. The time of rejection is stored as `rejected_at`. Only active decisions are reused.
 
 `list_conflicts` lists choice keys whose active decisions in different tasks reach different conclusions.
 

@@ -839,6 +839,7 @@ class DecisionTraces:
                 "status": DecisionStatus.REJECTED.value,
                 "reason": reason,
                 "by": self._agent_id,
+                "rejected_at": datetime.now(UTC).isoformat(),
             },
         )
         await tx.execute_write(

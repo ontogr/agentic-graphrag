@@ -22,6 +22,11 @@ from benchmarks.datasets.healthcare_index import INDEX_PATH, build_index, check_
 from benchmarks.harness.config import BENCH_CHUNKING, COST_MODEL, RUN_LIMITS
 from benchmarks.harness.dry_run import DryRun, SpendCapError
 from benchmarks.harness.extraction import run_extraction
+from benchmarks.harness.planted_error import (
+    PLANTED_FIXTURE,
+    PlantedFixture,
+    run_planted_error,
+)
 from benchmarks.harness.record import ModelInfo, code_identity, sha256_file
 from benchmarks.harness.report import load_records, report
 from benchmarks.harness.runner import (
@@ -267,10 +272,27 @@ def _parser() -> argparse.ArgumentParser:
     )
     extraction.add_argument("fixture", help="Directory with the jsonl and schema.")
     extraction.add_argument("--extractor", choices=("gliner", "llm"), required=True)
+    planted = commands.add_parser(
+        "planted-error", help="Compare runs with and without a planted decision."
+    )
+    planted.add_argument(
+        "fixture",
+        nargs="?",
+        default=str(PLANTED_FIXTURE),
+        help="Directory or JSON file with the planted cases.",
+    )
+    planted.add_argument("--repeats", type=_positive_int, default=1)
+    planted.add_argument("--max-llm-calls", type=int)
+    planted.add_argument("--max-tokens", type=int)
+    planted.add_argument(
+        "--chunk-size",
+        type=_positive_int,
+        help="Chunk size in tokens. The default is 1000 tokens.",
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     """Run the command line and return the exit code."""
     args = _parser().parse_args(argv)
     if args.command in ("report", "clean"):
@@ -284,6 +306,34 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "healthcare":
         return _build_index(check=args.check)
+
+    if args.command == "planted-error":
+        path = Path(args.fixture)
+        fixture_path = path / "full-subset.json" if path.is_dir() else path
+        planted = PlantedFixture.model_validate_json(
+            fixture_path.read_text(encoding="utf-8")
+        )
+        domain = _domain(planted.domain)
+        try:
+            _, output = asyncio.run(
+                run_planted_error(
+                    planted.name,
+                    domain,
+                    planted.mode,
+                    planted.cases,
+                    RunOptions(
+                        max_llm_calls=args.max_llm_calls, max_tokens=args.max_tokens
+                    ),
+                    _environment(_chunking(args), planted.domain, planted.mode),
+                    repeats=args.repeats,
+                    fixture=fixture_path,
+                )
+            )
+        except (SpendCapError, RunRefusedError) as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return 1
+        print(f"wrote {output}")
+        return 0
 
     if args.command == "extraction":
         fixture = Path(args.fixture)

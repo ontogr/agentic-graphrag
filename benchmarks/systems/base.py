@@ -1,5 +1,6 @@
 """The contract between the runner and a system under test."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -11,7 +12,15 @@ class AgentFailureError(Exception):
 
     The runner scores such a question 0 and flags it. An error from the
     infrastructure is any other exception, and it aborts the run.
+
+    Attributes:
+        decisions_read: Ids of decisions the run received before it failed.
     """
+
+    def __init__(self, message: str, *, decisions_read: Sequence[str] = ()) -> None:
+        """Keep the decisions the failed run had already received."""
+        super().__init__(message)
+        self.decisions_read = list(decisions_read)
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,7 @@ class SystemAnswer:
         non_chunk_citations: The number of citations that are not chunks.
         source_chunks: The chunks that cited entities and relations were extracted
             from.
+        decisions_read: Ids of decisions whose content the run received.
         raw: The system's own result, for graders that need more than the text.
     """
 
@@ -47,6 +57,7 @@ class SystemAnswer:
     cited_chunks: list[CitedChunk] = field(default_factory=list)
     non_chunk_citations: int = 0
     source_chunks: list[CitedChunk] = field(default_factory=list)
+    decisions_read: list[str] = field(default_factory=list)
     raw: Any = None
 
 

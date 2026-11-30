@@ -38,6 +38,7 @@ class RunState:
         fetches: Fetch outcomes by evidence id.
         read_document_keys: Keys of documents whose text this run delivered.
             They are recorded on the task with every event.
+        decisions_read: Ids of decisions whose content this run received.
         open_steps: Steps this run set in progress and has not yet resolved,
             by name, with their kind.
     """
@@ -51,6 +52,7 @@ class RunState:
     fetched_ids: list[str] = field(default_factory=list)
     fetches: dict[str, Any] = field(default_factory=dict)
     read_document_keys: set[str] = field(default_factory=set)
+    decisions_read: list[str] = field(default_factory=list)
     open_steps: dict[str, StepKind] = field(default_factory=dict)
 
     def fail_recording(self, description: str) -> None:
