@@ -1687,9 +1687,11 @@ class Graph:
     ) -> SubmitOutcome:
         """Validate and apply client results for pending work.
 
-        The whole submission is checked before anything is written. One bad
-        result refuses the batch, an identical repeat changes nothing, and a
-        result whose inputs changed is stale.
+        The whole submission is checked before anything is written. A validation
+        error refuses the batch. Each validated result is then applied separately;
+        a result that becomes stale can be refused after earlier results are saved.
+        An identical repeat changes nothing. Check ``accepted`` and ``errors``
+        and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.

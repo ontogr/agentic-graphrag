@@ -99,8 +99,10 @@ def register_client_work_tools(
         annotations=_WRITE,
         description=(
             "Submit up to 20 results for one kind of pending work. The server "
-            "validates the whole batch before it starts a write job. Repeat an "
-            "identical result safely; a changed source is refused as stale."
+            "validates the whole batch before applying results separately. A "
+            "validation error prevents all writes, but an item can become stale "
+            "after earlier items are saved. Check accepted and errors in the job "
+            "outcome and resubmit refused items. Identical repeats change nothing."
         ),
     )
     async def submit_work_results(
