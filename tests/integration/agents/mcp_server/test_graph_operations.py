@@ -93,7 +93,10 @@ async def seed_match(store: GraphStore) -> str:
 
 async def seed_near_duplicate_organizations(store: GraphStore) -> None:
     """Write two organization names that the fuzzy fast path merges, embedded."""
-    names = ["Harborview Logistics Group Limited", "Harborview Logistics Group Limite"]
+    names = [
+        "Harborview Logistics Group Limited",
+        "Harborview Logistics Group Limited.",
+    ]
     vectors = await BagOfWordsEmbedder().embed(names)
     entities = [
         Entity(
