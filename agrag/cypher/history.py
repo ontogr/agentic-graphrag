@@ -261,7 +261,7 @@ def find_task_query() -> str:
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $name}) "
-        f"RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
+        "RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
         "t.goal AS goal, t.status AS status, t.event_seq AS event_seq, "
         "t.author AS author, t.created_at AS created_at, "
         f"{visible_task_clause('t')} AS visible"
