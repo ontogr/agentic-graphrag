@@ -5,6 +5,7 @@ It checks tool discovery, authorization, event persistence and retry behavior
 through the same public client calls used by an MCP host.
 """
 
+import asyncio
 import hashlib
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -940,6 +941,66 @@ class TestMcpDestructiveConfirmation:
                 "get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["status"] == "active"
+
+    async def test_elicitation_answer_cannot_confirm_a_later_revision(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """An answer for an earlier prompt cannot approve a changed revision."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            project_id=project_id, agent_id=agent_id, read_only=False
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        first_prompt_started = asyncio.Event()
+        second_prompt_started = asyncio.Event()
+        release_second_prompt = asyncio.Event()
+        callback_count = 0
+
+        async def answer_prompt(_context: Any, _params: Any) -> ElicitResult:
+            nonlocal callback_count
+            callback_count += 1
+            if callback_count == 1:
+                first_prompt_started.set()
+                await asyncio.wait_for(second_prompt_started.wait(), timeout=20)
+                return ElicitResult(action="accept", content={"confirm": True})
+            if callback_count == 2:
+                second_prompt_started.set()
+                await asyncio.wait_for(release_second_prompt.wait(), timeout=20)
+            return ElicitResult(action="decline")
+
+        async with Client(
+            server,
+            mode="2026-07-28",
+            elicitation_callback=answer_prompt,
+        ) as client:
+            decision_id = await self._decision_id(client, "stale-elicitation")
+            arguments = {
+                "decision_id": decision_id,
+                "reason": "No longer accepted.",
+                "request_id": "stale-elicitation-once",
+            }
+            first_call = asyncio.create_task(
+                client.call_tool("reject_decision", arguments)
+            )
+            await asyncio.wait_for(first_prompt_started.wait(), timeout=20)
+            await evidence_env.store.execute_write(
+                "MATCH (d:Decision {id: $decision_id}) "
+                "SET d.review_state = 'needs_review'",
+                {"decision_id": decision_id},
+            )
+            second_call = asyncio.create_task(
+                client.call_tool("reject_decision", arguments)
+            )
+            await asyncio.wait_for(second_prompt_started.wait(), timeout=20)
+
+            await asyncio.wait_for(first_call, timeout=30)
+            persisted = await client.call_tool(
+                "get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["status"] == "active"
+
+            release_second_prompt.set()
+            await asyncio.wait_for(second_call, timeout=30)
 
     async def test_legacy_elicitation_accept_performs_the_action(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
