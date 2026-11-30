@@ -24,7 +24,11 @@ from agrag.cypher.client_enrichment import (
     write_unverified_matches_query,
 )
 from agrag.cypher.entities import load_chunks_by_id_query
-from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
+from agrag.cypher.resolution_read import (
+    fetch_active_matches_among_ids_query,
+    fetch_entity_cluster_memberships_query,
+    load_resolved_entities_for_sync_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
@@ -41,7 +45,7 @@ from agrag.ingestion.resolved_entities import (
     deactivate_match_and_rebuild,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.vector_sync import VectorSync
+from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
 from agrag.loaders.types import ErrorPolicy
 
 
@@ -228,7 +232,7 @@ async def list_pending_matches(
     return items
 
 
-async def apply_match_verdict(  # noqa: PLR0911, PLR0912
+async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
     graph_store: GraphStore,
     *,
     item_id: str,
@@ -288,6 +292,28 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912
             and (row["reasoning"] or "") == result.reasoning
         )
         if same:
+            if result.verdict != "uncertain":
+                memberships = await graph_store.execute_read(
+                    fetch_entity_cluster_memberships_query(),
+                    {"ids": [str(a_id), str(b_id)], "job_id": None},
+                )
+                resolved_ids = list({str(row["resolved_id"]) for row in memberships})
+                resolved_rows = await graph_store.execute_read(
+                    load_resolved_entities_for_sync_query(), {"ids": resolved_ids}
+                )
+                entities = [
+                    entity
+                    for row in resolved_rows
+                    if (entity := parse_resolved_entity(row.get("resolved")))
+                    is not None
+                ]
+                await embed_resolved_entities(
+                    entities,
+                    embedder=embedder,
+                    graph_store=graph_store,
+                    error_policy=ErrorPolicy.RAISE,
+                    vector_sync=vector_sync,
+                )
             return _outcome(item_id, ItemStatus.UNCHANGED)
         return _outcome(
             item_id,

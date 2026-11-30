@@ -242,6 +242,55 @@ class TestClientEnrichmentWork:
             )
             await store.close()
 
+    async def test_match_retry_repairs_failed_embedding(self) -> None:
+        """Retrying a committed match restores its resolved entity vector."""
+
+        class FailingEmbedder(_FixedEmbedder):
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                raise RuntimeError("embedding unavailable")
+
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Grace")
+        ids = [str(first.id), str(second.id)]
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+            )
+            item = (await list_pending_matches(store, limit=10))[0]
+            kwargs = {
+                "item_id": item["item_id"],
+                "content_version": item["content_version"],
+                "output": {"verdict": "match", "reasoning": "same"},
+                "schema": _schema(label),
+            }
+            with pytest.raises(RuntimeError, match="embedding unavailable"):
+                await apply_match_verdict(store, embedder=FailingEmbedder(), **kwargs)
+            outcome = await apply_match_verdict(
+                store, embedder=_FixedEmbedder(), **kwargs
+            )
+            assert outcome["status"] == "unchanged"
+            rows = await store.execute_read(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(id IN n.member_ids WHERE id IN $ids) "
+                "RETURN n.embedding AS vector",
+                {"ids": ids},
+            )
+            assert rows[0]["vector"] == [0.25] * FAKE_EMBEDDING_DIMENSIONS
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(id IN n.member_ids WHERE id IN $ids) DETACH DELETE n",
+                {"ids": ids},
+            )
+            await store.close()
+
     async def test_client_mode_reevaluate_keeps_deactivation_llm_disabled(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

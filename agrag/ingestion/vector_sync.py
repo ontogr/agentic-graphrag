@@ -351,7 +351,7 @@ class VectorSync:
             return {
                 entity.id: entity
                 for row in rows
-                if (entity := _resolved_entity(row.get("resolved"))) is not None
+                if (entity := parse_resolved_entity(row.get("resolved"))) is not None
             }
         rows = await self.graph_store.execute_read(
             hydrate_communities_by_id_query(), {"ids": id_strings}
@@ -470,7 +470,7 @@ class VectorSync:
         )
 
 
-def _resolved_entity(row: object) -> ResolvedEntity | None:
+def parse_resolved_entity(row: object) -> ResolvedEntity | None:
     """Parse a resolved entity row without filtering by its sync status."""
     properties = node_properties(row)
     item_id = properties.get("id")
