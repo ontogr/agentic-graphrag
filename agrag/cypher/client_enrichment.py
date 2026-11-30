@@ -16,6 +16,8 @@ def write_unverified_matches_query() -> str:
     Expects ``$pairs`` with ``id``, ``a_id``, ``b_id``, ``similarity``,
     ``comparator`` and ``created_at``, plus an optional ``$job_id``. An existing
     edge keeps its state, so a later ingestion run cannot reset a verdict.
+    When ``$reopen_uncertain`` is true, an explicit reevaluation reopens an
+    uncertain answer and clears its client result.
     """
     return (
         "UNWIND $pairs AS pair "
@@ -25,6 +27,9 @@ def write_unverified_matches_query() -> str:
         "ON CREATE SET u.state = 'pending', u.similarity = pair.similarity, "
         "u.comparator = pair.comparator, u.created_at = pair.created_at, "
         f"u.{PENDING_JOB_ID_PROPERTY} = $job_id "
+        "ON MATCH SET u += CASE WHEN $reopen_uncertain AND u.state = 'checked' "
+        "AND u.verdict = 'uncertain' THEN {state: 'pending', verdict: null, "
+        "reasoning: null, checked_at: null} ELSE {} END "
         "RETURN count(u) AS written"
     )
 

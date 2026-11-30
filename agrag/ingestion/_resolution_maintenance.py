@@ -9,6 +9,7 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
+from agrag.common.data_models.client_enrichment import UnverifiedPair
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
@@ -20,6 +21,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.serialize import parse_entity_node
+from agrag.ingestion.client_work.matches import store_unverified_matches
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
 from agrag.ingestion.resolve import resolve_among, resolve_created, resolve_persisted
@@ -350,6 +352,7 @@ async def consolidate(
         cap_truncated_pairs = 0
         llm_unavailable_pairs = 0
         entities_by_id: dict[UUID, Entity] = {}
+        undecided_pairs: list[UnverifiedPair] = []
         candidate_read_failures: list[StageFailure] = []
         # For each label, fetch all entities, then pairwise compare via Resolver
         for entity_type in schema.entities:
@@ -381,6 +384,16 @@ async def consolidate(
                 for left, right in resolution_result.no_match_pairs
                 if left < len(all_entities) and right < len(all_entities)
             )
+            if not llm_enabled:
+                undecided_pairs.extend(
+                    UnverifiedPair(
+                        a_id=all_entities[left].id,
+                        b_id=all_entities[right].id,
+                        similarity=0.0,
+                    )
+                    for left, right in resolution_result.unresolved_pairs
+                    if left < len(all_entities) and right < len(all_entities)
+                )
             for match in resolution_result.matches:
                 would_match.append(
                     MatchDecision(
@@ -426,6 +439,12 @@ async def consolidate(
                 llm_enabled=llm_enabled,
             )
             consolidation_failures.extend(rebuild_failures)
+            if not llm_enabled:
+                await store_unverified_matches(
+                    graph_store,
+                    undecided_pairs,
+                    reopen_uncertain=True,
+                )
 
         return ConsolidationReport(
             would_match=would_match,
@@ -497,6 +516,20 @@ async def reevaluate(  # noqa: PLR0915
             frozenset((unique_ids[left], unique_ids[right]))
             for left, right in resolution.unresolved_pairs
         }
+        if not llm_enabled:
+            await store_unverified_matches(
+                graph_store,
+                [
+                    UnverifiedPair(
+                        a_id=unique_ids[left],
+                        b_id=unique_ids[right],
+                        similarity=0.0,
+                    )
+                    for left, right in resolution.unresolved_pairs
+                    if left < len(unique_ids) and right < len(unique_ids)
+                ],
+                reopen_uncertain=True,
+            )
         edge_rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
             {"ids": [str(e) for e in unique_ids], "job_id": None},

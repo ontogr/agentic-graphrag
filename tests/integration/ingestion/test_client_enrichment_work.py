@@ -1738,3 +1738,80 @@ class TestClientEnrichmentWork:
                 {"key": key},
             )
             await store.close()
+
+    async def test_client_maintenance_stores_and_reopens_uncertain_pairs(self) -> None:
+        """Applied maintenance stores review pairs and reevaluation reopens them."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        first = Entity(
+            id=uuid4(),
+            label=label,
+            name="Ada Lovelace",
+            embedding=_BAND_VECTORS["Ada Lovelace"],
+        )
+        second = Entity(
+            id=uuid4(),
+            label=label,
+            name="Ada Byron",
+            embedding=_BAND_VECTORS["Ada Byron"],
+        )
+        graph = await Graph.open(
+            schema=schema,
+            graph_store=store,
+            embedder=_BandEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            max_llm_pairs=0,
+        )
+        entity_ids = [str(first.id), str(second.id)]
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+
+            preview = await graph.consolidate()
+
+            assert preview.applied is False
+            assert await list_pending_matches(store, limit=10) == []
+
+            await graph.consolidate(apply=True)
+            pending = await list_pending_matches(store, limit=10)
+            assert len(pending) == 1
+            item = pending[0]
+            uncertain = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=item["item_id"],
+                        content_version=item["content_version"],
+                        output={
+                            "verdict": "uncertain",
+                            "reasoning": "not enough evidence",
+                        },
+                    )
+                ],
+            )
+            assert uncertain.accepted == 1
+            assert await list_pending_matches(store, limit=10) == []
+
+            await graph.reevaluate([first.id, second.id])
+
+            reopened = await list_pending_matches(store, limit=10)
+            assert len(reopened) == 1
+            assert reopened[0]["item_id"] == item["item_id"]
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (a)-[u:UNVERIFIED_MATCH]->(b) "
+                "WHERE a.id IN $ids OR b.id IN $ids DELETE u",
+                {"ids": entity_ids},
+            )
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": entity_ids},
+            )
+            await store.close()
