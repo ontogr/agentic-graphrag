@@ -17,6 +17,14 @@ Whether a citation traces to evidence the caller fetched.
   every fetched span.
 - [**UNAVAILABLE**](#agrag-common-data_models-evidence-CitationVerdict-UNAVAILABLE) – The id names a document outside the scope.
 - [**MALFORMED**](#agrag-common-data_models-evidence-CitationVerdict-MALFORMED) – The id does not decode.
+- [**FAILED**](#agrag-common-data_models-evidence-CitationVerdict-FAILED) – The document scope could not be read, so the id could not be
+  checked.
+
+## `FAILED` \{#agrag-common-data_models-evidence-CitationVerdict-FAILED}
+
+```python
+FAILED = 'failed'
+```
 
 ## `MALFORMED` \{#agrag-common-data_models-evidence-CitationVerdict-MALFORMED}
 
