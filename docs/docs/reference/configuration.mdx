@@ -245,6 +245,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MCP_SCOPE_DOCUMENT_KEYS` | `*` | A comma-separated list of exact document keys or folder prefixes ending in `/`. The default selects every document. A file document's key is its resolved absolute path. An empty scope stops the server at startup. |
+| `MCP_INGEST_ROOTS` | none | Comma-separated directories, besides the working directory, that file ingestion may read. A file is read only when its resolved path lies under one of these directories, and a symbolic link cannot lead out of one. |
 | `MCP_READ_ONLY` | `false` | Set to `true` to refuse writes while keeping all tools listed. |
 | `MCP_PROJECT_ID` | `default` | The project that conversation history and decision tools read and write. |
 | `MCP_AGENT_ID` | `default` | The author recorded on writes. |
@@ -258,6 +259,10 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
 The server reads `NEO4J_*` or `FALKORDB_*` according to `MCP_GRAPH_STORE`, along with `EMBEDDING_*`. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` selects the backend only for MCP. Python callers select it with `build_graph_store("neo4j")` or `build_graph_store("falkordb")`.
+
+### File ingestion roots
+
+The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server opens a file beneath a matching root one component at a time and refuses symbolic links, parent paths, glob patterns, and paths that leave every root. The resolved path becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
 
 ## Weaviate
 

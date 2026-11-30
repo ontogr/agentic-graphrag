@@ -117,6 +117,7 @@ from agrag.schema import load_schema
 from agrag.schema.errors import SchemaChangeError, StaleSchemaError
 from agrag.schema.loader import SchemaSource
 from agrag.schema.stored import (
+    NO_SCHEMA_FINGERPRINT,
     read_stored_schema,
     schema_changes,
     stored_schema_fingerprint,
@@ -409,6 +410,9 @@ class Graph:
         max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
         replace_schema: bool = False,
+        expect_absent: bool = False,
+        expect_fingerprint: str | None = None,
+        close_stores_on_error: bool = True,
     ) -> "Graph":
         """Open a graph, connecting and fully provisioning graph_store.
 
@@ -456,6 +460,16 @@ class Graph:
                 resolution call. Concurrent operations have separate limits.
             replace_schema: Accept changes that remove or tighten the stored
                 schema. False raises ``SchemaChangeError`` for such changes.
+            expect_absent: Require that no schema is stored, both when the open
+                starts and when it publishes. True makes a first-only
+                publication fail if another writer published a schema first.
+            expect_fingerprint: The fingerprint of the stored schema that the
+                caller approved. The open fails when the store holds another
+                schema, and publication commits only while the store still holds
+                this one. None uses the schema the open observes.
+            close_stores_on_error: Close the graph store, and the vector store
+                when present, if provisioning fails. Set False when the caller
+                shares those stores with active readers.
 
         Returns:
             A graph connected to graph_store and ready to accept add() calls.
@@ -469,9 +483,12 @@ class Graph:
                 produces.
             VectorPlacementError: The graph records a different embedding model
                 or probe, or holds content with no placement record.
+            StaleSchemaError: ``expect_absent`` is true but a schema is stored, or
+                the stored schema is not ``expect_fingerprint`` when the open
+                starts or when it publishes.
             Exception: Whatever connect(), registration, constraint/index
-                setup, or vector-index provisioning raises. graph_store is
-                closed first, so a failed open() never leaks a connection.
+                setup, or vector-index provisioning raises. The stores are
+                closed first unless ``close_stores_on_error`` is false.
         """
         if llm_concurrency < 1:
             raise ValueError("llm_concurrency must be at least 1")
@@ -481,8 +498,20 @@ class Graph:
             try:
                 await graph_store.connect()
                 stored = await read_stored_schema(graph_store)
-                expected_fingerprint = (
+                stored_fingerprint = (
                     stored_schema_fingerprint(stored) if stored is not None else None
+                )
+                if expect_absent and stored is not None:
+                    raise StaleSchemaError(expected=None, current=stored_fingerprint)
+                if (
+                    expect_fingerprint is not None
+                    and stored_fingerprint != expect_fingerprint
+                ):
+                    raise StaleSchemaError(
+                        expected=expect_fingerprint, current=stored_fingerprint
+                    )
+                expected_fingerprint = (
+                    NO_SCHEMA_FINGERPRINT if expect_absent else stored_fingerprint
                 )
                 if stored is not None and not replace_schema:
                     changes = schema_changes(stored, schema)
@@ -620,10 +649,11 @@ class Graph:
                         tracer=resolved_tracer,
                     )
             except Exception:
-                if vector_store is not None:
-                    with contextlib.suppress(Exception):
-                        await vector_store.close()
-                await graph_store.close()
+                if close_stores_on_error:
+                    if vector_store is not None:
+                        with contextlib.suppress(Exception):
+                            await vector_store.close()
+                    await graph_store.close()
                 raise
         return graph
 

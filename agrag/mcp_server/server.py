@@ -46,7 +46,11 @@ from agrag.evidence.contract import (
 from agrag.evidence.rerank import CrossEncoderReranker
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
+from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
+from agrag.mcp_server.graph_destructive_tools import register_graph_destructive_tools
+from agrag.mcp_server.graph_slot import GraphSlot
+from agrag.mcp_server.graph_write_tools import register_graph_write_tools
 from agrag.mcp_server.guidance import SERVER_INSTRUCTIONS, register_guide_tool
 from agrag.mcp_server.jobs import JobManager, register_job_tools
 from agrag.mcp_server.packaged_skills import load_packaged_skills
@@ -224,6 +228,7 @@ def build_server(  # noqa: PLR0915
     vector_store: VectorStore | None = None,
     retrieval_settings: RetrievalSettings | None = None,
     reranker: CrossEncoderReranker | None = None,
+    extractor: Extractor | None = None,
 ) -> MCPServer:
     """Return the evidence MCP server with its read tools and, when enabled, writes.
 
@@ -244,6 +249,8 @@ def build_server(  # noqa: PLR0915
             searches. None uses the defaults.
         reranker: Optional cross-encoder for hybrid search. Its model loads
             when the server starts. None runs hybrid search without rerank.
+        extractor: The local extractor that graph writes use. None loads the
+            default GLiNER model when the first write runs.
 
     Returns:
         A server ready for ``run()`` or for an in-memory client.
@@ -253,6 +260,7 @@ def build_server(  # noqa: PLR0915
     retrieval = retrieval_settings or RetrievalSettings()
     cached_embedder = CachedEmbedder(embedder)
     jobs = JobManager(store, scope)
+    graph_slot = GraphSlot(store, cached_embedder, vector_store, extractor)
     attribution_history = (
         ConversationHistory(
             store,
@@ -293,6 +301,8 @@ def build_server(  # noqa: PLR0915
         jobs=jobs,
         attribution_history=attribution_history,
     )
+    register_graph_write_tools(server, settings, graph_slot, jobs)
+    register_graph_destructive_tools(server, store, settings, graph_slot, jobs)
     register_guide_tool(server, skills, response_limit=settings.max_response_chars)
 
     @server.tool(

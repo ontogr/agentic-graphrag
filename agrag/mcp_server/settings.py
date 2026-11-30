@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agrag.common.data_models.scope import parse_document_scope
+
 
 class McpServerSettings(BaseSettings):
     """Scope, limits and safety gates of the MCP server.
@@ -96,6 +98,15 @@ class McpServerSettings(BaseSettings):
         """The document keys in scope, without blank entries or surrounding spaces."""
         return frozenset(
             key.strip() for key in self.scope_document_keys.split(",") if key.strip()
+        )
+
+    def allows_document(self, document_key: str) -> bool:
+        """Report whether a document key is visible under the configured scope."""
+        parsed = parse_document_scope(self.scope)
+        return (
+            parsed.all_documents
+            or document_key in parsed.keys
+            or any(document_key.startswith(prefix) for prefix in parsed.prefixes)
         )
 
     @property

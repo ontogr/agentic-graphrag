@@ -34,7 +34,6 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
 from agrag.common.data_models.resolved_entity import MatchBlock, MatchRecord
-from agrag.common.data_models.scope import parse_document_scope
 from agrag.common.data_models.task import (
     EventLookup,
     EventPage,
@@ -507,16 +506,6 @@ def register_history_read_tools(
         )
 
 
-def _in_scope(scope: frozenset[str], document_key: str) -> bool:
-    """Report whether a document key is visible under the configured scope."""
-    parsed = parse_document_scope(scope)
-    return (
-        parsed.all_documents
-        or document_key in parsed.keys
-        or any(document_key.startswith(prefix) for prefix in parsed.prefixes)
-    )
-
-
 async def _await_scoped(settings: McpServerSettings, operation: Any) -> Any:
     """Await one read within the configured deadline."""
     try:
@@ -632,15 +621,14 @@ def register_resource_read_tools(  # noqa: PLR0915
     ) -> Annotated[CallToolResult, DocumentListing]:
         """List visible documents or read the status of one visible key."""
         if document_key is not None:
-            if not _in_scope(settings.scope, document_key):
+            if not settings.allows_document(document_key):
                 raise ToolError("the document key is outside the configured scope")
             return await _bounded(settings, read_source_status(store, document_key))
         rows = await store.execute_read(document_list_query(), {})
         summaries = [
             DocumentSummary.model_validate(row)
             for row in rows
-            if row.get("document_key")
-            and _in_scope(settings.scope, row["document_key"])
+            if row.get("document_key") and settings.allows_document(row["document_key"])
         ]
         return bounded_value(settings.max_response_chars, summaries)
 
