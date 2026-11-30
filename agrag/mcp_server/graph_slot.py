@@ -70,7 +70,8 @@ class GraphSlot:
             replace_schema: Accept a change that removes or tightens the stored
                 schema. False refuses such a change.
             expected_fingerprint: Fingerprint the stored schema must still have
-                when the publication commits. None publishes over any schema.
+                when the publication commits. None checks the publication against
+                the schema the open observes.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
