@@ -157,8 +157,17 @@ def _extraction_model(
     settings_llm = load_extraction_llm_settings()
     if settings_llm is None:
         raise SystemExit("no extraction LLM endpoint is configured")
-    client = settings_llm.clients[0]
-    model = ModelInfo(model_id=client.model, provider=client.provider)
+    # Only the single strategy sends every call to clients[0]. The others can
+    # reach any client, so the identity names all of them.
+    active = (
+        settings_llm.clients[:1]
+        if settings_llm.strategy == "single"
+        else settings_llm.clients
+    )
+    model = ModelInfo(
+        model_id=", ".join(client.model for client in active),
+        provider=", ".join(client.provider for client in active),
+    )
     # Provider options can name private resources, so only generation
     # parameters are recorded, and credentials and endpoints never are.
     recorded = {
