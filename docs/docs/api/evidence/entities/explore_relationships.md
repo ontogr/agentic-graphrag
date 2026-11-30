@@ -50,4 +50,4 @@ entity at the last depth has a connection to an entity that was not reached.
 
 - <code>ValueError</code> – `depth`, `max_nodes` or `max_edges` is outside its range.
 - <code>[UnknownSchemaNameError](../../schema/errors/UnknownSchemaNameError.md)</code> – A relation type is not declared in the schema.
-- <code>StoredSchemaMissingError</code> – The graph has no stored schema.
+- <code>[StoredSchemaMissingError](../../schema/errors/StoredSchemaMissingError.md)</code> – The graph has no stored schema.
