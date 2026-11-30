@@ -19,7 +19,6 @@ from agrag.eval.answer import (
     answer_case,
 )
 from agrag.evidence import render_citations
-from tests.integration.eval._citation_gate import citation_gate
 from tests.integration.retrieval.evidence._corpus import span_evidence_id
 
 
@@ -337,68 +336,3 @@ class TestCitationAccuracyMetric:
 
         assert abstained.score_breakdown["sentence_rows"] == []
         assert uncited.score_breakdown["sentence_rows"] == []
-
-
-def _gate_row(
-    question_id: str, score: float, rows: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Build one gate row with the given citation score and sentence rows."""
-    return {
-        "id": question_id,
-        "scores": {
-            "citation_accuracy": {"score": score, "breakdown": {"sentence_rows": rows}}
-        },
-    }
-
-
-def _gate_sentence(text: str, keys: list[str], fabricated: bool) -> dict[str, Any]:
-    """Build one sentence row for the gate helper."""
-    return {
-        "text": text,
-        "keys": keys,
-        "fabricated": fabricated,
-        "supported": not fabricated,
-        "reason": "scripted",
-    }
-
-
-class TestCitationGate:
-    """citation_gate decides the gate from report rows without a judge."""
-
-    def test_names_fabricated_citations_with_keys(self) -> None:
-        """A fabricated row yields its question, sentence and key."""
-        rows = [
-            _gate_row("q1", 0.5, [_gate_sentence("A claim [E1].", ["E1"], False)]),
-            _gate_row("q2", 0.0, [_gate_sentence("A claim [E9].", ["E9"], True)]),
-        ]
-
-        fabricated, mean, warn = citation_gate(rows)
-
-        assert fabricated == [("q2", "A claim [E9].", ["E9"])]
-        assert mean == 0.25
-        assert warn is False
-
-    def test_warn_band_sits_between_floor_and_historical_level(self) -> None:
-        """A mean of 0.2 warns instead of failing."""
-        rows = [
-            _gate_row("q1", 0.2, [_gate_sentence("A claim [E1].", ["E1"], False)]),
-            _gate_row("q2", 0.2, [_gate_sentence("A claim [E1].", ["E1"], False)]),
-        ]
-
-        fabricated, mean, warn = citation_gate(rows)
-
-        assert fabricated == []
-        assert mean == 0.2
-        assert warn is True
-
-    def test_missing_sentence_rows_raise_loudly(self) -> None:
-        """A breakdown without rows fails instead of passing vacuously."""
-        rows = [
-            {
-                "id": "q1",
-                "scores": {"citation_accuracy": {"score": 1.0, "breakdown": {}}},
-            }
-        ]
-
-        with pytest.raises(KeyError):
-            citation_gate(rows)

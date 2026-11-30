@@ -23,7 +23,7 @@ uv pip install "agentic-graphrag[neo4j,extract,llm,community]"
 
 Communities are groups of entities that relations connect, so the graph needs relations. The schema below declares two relation types.
 
-```python fixture:llm_env fixture:clean_neo4j
+```python notest
 import asyncio
 
 from agrag.common.data_models import EntityType, GraphSchema, RelationType

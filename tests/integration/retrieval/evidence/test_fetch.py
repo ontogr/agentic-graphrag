@@ -171,10 +171,10 @@ class TestExactFetch:
         assert outcome.covered_range == (lead, end)
         assert outcome.partial is True
 
-    async def test_superseded_id_still_fetches_the_old_text(
+    async def test_both_versions_remain_fetchable_after_update(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """After an update the old id returns the old text marked superseded."""
+        """Old and new ids return their exact text and respective version status."""
         start, end = locate(HARBOR_TEXT, HARBOR_SENTENCE)
         old_id = span_evidence_id(evidence_env.harbor, HARBOR_TEXT, start, end)
         await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
@@ -186,11 +186,6 @@ class TestExactFetch:
         assert outcome.status_of_version is VersionStatus.SUPERSEDED
         assert outcome.content_hash == sha256_of(HARBOR_TEXT)
 
-    async def test_current_id_after_update_is_current(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A range of the new text is fetched with the current status."""
-        await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
         new_sentence = "The crew replaced the brass lantern gasket on the third landing"
         start = HARBOR_TEXT_V2.index(new_sentence)
         end = start + len(new_sentence)

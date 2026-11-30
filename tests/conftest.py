@@ -5,6 +5,23 @@ import os
 import pytest
 
 
+_PROVIDER_PREFIXES = (
+    "LLM_",
+    "AGENT_LLM_",
+    "EXTRACTION_LLM_",
+    "EVAL_JUDGE_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "AZURE_OPENAI_",
+    "GEMINI_",
+)
+for _name in tuple(os.environ):
+    if _name.startswith(_PROVIDER_PREFIXES) or _name == "GOOGLE_API_KEY":
+        del os.environ[_name]
+os.environ["DEEPEVAL_DISABLE_DOTENV"] = "1"
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
+
 # Rerank stays off unless a test enables it, so no test downloads a
 # cross-encoder model and no test depends on a developer's .env.
 os.environ.setdefault("RETRIEVAL_RERANK_ENABLED", "false")
@@ -26,7 +43,7 @@ def pytest_collection_modifyitems(
     """Add markers to tests under tests/integration/.
 
     Each collected test under tests/integration/ gets the integration,
-    enable_socket, and flaky markers. Test files must not add these markers
+    and enable_socket markers. Test files must not add these markers
     directly. End-to-end tests run on xdist workers like other cases because
     each case gets its own store state.
 
@@ -44,10 +61,5 @@ def pytest_collection_modifyitems(
         if "tests/integration" in path:
             item.add_marker(pytest.mark.integration)
             item.add_marker(pytest.mark.enable_socket)
-            item.add_marker(
-                pytest.mark.flaky(
-                    reruns=3, reruns_delay=30, rerun_except=[AssertionError]
-                )
-            )
         if "tests/integration/e2e" in path:
             item.add_marker(pytest.mark.slow)

@@ -1,4 +1,4 @@
-.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-eval test-eval-answer test-eval-extraction test-eval-verifier test-eval-resolution test-eval-trajectory test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -8,12 +8,6 @@ help:
 	@echo "  make test             - Run unit tests with coverage"
 	@echo "  make test-integration - Run integration tests (requires network)"
 	@echo "  make test-e2e         - Run end-to-end pipeline tests (requires Neo4j)"
-	@echo "  make test-eval        - Run judged and real-agent evals (requires Neo4j and an LLM key)"
-	@echo "  make test-eval-answer - Score agrag answers on the FinQA fixture (requires Neo4j and an LLM key)"
-	@echo "  make test-eval-extraction - Score the extractor on the KPI-EDGAR gold set (requires an LLM key)"
-	@echo "  make test-eval-verifier - Score the verifier verdicts on the FinQA-derived set (requires an LLM key)"
-	@echo "  make test-eval-resolution - Score entity resolution on the gold set (requires an LLM key)"
-	@echo "  make test-eval-trajectory - Score agent trajectories on the tiny corpus (requires Neo4j and an LLM key)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
 	@echo "  make bench-lite DOMAIN=<name> - Run a benchmark on its lite set (requires Docker, Neo4j and an LLM key)"
 	@echo "  make bench DOMAIN=<name> - Run a benchmark on its full set; asks first (same requirements)"
@@ -63,94 +57,23 @@ AGRAG_TEST_BACKENDS ?= neo4j
 export AGRAG_TEST_BACKENDS
 
 test:
-	uv run pytest tests/unit \
+	uv run --no-sync python .github/scripts/run_unit_tests.py \
 		--cov=agrag \
 		--cov-report=term-missing \
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# Dist needs still keep the groups in separate invocations, mirroring the suite
-# matrix in .github/workflows/integration.yml. Each case has its own store, so a
-# group marker only controls where a case runs, not what data it sees. The worker
-# count bounds the number of graph containers a run keeps at once.
-test-integration: test-isolation
-	uv run pytest tests/integration/agents tests/integration/ingestion tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/benchmarks -v -n 4 --dist loadscope \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		$(COV_ARGS) --junitxml=pytest-integration-results-ingestion.xml
-	uv run pytest tests/integration/retrieval tests/integration/graphdb tests/integration/cypher -v -n 4 --dist loadgroup \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		$(COV_ARGS) --junitxml=pytest-integration-results-graph.xml
+# Run a named CI suite with SUITE=neo4j-graphdb, or the default CI matrix.
+SUITE ?= pr
 
-# The probe assigns one barrier case and one sequential case to each worker.
+test-integration:
+	uv run --no-sync python .github/scripts/test_suites.py $(SUITE_ARGS) $(SUITE) -- $(COV_ARGS)
+
 test-isolation:
-	uv run pytest tests/integration/test_store_isolation.py -v -n 2 --dist loadgroup \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		$(COV_ARGS) --junitxml=pytest-isolation-results.xml
+	uv run --no-sync python .github/scripts/test_suites.py neo4j-store-isolation -- $(COV_ARGS)
 
-# Every E2E case gets its own store, so the shards can use parallel workers.
-# CI runs the same tests as parallel shards, one runner per shard.
 test-e2e:
-	uv run pytest tests/integration/e2e -v -n 4 --dist loadscope \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		$(COV_ARGS) --junitxml=pytest-e2e-results.xml
-
-# Judged evals call a real LLM, so they skip when no key is set. They run
-# serially against one database, like the E2E tests. Telemetry is opted out
-# because the DeepEval plugin would otherwise report each run.
-test-eval:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest tests/integration/eval -v \
-		--ignore=tests/integration/eval/test_answer_quality_e2e.py \
-		--ignore=tests/integration/eval/test_extraction_quality_e2e.py \
-		--ignore=tests/integration/eval/test_verifier_calibration_e2e.py \
-		--ignore=tests/integration/eval/test_resolution_quality_e2e.py \
-		--ignore=tests/integration/eval/test_agent_trajectory_e2e.py \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-results.xml
-
-# The answer quality gate ingests a small corpus, runs the real agent and calls
-# the judge for each answer. It runs after merges and on a schedule, not on every
-# pull request, and writes its scores to reports/eval/answer_quality.json.
-test-eval-answer:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest \
-		tests/integration/eval/test_answer_quality_e2e.py -v \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-answer-results.xml
-
-# The extraction quality gate makes one LLM call per gold sentence and needs no
-# database. It runs after merges and on a schedule, not on every pull request,
-# and writes its scores to reports/eval/extraction_quality.json.
-test-eval-extraction:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest \
-		tests/integration/eval/test_extraction_quality_e2e.py -v \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-extraction-results.xml
-
-# The verifier calibration gate makes about 60 short verifier calls and needs no
-# database. It runs after merges and on a schedule, not on every pull request,
-# and writes its scores to reports/eval/verifier_calibration.json.
-test-eval-verifier:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest \
-		tests/integration/eval/test_verifier_calibration_e2e.py -v \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-verifier-results.xml
-
-# The resolution quality gate needs an LLM key and no database. It runs after
-# merges and weekly, not on every pull request, and writes its scores to
-# reports/eval/resolution_quality.json.
-test-eval-resolution:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest \
-		tests/integration/eval/test_resolution_quality_e2e.py -v \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-resolution-results.xml
-
-# The agent trajectory gate traces 5 real agent runs and judges each one. It
-# runs after merges and weekly, not on every pull request, and writes its
-# scores to reports/eval/agent_trajectory.json.
-test-eval-trajectory:
-	DEEPEVAL_TELEMETRY_OPT_OUT=YES uv run pytest \
-		tests/integration/eval/test_agent_trajectory_e2e.py -v \
-		-o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra" \
-		--junitxml=pytest-eval-trajectory-results.xml
+	uv run --no-sync python .github/scripts/test_suites.py $(SUITE_ARGS) e2e -- $(COV_ARGS)
 
 # Runs every suite in the safe order with one coverage data file, a JUnit file per
 # suite, and per-test coverage contexts. The JSON report maps each line to the
@@ -162,12 +85,13 @@ test-cov-map:
 	COVERAGE_FILE=$(COV_MAP_DIR)/.coverage uv run coverage json --show-contexts -o $(COV_MAP_DIR)/coverage-contexts.json
 
 test-cov-map-suites:
-	uv run pytest tests/unit -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra -n auto --dist loadscope" $(COV_ARGS) --junitxml=$(COV_MAP_DIR)/junit-unit.xml
-	$(MAKE) test-integration COV_ARGS="$(COV_ARGS)"
-	$(MAKE) test-e2e COV_ARGS="$(COV_ARGS)"
-	mv -f pytest-integration-results-ingestion.xml pytest-integration-results-graph.xml pytest-isolation-results.xml pytest-e2e-results.xml $(COV_MAP_DIR)/
+	uv run --no-sync python .github/scripts/run_unit_tests.py -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra -n auto --dist loadscope" $(COV_ARGS) --junitxml=$(COV_MAP_DIR)/junit-unit.xml
+	$(MAKE) test-integration SUITE=integration COV_ARGS="$(COV_ARGS)" SUITE_ARGS="--junit-dir $(COV_MAP_DIR)"
+	$(MAKE) test-e2e COV_ARGS="$(COV_ARGS)" SUITE_ARGS="--junit-dir $(COV_MAP_DIR)"
 
-test-all: test test-integration test-e2e
+test-all: test
+	$(MAKE) test-integration SUITE=integration
+	$(MAKE) test-e2e
 
 # Benchmark runs are manual, cost real model calls, and never run in CI. See
 # benchmarks/README.md.
@@ -335,5 +259,5 @@ DOCS_TEST_PATHS ?= $(if $(DOCS_SHARD),$(DOCS_SHARD_$(DOCS_SHARD)),docs/docs/get-
 docs-test: export PYTHONPATH := $(CURDIR)$(if $(PYTHONPATH),:$(PYTHONPATH))
 docs-test:
 	@test -n "$(strip $(DOCS_TEST_PATHS))" || { echo "No docs pages selected. DOCS_SHARD must be 1, 2 or 3."; exit 1; }
-	uv run --group docs pytest --markdown-docs $(DOCS_TEST_PATHS) \
+	DEEPEVAL_DISABLE_DOTENV=1 PYTHON_DOTENV_DISABLED=1 uv run --group docs pytest --markdown-docs $(DOCS_TEST_PATHS) \
 		--ignore=docs/docs/api -p no:deepeval -p no:cacheprovider -o addopts="" --forked -q -rs

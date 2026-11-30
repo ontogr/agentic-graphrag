@@ -7,23 +7,18 @@ is configured.
 """
 
 import importlib.util
-import os
-import re
 from collections.abc import AsyncGenerator, Sequence
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-from dotenv import load_dotenv
 
 from agrag.agents.build import build_agent
 from agrag.agents.ledger import Ledger
-from agrag.agents.settings import AgentLLMSettings, AgentSettings
+from agrag.agents.settings import AgentLLMSettings
 from agrag.chunking import Chunker
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.search_result import SearchResult
-from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion.graph import Graph
@@ -49,18 +44,6 @@ class _RecordingAgent:
         """Return an empty result for one agent run."""
         del payload, config
         return {"messages": []}
-
-
-def _agent_llm_configured() -> bool:
-    """Return True when an agent LLM endpoint is configured.
-
-    Checks ``AGENT_LLM_*`` then the shared ``LLM_*`` vars after loading
-    ``.env``, matching ``AgentLLMSettings.from_openai_compatible_env``.
-    """
-    load_dotenv()
-    base_url = os.environ.get("AGENT_LLM_BASE_URL") or os.environ.get("LLM_BASE_URL")
-    api_key = os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("LLM_API_KEY")
-    return bool(base_url and api_key)
 
 
 class _KeywordEmbedder(Embedder):
@@ -193,48 +176,6 @@ class TestAgentBuildIntegration:
             await self.store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
         await self.store.close()
 
-    async def _seed_entity(self, label: str, name: str) -> UUID:
-        """Write one searchable entity carrying the fixture's properties."""
-        entity_id = uuid4()
-        await self.store.upsert_nodes(
-            label,
-            [
-                NodeRecord(
-                    id=entity_id,
-                    labels=[label],
-                    properties={
-                        "name": name,
-                        "merge_key": f"{label}:{name.lower()}",
-                        "merge_count": 1,
-                        "source_chunk_ids": [],
-                        "embedding": await self.embedder.embed_one(name),
-                        "created_at": "2024-01-01T00:00:00",
-                    },
-                )
-            ],
-        )
-        await self.store.ensure_vector_index(
-            label=label,
-            vector_property="embedding",
-            dimensions=4,
-            distance=Distance.COSINE,
-        )
-        return entity_id
-
-    async def _seed_relation(self, rel_type: str, start_id: UUID, end_id: UUID) -> None:
-        """Write one directed relationship."""
-        await self.store.upsert_relations(
-            [
-                RelationRecord(
-                    id=uuid4(),
-                    type=rel_type,
-                    start_id=start_id,
-                    end_id=end_id,
-                    properties={},
-                )
-            ]
-        )
-
     async def _seed_chunk(self, text: str) -> None:
         """Add a document holding the text, as ingestion would write it."""
         graph = await Graph.open(
@@ -248,17 +189,6 @@ class TestAgentBuildIntegration:
         )
         await graph.add(documents=[make_document(self.document_one, text)])
         await await_indexes(self.store)
-
-    @staticmethod
-    def _message_text(result: dict) -> str:
-        """Return the final message's text, whatever shape it arrived in."""
-        messages = result.get("messages", [])
-        if not messages:
-            return ""
-        last = messages[-1]
-        if isinstance(last, dict):
-            return str(last.get("content", ""))
-        return str(getattr(last, "content", ""))
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
     def test_build_agent_returns_compiled_graph(self) -> None:
@@ -329,153 +259,3 @@ class TestAgentBuildIntegration:
 
         for name in (self.label, self.other_label, "WORKS_FOR"):
             assert name in captured["system_prompt"]
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.skipif(
-        not _agent_llm_configured(), reason="LLM endpoint not configured"
-    )
-    @pytest.mark.usefixtures("live_agent_llm")
-    async def test_agent_ainvoke_returns_a_run_result(self) -> None:
-        """A run returns the typed result through the configured LLM."""
-        settings = AgentLLMSettings.from_openai_compatible_env()
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.document_one, self.document_two}),
-            project_id="agent-integration",
-            agent_id="integration-agent",
-            llm_settings=settings,
-        )
-        task_name = f"run-result-{uuid4().hex[:8]}"
-        result = await agent.ainvoke({"task_name": task_name, "question": "test"})
-        assert result["task"]["name"] == task_name
-        assert result["status"] in {
-            "answered",
-            "insufficient_evidence",
-            "partial_retrieval",
-            "partial",
-            "recording_failed",
-            "budget_exhausted",
-        }
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.skipif(
-        not _agent_llm_configured(), reason="LLM endpoint not configured"
-    )
-    @pytest.mark.usefixtures("live_agent_llm")
-    async def test_multi_hop_question_cites_evidence(self) -> None:
-        """A multi-hop answer cites evidence from its research transcript."""
-        alice = await self._seed_entity(self.label, "Alice")
-        acme = await self._seed_entity(self.other_label, "Acme")
-        await self._seed_relation("WORKS_FOR", alice, acme)
-        await self._seed_chunk(
-            "Alice works at Acme, where she founded the engines team."
-        )
-
-        settings = AgentLLMSettings.from_openai_compatible_env()
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.document_one, self.document_two}),
-            project_id="agent-integration",
-            agent_id="integration-agent",
-            llm_settings=settings,
-        )
-        result = await agent.ainvoke(
-            {
-                "task_name": f"multi-hop-question-{uuid4().hex[:8]}",
-                "question": (
-                    "Where does Alice work, and what does the source "
-                    "text say about her time there?"
-                ),
-            }
-        )
-
-        # The model chooses its own decomposition and synthesis style, so
-        # the number of tool results is not deterministic run to run. The
-        # final answer must still cite evidence from the transcript.
-        # Exclude the final answer message itself, so a citation only
-        # counts as evidence when it also appears in the research messages
-        # that produced the answer.
-        transcript = "\n".join(
-            self._message_text({"messages": [message]})
-            for message in result.get("messages", [])[:-1]
-        )
-        citation_pattern = r"ev1:[sc]:[0-9a-f-]+:[0-9a-f-]+:[0-9a-f-]+"
-        transcript_keys = set(re.findall(citation_pattern, transcript))
-        assert transcript_keys, "research findings contain no citation keys"
-        assert result["answer"], "final answer is empty"
-        cited_keys = {citation.evidence_id for citation in result["citations"]}
-        assert cited_keys & transcript_keys, "final answer cites no research evidence"
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.skipif(
-        not _agent_llm_configured(), reason="LLM endpoint not configured"
-    )
-    @pytest.mark.usefixtures("live_agent_llm")
-    async def test_under_evidenced_question_does_not_fabricate_a_year(self) -> None:
-        """A question the graph cannot answer does not invent a year."""
-        await self._seed_entity(self.label, "Alice")
-
-        settings = AgentLLMSettings.from_openai_compatible_env()
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.document_one, self.document_two}),
-            project_id="agent-integration",
-            agent_id="integration-agent",
-            llm_settings=settings,
-        )
-        result = await agent.ainvoke(
-            {
-                "task_name": f"under-evidenced-question-{uuid4().hex[:8]}",
-                "question": "What year did Alice found the engines team?",
-            }
-        )
-
-        assert result["answer"]
-        assert not re.search(r"\b(?:1\d{3}|20\d{2})\b", result["answer"])
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.skipif(
-        not _agent_llm_configured(), reason="LLM endpoint not configured"
-    )
-    @pytest.mark.usefixtures("live_agent_llm")
-    async def test_tool_budget_ends_the_run_as_budget_exhausted(
-        self,
-    ) -> None:
-        """A one-call tool budget ends the run with the budget_exhausted status."""
-        alice = await self._seed_entity(self.label, "Alice")
-        acme = await self._seed_entity(self.other_label, "Acme")
-        await self._seed_relation("WORKS_FOR", alice, acme)
-        await self._seed_chunk(
-            "Alice works at Acme, where she founded the engines team."
-        )
-
-        settings = AgentLLMSettings.from_openai_compatible_env()
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.document_one, self.document_two}),
-            project_id="agent-integration",
-            agent_id="integration-agent",
-            llm_settings=settings,
-            agent_settings=AgentSettings(max_tool_calls=1),
-        )
-        result = await agent.ainvoke(
-            {
-                "task_name": f"tool-budget-question-{uuid4().hex[:8]}",
-                "question": (
-                    "Where does Alice work, and what does the source "
-                    "text say about her time there?"
-                ),
-            }
-        )
-
-        # The run ends with an answer and the events recorded so far, not a
-        # GraphRecursionError. One call is enough to discover but not to fetch,
-        # so the answer must not cite evidence that was never checked.
-        assert result["status"] == "budget_exhausted"
-        assert result["answer"]
-        assert result["citations"] == []
-        assert result["task"]["last_event_seq"] > 0

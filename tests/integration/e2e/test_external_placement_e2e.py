@@ -227,19 +227,28 @@ class TestExternalPlacementE2E:
                 documents=[_document(key, "Orbit mechanics describe satellite motion.")]
             )
             args = ["-m", "agrag.mcp_server"]
+            repo_root = Path(__file__).resolve().parents[3]
             if os.environ.get("COVERAGE_FILE"):
-                args = ["-m", "coverage", "run", "--parallel-mode", *args]
+                args = [
+                    "-m",
+                    "coverage",
+                    "run",
+                    f"--rcfile={repo_root / 'pyproject.toml'}",
+                    "--parallel-mode",
+                    *args,
+                ]
             parameters = StdioServerParameters(
                 command=sys.executable,
                 args=args,
                 env={
                     **os.environ,
+                    "PYTHONPATH": str(repo_root),
                     "MCP_GRAPH_STORE": "neo4j",
                     "MCP_VECTOR_STORE": backend,
                     "MCP_SCOPE_DOCUMENT_KEYS": key,
                     f"{backend.upper()}_COLLECTION_PREFIX": vectors.collection_prefix,
                 },
-                cwd=str(Path(__file__).resolve().parents[3]),
+                cwd=os.getcwd(),
             )
             async with Client(parameters, raise_exceptions=True) as client:
                 listing = await client.list_tools()

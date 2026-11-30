@@ -201,7 +201,7 @@ max-doc-length = 88
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests/unit"]
-addopts = "--strict-markers --strict-config --disable-socket --allow-unix-socket -q -ra -n auto --dist loadscope"
+addopts = "-p no:deepeval --strict-markers --strict-config --disable-socket --allow-unix-socket -q -ra -n auto --dist loadscope"
 markers = [
   "integration: Integration test that requires external services (databases, APIs)",
   "slow: Slow running tests",

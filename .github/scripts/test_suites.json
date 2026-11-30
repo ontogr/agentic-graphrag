@@ -1,0 +1,382 @@
+{
+  "integration": [
+    {
+      "name": "vector-milvus",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb tests/integration/e2e/test_external_placement_e2e.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "milvus",
+      "vector_store": "milvus",
+      "timeout": 60,
+      "id": "neo4j-vector-milvus"
+    },
+    {
+      "name": "graphdb",
+      "backend": "neo4j",
+      "paths": "tests/integration/graphdb",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-graphdb"
+    },
+    {
+      "name": "cypher-retrieval",
+      "backend": "neo4j",
+      "paths": "tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-cypher-retrieval"
+    },
+    {
+      "name": "evidence-search",
+      "backend": "neo4j",
+      "paths": "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-evidence-search",
+      "reuse_neo4j": true
+    },
+    {
+      "name": "evidence-graph",
+      "backend": "neo4j",
+      "paths": "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-evidence-graph"
+    },
+    {
+      "name": "agents",
+      "backend": "neo4j",
+      "paths": "tests/integration/agents",
+      "workers": 4,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-agents"
+    },
+    {
+      "name": "ingestion",
+      "backend": "neo4j",
+      "paths": "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py --ignore=tests/integration/ingestion/test_community_detection_integration.py --ignore=tests/integration/ingestion/test_concurrent_adds.py --ignore=tests/integration/ingestion/test_cutover_crash_recovery.py --ignore=tests/integration/ingestion/test_document_purge_integration.py --ignore=tests/integration/ingestion/test_entity_resolution_e2e.py",
+      "workers": 4,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-ingestion"
+    },
+    {
+      "name": "ingestion-b",
+      "backend": "neo4j",
+      "paths": "tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/ingestion/test_community_detection_integration.py tests/integration/ingestion/test_concurrent_adds.py tests/integration/ingestion/test_cutover_crash_recovery.py tests/integration/ingestion/test_document_purge_integration.py tests/integration/ingestion/test_entity_resolution_e2e.py",
+      "workers": 4,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-ingestion-b"
+    },
+    {
+      "name": "store-isolation",
+      "backend": "neo4j",
+      "paths": "tests/integration/test_store_isolation.py",
+      "workers": 2,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-store-isolation",
+      "reuse_neo4j": true
+    },
+    {
+      "name": "store-isolation",
+      "backend": "falkordb",
+      "paths": "tests/integration/test_store_isolation.py",
+      "workers": 2,
+      "dist": "loadgroup",
+      "services": "qdrant",
+      "vector_store": "qdrant",
+      "timeout": 60,
+      "id": "falkordb-store-isolation"
+    },
+    {
+      "name": "cutover-concurrency",
+      "backend": "neo4j",
+      "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-cutover-concurrency"
+    },
+    {
+      "name": "cutover-concurrency",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-cutover-concurrency"
+    },
+    {
+      "name": "graph-store",
+      "backend": "falkordb",
+      "paths": "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-graph-store"
+    },
+    {
+      "name": "vector-seam",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb",
+      "workers": 0,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "neo4j-vector-seam"
+    },
+    {
+      "name": "vector-seam",
+      "backend": "falkordb",
+      "paths": "tests/integration/vectordb",
+      "workers": 0,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-vector-seam"
+    },
+    {
+      "name": "evidence-search",
+      "backend": "falkordb",
+      "paths": "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-evidence-search"
+    },
+    {
+      "name": "evidence-graph",
+      "backend": "falkordb",
+      "paths": "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py",
+      "workers": 4,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-evidence-graph"
+    },
+    {
+      "name": "agents",
+      "backend": "falkordb",
+      "paths": "tests/integration/agents",
+      "workers": 4,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-agents"
+    },
+    {
+      "name": "ingestion",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py",
+      "workers": 4,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60,
+      "id": "falkordb-ingestion"
+    },
+    {
+      "name": "vector-qdrant",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "qdrant",
+      "vector_store": "qdrant",
+      "timeout": 60,
+      "id": "neo4j-vector-qdrant"
+    },
+    {
+      "name": "vector-weaviate",
+      "backend": "neo4j",
+      "vector_store": "weaviate",
+      "paths": "tests/integration/vectordb/test_store_contract.py tests/integration/vectordb/test_weaviate.py tests/integration/e2e/test_external_placement_e2e.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "weaviate",
+      "timeout": 60,
+      "id": "neo4j-vector-weaviate"
+    },
+    {
+      "id": "neo4j-benchmark-fixtures",
+      "name": "benchmark-fixtures",
+      "backend": "neo4j",
+      "paths": "tests/integration/benchmarks",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 60
+    }
+  ],
+  "e2e": [
+    {
+      "name": "core",
+      "services": "",
+      "timeout": 60,
+      "allow_skips": false,
+      "id": "neo4j-e2e-core",
+      "backend": "neo4j",
+      "paths": "tests/integration/e2e/test_agent_tools_e2e.py tests/integration/e2e/test_community_e2e.py tests/integration/e2e/test_retrieval_and_agent.py",
+      "workers": 4,
+      "dist": "loadscope"
+    },
+    {
+      "name": "ingest",
+      "services": "",
+      "timeout": 60,
+      "allow_skips": false,
+      "id": "neo4j-e2e-ingest",
+      "backend": "neo4j",
+      "paths": "tests/integration/e2e/test_corpus_ingestion_e2e.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/e2e/test_resolution_merge_e2e.py tests/integration/e2e/test_candidates_e2e.py tests/integration/e2e/test_sections_e2e.py",
+      "workers": 4,
+      "dist": "loadscope"
+    }
+  ],
+  "pr": [
+    {
+      "id": "pr-neo4j-graph",
+      "name": "pr-neo4j-graph",
+      "backend": "neo4j",
+      "paths": "tests/integration/graphdb/test_store_contract.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5,
+      "reuse_neo4j": true
+    },
+    {
+      "id": "pr-falkordb-graph",
+      "name": "pr-falkordb-graph",
+      "backend": "falkordb",
+      "paths": "tests/integration/graphdb/test_store_contract.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-neo4j-evidence",
+      "name": "pr-neo4j-evidence",
+      "backend": "neo4j",
+      "paths": "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py -k \"finds_the_gold_passage_within_the_top_five or query_with_lucene_operators_is_safe or fetched_id_is_valid or out_of_scope_id_is_unavailable_even_if_fetched_earlier or wider_range_than_a_fetched_span_is_not_fetched\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5,
+      "reuse_neo4j": true
+    },
+    {
+      "id": "pr-neo4j-ingestion",
+      "name": "pr-neo4j-ingestion",
+      "backend": "neo4j",
+      "paths": "tests/integration/ingestion/test_document_lifecycle_integration.py tests/integration/e2e/test_sections_e2e.py -k \"update_same_text_twice_is_a_no_op or delete_document_prunes_entities_without_surviving_evidence or mixed_corpus_stores_document_structure\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-neo4j-cutover",
+      "name": "pr-neo4j-cutover",
+      "backend": "neo4j",
+      "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py -k \"simultaneous_acquire_yields_one_winner or expired_lease_cannot_advance_phase or stalled_job_writes_nothing_after_takeover\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-falkordb-cutover",
+      "name": "pr-falkordb-cutover",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py -k \"simultaneous_acquire_yields_one_winner or expired_lease_cannot_advance_phase or stalled_job_writes_nothing_after_takeover\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-neo4j-agent",
+      "name": "pr-neo4j-agent",
+      "backend": "neo4j",
+      "paths": "tests/integration/agents/test_agent_answer_integration.py tests/integration/agents/mcp_server/test_stdio.py -k \"validated_answer_renders_sources_after_repair or full_session_writes_only_protocol_lines_to_stdout or empty_scope_exits_non_zero_with_message_and_no_stdout\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-neo4j-qdrant",
+      "name": "pr-neo4j-qdrant",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py -k \"upsert_delete_and_keyset_pages_are_immediately_visible or search_filters_any_matching_label_and_respects_the_limit or mcp_subprocess_searches_external_placement\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "qdrant",
+      "timeout": 5,
+      "vector_store": "qdrant"
+    },
+    {
+      "id": "pr-neo4j-milvus",
+      "name": "pr-neo4j-milvus",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py -k \"upsert_delete_and_keyset_pages_are_immediately_visible or search_filters_any_matching_label_and_respects_the_limit or mcp_subprocess_searches_external_placement\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "milvus",
+      "timeout": 5,
+      "vector_store": "milvus"
+    },
+    {
+      "id": "pr-neo4j-weaviate",
+      "name": "pr-neo4j-weaviate",
+      "backend": "neo4j",
+      "paths": "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py -k \"upsert_delete_and_keyset_pages_are_immediately_visible or search_filters_any_matching_label_and_respects_the_limit or mcp_subprocess_searches_external_placement\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "weaviate",
+      "timeout": 5,
+      "vector_store": "weaviate"
+    },
+    {
+      "id": "pr-neo4j-isolation",
+      "name": "pr-neo4j-isolation",
+      "backend": "neo4j",
+      "paths": "tests/integration/test_store_isolation.py",
+      "workers": 2,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 5,
+      "reuse_neo4j": true
+    },
+    {
+      "id": "pr-falkordb-isolation",
+      "name": "pr-falkordb-isolation",
+      "backend": "falkordb",
+      "paths": "tests/integration/test_store_isolation.py",
+      "workers": 2,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 5
+    }
+  ]
+}

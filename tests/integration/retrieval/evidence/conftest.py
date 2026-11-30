@@ -1,8 +1,6 @@
 """Fixtures for the evidence integration tests.
 
-Each test gets its own store with the authored corpus under keys that carry a
-per-test run id. On Neo4j the container is removed at teardown; on FalkorDB the
-test's graph is dropped.
+Each test seeds the authored corpus in its isolated store.
 """
 
 from collections.abc import AsyncGenerator
@@ -67,24 +65,6 @@ class EvidenceEnv:
         return self.key("harbor")
 
 
-async def _cleanup(env: EvidenceEnv) -> None:
-    """Delete the chunks and documents written under this run's keys."""
-    prefix = env.key("")
-    await env.store.execute_write(
-        "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
-        "MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c",
-        {"prefix": prefix},
-    )
-    await env.store.execute_write(
-        "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix DETACH DELETE d",
-        {"prefix": prefix},
-    )
-    await env.store.execute_write(
-        "MATCH (j:CutoverJob) WHERE j.document_key STARTS WITH $prefix DETACH DELETE j",
-        {"prefix": prefix},
-    )
-
-
 @pytest.fixture
 async def evidence_env() -> AsyncGenerator[EvidenceEnv, None]:
     """Open a graph, add the authored corpus, and wait for the indexes."""
@@ -104,15 +84,12 @@ async def evidence_env() -> AsyncGenerator[EvidenceEnv, None]:
             graph=graph,
             server_environment=server_environment,
         )
-        try:
-            await await_indexes(store)
-            await graph.add(
-                documents=[
-                    make_document(env.keep, KEEP_TEXT),
-                    make_document(env.viber, VIBER_TEXT),
-                    make_document(env.harbor, HARBOR_TEXT),
-                ]
-            )
-            yield env
-        finally:
-            await _cleanup(env)
+        await await_indexes(store)
+        await graph.add(
+            documents=[
+                make_document(env.keep, KEEP_TEXT),
+                make_document(env.viber, VIBER_TEXT),
+                make_document(env.harbor, HARBOR_TEXT),
+            ]
+        )
+        yield env

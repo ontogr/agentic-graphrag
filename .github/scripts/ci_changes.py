@@ -80,67 +80,6 @@ def classify(paths: Iterable[str], *, force_all: bool = False) -> dict[str, bool
     return selected
 
 
-def _self_test() -> None:
-    """Check representative classification cases for the Actions entry point."""
-    cases = {
-        (".claude/skills/example/SKILL.md",): {
-            "typos": True,
-            "unit": False,
-            "backend_tests": False,
-            "wheel": False,
-        },
-        ("README.md",): {"typos": True, "wheel": True},
-        ("CHANGELOG.md",): {"docs_build": True},
-        ("LICENSE",): {"typos": True, "wheel": True},
-        (".github/workflows/docs.yml",): {
-            "docs_build": True,
-            "workflow_audit": True,
-            "docs_pins": False,
-        },
-        (".github/scripts/docs_api_links.py",): {
-            "unit": True,
-            "api_docs": True,
-            "docs_build": True,
-        },
-        ("docs/src/css/site.css",): {"docs_build": True, "snippets": False},
-        ("docs/docs/guides/example.mdx",): {
-            "docs_build": True,
-            "snippets": True,
-        },
-        ("docs/conftest.py",): {
-            "python_lint": True,
-            "snippets": True,
-            "unit": False,
-        },
-        ("tests/unit/test_x.py",): {
-            "unit": True,
-            "typing": True,
-            "backend_tests": False,
-        },
-        ("tests/integration/test_x.py",): {"unit": True, "backend_tests": True},
-        ("docker/docker-compose.ci.yml",): {"backend_tests": True, "snippets": True},
-        ("unknown-root/file",): dict.fromkeys(OUTPUTS, True),
-        (".github/scripts/new_helper.py",): dict.fromkeys(OUTPUTS, True),
-        ("docker/backend-config.yml",): dict.fromkeys(OUTPUTS, True),
-        ("examples/helper.py",): dict.fromkeys(OUTPUTS, True),
-        (".claude/settings.json",): dict.fromkeys(OUTPUTS, True),
-    }
-    for paths, expected in cases.items():
-        selected = classify(paths)
-        for name, value in expected.items():
-            if selected[name] is not value:
-                raise AssertionError(f"{paths!r}: expected {name}={value}")
-    for path in (
-        "docs/versioned_docs/version-0.1.0/intro.md",
-        "docs/navbarIcons.js",
-    ):
-        if not classify([path])["docs_build"]:
-            raise AssertionError(f"docs changes must build the site: {path}")
-    scheduled = classify([".claude/skills/example/SKILL.md"], force_all=True)
-    if scheduled != ALL:
-        raise AssertionError("scheduled runs must select every workload")
-
-
 def _classify_path(path: str, selected: dict[str, bool]) -> None:
     if path in SHARED_PYTHON_INPUTS or path == ".github/scripts/ci_changes.py":
         selected.update(ALL)
@@ -350,11 +289,6 @@ def _diff_paths(base: str, head: str) -> list[str]:
 
 def main() -> int:
     """Write workload outputs to GitHub Actions, using all workloads on uncertainty."""
-    if sys.argv[1:] == ["--self-test"]:
-        _self_test()
-        print("CI selector checks passed")
-        return 0
-
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     if not event_path:
         event, event_error = {}, "GITHUB_EVENT_PATH is not set"

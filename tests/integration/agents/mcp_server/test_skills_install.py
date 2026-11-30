@@ -41,7 +41,7 @@ def _run_install(*arguments: str) -> subprocess.CompletedProcess[str]:
     }
     return subprocess.run(
         [sys.executable, "-m", "agrag.mcp_server.__main__", *arguments],
-        cwd=_REPO,
+        cwd=os.getcwd(),
         env=environment,
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -307,7 +307,7 @@ class TestInstallSkills:
 
         result = subprocess.run(
             [sys.executable, "-c", code],
-            cwd=_REPO,
+            cwd=os.getcwd(),
             env=environment,
             stdin=subprocess.DEVNULL,
             capture_output=True,

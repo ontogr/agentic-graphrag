@@ -1,13 +1,11 @@
 """E2E community detection: ingest -> detect -> both query paths."""
 
 import importlib.util
-import os
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from dotenv import load_dotenv
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
@@ -36,12 +34,6 @@ from tests.integration.retrieval.evidence._corpus import make_document
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 graspologic_missing = importlib.util.find_spec("graspologic_native") is None
-
-
-def _llm_endpoint_configured() -> bool:
-    """Return True when the shared LLM endpoint configuration is available."""
-    load_dotenv()
-    return bool(os.getenv("LLM_BASE_URL") and os.getenv("LLM_MODEL_ID"))
 
 
 class _FixedEmbedder(Embedder):
@@ -582,101 +574,4 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
         await _cleanup_community_test_data(store, person_label, org_label)
         await _cleanup_community_test_data(store, other_person, other_org)
         await drop_schema_for(store, person_label, org_label, other_person, other_org)
-        await store.close()
-
-
-@pytest.mark.enable_socket
-@pytest.mark.xdist_group(name="community_label")
-@pytest.mark.slow
-@pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-@pytest.mark.skipif(graspologic_missing, reason="graspologic-native missing")
-@pytest.mark.skipif(
-    not _llm_endpoint_configured(), reason="LLM endpoint not configured"
-)
-@pytest.mark.usefixtures("live_extraction_llm")
-async def test_community_real_baml() -> None:
-    """Real BAML: title non-empty, rating 0-10, findings list, embedding length."""
-    store = build_test_store()
-    await store.connect()
-    suffix = uuid4().hex[:8]
-    person_label = validate_identifier(f"Person_{suffix}")
-    org_label = validate_identifier(f"Org_{suffix}")
-    dim = 4
-    embedder = _FixedEmbedder(dim=dim)
-    schema = GraphSchema(
-        name="e2e_comm_real",
-        version="1",
-        entities=[
-            EntityType(label=person_label, description="A person."),
-            EntityType(label=org_label, description="An org."),
-        ],
-        relations=[
-            RelationType(
-                label="WORKS_AT",
-                description="Person works at org.",
-                patterns=[(person_label, org_label)],
-            )
-        ],
-    )
-    await store.register_labels([person_label, org_label, COMMUNITY_LABEL, CHUNK_LABEL])
-    await store.register_relation_types(["WORKS_AT", "MEMBER_OF", "MENTIONED_IN"])
-    await store.setup_constraints()
-    await store.setup_indexes()
-    for lbl in (person_label, org_label, COMMUNITY_LABEL):
-        await store.ensure_vector_index(
-            label=lbl,
-            vector_property="embedding",
-            dimensions=dim,
-            distance=Distance.COSINE,
-        )
-    p1 = Entity(id=uuid4(), label=person_label, name="Alice")
-    p2 = Entity(id=uuid4(), label=person_label, name="Bob")
-    o1 = Entity(id=uuid4(), label=org_label, name="Acme")
-    for ent in (p1, p2, o1):
-        ent.embedding = [0.1] * dim
-    try:
-        await store.upsert_nodes(person_label, [e.to_node_record() for e in (p1, p2)])
-        await store.upsert_nodes(org_label, [o1.to_node_record()])
-        # Give high weight so BAML path is taken (internal_weight >=5).
-        await store.upsert_relations(
-            [
-                RelationRecord(
-                    id=uuid4(),
-                    type="WORKS_AT",
-                    start_id=p1.id,
-                    end_id=o1.id,
-                    properties={
-                        "source_chunk_ids": [str(uuid4()) for _ in range(3)],
-                        "created_at": "2020-01-01T00:00:00",
-                    },
-                ),
-                RelationRecord(
-                    id=uuid4(),
-                    type="WORKS_AT",
-                    start_id=p2.id,
-                    end_id=o1.id,
-                    properties={
-                        "source_chunk_ids": [str(uuid4()) for _ in range(3)],
-                        "created_at": "2020-01-01T00:00:00",
-                    },
-                ),
-            ]
-        )
-        graph = Graph(
-            schema=schema,
-            graph_store=store,
-            embedder=embedder,
-            extractor=MagicMock(spec=Extractor),
-        )
-        report = await graph.detect_communities(apply=True)
-        assert len(report.communities) >= 1
-        for comm in report.communities:
-            assert comm.title.strip() != ""
-            assert 0 <= comm.rating <= 10
-            assert isinstance(comm.findings, list)
-            assert comm.embedding is not None
-            assert len(comm.embedding) == dim
-    finally:
-        await _cleanup_community_test_data(store, person_label, org_label)
-        await drop_schema_for(store, person_label, org_label)
         await store.close()

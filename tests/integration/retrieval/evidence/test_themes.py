@@ -32,6 +32,7 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import fetch_evidence, search_themes
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
@@ -273,6 +274,7 @@ async def themes_env() -> AsyncGenerator[ThemesEnv, None]:
         embedder=_TeamEmbedder(),
         extractor=_TeamExtractor(person_label, org_label),
         chunker=Chunker(size=60),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
     await await_indexes(store)
     await graph.add(
@@ -414,6 +416,10 @@ class TestSearchThemes:
             }
             assert theme.passages
             assert len(theme.entities) <= 5
+        members = [member for theme in result.themes for member in theme.entities]
+        assert members
+        assert all(isinstance(member, ThemeEntity) for member in members)
+        assert all(member.name and member.type for member in members)
         first_passage = result.themes[0].passages[0]
         fetched = await fetch_evidence(
             themes_env.store,
@@ -422,25 +428,6 @@ class TestSearchThemes:
         )
         assert fetched.outcomes[0].status.value == "ok"
         assert fetched.outcomes[0].text
-
-    async def test_theme_members_carry_name_and_type(
-        self, themes_env: ThemesEnv
-    ) -> None:
-        """Each reported member is an object with a name and an effective type."""
-        await _detect(themes_env)
-
-        result = await search_themes(
-            themes_env.store,
-            _TeamEmbedder(),
-            "acme team",
-            scope=themes_env.scope,
-        )
-
-        assert result.themes
-        members = [member for theme in result.themes for member in theme.entities]
-        assert members
-        assert all(isinstance(member, ThemeEntity) for member in members)
-        assert all(member.name and member.type for member in members)
 
     async def test_each_theme_gets_its_own_passage_limit(
         self, themes_env: ThemesEnv

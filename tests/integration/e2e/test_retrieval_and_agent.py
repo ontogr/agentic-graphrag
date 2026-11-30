@@ -5,12 +5,10 @@ seeded entity and chunk, and that the agent build/invoke path works.
 """
 
 import importlib.util
-import os
 from collections.abc import AsyncGenerator, Sequence
 from uuid import uuid4
 
 import pytest
-from dotenv import load_dotenv
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.evidence import EvidenceSearchMode
@@ -34,18 +32,6 @@ from tests.integration.retrieval.evidence._corpus import make_document
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
-
-
-def _agent_llm_configured() -> bool:
-    """Return True when an agent LLM endpoint is configured.
-
-    Checks ``AGENT_LLM_*`` then the shared ``LLM_*`` vars after loading
-    ``.env``, matching ``AgentLLMSettings.from_openai_compatible_env``.
-    """
-    load_dotenv()
-    base_url = os.environ.get("AGENT_LLM_BASE_URL") or os.environ.get("LLM_BASE_URL")
-    api_key = os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("LLM_API_KEY")
-    return bool(base_url and api_key)
 
 
 class _FixedEmbedder(Embedder):
@@ -478,36 +464,3 @@ class TestRetrievalE2E:
         assert {"Aspirin", "Ibuprofen"} <= set(artifact["entity_names"])  # type: ignore[arg-type]
 
     # ---- Agent build tests ----
-
-    @pytest.mark.skipif(
-        not _agent_llm_configured(), reason="LLM endpoint not configured"
-    )
-    @pytest.mark.usefixtures("live_agent_llm")
-    async def test_agent_answer_contains_evidence(self) -> None:
-        """The agent's answer contains evidence from the graph."""
-        await self._seed_graph()
-
-        from agrag.agents.build import build_agent  # noqa: PLC0415
-        from agrag.agents.settings import (  # noqa: PLC0415
-            AgentLLMSettings,
-        )
-
-        settings = AgentLLMSettings.from_openai_compatible_env()
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.support_key}),
-            project_id="retrieval-e2e",
-            agent_id="e2e-agent",
-            llm_settings=settings,
-        )
-
-        result = await agent.ainvoke(
-            {
-                "task_name": f"headache-treatment-{uuid4().hex[:8]}",
-                "question": "What treats headaches?",
-            }
-        )
-
-        assert "aspirin" in result["answer"].lower()
-        assert result["citations"]

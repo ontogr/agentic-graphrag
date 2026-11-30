@@ -83,7 +83,7 @@ class TestStdioSession:
             command=sys.executable,
             args=[str(_TEE), str(stdout_log)],
             env=_server_environment(f"{env.keep},{env.harbor}", env.server_environment),
-            cwd=str(_REPO_ROOT),
+            cwd=os.getcwd(),
         )
 
         async with Client(parameters, raise_exceptions=True) as client:
@@ -179,7 +179,7 @@ class TestStdioRefusal:
         completed = subprocess.run(
             [sys.executable, "-m", "agrag.mcp_server"],
             env=_server_environment("", {}),
-            cwd=str(_REPO_ROOT),
+            cwd=os.getcwd(),
             capture_output=True,
             timeout=120,
             check=False,
@@ -200,7 +200,7 @@ class TestPlatformWithoutPosixFlags:
         completed = subprocess.run(
             [sys.executable, "-c", _WITHOUT_POSIX_FLAGS],
             env=_server_environment("*", {}),
-            cwd=str(_REPO_ROOT),
+            cwd=os.getcwd(),
             capture_output=True,
             text=True,
             timeout=120,
