@@ -141,7 +141,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def delete_preview(document_key: str) -> tuple[str, str]:
         status = await source_status(store, document_key)
         text = status.model_dump_json()
-        return text, _digest(text)
+        return text, _digest(status.model_dump_json(exclude={"job_age_seconds"}))
 
     async def replace_preview(schema: GraphSchema) -> tuple[str, str]:
         stored = await read_stored_schema(store)

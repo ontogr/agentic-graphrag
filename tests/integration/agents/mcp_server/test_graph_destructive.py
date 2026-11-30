@@ -6,6 +6,7 @@ state is still current.
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -135,6 +136,33 @@ class TestMcpDestructiveGraphTools:
         assert refused.is_error is True
         assert "invalid or has expired" in text_of(refused)
         assert still_there
+
+    async def test_token_applies_while_the_document_has_a_pending_job(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A live job on the document does not invalidate the approval."""
+        await seeded_store.execute_write(
+            "MATCH (job:CutoverJob {document_key: $key}) "
+            "SET job.status = 'pending', job.lease_expires_at = $expires_at",
+            {
+                "key": _KEY,
+                "expires_at": int(
+                    (datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000
+                ),
+            },
+        )
+        async with Client(graph_server(seeded_store)) as client:
+            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            token = preview.structured_content["confirmation_token"]
+            applied = await client.call_tool(
+                "delete_document",
+                {"document_key": _KEY, "confirmation_token": token},
+            )
+            if applied.is_error is False:
+                await finish_job(client, applied.structured_content["id"])
+
+        assert applied.is_error is False, text_of(applied)
+        assert "id" in applied.structured_content
 
     async def test_replace_schema_changes_nothing_until_the_token_returns(
         self, seeded_store: GraphStore
