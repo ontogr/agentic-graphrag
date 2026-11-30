@@ -578,6 +578,8 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     if not llm_enabled and len(distinct_descriptions) > 1:
         survivor.description_sources = [str(value) for value in distinct_descriptions]
         survivor.description_state = "pending"
+    elif pending_sources and llm_enabled:
+        survivor.description_state = "summarized"
 
     plan = MergePlan(
         survivor=survivor,

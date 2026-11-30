@@ -114,13 +114,11 @@ class Entity(DataPoint):
             "merge_count": self.merge_count,
             "source_chunk_ids": [str(chunk_id) for chunk_id in self.source_chunk_ids],
             "created_at": self.created_at.isoformat(),
+            "description_sources": self.description_sources,
+            "description_state": self.description_state,
         }
         if self.embedding is not None:
             properties["embedding"] = self.embedding
-        if self.description_state is not None:
-            properties["description_state"] = self.description_state
-        if self.description_sources:
-            properties["description_sources"] = self.description_sources
         return NodeRecord(
             id=self.id,
             labels=[self.label, *ancestor_labels],
