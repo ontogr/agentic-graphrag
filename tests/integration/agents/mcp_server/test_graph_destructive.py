@@ -164,6 +164,43 @@ class TestMcpDestructiveGraphTools:
         assert applied.is_error is False, text_of(applied)
         assert "id" in applied.structured_content
 
+    async def test_token_applies_after_the_live_job_renews_its_lease(
+        self, seeded_store: GraphStore
+    ) -> None:
+        """A lease renewal after the preview does not invalidate the approval."""
+        await seeded_store.execute_write(
+            "MATCH (job:CutoverJob {document_key: $key}) "
+            "SET job.status = 'pending', job.lease_expires_at = $expires_at",
+            {
+                "key": _KEY,
+                "expires_at": int(
+                    (datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000
+                ),
+            },
+        )
+        async with Client(graph_server(seeded_store)) as client:
+            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            token = preview.structured_content["confirmation_token"]
+            await seeded_store.execute_write(
+                "MATCH (job:CutoverJob {document_key: $key}) "
+                "SET job.lease_expires_at = $expires_at",
+                {
+                    "key": _KEY,
+                    "expires_at": int(
+                        (datetime.now(UTC) + timedelta(hours=2)).timestamp() * 1000
+                    ),
+                },
+            )
+            applied = await client.call_tool(
+                "delete_document",
+                {"document_key": _KEY, "confirmation_token": token},
+            )
+            if applied.is_error is False:
+                await finish_job(client, applied.structured_content["id"])
+
+        assert applied.is_error is False, text_of(applied)
+        assert "id" in applied.structured_content
+
     async def test_replace_schema_changes_nothing_until_the_token_returns(
         self, seeded_store: GraphStore
     ) -> None:
