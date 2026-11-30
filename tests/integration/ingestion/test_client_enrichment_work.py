@@ -21,8 +21,8 @@ from agrag.common.data_models.vector_record import Distance, VectorKind, VectorR
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
-from agrag.ingestion import extract as extract_module
 from agrag.ingestion import _resolution_maintenance as maintenance_module
+from agrag.ingestion import extract as extract_module
 from agrag.ingestion import merge as merge_module
 from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (

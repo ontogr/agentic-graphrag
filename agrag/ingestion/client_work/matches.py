@@ -17,7 +17,6 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.common.fingerprint import fingerprint_of
 from agrag.common.graph_rows import node_properties
-from agrag.embedding.base import Embedder
 from agrag.cypher.client_enrichment import (
     pending_match_pairs_query,
     set_unverified_match_state_query,
@@ -25,6 +24,7 @@ from agrag.cypher.client_enrichment import (
     write_unverified_matches_query,
 )
 from agrag.cypher.entities import load_chunks_by_id_query
+from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion.match_blocks import (
