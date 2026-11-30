@@ -260,9 +260,9 @@ The [embedding settings reference](../reference/configuration.mdx#embeddings) li
 
 FalkorDB runs each query atomically, but has no transaction across several statements. `run_in_transaction` runs statements in order without rollback when a later statement fails. Earlier writes remain, and other readers can see them before the callback returns. Use Neo4j if your callback requires all-or-nothing writes. On FalkorDB, make each statement safe to repeat.
 
-### Writing processes
+### Writing instances
 
-FalkorDB supports one writing process for each graph. Run every write to the graph from one process. Write locks that order redaction against decision recording are held in memory by one process, so they do not hold between processes. If two processes write at the same time, a redaction can miss a decision that another process records during it, and that decision keeps its text. Use Neo4j when more than one process writes to the same graph.
+FalkorDB supports one writing `FalkorDBGraphStore` instance for each graph. Send every write to the graph through that instance. The write locks that order redaction against decision recording are held in memory by one store instance, so they do not hold between two instances, in one process or in several. If two instances write at the same time, a redaction can miss a decision that the other instance records during it, and that decision keeps its text. Use Neo4j when more than one instance or process writes to the same graph.
 
 ### Vector metrics
 
