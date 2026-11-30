@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from pydantic import Field
+
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
@@ -40,12 +42,16 @@ class EscalationPlan:
         zero_relation: The number of eligible chunks with at least two kept
             spans and no relation. These rank first. The count includes chunks
             that the budget leaves out.
+        rank: For each eligible position, its ordering group and score. Client
+            work stores this on the chunk so pending items keep the same order
+            when a later run lists them.
     """
 
     ranked: list[int]
     selected: list[int]
     scores: dict[int, float | None]
     zero_relation: int = 0
+    rank: dict[int, tuple[int, float]] = Field(default_factory=dict)
 
     def report(self, total: int) -> EscalationReport:
         """Summarise the plan as the run report of one batch.
@@ -189,12 +195,14 @@ def plan_escalation(
     entries.sort()
     ranked = [position for _, _, position in entries]
     zero_relation = sum(1 for group, _, _ in entries if group == 0)
+    rank = {position: (group, score) for group, score, position in entries}
     limit = budget_limit(len(chunks), len(ranked), settings.escalation_budget)
     return EscalationPlan(
         ranked=ranked,
         selected=ranked[:limit],
         scores=scores,
         zero_relation=zero_relation,
+        rank=rank,
     )
 
 

@@ -6,7 +6,7 @@ sidebar_label: resolve_batch
 # `agrag.ingestion.resolve.resolution.resolve_batch` \{#agrag-ingestion-resolve-resolution-resolve_batch}
 
 ```python
-resolve_batch(mentions:list[ExtractedEntity], relations:Sequence[ExtractedRelation], chunks_by_id:dict[UUID, Chunk], *, graph_store:GraphStore, embedder:Embedder, entity_labels:Sequence[str], tracer:Tracer | None, max_llm_pairs:int, error_policy:ErrorPolicy, schema:GraphSchema | None = None, vector_store:VectorStore | None = None, job_id:UUID | str | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, on_progress:Callable[[int, int, float], None] | None = None) -> BatchResolution
+resolve_batch(mentions:list[ExtractedEntity], relations:Sequence[ExtractedRelation], chunks_by_id:dict[UUID, Chunk], *, graph_store:GraphStore, embedder:Embedder, entity_labels:Sequence[str], tracer:Tracer | None, max_llm_pairs:int, error_policy:ErrorPolicy, schema:GraphSchema | None = None, vector_store:VectorStore | None = None, job_id:UUID | str | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, on_progress:Callable[[int, int, float], None] | None = None, llm_enabled:bool = True) -> BatchResolution
 ```
 
 Resolve one extraction batch against itself and the persisted graph.
@@ -35,6 +35,8 @@ through one pass. Synthetic mentions never initiate a comparison.
   Other policies record candidate-read failures and leave those
   mentions unresolved. Telemetry reads never change the result.
 - **job_id** (<code>UUID | str | None</code>) – The in-flight Cutover Job's id for the exact-match read.
+- **llm_enabled** (<code>bool</code>) – Whether ambiguous pairs may be sent to a server-side LLM.
+  False leaves them undecided without reading LLM settings.
 
 **Returns:**
 

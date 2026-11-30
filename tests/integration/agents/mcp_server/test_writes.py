@@ -17,10 +17,14 @@ from mcp import Client
 from mcp.types import ElicitResult
 
 import agrag.mcp_server.confirm as confirm_module
+from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import VersionStatus
 from agrag.common.data_models.task import EventKind
+from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
+from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from tests.integration._backend import await_indexes
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_SENTENCE,
     HARBOR_TEXT,
@@ -1234,6 +1238,92 @@ class TestMcpRetentionTools:
                 "list_events", {"task_name": "delete-target"}
             )
             assert events.structured_content["found"] is False
+
+
+class TestClientWorkTools:
+    """The pending-work tools report correctable errors to the client."""
+
+    async def test_list_does_not_create_indexes(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Listing pending work leaves missing indexes untouched."""
+        store = evidence_env.store
+        before = sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
+        )
+        if isinstance(store, Neo4jGraphStore):
+            await store.execute_write(
+                "DROP INDEX "
+                f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
+                "IF EXISTS"
+            )
+        else:
+            await store.execute_write(
+                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
+                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
+            )
+        # FalkorDB lists the old and the rebuilt index until the drop finishes.
+        await await_indexes(store)
+        after = sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
+        )
+        assert before != after
+        server = build_server(store, BagOfWordsEmbedder(), McpServerSettings())
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+        assert result.is_error is False
+        assert after == sorted(
+            (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
+        )
+
+    async def test_list_respects_request_deadline(
+        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A slow schema read cannot hold the client past the deadline."""
+        original = evidence_env.store.execute_read
+
+        async def slow_read(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(0.2)
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(evidence_env.store, "execute_read", slow_read)
+        settings = McpServerSettings(request_deadline_seconds=0.05)
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+        assert result.is_error is True
+        assert "deadline" in str(result.content)
+
+    async def test_list_refuses_unknown_kind(self, evidence_env: EvidenceEnv) -> None:
+        """An unknown kind names the kinds the tool accepts."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        async with Client(server) as client:
+            result = await client.call_tool("list_pending_work", {"kind": "not_a_kind"})
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "extraction" in text
+        assert "community_report" in text
+
+    async def test_submit_refuses_more_than_twenty_results(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A batch over twenty results names the limit."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
+        )
+        results = [
+            {"item_id": str(index), "content_version": "v", "output": {}}
+            for index in range(21)
+        ]
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "submit_work_results", {"kind": "extraction", "results": results}
+            )
+        assert result.is_error is True
+        text = " ".join(str(block.text) for block in result.content if block)
+        assert "20" in text
 
     async def test_delete_task_token_does_not_delete_a_recreated_task(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]

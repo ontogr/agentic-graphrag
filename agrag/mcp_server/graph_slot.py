@@ -173,7 +173,7 @@ class GraphSlot:
                 embedder=self._embedder,
                 vector_store=self._vector_store,
                 extractor=self._extractor,
-                extraction_settings=ExtractionSettings(mode="gliner"),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
                 expect_fingerprint=expect_fingerprint,

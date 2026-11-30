@@ -3,12 +3,13 @@
 import asyncio
 import contextlib
 import functools
+import json
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -17,10 +18,25 @@ from agrag.candidates.errors import PatchNotAppliedError
 from agrag.candidates.patch import read_patch, schema_with_patch, write_schema_file
 from agrag.chunking import Chunker
 from agrag.common.data_models.candidate_review import SchemaPatch
-from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
+from agrag.common.data_models.chunk import (
+    CHUNK_FULLTEXT_PROPERTIES,
+    CHUNK_LABEL,
+    Chunk,
+)
+from agrag.common.data_models.client_work import (
+    ChunkLlmWork,
+    PendingWorkBatch,
+    PendingWorkItem,
+    PendingWorkKind,
+    SubmitOutcome,
+    WorkResult,
+    WorkResultError,
+)
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
 from agrag.common.data_models.evidence import SourceStatus
+from agrag.common.data_models.extraction_reply import ExtractionReply
+from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import INDEX_STATE_ONLINE
 from agrag.common.data_models.resolved_entity import (
@@ -46,6 +62,12 @@ from agrag.common.schema_fingerprint import (
     RunRecord,
     run_record,
 )
+from agrag.cypher.client_work import (
+    chunk_entity_ids_query,
+    chunk_work_query,
+    count_pending_chunks_query,
+    pending_chunks_query,
+)
 from agrag.cypher.documents import document_list_query
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.stored_schema import (
@@ -60,7 +82,13 @@ from agrag.ingestion._candidate_conversion import (
     check_patch_applied,
     convert_candidates,
 )
-from agrag.ingestion._escalation import format_escalation
+from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
+from agrag.ingestion._escalation import (
+    accept_escalated,
+    combine_results,
+    format_escalation,
+    keep_proposals,
+)
 from agrag.ingestion._ingest import (
     CleanupStep,
     add_documents,
@@ -68,6 +96,7 @@ from agrag.ingestion._ingest import (
     purge_document,
     update_document,
 )
+from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._resolution_maintenance import (
     consolidate,
@@ -76,6 +105,14 @@ from agrag.ingestion._resolution_maintenance import (
 )
 from agrag.ingestion._resume import resume_incomplete_jobs
 from agrag.ingestion._walk import SourcesType
+from agrag.ingestion.client_work.extraction import (
+    EXTRACTION_INSTRUCTIONS,
+    extraction_content_version,
+    extraction_output_schema,
+    extraction_schema_types,
+    stored_local_result,
+    validate_extraction_reply,
+)
 from agrag.ingestion.community import detect_communities
 from agrag.ingestion.extract import (
     BAMLExtractor,
@@ -83,7 +120,9 @@ from agrag.ingestion.extract import (
     ExtractorMissingExtraError,
     GlinerExtractor,
     LLMExtractor,
+    convert_reply,
     load_extraction_llm_settings,
+    validate_extraction,
 )
 from agrag.ingestion.match_blocks import allow_match as allow_pair_match
 from agrag.ingestion.reports import (
@@ -101,13 +140,19 @@ from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
     MAX_LLM_PAIRS,
 )
-from agrag.ingestion.resolved_entities import list_match_blocks, list_matches
+from agrag.ingestion.resolved_entities import (
+    MatchComponent,
+    list_match_blocks,
+    list_matches,
+)
 from agrag.ingestion.settings import (
+    CLIENT_EXTRACTION_PROMPT_ID,
     EXTRACTION_PROMPT_ID,
     CutoverJobSettings,
     ExtractionSettings,
     effective_mode,
 )
+from agrag.ingestion.stats import IngestStats
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.loaders import registry as _corpus_registry
 from agrag.loaders.base import Loader
@@ -158,6 +203,125 @@ _MSG_SETTINGS_MISMATCH = (
     "as extractor=. Pass the same ExtractionSettings object to both, or omit "
     "extraction_settings."
 )
+
+
+def _canonical_json(value: object) -> str:
+    """Return a stable JSON string for comparing a submitted result."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+class _ResultNotAppliedError(Exception):
+    """Raised under the document lease when the item's state blocks the result.
+
+    Attributes:
+        error: The refusal to report, or None when the item already holds this
+            output and nothing changes.
+    """
+
+    def __init__(self, error: WorkResultError | None) -> None:
+        """Record the refusal for the submission that raised it."""
+        super().__init__(error.message if error is not None else "unchanged")
+        self.error = error
+
+
+def _item_refusal(
+    result: WorkResult, row: Mapping[str, Any] | None, current_schema_fingerprint: str
+) -> WorkResultError | None:
+    """Return why the item's current state blocks ``result``, or None.
+
+    An applied item with the same output is not a refusal. Callers skip it.
+
+    Args:
+        result: The submitted result.
+        row: The item's current state from ``chunk_work_query``, or None when
+            the item is missing or its document link is closed.
+        current_schema_fingerprint: Fingerprint of the schema used for the work.
+
+    Returns:
+        The error to report, or None when the result may apply or repeats an
+        applied output.
+    """
+    if row is None:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is stale or no longer pending; list again",
+        )
+    version = extraction_content_version(
+        UUID(str(row["chunk_id"])),
+        str(row["content_hash"]),
+        row["extraction_fingerprint"],
+        row["schema_fingerprint"],
+        current_schema_fingerprint=current_schema_fingerprint,
+        prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+    )
+    if version != result.content_version:
+        return WorkResultError(
+            item_id=result.item_id,
+            path="content_version",
+            message="the source changed; list the work again",
+        )
+    if row["llm_state"] == "applied":
+        previous = json.loads(str(row.get("client_result") or "{}"))
+        if _canonical_json(previous) == _canonical_json(result.output):
+            return None
+        return WorkResultError(
+            item_id=result.item_id,
+            path="output",
+            message="this item was applied with a different output",
+        )
+    if row["llm_state"] != "pending":
+        return WorkResultError(
+            item_id=result.item_id,
+            path="item_id",
+            message="the item is not pending",
+        )
+    return None
+
+
+def _collapse_submission(
+    results: Sequence[WorkResult],
+) -> tuple[list[WorkResult], list[WorkResultError]]:
+    """Enforce the per-submission limit and keep one result per item id.
+
+    Args:
+        results: The submitted results, in submission order.
+
+    Returns:
+        The first result of each item id, or no results when the limit is
+        exceeded, and the errors that refuse the submission. Identical repeats
+        are dropped without an error. A conflicting repeat is an error for its
+        item id.
+    """
+    if len(results) > 20:
+        return [], [
+            WorkResultError(
+                item_id="",
+                path="results",
+                message="at most 20 results per submission",
+            )
+        ]
+    by_item: dict[str, WorkResult] = {}
+    conflicts: list[WorkResultError] = []
+    for result in results:
+        previous = by_item.setdefault(result.item_id, result)
+        if previous is result:
+            continue
+        if previous.content_version == result.content_version and _canonical_json(
+            previous.output
+        ) == _canonical_json(result.output):
+            continue
+        conflicts.append(
+            WorkResultError(
+                item_id=result.item_id,
+                path="item_id",
+                message=(
+                    "the same item appears twice with different results. "
+                    "Send one result per item."
+                ),
+            )
+        )
+    return list(by_item.values()), conflicts
 
 
 def _extraction_settings_of(extractor: Extractor | None) -> ExtractionSettings:
@@ -366,8 +530,10 @@ class Graph:
             if extraction_settings is not None
             else _extraction_settings_of(extractor)
         )
+        if settings.client_work and llm_extractor is not None:
+            raise ValueError("client extraction mode does not accept an llm_extractor")
         llm_slot = llm_extractor
-        if llm_slot is None and settings.mode != "gliner":
+        if llm_slot is None and settings.mode != "gliner" and not settings.client_work:
             llm_slot = _default_llm_extractor(tracer)
         _check_slots(settings, extractor, llm_slot, extraction_settings)
         mode = effective_mode(settings, llm_available=llm_slot is not None)
@@ -384,6 +550,7 @@ class Graph:
         self._effective_mode = mode
         self._extractor = pipeline_extractor
         self._llm_extractor = llm_slot
+        self._llm_enabled = not settings.client_work
         self._tracer = get_tracer(tracer)
         self._registry = _corpus_registry
         self._chunker = chunker or Chunker()
@@ -663,7 +830,7 @@ class Graph:
         return self._chunker
 
     @property
-    def effective_mode(self) -> Literal["gliner", "hybrid", "llm"]:
+    def effective_mode(self) -> Literal["gliner", "hybrid", "llm", "client"]:
         """The extraction mode this graph uses."""
         return self._effective_mode
 
@@ -808,6 +975,7 @@ class Graph:
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
+            llm_enabled=self._llm_enabled,
         )
         self._log_escalation(result.escalation)
         return result
@@ -944,6 +1112,7 @@ class Graph:
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
+            llm_enabled=self._llm_enabled,
         )
         if result.add_result is not None:
             self._log_escalation(result.add_result.escalation)
@@ -1060,8 +1229,9 @@ class Graph:
 
     def _run_record(self) -> RunRecord:
         """Describe the current extraction setup for stamping a document."""
+        client = self.effective_mode == "client"
         llm_output: LLMOutputSettings | None = None
-        if isinstance(self._llm_extractor, BAMLExtractor):
+        if not client and isinstance(self._llm_extractor, BAMLExtractor):
             llm_output = {
                 "include_heading_path": self._llm_extractor.include_heading_path
             }
@@ -1069,8 +1239,8 @@ class Graph:
             self._schema,
             self.extraction_settings,
             effective_mode=self.effective_mode,
-            llm_model=self.llm_model_name,
-            prompt_id=EXTRACTION_PROMPT_ID,
+            llm_model=None if client else self.llm_model_name,
+            prompt_id=(CLIENT_EXTRACTION_PROMPT_ID if client else EXTRACTION_PROMPT_ID),
             llm_output=llm_output,
         )
 
@@ -1441,6 +1611,261 @@ class Graph:
             max_cluster_size=max_cluster_size,
             resolution=resolution,
             seed=seed,
+            llm_enabled=self._llm_enabled,
+        )
+
+    async def list_pending_work(
+        self, kind: PendingWorkKind, *, limit: int
+    ) -> PendingWorkBatch:
+        """Return one page of pending work for a client model to perform.
+
+        Each item carries an id, a content version and the untrusted source
+        text. The batch also carries the model instructions, the output schema
+        and the graph types the result may name.
+
+        Args:
+            kind: The kind of work to list.
+            limit: The largest number of items to return.
+
+        Returns:
+            The batch and how many items remain after it. Kinds that have no
+            work in this layer return an empty batch.
+        """
+        if kind is not PendingWorkKind.EXTRACTION:
+            return PendingWorkBatch(
+                kind=kind,
+                remaining=0,
+                instructions="",
+                output_schema={},
+                schema_types=[],
+            )
+        rows = await self._graph_store.execute_read(
+            pending_chunks_query(), {"limit": limit}
+        )
+        counts = await self._graph_store.execute_read(count_pending_chunks_query(), {})
+        total = int(counts[0]["remaining"]) if counts else 0
+        items: list[PendingWorkItem] = []
+        for row in rows:
+            chunk_id = UUID(str(row["chunk_id"]))
+            items.append(
+                PendingWorkItem(
+                    item_id=str(chunk_id),
+                    content_version=extraction_content_version(
+                        chunk_id,
+                        str(row["content_hash"]),
+                        row.get("extraction_fingerprint"),
+                        row.get("schema_fingerprint"),
+                        current_schema_fingerprint=stored_schema_fingerprint(
+                            self._schema
+                        ),
+                        prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+                    ),
+                    input={
+                        "text": row["text"],
+                        "local_result": row.get("local_result"),
+                        "client_model": row.get("client_model") or "",
+                    },
+                )
+            )
+        return PendingWorkBatch(
+            kind=kind,
+            remaining=max(0, total - len(items)),
+            instructions=EXTRACTION_INSTRUCTIONS,
+            output_schema=extraction_output_schema(self._schema),
+            schema_types=extraction_schema_types(self._schema),
+            items=items,
+        )
+
+    async def submit_work_results(
+        self, kind: PendingWorkKind, results: Sequence[WorkResult]
+    ) -> SubmitOutcome:
+        """Validate and apply client results for pending work.
+
+        The whole submission is checked before anything is written. A validation
+        error refuses the batch. Each validated result is then applied separately;
+        a result that becomes stale can be refused after earlier results are saved.
+        An identical repeat changes nothing. Check ``accepted`` and ``errors``
+        and resubmit refused items.
+
+        Args:
+            kind: The kind of work being submitted.
+            results: The results to validate and apply.
+
+        Returns:
+            The number of applied results and one error per refused result.
+        """
+        results, submission_errors = _collapse_submission(results)
+        if submission_errors:
+            return SubmitOutcome(errors=submission_errors)
+        if kind is not PendingWorkKind.EXTRACTION:
+            return SubmitOutcome(
+                errors=[
+                    WorkResultError(
+                        item_id="",
+                        path="kind",
+                        message=f"unknown work kind {kind!s}",
+                    )
+                ]
+            )
+        if not results:
+            return SubmitOutcome()
+        rows = await self._graph_store.execute_read(
+            chunk_work_query(), {"chunk_ids": [result.item_id for result in results]}
+        )
+        by_id = {str(row["chunk_id"]): row for row in rows}
+        errors: list[WorkResultError] = []
+        accepted_items: list[
+            tuple[WorkResult, dict[str, object], Chunk, ExtractionReply]
+        ] = []
+        for result in results:
+            row = by_id.get(result.item_id)
+            refusal = _item_refusal(
+                result, row, stored_schema_fingerprint(self._schema)
+            )
+            if refusal is not None:
+                errors.append(refusal)
+                continue
+            if row is None or row["llm_state"] == "applied":
+                continue
+            chunk = Chunk.from_node(
+                {
+                    "id": str(row["chunk_id"]),
+                    "document_id": str(row["document_id"]),
+                    "content_hash": str(row["content_hash"]),
+                    "text": row["text"],
+                    "provenance": row["provenance"],
+                }
+            )
+            reply, reply_errors = validate_extraction_reply(
+                result.output, chunk, self._schema
+            )
+            if reply is None:
+                errors.extend(
+                    error.model_copy(update={"item_id": result.item_id})
+                    for error in reply_errors
+                )
+                continue
+            accepted_items.append((result, row, chunk, reply))
+        if errors:
+            return SubmitOutcome(errors=errors)
+        accepted = 0
+        for result, row, chunk, reply in accepted_items:
+            try:
+                await self._apply_extraction_result(result, row, chunk, reply)
+            except _ResultNotAppliedError as refusal:
+                if refusal.error is not None:
+                    errors.append(refusal.error)
+                continue
+            accepted += 1
+        return SubmitOutcome(accepted=accepted, errors=errors)
+
+    async def _apply_extraction_result(
+        self,
+        result: WorkResult,
+        row: dict[str, object],
+        chunk: Chunk,
+        reply: ExtractionReply,
+    ) -> None:
+        """Apply one validated extraction result in its own write job.
+
+        Raises:
+            _ResultNotAppliedError: The item changed after the submission read it,
+                so the job wrote nothing.
+        """
+        if chunk.id is None:
+            raise ValueError("a pending chunk must have an id")
+        local = row.get("local_result")
+        primary = stored_local_result(local if isinstance(local, str) else None)
+        escalated = convert_reply(reply, chunk, self._schema)
+        if primary is not None and accept_escalated(primary, escalated):
+            merged = validate_extraction(
+                combine_results(primary, escalated), self._schema
+            )
+        elif primary is not None:
+            merged = keep_proposals(primary, escalated)
+        else:
+            merged = escalated
+        rank_group = row.get("llm_rank_group")
+        rank_score = row.get("llm_rank_score")
+        applied = ChunkLlmWork(
+            chunk_id=chunk.id,
+            state="applied",
+            rank_group=rank_group if isinstance(rank_group, int) else None,
+            rank_score=(
+                float(rank_score) if isinstance(rank_score, (int, float)) else None
+            ),
+            local_result=local if isinstance(local, str) else None,
+            client_result=json.dumps(result.output, sort_keys=True),
+            client_model=str(result.output.get("client_model") or "client"),
+            client_prompt=CLIENT_EXTRACTION_PROMPT_ID,
+        )
+        document_key = str(row["document_key"])
+        affected_rows = await self._graph_store.execute_read(
+            chunk_entity_ids_query(), {"chunk_ids": [str(chunk.id)]}
+        )
+        affected = [UUID(str(item["entity_id"])) for item in affected_rows]
+        deferred = DeferredWrites()
+        components: list[MatchComponent] = []
+
+        async def pending_write(job_id: UUID) -> object:
+            current_rows = await self._graph_store.execute_read(
+                chunk_work_query(), {"chunk_ids": [str(chunk.id)]}
+            )
+            current = current_rows[0] if current_rows else None
+            refusal = _item_refusal(
+                result, current, stored_schema_fingerprint(self._schema)
+            )
+            if refusal is not None:
+                raise _ResultNotAppliedError(refusal)
+            if current is not None and current["llm_state"] == "applied":
+                raise _ResultNotAppliedError(None)
+            batch = await ingest_chunks(
+                [chunk],
+                [],
+                list(merged.entities),
+                list(merged.relations),
+                [],
+                graph_store=self._graph_store,
+                embedder=self._embedder,
+                graph_schema=self._schema,
+                error_policy=ErrorPolicy.RAISE,
+                ingestion=IngestStats(documents=0),
+                placements={},
+                job_id=job_id,
+                deferred=deferred,
+                candidates=merged.candidates,
+                rebuilt_components=components,
+                reuse_chunks=True,
+                llm_enabled=False,
+                write_candidates=self.extraction_settings.candidates_enabled,
+                vector_store=self._vector_store,
+                vector_sync=self._vector_sync,
+            )
+            return batch.add_result
+
+        await run_cutover_job(
+            verb="update",
+            document_key=document_key,
+            affected_entity_ids=affected,
+            graph_store=self._graph_store,
+            settings=self._cutover_settings,
+            pending_write=pending_write,
+            cleanup=self._cleanup(ErrorPolicy.RAISE),
+            deferred=deferred,
+            components=components,
+            close_document_node_id=None,
+            in_place=InPlaceRefresh(
+                document_node_id=Document.node_id_for(document_key=document_key),
+                chunk_ids=[chunk.id],
+                extraction_fingerprint=None,
+                llm_work=[applied],
+            ),
+            keep_node_ids=[chunk.id],
+            candidate_document_node_id=None,
+            change=None,
+            tracer=self._tracer,
+            vector_sync=self._vector_sync,
+            expected_schema_fingerprint=stored_schema_fingerprint(self._schema),
         )
 
     async def repair_vectors(

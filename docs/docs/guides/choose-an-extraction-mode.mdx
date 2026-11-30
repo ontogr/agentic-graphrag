@@ -17,8 +17,9 @@ Choose an extraction mode based on where you want models to run and how much tex
 | `gliner` | You want local entity and relation extraction without extraction LLM calls. | You run GLiNER on your machine. It does not fill entity property values, and no extraction LLM reviews its results. |
 | `hybrid` (default) | You want local extraction on all chunks and LLM review of selected chunks. | You run both models. The budget limits LLM calls, so some chunks keep only their local results. |
 | `llm` | You want an LLM to extract without running GLiNER. | Every chunk that meets the word minimum goes to the LLM. There is no local result to keep if that call fails. |
+| `client` | An MCP client's model should do the LLM review. | The local model reads every chunk. The client reviews pending chunks through MCP. The server calls no LLM. |
 
-When you use a hosted endpoint, the chunks that the LLM reads are sent to that provider.
+When you use a hosted endpoint, the chunks that the LLM reads are sent to that provider. `client` mode needs no LLM settings. The MCP server selects it for its own graph; `EXTRACTION_MODE` keeps the three Python modes.
 
 The modes do not establish an accuracy ranking. Check the extracted entities, relations, and properties on representative documents before choosing a mode for your workload. The setting controls extraction only, not LLM use elsewhere in the graph.
 

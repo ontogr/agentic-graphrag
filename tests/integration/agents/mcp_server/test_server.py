@@ -343,6 +343,7 @@ class TestToolListing:
             "list_documents",
             "list_events",
             "list_matches",
+            "list_pending_work",
             "list_steps",
             "list_support_history",
             "navigate_document_tree",
@@ -363,6 +364,7 @@ class TestToolListing:
             "search_evidence",
             "search_themes",
             "set_step",
+            "submit_work_results",
             "supersede_decision",
             "update_document",
         ]

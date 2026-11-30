@@ -97,7 +97,7 @@ def extraction_fingerprint(
     schema: GraphSchema,
     settings: ExtractionSettings,
     *,
-    effective_mode: Literal["gliner", "hybrid", "llm"],
+    effective_mode: Literal["gliner", "hybrid", "llm", "client"],
     llm_model: str | None,
     prompt_id: str | None,
     llm_output: LLMOutputSettings | None = None,
@@ -106,10 +106,11 @@ def extraction_fingerprint(
 
     The hash covers the entity, relation and property descriptions, the
     ``ExtractionSettings`` fields except ``escalation_budget`` and ``mode``, and
-    the effective mode. ``escalation_threshold`` is hashed only for ``hybrid``.
-    The LLM model name, prompt identity and LLM output options are hashed only
-    when the effective mode is ``hybrid`` or ``llm``. A new settings field is
-    included until it is added to the exclude list.
+    the effective mode. ``escalation_threshold`` is hashed for ``hybrid`` and
+    ``client``, because it decides which chunks carry pending work. The prompt
+    identity is hashed for every LLM mode, including client work; the model name
+    is hashed only when the graph runs a server-side LLM. A new settings field
+    is included until it is added to the exclude list.
 
     Args:
         schema: The schema whose descriptions the extractor reads.
@@ -138,12 +139,13 @@ def extraction_fingerprint(
         },
     }
     excluded = set(_UNTRACKED_SETTINGS)
-    if effective_mode != "hybrid":
+    if effective_mode not in ("hybrid", "client"):
         excluded |= _HYBRID_ONLY_SETTINGS
     tracked = settings.model_dump(mode="json", exclude=excluded)
     llm: dict[str, object] | None = None
     if effective_mode != "gliner":
-        llm = {"model": llm_model, "prompt": prompt_id, "output": llm_output}
+        model = None if effective_mode == "client" else llm_model
+        llm = {"model": model, "prompt": prompt_id, "output": llm_output}
     return fingerprint_of(
         {
             "descriptions": descriptions,
@@ -194,7 +196,7 @@ def run_record(
     schema: GraphSchema,
     settings: ExtractionSettings,
     *,
-    effective_mode: Literal["gliner", "hybrid", "llm"],
+    effective_mode: Literal["gliner", "hybrid", "llm", "client"],
     llm_model: str | None,
     prompt_id: str | None,
     llm_output: LLMOutputSettings | None = None,
