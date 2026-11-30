@@ -83,7 +83,7 @@ repos:
         exclude: agrag/llm/baml_client/
       - id: pytest
         name: pytest
-        entry: uv run --locked pytest tests -m "not integration"
+        entry: uv run --locked --no-sync python .github/scripts/run_unit_tests.py
         language: system
         types: [python]
         pass_filenames: false

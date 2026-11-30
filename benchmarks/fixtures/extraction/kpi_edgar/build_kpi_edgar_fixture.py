@@ -3,7 +3,7 @@
 Usage::
 
     git clone https://github.com/tobideusser/kpi-edgar /tmp/kpi-edgar
-    uv run python tests/fixtures/eval/extraction/build_kpi_edgar_fixture.py \
+    uv run python benchmarks/fixtures/extraction/kpi_edgar/build_kpi_edgar_fixture.py \
         --source /tmp/kpi-edgar
 
 KPI-EDGAR annotates word-index spans over a tokenized sentence. The script

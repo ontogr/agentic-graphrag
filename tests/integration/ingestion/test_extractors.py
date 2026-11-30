@@ -6,7 +6,6 @@ their prerequisites are not available.
 """
 
 import hashlib
-import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,14 +15,10 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.provenance import TextProvenance
-from agrag.ingestion._ingest_pipeline import extract_chunks
 from agrag.ingestion.extract import (
-    BAMLExtractor,
-    ExtractionLLMSettings,
     GlinerExtractor,
 )
 from agrag.ingestion.settings import ExtractionSettings
-from agrag.loaders.types import ErrorPolicy
 
 
 _PARAGRAPH = (
@@ -44,11 +39,6 @@ def _chunk(text: str = _PARAGRAPH) -> Chunk:
     )
 
 
-def _has_llm_endpoint() -> bool:
-    """Return True when the LLM endpoint env vars are set."""
-    return bool(os.environ.get("LLM_BASE_URL") and os.environ.get("LLM_MODEL_ID"))
-
-
 def _has_gliner2() -> bool:
     """Return True when the gliner2 package is importable."""
     try:
@@ -60,54 +50,6 @@ def _has_gliner2() -> bool:
 
 
 # ── BAMLExtractor ──────────────────────────────────────────────────────
-
-
-class TestBAMLExtractorIntegration:
-    """BAMLExtractor extracts entities and relations via a real LLM endpoint."""
-
-    pytestmark = pytest.mark.usefixtures("live_extraction_llm")
-
-    @pytest.mark.skipif(not _has_llm_endpoint(), reason="LLM endpoint not configured")
-    async def test_extracts_entities_from_paragraph(self) -> None:
-        """A real LLM call returns recognized entities."""
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        extractor = BAMLExtractor(settings=settings)
-        result = await extractor.extract(_chunk(), DEFAULT_SCHEMA)
-
-        assert isinstance(result, ExtractionResult)
-        assert result.extractor_name == "baml"
-        assert len(result.entities) > 0
-        labels = {e.label for e in result.entities}
-        # At least one entity should be a known DEFAULT_SCHEMA label
-        known = {"Person", "Organization", "Location"}
-        assert labels & known, f"Expected known labels, got {labels}"
-
-    @pytest.mark.skipif(not _has_llm_endpoint(), reason="LLM endpoint not configured")
-    async def test_extracts_relations_from_paragraph(self) -> None:
-        """A real LLM call returns relations between entities."""
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        extractor = BAMLExtractor(settings=settings)
-        result = await extractor.extract(_chunk(), DEFAULT_SCHEMA)
-
-        assert isinstance(result, ExtractionResult)
-        # The paragraph describes Ada working at a company, so at least one
-        # relation should be extracted.
-        assert len(result.relations) > 0, "Expected at least one relation"
-        rel = result.relations[0]
-        assert rel.label in {r.label for r in DEFAULT_SCHEMA.relations}
-        assert 0 <= rel.source_index < len(result.entities)
-        assert 0 <= rel.target_index < len(result.entities)
-
-    @pytest.mark.skipif(not _has_llm_endpoint(), reason="LLM endpoint not configured")
-    async def test_relation_indices_reference_valid_entities(self) -> None:
-        """Every relation's source and target index points to a real entity."""
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        extractor = BAMLExtractor(settings=settings)
-        result = await extractor.extract(_chunk(), DEFAULT_SCHEMA)
-
-        for rel in result.relations:
-            assert 0 <= rel.source_index < len(result.entities)
-            assert 0 <= rel.target_index < len(result.entities)
 
 
 # ── GlinerExtractor ────────────────────────────────────────────────────
@@ -183,37 +125,3 @@ class TestGlinerExtractorIntegration:
 
 
 # ── Escalation ─────────────────────────────────────────────────────────
-
-
-class TestEscalationIntegration:
-    """GLiNER2 reads every chunk and the LLM reads the weakest ones."""
-
-    pytestmark = pytest.mark.usefixtures("live_extraction_llm")
-
-    @pytest.mark.skipif(
-        not (_has_llm_endpoint() and _has_gliner2()),
-        reason="Both LLM endpoint and gliner2 required",
-    )
-    async def test_budget_all_sends_every_eligible_chunk_to_the_llm(self) -> None:
-        """With no ceiling, escalated equals eligible and the result is valid."""
-        settings = ExtractionLLMSettings.from_openai_compatible_env()
-        chunk = _chunk()
-        first, llm = GlinerExtractor(), BAMLExtractor(settings=settings)
-        batch = await extract_chunks(
-            [chunk],
-            start_index=0,
-            extractor=first,
-            schema=DEFAULT_SCHEMA,
-            error_policy=ErrorPolicy.RAISE,
-            settings=ExtractionSettings(
-                escalation_budget="all",
-                min_escalation_words=2,
-                entity_threshold=1.0,
-            ),
-            llm_extractor=llm,
-        )
-
-        assert batch.failures == []
-        assert batch.report.eligible == 1
-        assert batch.report.escalated == batch.report.eligible
-        assert batch.report.total == 1

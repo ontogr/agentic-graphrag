@@ -14,242 +14,61 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'quick' }}
   cancel-in-progress: true
 
 env:
   PYTHONUNBUFFERED: "1"
   FORCE_COLOR: "1"
-  # LLM endpoint for the agent/ingestion tests that talk to a real model.
-  # Same secrets the former standalone llm-integration job used; set at the
-  # workflow level so every job that runs LLM-backed tests sees them, and
-  # unset (empty) on fork PRs so those tests simply skip.
-  LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
-  LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-  LLM_MODEL_ID: ${{ secrets.LLM_MODEL_ID }}
-  # The shared endpoint answers 429 while other jobs hold its concurrency
-  # slots. The default backoff waits about 7 seconds in total, so a busy
-  # endpoint fails a test that would pass a minute later. This waits at most
-  # about 5 minutes before a call gives up.
-  EXTRACTION_LLM_RETRY: '{"max_retries": 8, "delay_ms": 5000, "multiplier": 2.0, "max_delay_ms": 60000}'
-  # The agent model client waits at most 8 seconds between tries, so 30 tries
-  # wait about 3 minutes before an agent call gives up. A Retry-After header of
-  # up to 120 seconds replaces the wait for that try.
-  AGENT_LLM_MAX_RETRIES: "30"
 
 jobs:
   changes:
     uses: $/.github/workflows/changes.yml
 
+  inventory:
+    runs-on: ubuntu-latest
+    outputs:
+      integration: ${{ steps.matrix.outputs.integration }}
+      e2e: ${{ steps.matrix.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: matrix
+        env:
+          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FULL_CI" = true ]; then
+            matrix=integration
+          else
+            matrix=pr
+          fi
+          echo "integration=$(python .github/scripts/test_suites.py --matrix "$matrix")" >> "$GITHUB_OUTPUT"
+          echo "e2e=$(python .github/scripts/test_suites.py --matrix e2e)" >> "$GITHUB_OUTPUT"
+
   integration:
-    name: Integration (${{ matrix.suite.backend }} ${{ matrix.suite.name }})
-    needs: [changes]
+    name: Integration (${{ matrix.backend }} ${{ matrix.id }})
+    needs: [changes, inventory]
     if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.suite.timeout }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      matrix:
-        # Each entry runs as its own job on its own runner. A case starts its
-        # graph container on first use and removes it at teardown. Cases that
-        # use external vector stores get their own collection namespace.
-        # Worker counts bound how many containers a job runs at once.
-        # backend sets AGRAG_TEST_BACKENDS for the run. Tests that depend on
-        # Neo4j-only behavior carry the neo4j_only marker and skip elsewhere.
-        # dist picks the xdist scheduler per entry. loadgroup keeps the cases
-        # that share an xdist_group marker on one worker. The markers no longer
-        # guard shared data, because each case has its own store, so the neo4j
-        # graph tests split by path across two entries.
-        # Ingestion keeps the default loadscope. The neo4j ingestion modules
-        # are divided between the ingestion and ingestion-b entries by measured
-        # run time, so the two finish at about the same time.
-        # The agents and ingestion entries run LLM-backed tests, fed by the
-        # workflow-level LLM_* secrets. Agents runs four workers: each case has
-        # its own store, so cases do not share a full-text corpus or a
-        # candidate index.
-        # Cutover concurrency tests expire leases deliberately, so they keep a
-        # dedicated serial job.
-        # The embedding, loader and LLM tests do not touch the graph store. They
-        # run once, in the neo4j ingestion-b entry.
-        suite:
-          - name: vector-milvus
-            backend: neo4j
-            paths: "tests/integration/vectordb tests/integration/e2e/test_external_placement_e2e.py"
-            workers: 0
-            dist: loadscope
-            services: milvus
-            vector_store: milvus
-            timeout: 60
-          - name: graphdb
-            backend: neo4j
-            paths: "tests/integration/graphdb"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: cypher-retrieval
-            backend: neo4j
-            paths: "tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: evidence-search
-            backend: neo4j
-            paths: "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: evidence-graph
-            backend: neo4j
-            paths: "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: agents
-            backend: neo4j
-            paths: "tests/integration/agents"
-            workers: 4
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: ingestion
-            backend: neo4j
-            paths: "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py --ignore=tests/integration/ingestion/test_community_detection_integration.py --ignore=tests/integration/ingestion/test_concurrent_adds.py --ignore=tests/integration/ingestion/test_cutover_crash_recovery.py --ignore=tests/integration/ingestion/test_document_purge_integration.py --ignore=tests/integration/ingestion/test_entity_resolution_e2e.py"
-            workers: 4
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: ingestion-b
-            backend: neo4j
-            paths: "tests/integration/embedding tests/integration/loaders tests/integration/llm tests/integration/ingestion/test_community_detection_integration.py tests/integration/ingestion/test_concurrent_adds.py tests/integration/ingestion/test_cutover_crash_recovery.py tests/integration/ingestion/test_document_purge_integration.py tests/integration/ingestion/test_entity_resolution_e2e.py"
-            workers: 4
-            dist: loadscope
-            services: ""
-            timeout: 60
-          # The probe uses a barrier between two cases, so those cases must run
-          # on different workers. loadscope would put the whole module on one
-          # worker. Loadgroup keeps each pair on its assigned worker. Two extra cases
-          # have no barrier and prove that successive cases on one worker get
-          # fresh stores too.
-          - name: store-isolation
-            backend: neo4j
-            paths: "tests/integration/test_store_isolation.py"
-            workers: 2
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: store-isolation
-            backend: falkordb
-            paths: "tests/integration/test_store_isolation.py"
-            workers: 2
-            dist: loadgroup
-            services: qdrant
-            vector_store: qdrant
-            timeout: 60
-          - name: cutover-concurrency
-            backend: neo4j
-            paths: "tests/integration/ingestion/test_cutover_job_concurrency.py"
-            workers: 0
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: cutover-concurrency
-            backend: falkordb
-            paths: "tests/integration/ingestion/test_cutover_job_concurrency.py"
-            workers: 0
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: graph-store
-            backend: falkordb
-            paths: "tests/integration/graphdb tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: vector-seam
-            backend: neo4j
-            paths: "tests/integration/vectordb"
-            workers: 0
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: vector-seam
-            backend: falkordb
-            paths: "tests/integration/vectordb"
-            workers: 0
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: evidence-search
-            backend: falkordb
-            paths: "tests/integration/retrieval/evidence/test_search.py tests/integration/retrieval/evidence/test_citations.py"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: evidence-graph
-            backend: falkordb
-            paths: "tests/integration/retrieval/evidence --ignore=tests/integration/retrieval/evidence/test_search.py --ignore=tests/integration/retrieval/evidence/test_citations.py"
-            workers: 4
-            dist: loadgroup
-            services: ""
-            timeout: 60
-          - name: agents
-            backend: falkordb
-            paths: "tests/integration/agents"
-            workers: 4
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: ingestion
-            backend: falkordb
-            paths: "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py"
-            workers: 4
-            dist: loadscope
-            services: ""
-            timeout: 60
-          - name: vector-qdrant
-            backend: neo4j
-            paths: "tests/integration/vectordb/test_store_contract.py tests/integration/e2e/test_external_placement_e2e.py"
-            workers: 0
-            dist: loadscope
-            services: qdrant
-            vector_store: qdrant
-            timeout: 60
-          - name: vector-weaviate
-            backend: neo4j
-            vector_store: weaviate
-            paths: "tests/integration/vectordb/test_store_contract.py tests/integration/vectordb/test_weaviate.py tests/integration/e2e/test_external_placement_e2e.py"
-            workers: 0
-            dist: loadscope
-            services: weaviate
-            timeout: 60
+      matrix: ${{ fromJSON(needs.inventory.outputs.integration) }}
     env:
       UV_PYTHON: "3.12"
-      AGRAG_TEST_BACKENDS: ${{ matrix.suite.backend }}
+      SUITE_ID: ${{ matrix.id }}
+      SERVICES: ${{ matrix.services }}
+      AGRAG_TEST_BACKENDS: ${{ matrix.backend }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
-      AGRAG_TEST_VECTOR_STORES: ${{ matrix.suite.vector_store || 'fake' }}
-      QDRANT_URL: http://localhost:7961
-      QDRANT_COLLECTION_PREFIX: ci_qdrant
-      MILVUS_URI: http://localhost:7971
-      MILVUS_COLLECTION_PREFIX: ci_milvus
       # Backend credentials below are fixed, throwaway values scoped to this ephemeral job's
       # own Docker network, not secrets, and not reused anywhere outside this workflow run.
       NEO4J_URI: bolt://localhost:7687
       NEO4J_USERNAME: neo4j
       NEO4J_PASSWORD: ci-test-password
       NEO4J_DATABASE: neo4j
-      WEAVIATE_MODE: custom
-      WEAVIATE_URL: http://localhost:8080
-      WEAVIATE_GRPC_PORT: "50051"
-      WEAVIATE_API_KEY: ci-weaviate-key
-      WEAVIATE_COLLECTION_PREFIX: ci_weaviate
-      COVERAGE_FILE: coverage-data-${{ matrix.suite.backend }}-${{ matrix.suite.name }}
+      COVERAGE_FILE: coverage-data-${{ matrix.backend }}-${{ matrix.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -259,18 +78,18 @@ jobs:
       # Pull the image once per job so each case starts a fresh container from
       # a local image instead of waiting on a registry pull.
       - name: Pull Neo4j image
-        if: ${{ matrix.suite.backend == 'neo4j' }}
+        if: ${{ matrix.backend == 'neo4j' }}
         run: docker pull neo4j:5.26.0-community
 
       - name: Pull FalkorDB image
-        if: ${{ matrix.suite.backend == 'falkordb' }}
+        if: ${{ matrix.backend == 'falkordb' }}
         run: docker pull falkordb/falkordb:v4.22.2
 
       # Started without --wait so service boot overlaps with the uv and Python
       # setup and `make sync` steps below, instead of running after them.
       - name: Start backend services
-        if: ${{ matrix.suite.services != '' }}
-        run: docker compose -f docker/docker-compose.ci.yml up -d ${{ matrix.suite.services }}
+        if: ${{ matrix.services != '' }}
+        run: docker compose -f docker/docker-compose.ci.yml up -d "$SERVICES"
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -284,18 +103,13 @@ jobs:
       - run: make sync
 
       - name: Wait for backend services to be healthy
-        if: ${{ matrix.suite.services != '' }}
-        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 ${{ matrix.suite.services }}
+        if: ${{ matrix.services != '' }}
+        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 "$SERVICES"
 
-      - name: Run integration tests (${{ matrix.suite.backend }} ${{ matrix.suite.name }})
+      - name: Run integration tests (${{ matrix.backend }} ${{ matrix.id }})
         run: >-
-          uv run pytest ${{ matrix.suite.paths }}
-          -v
-          -n ${{ matrix.suite.workers }} --dist ${{ matrix.suite.dist }}
-          -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra"
-          --durations=15
-          --cov=agrag --cov-context=test
-          --junitxml=pytest-integration-results.xml
+          uv run --no-sync python .github/scripts/test_suites.py "$SUITE_ID"
+          -- --durations=15 --cov=agrag --junitxml=pytest-integration-results.xml
 
       - name: Export coverage report
         if: ${{ !cancelled() }}
@@ -310,7 +124,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-integration.xml
           flags: integration
-          name: codecov-agrag-integration-${{ matrix.suite.backend }}-${{ matrix.suite.name }}
+          name: codecov-agrag-integration-${{ matrix.backend }}-${{ matrix.id }}
           fail_ci_if_error: false
           slug: ontogr/agentic-graphrag
 
@@ -318,15 +132,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-test-results-${{ matrix.suite.backend }}-${{ matrix.suite.name }}
+          name: integration-test-results-${{ matrix.backend }}-${{ matrix.id }}
           path: |
             pytest-integration-results.xml
-            coverage-data-${{ matrix.suite.backend }}-${{ matrix.suite.name }}
+            coverage-data-${{ matrix.backend }}-${{ matrix.id }}
             reports/e2e/external_placement_*.json
           retention-days: 30
 
       - name: Collect backend service logs
-        if: ${{ failure() && matrix.suite.services != '' }}
+        if: ${{ failure() && matrix.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml logs
 
       - name: Collect isolated container logs
@@ -341,7 +155,7 @@ jobs:
           done
 
       - name: Stop backend services
-        if: ${{ always() && matrix.suite.services != '' }}
+        if: ${{ always() && matrix.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml down -v
 
       - name: Remove isolated containers
@@ -351,97 +165,19 @@ jobs:
             docker rm -fv "$name" || true
           done
 
-  benchmark-fixtures:
-    name: Benchmark fixtures
-    needs: [changes]
-    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - run: make sync
-
-      # These tests download the pinned legal and BEAM source files from Hugging
-      # Face and check the fixture offsets and hashes against them. They need no
-      # database.
-      - name: Run benchmark fixture tests
-        run: >-
-          uv run pytest tests/integration/benchmarks
-          -v
-          -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra"
-          --durations=15
-          --junitxml=pytest-benchmark-fixtures-results.xml
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: benchmark-fixtures-test-results
-          path: pytest-benchmark-fixtures-results.xml
-          retention-days: 30
-
   e2e:
-    name: E2E (${{ matrix.shard.name }})
-    needs: [changes]
-    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
+    name: E2E (${{ matrix.id }})
+    needs: [changes, inventory]
+    if: needs.changes.outputs.backend_tests == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.shard.timeout }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      matrix:
-        # Each shard runs on its own runner, and every case gets its own store,
-        # so E2E tests never share data with another case or with a suite. The
-        # shards cover every test in tests/integration/e2e exactly once.
-        # Test time is a few minutes at most, so runner start-up and container
-        # boot dominate.
-        # The llm shard holds the tests that call a real LLM endpoint. They are
-        # slow and can fail on a network error, so they run apart from the rest.
-        # allow_skips is false where a skip means the shard lost a backend. The
-        # llm shard keeps it true because its tests skip on fork pull requests,
-        # which cannot read the LLM secrets.
-        shard:
-          - name: core
-            args: >-
-              tests/integration/e2e/test_agent_tools_e2e.py
-              tests/integration/e2e/test_community_e2e.py
-              tests/integration/e2e/test_retrieval_and_agent.py
-              -k "not (agent_build_and_invoke or agent_answer_contains_evidence or real_baml)"
-            services: ""
-            timeout: 60
-            allow_skips: false
-          - name: llm
-            args: >-
-              tests/integration/e2e/test_community_e2e.py
-              tests/integration/e2e/test_retrieval_and_agent.py
-              -k "agent_build_and_invoke or agent_answer_contains_evidence or real_baml"
-            services: ""
-            timeout: 60
-            allow_skips: true
-          - name: ingest
-            args: >-
-              tests/integration/e2e/test_corpus_ingestion_e2e.py
-              tests/integration/e2e/test_document_lifecycle_e2e.py
-              tests/integration/e2e/test_resolution_merge_e2e.py
-            services: ""
-            timeout: 60
-            allow_skips: false
+      matrix: ${{ fromJSON(needs.inventory.outputs.e2e) }}
     env:
       UV_PYTHON: "3.12"
+      SUITE_ID: ${{ matrix.id }}
+      SERVICES: ${{ matrix.services }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
       # Backend credentials below are fixed, throwaway values scoped to this
@@ -450,7 +186,7 @@ jobs:
       NEO4J_USERNAME: neo4j
       NEO4J_PASSWORD: ci-test-password
       NEO4J_DATABASE: neo4j
-      COVERAGE_FILE: coverage-data-e2e-${{ matrix.shard.name }}
+      COVERAGE_FILE: coverage-data-e2e-${{ matrix.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -465,8 +201,8 @@ jobs:
       # Started without --wait so service boot overlaps with the uv and Python
       # setup below.
       - name: Start backend services
-        if: ${{ matrix.shard.services != '' }}
-        run: docker compose -f docker/docker-compose.ci.yml up -d ${{ matrix.shard.services }}
+        if: ${{ matrix.services != '' }}
+        run: docker compose -f docker/docker-compose.ci.yml up -d "$SERVICES"
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -480,21 +216,15 @@ jobs:
       - run: make sync
 
       - name: Wait for backend services to be healthy
-        if: ${{ matrix.shard.services != '' }}
-        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 ${{ matrix.shard.services }}
+        if: ${{ matrix.services != '' }}
+        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 "$SERVICES"
 
-      - name: Run end-to-end tests (${{ matrix.shard.name }})
+      - name: Run end-to-end tests (${{ matrix.id }})
         run: >-
-          uv run pytest ${{ matrix.shard.args }}
-          -v
-          -n 4 --dist loadscope
-          -o "addopts=--strict-markers --strict-config --disable-socket --allow-unix-socket -ra"
-          --durations=15
-          --cov=agrag --cov-context=test
-          --junitxml=pytest-e2e-results.xml
+          uv run --no-sync python .github/scripts/test_suites.py "$SUITE_ID"
+          -- --durations=15 --cov=agrag --junitxml=pytest-e2e-results.xml
 
       - name: Fail when this shard skipped tests
-        if: ${{ matrix.shard.allow_skips == false }}
         run: |
           uv run python - <<'EOF'
           import sys
@@ -519,7 +249,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-e2e.xml
           flags: e2e
-          name: codecov-agrag-e2e-${{ matrix.shard.name }}
+          name: codecov-agrag-e2e-${{ matrix.id }}
           fail_ci_if_error: false
           slug: ontogr/agentic-graphrag
 
@@ -527,14 +257,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-test-results-${{ matrix.shard.name }}
+          name: e2e-test-results-${{ matrix.id }}
           path: |
             pytest-e2e-results.xml
-            coverage-data-e2e-${{ matrix.shard.name }}
+            coverage-data-e2e-${{ matrix.id }}
           retention-days: 30
 
       - name: Collect backend service logs
-        if: ${{ failure() && matrix.shard.services != '' }}
+        if: ${{ failure() && matrix.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml logs
 
       - name: Collect isolated container logs
@@ -549,7 +279,7 @@ jobs:
           done
 
       - name: Stop backend services
-        if: ${{ always() && matrix.shard.services != '' }}
+        if: ${{ always() && matrix.services != '' }}
         run: docker compose -f docker/docker-compose.ci.yml down -v
 
       - name: Remove isolated containers
@@ -564,18 +294,23 @@ jobs:
   integration-gate:
     name: Integration gate
     if: always()
-    needs: [changes, integration, benchmark-fixtures, e2e]
+    needs: [changes, inventory, integration, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require selected integration checks to pass
         env:
           SELECTOR_RESULT: ${{ needs.changes.result }}
+          INVENTORY_RESULT: ${{ needs.inventory.result }}
           SELECTED: ${{ needs.changes.outputs.backend_tests }}
-          RESULTS: ${{ needs.integration.result }} ${{ needs.benchmark-fixtures.result }} ${{ needs.e2e.result }}
+          RESULTS: ${{ needs.integration.result }} ${{ needs.e2e.result }}
           DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
         run: |
           test "$SELECTOR_RESULT" = success
+          test "$INVENTORY_RESULT" = success
           if [ "$DRAFT_PR" = true ]; then
             if [ "$SELECTED" != true ] && [ "$SELECTED" != false ]; then
               echo "::error::Backend selection output is missing or invalid"
@@ -588,12 +323,12 @@ jobs:
               fi
             done
           elif [ "$SELECTED" = true ]; then
-            for result in $RESULTS; do
-              if [ "$result" != success ]; then
-                echo "::error::A selected integration check finished with result: $result"
-                exit 1
-              fi
-            done
+            test "$INTEGRATION_RESULT" = success
+            if [ "$FULL_CI" = false ]; then
+              test "$E2E_RESULT" = skipped
+            else
+              test "$E2E_RESULT" = success
+            fi
           elif [ "$SELECTED" = false ]; then
             for result in $RESULTS; do
               if [ "$result" != skipped ]; then

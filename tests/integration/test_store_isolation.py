@@ -22,7 +22,7 @@ import pytest
 from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
-from tests.integration._backend import build_test_store
+from tests.integration._backend import build_test_store, selected_backend
 from tests.integration._isolation import current_isolation
 from tests.integration._vector_backend import (
     build_vector_store,
@@ -172,6 +172,15 @@ class TestParallelStoreIsolation:
         await vector_store.initialize()
         try:
             await _write_case_data(case, store, vector_store)
+            if selected_backend() == "neo4j":
+                await store.execute_write(
+                    "CREATE CONSTRAINT isolation_probe_constraint IF NOT EXISTS "
+                    "FOR (n:IsolationConstraint) REQUIRE n.id IS UNIQUE"
+                )
+                await store.execute_write(
+                    "CREATE INDEX isolation_probe_index IF NOT EXISTS "
+                    "FOR (n:IsolationIndex) ON (n.value)"
+                )
             environment = _subprocess_environment()
             endpoint = (
                 environment["FALKORDB_URL"]
@@ -209,7 +218,9 @@ class TestSequentialStoreIsolation:
     """A case following the barrier cases on its worker sees a fresh store."""
 
     @pytest.mark.parametrize("case", _SEQUENTIAL_CASES)
-    async def test_case_sees_only_its_own_data(self, case: str) -> None:
+    async def test_case_sees_only_its_own_data(
+        self, case: str, coordination_dir: Path
+    ) -> None:
         """Read a clean store after writing this case's data."""
         store = build_test_store()
         await store.connect()
@@ -218,6 +229,27 @@ class TestSequentialStoreIsolation:
         )
         await vector_store.initialize()
         try:
+            if selected_backend() == "neo4j":
+                constraints = await store.execute_read(
+                    "SHOW CONSTRAINTS YIELD name WHERE name = "
+                    "'isolation_probe_constraint' RETURN name"
+                )
+                indexes = await store.execute_read(
+                    "SHOW INDEXES YIELD name WHERE name = "
+                    "'isolation_probe_index' RETURN name"
+                )
+                assert constraints == []
+                assert indexes == []
+                lookup_indexes = await store.execute_read(
+                    "SHOW INDEXES YIELD type WHERE type = 'LOOKUP' RETURN type"
+                )
+                assert len(lookup_indexes) == 2
+                if os.environ.get("AGRAG_TEST_REUSE_NEO4J") == "1":
+                    peer = "alpha" if case == "gamma" else "beta"
+                    assert (
+                        _subprocess_environment()["NEO4J_URI"]
+                        == (coordination_dir / f"{peer}.written").read_text()
+                    )
             prior = await store.execute_read(
                 "MATCH (s:IsolationProbe) RETURN s.payload"
             )

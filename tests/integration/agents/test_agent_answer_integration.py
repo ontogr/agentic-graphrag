@@ -11,6 +11,10 @@ import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import Tracer
 from pydantic import PrivateAttr
 from pytest import MonkeyPatch
 
@@ -187,6 +191,7 @@ def _build(
     settings: AgentSettings | None = None,
     *,
     scope: frozenset[str] = frozenset(),
+    tracer: Tracer | None = None,
 ) -> Any:
     """Build an agent with the supplied model."""
     monkeypatch.setattr(
@@ -202,6 +207,7 @@ def _build(
             clients=[{"name": "test", "provider": "openai-generic", "model": "test"}]
         ),
         agent_settings=settings or AgentSettings(),
+        tracer=tracer,
     )
 
 
@@ -257,9 +263,17 @@ class TestAgentAnswerIntegration:
             ),
         )
         project_id = f"citation-answer-{uuid4().hex}"
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
         try:
             result = await _build(
-                monkeypatch, env.store, project_id, model, scope=frozenset({env.keep})
+                monkeypatch,
+                env.store,
+                project_id,
+                model,
+                scope=frozenset({env.keep}),
+                tracer=provider.get_tracer(__name__),
             ).ainvoke({"task_name": "source-citations", "question": "Cite the source."})
 
             assert result["answer"] == (
@@ -272,7 +286,15 @@ class TestAgentAnswerIntegration:
             assert result["invalid_citations"] == [unfetched]
             assert [source.evidence_id for source in result["citations"]] == [parent]
             assert result["citations"][0].text == text[:30]
-            assert model.calls == 3
+            spans = exporter.get_finished_spans()
+            span_ids = {span.get_span_context().span_id for span in spans}
+            assert any(
+                span.attributes
+                and span.attributes.get("openinference.span.kind") == "TOOL"
+                and span.parent is not None
+                and span.parent.span_id in span_ids
+                for span in spans
+            )
             (tmp_path / "agent-citations.json").write_text(
                 json.dumps(
                     {

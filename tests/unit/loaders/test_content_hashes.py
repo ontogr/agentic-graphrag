@@ -87,25 +87,15 @@ class TestFileDocumentHashes:
     """Each file document hashes its text and its raw source bytes."""
 
     @pytest.mark.parametrize(("loader", "name", "extension", "opts"), _FILE_CASES)
-    def test_content_hash_is_the_sha256_of_the_text(
+    def test_hashes_cover_document_text_and_source_bytes(
         self, loader, name: str, extension: str, opts: ReadOptions
     ) -> None:
-        """The content hash of every document equals the hash of its text."""
-        documents = _read(loader, name, extension, opts)
-
-        assert documents
-        for document in documents:
-            assert document.content_hash == _sha256(document.text)
-
-    @pytest.mark.parametrize(("loader", "name", "extension", "opts"), _FILE_CASES)
-    def test_source_hash_is_the_sha256_of_the_file_bytes(
-        self, loader, name: str, extension: str, opts: ReadOptions
-    ) -> None:
-        """The source hash of every document equals the hash of the file bytes."""
+        """Each document hashes its text and the original file bytes."""
         raw = (_FIXTURES / name).read_bytes()
 
         documents = _read(loader, name, extension, opts)
 
         assert documents
         for document in documents:
+            assert document.content_hash == _sha256(document.text)
             assert document.source_hash == _sha256(raw)

@@ -160,9 +160,9 @@ async def _seed(env: _Env) -> AddResult:
     return await env.graph.add(env.root, return_chunks=True)
 
 
-async def test_outline(env: _Env) -> None:
-    """Sections nest under their container and every node has one parent."""
-    await _seed(env)
+async def test_mixed_corpus_stores_document_structure(env: _Env) -> None:
+    """Outline, table, and CSV records retain their structure after ingestion."""
+    result = await _seed(env)
 
     assert await _outline(env, "guide.md") == [
         ("Harbor Guide", "(document)"),
@@ -191,11 +191,6 @@ async def test_outline(env: _Env) -> None:
         {"HAS_CHILD", "HAS_DOCUMENT", "HAS_PART"}
     )
 
-
-async def test_table_chunks(env: _Env) -> None:
-    """A table node holds the table chunks with the table content kind."""
-    result = await _seed(env)
-
     assert result.chunking.tables == 1
     table_chunks = await _rows(
         env,
@@ -205,11 +200,6 @@ async def test_table_chunks(env: _Env) -> None:
     )
 
     assert [(row["rows"], row["kind"]) for row in table_chunks] == [(3, "table")]
-
-
-async def test_csv_sources(env: _Env) -> None:
-    """Each CSV row is a document with one chunk under one source."""
-    await _seed(env)
 
     sources = await _rows(
         env,

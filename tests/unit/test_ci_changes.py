@@ -22,7 +22,13 @@ _SPEC.loader.exec_module(ci_changes)
     [
         (
             [".claude/skills/custom/SKILL.md"],
-            {"python_lint": False, "backend_tests": False, "typos": True},
+            {
+                "python_lint": False,
+                "backend_tests": False,
+                "unit": False,
+                "wheel": False,
+                "typos": True,
+            },
         ),
         (["docs/src/css/custom.css"], {"docs_build": True, "snippets": False}),
         (["docs/docs/guides/example.mdx"], {"docs_build": True, "snippets": True}),
@@ -93,6 +99,13 @@ def test_changed_paths_select_expected_workloads(
 def test_empty_path_list_selects_every_workload() -> None:
     """An absent changed-file set cannot be treated as a safe no-op."""
     assert ci_changes.classify([]) == ci_changes.ALL
+
+
+def test_forced_selection_runs_every_workload() -> None:
+    """Scheduled and manual runs select all checks even for a skills-only change."""
+    paths = [".claude/skills/custom/SKILL.md"]
+
+    assert ci_changes.classify(paths, force_all=True) == ci_changes.ALL
 
 
 def test_deleted_and_renamed_paths_are_classified_independently() -> None:

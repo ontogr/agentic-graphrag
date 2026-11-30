@@ -40,10 +40,10 @@ uv run pre-commit install
 ## Tests
 
 - Unit tests must not touch the network. Sockets are disabled by default.
-- Tests that need external services go in `tests/integration/`. `tests/conftest.py` applies the `integration`, `enable_socket`, and flaky rerun markers to tests in that directory. Do not add those markers by hand.
-- Run integration tests with `make test-integration`. They need the relevant external services and configuration. `make dev-services-up` starts the local Neo4j and FalkorDB services used by integration tests, with the server settings the tests need. Run the tests against FalkorDB with `AGRAG_TEST_BACKENDS=falkordb`. `make dev-services-down` stops it and removes its data.
-- Run serial end-to-end tests with `make test-e2e`. They need a reachable Neo4j database. Do not run them against a database used by another test suite.
-- `make test-all` runs the unit, integration, and end-to-end suites. These broader suites need the services described above.
+- Tests that need external services go in `tests/integration/`. `tests/conftest.py` applies the `integration` and `enable_socket` markers to tests in that directory. Do not add those markers by hand.
+- Run the same bounded integration suites as PR CI with `make test-integration`. The suite definitions select the graph engine and worker count. For example, `make test-integration SUITE=pr-falkordb-graph` runs the FalkorDB graph suite.
+- Graph cases start throwaway Docker containers. Start external vector services with `make dev-services-up` when a selected suite needs them. `make dev-services-down` stops those services and removes their data.
+- Run the full scheduled integration and end-to-end suites locally with `make test-integration SUITE=integration` and `make test-e2e`. `make test-all` also runs the unit suite.
 - Aim for 80-90% coverage on new code. Do not write assertion-free tests to hit a number.
 
 ## Style
@@ -83,8 +83,8 @@ cd docs && npm run serve   # serves docs/build/ at http://localhost:3000/agentic
 
 If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`, the site builds and deploys automatically via `.github/workflows/docs.yml`.
 
-- `make docs-test` runs Python blocks in the getting-started and guide pages. The tests need a reachable Neo4j database through `NEO4J_*`. Some blocks clear that database, so use a throwaway database and set `DOCS_TEST_ALLOW_NEO4J_RESET=1` to confirm the reset. Blocks that need an LLM endpoint skip unless `LLM_BASE_URL` and `LLM_API_KEY` are set.
-- Label the opening fence `python fixture:llm_env` to attach the LLM fixture to a code block. Add `notest` to the opening fence for code that cannot run as a docs test. Both forms match the syntax used by the documentation test tooling and existing guides.
+- `make docs-test` runs Python blocks in the getting-started and guide pages. The tests need a reachable Neo4j database through `NEO4J_*`. Some blocks clear that database, so use a throwaway database and set `DOCS_TEST_ALLOW_NEO4J_RESET=1` to confirm the reset. Model-dependent examples are illustrative and excluded from local and CI snippet runs.
+- Add `notest` to the opening fence for code that cannot run as a docs test.
 - The landing page is `docs/src/pages/index.js`.
 
 ## Setup Commands
@@ -93,17 +93,11 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | --- | --- |
 | `make sync` | Install all dependencies |
 | `make test` | Run unit tests with coverage |
-| `make test-integration` | Run integration tests with external services |
-| `make test-e2e` | Run serial end-to-end tests with Neo4j |
+| `make test-integration` | Run the bounded CI integration suites with external services |
+| `make test-e2e` | Run the CI end-to-end suites with Neo4j |
 | `make test-all` | Run unit, integration, and end-to-end tests |
 | `make dev-services-up` | Start the local Neo4j and FalkorDB services |
 | `make dev-services-down` | Stop local services and remove their data |
-| `make test-eval` | Run judged and real-agent evals (needs Neo4j and an LLM key) |
-| `make test-eval-extraction` | Score the extractor on the KPI-EDGAR gold set (needs an LLM key) |
-| `make test-eval-verifier` | Score the verifier verdicts on the FinQA-derived set (needs an LLM key) |
-| `make test-eval-resolution` | Score entity resolution on the gold set (needs an LLM key) |
-| `make test-eval-answer` | Score Agentic GraphRAG answers on the FinQA fixture (needs Neo4j and an LLM key) |
-| `make test-eval-trajectory` | Score agent trajectories on the tiny corpus (needs Neo4j and an LLM key) |
 | `make lint-check` | Check formatting and lint without modifying files |
 | `make lint-typing` | Type check with `ty` |
 | `make lint-all` | Format, apply lint fixes, type check, check typos, and audit GitHub Actions |
@@ -113,6 +107,8 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | `make docs-dev` | Run the docs site locally with live reload. Restart it to see edits to `CHANGELOG.md` |
 | `make docs-build` | Regenerate the API reference and build the docs site |
 | `make help` | List all targets |
+
+Pull requests and main pushes run the bounded integration suites. Scheduled and manually dispatched workflows run the full deterministic matrices. Run `make test-integration SUITE=integration` for the full integration matrix, or `make test-integration SUITE=pr-neo4j-graph` for one CI suite locally. List suite names with `uv run --no-sync python .github/scripts/test_suites.py`. Each suite needs the services named in `.github/scripts/test_suites.json`.
 
 Run `uv run pre-commit install` once to enable the commit hooks.
 

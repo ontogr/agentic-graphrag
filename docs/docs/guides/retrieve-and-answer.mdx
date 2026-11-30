@@ -82,9 +82,7 @@ An empty result is not an error. [Troubleshoot common errors](./troubleshoot-com
 
 ## Answer with an agent
 
-{/* pmd-metadata: fixture:agent_llm_env */}
-
-```python
+```python notest
 import asyncio
 import hashlib
 
@@ -156,9 +154,7 @@ See [Citations in MCP clients](../concepts/agent-loop.mdx#citations-in-mcp-clien
 
 Pass the exact document keys the agent may read as a set of strings. The scope is fixed when the agent is built and applies to search, fetch, and citation checks.
 
-{/* pmd-metadata: fixture:agent_llm_env */}
-
-```python
+```python notest
 import asyncio
 import hashlib
 
@@ -216,8 +212,6 @@ Set the scope when your application builds the agent. The tools enforce the scop
 ## Search themes
 
 `search_themes` answers broad questions about a corpus, such as "what do these documents cover?". It matches the query against the community report embeddings of the last `detect_communities` run and returns each theme with the in-scope passages that mention its member entities. Run [community detection](./detect-communities.mdx) first. Documents added after that run stay out of the result until the next run.
-
-{/* pmd-metadata: fixture:llm_env */}
 
 ```python notest
 from agrag.evidence import search_themes

@@ -1,9 +1,5 @@
 name: Docs snippets
 
-# Runs every Python block in the docs. Blocks that need an LLM run only on pushes
-# to main, the weekly schedule, and manual runs. Pull requests never receive the
-# LLM secrets, so those blocks skip there.
-
 on:
   push:
     branches:
@@ -34,7 +30,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.snippets == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -53,10 +49,6 @@ jobs:
       BAML_LOG: "off"
       # This job owns its Neo4j service, so the docs fixtures can empty it.
       DOCS_TEST_ALLOW_NEO4J_RESET: "1"
-      # Empty on pull requests, so blocks that need an LLM skip there.
-      LLM_BASE_URL: ${{ github.event_name != 'pull_request' && secrets.LLM_BASE_URL || '' }}
-      LLM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.LLM_API_KEY || '' }}
-      LLM_MODEL_ID: ${{ github.event_name != 'pull_request' && secrets.LLM_MODEL_ID || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,16 +71,10 @@ jobs:
       - run: make sync
 
       - name: Wait for Neo4j
-        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 neo4j
+        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 150 neo4j
 
       - name: Run docs code blocks
-        run: |
-          # Blocks that need an LLM must skip on pull requests, so the variables are removed
-          # rather than left as empty strings.
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            unset LLM_BASE_URL LLM_API_KEY LLM_MODEL_ID
-          fi
-          make docs-test
+        run: make docs-test
 
       - name: Collect service logs
         if: failure()

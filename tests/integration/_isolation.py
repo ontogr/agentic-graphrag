@@ -157,6 +157,80 @@ def _remove_container(name: str) -> None:
 
 
 @dataclass
+class WorkerNeo4j:
+    """Own a reusable throwaway Neo4j container for one pytest worker."""
+
+    container: GraphContainer | None = None
+    settings: Neo4jSettings | None = None
+
+    def get(self) -> tuple[GraphContainer, Neo4jSettings]:
+        """Start the worker container on first use."""
+        if self.container is not None and self.settings is not None:
+            return self.container, self.settings
+        from neo4j import GraphDatabase  # noqa: PLC0415
+
+        password = secrets.token_hex(16)
+        with _provision_container(
+            "neo4j", _NEO4J_IMAGE, 7687, {"NEO4J_AUTH": f"neo4j/{password}"}
+        ) as container:
+            uri = f"bolt://127.0.0.1:{container.port}"
+            with GraphDatabase.driver(uri, auth=("neo4j", password)) as driver:
+                container.wait_until_ready(driver.verify_connectivity)
+        self.container = container
+        self.settings = Neo4jSettings(
+            uri=uri, username="neo4j", password=password, database="neo4j"
+        )
+        return container, self.settings
+
+    def reset(self) -> None:
+        """Remove data and custom schema from the worker-owned database."""
+        if self.settings is None:
+            return
+        from neo4j import GraphDatabase, Query  # noqa: PLC0415
+
+        settings = self.settings
+        try:
+            with GraphDatabase.driver(
+                settings.uri,
+                auth=(settings.username, settings.password.get_secret_value()),
+            ) as driver:
+                driver.execute_query(
+                    "MATCH (n) DETACH DELETE n", database_=settings.database
+                )
+                constraints, _, _ = driver.execute_query(
+                    "SHOW CONSTRAINTS YIELD name RETURN name",
+                    database_=settings.database,
+                )
+                for row in constraints:
+                    name = row["name"].replace("`", "``")
+                    driver.execute_query(
+                        Query(f"DROP CONSTRAINT `{name}` IF EXISTS"),
+                        database_=settings.database,
+                    )
+                indexes, _, _ = driver.execute_query(
+                    "SHOW INDEXES YIELD name, type, owningConstraint "
+                    "WHERE owningConstraint IS NULL AND type <> 'LOOKUP' RETURN name",
+                    database_=settings.database,
+                )
+                for row in indexes:
+                    name = row["name"].replace("`", "``")
+                    driver.execute_query(
+                        Query(f"DROP INDEX `{name}` IF EXISTS"),
+                        database_=settings.database,
+                    )
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Remove the worker-owned container."""
+        if self.container is not None:
+            self.container.stop()
+            self.container = None
+            self.settings = None
+
+
+@dataclass
 class TestIsolation:
     """Endpoints and namespaces reserved for one collected test case.
 
@@ -172,6 +246,7 @@ class TestIsolation:
 
     run_id: str
     backend: str
+    worker_neo4j: WorkerNeo4j | None = None
     patch: pytest.MonkeyPatch = field(default_factory=pytest.MonkeyPatch)
     containers: list[GraphContainer] = field(default_factory=list)
     neo4j: Neo4jSettings | None = None
@@ -199,6 +274,15 @@ class TestIsolation:
         """
         if self.neo4j is not None:
             return self.neo4j
+        if self.worker_neo4j is not None:
+            container, settings = self.worker_neo4j.get()
+            self.containers.append(container)
+            self.patch.setenv("NEO4J_URI", settings.uri)
+            self.patch.setenv("NEO4J_USERNAME", settings.username)
+            self.patch.setenv("NEO4J_PASSWORD", settings.password.get_secret_value())
+            self.patch.setenv("NEO4J_DATABASE", settings.database)
+            self.neo4j = settings
+            return settings
         from neo4j import GraphDatabase  # noqa: PLC0415
 
         password = secrets.token_hex(16)
@@ -307,7 +391,17 @@ class TestIsolation:
                     await store.close()
             except Exception as error:
                 errors.append(f"vector store {name} prefix {prefix}: {error}")
+        if self.worker_neo4j is not None and self.neo4j is not None:
+            try:
+                self.worker_neo4j.reset()
+            except Exception as error:
+                errors.append(f"Neo4j reset: {error}")
         for container in self.containers:
+            if (
+                self.worker_neo4j is not None
+                and container is self.worker_neo4j.container
+            ):
+                continue
             try:
                 container.stop()
             except Exception as error:

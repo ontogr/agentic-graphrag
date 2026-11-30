@@ -234,12 +234,13 @@ class TestExternalPlacementE2E:
                 args=args,
                 env={
                     **os.environ,
+                    "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
                     "MCP_GRAPH_STORE": "neo4j",
                     "MCP_VECTOR_STORE": backend,
                     "MCP_SCOPE_DOCUMENT_KEYS": key,
                     f"{backend.upper()}_COLLECTION_PREFIX": vectors.collection_prefix,
                 },
-                cwd=str(Path(__file__).resolve().parents[3]),
+                cwd=os.getcwd(),
             )
             async with Client(parameters, raise_exceptions=True) as client:
                 listing = await client.list_tools()
