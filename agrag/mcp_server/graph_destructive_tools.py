@@ -41,7 +41,6 @@ from agrag.cypher.resolution_read import (
     fetch_active_matches_among_ids_query,
     fetch_match_endpoints_query,
 )
-from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.source_status import source_status
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
@@ -235,7 +234,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         return f"Lift the keep apart block between {ids[0]} and {ids[1]}.", state
 
     async def review_groups(
-        keys: list[str], to_state: CandidateState, scope_ids: frozenset[str] | None
+        keys: list[str], to_state: CandidateState
     ) -> list[CandidateGroup]:
         """List candidate groups in a state that can enter to_state."""
         groups: list[CandidateGroup] = []
@@ -245,33 +244,17 @@ def register_graph_destructive_tools(  # noqa: PLR0915
                     store,
                     CandidateQuery(state=state),
                     limit=len(keys),
-                    scope_ids=scope_ids,
                     keys=frozenset(keys),
                 )
             )
         return groups
 
-    async def scoped_candidate_rows(
+    async def candidate_rows(
         keys: list[str], action: str
     ) -> list[dict[str, str | None]]:
-        """Resolve candidate keys to visible groups under the document scope."""
+        """Resolve candidate keys to the groups that the action can review."""
         to_state: CandidateState = "approved" if action == "move" else "rejected"
-        resolved = await resolve_document_scope(
-            store, settings.scope, timeout=settings.request_deadline_seconds
-        )
-        scope_ids = None if resolved.all_documents else resolved.node_ids
-        groups = await review_groups(keys, to_state, scope_ids)
-        visible = {group.key: group for group in groups}
-        if scope_ids is not None:
-            unscoped = await review_groups(keys, to_state, None)
-            for group in unscoped:
-                visible_group = visible.get(group.key)
-                if visible_group is not None and set(group.ids) != set(
-                    visible_group.ids
-                ):
-                    raise ToolError(
-                        "the server scope must be '*' to review this candidate group"
-                    )
+        visible = {group.key: group for group in await review_groups(keys, to_state)}
         rows: list[dict[str, str | None]] = []
         for key in keys:
             group = visible.get(key)
@@ -283,7 +266,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def candidate_preview(keys: list[str], action: str) -> tuple[str, str]:
         """Describe the candidate groups an approved call would review."""
         await require_writable()
-        rows = await scoped_candidate_rows(keys, action)
+        await require_graph_scope()
+        rows = await candidate_rows(keys, action)
         state = _digest(*(f"{row['key']}:{row['state']}" for row in rows))
         return f"{action} {len(rows)} candidate group(s).", state
 
@@ -631,8 +615,10 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Approve or reject visible candidate groups. move approves the "
-            "groups; reject keeps them as suppression records."
+            "Approve or reject candidate groups. move approves the groups; "
+            "reject keeps them as suppression records. Requires the server "
+            "scope '*', because a group can rest on documents outside a narrower "
+            "scope."
         ),
     )
     async def review_candidates(  # noqa: PLR0917
@@ -649,7 +635,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
         async def apply(revision: str) -> Any:
             async def review(_graph: Graph) -> dict[str, Any]:
-                rows = await scoped_candidate_rows(keys, action)
+                rows = await candidate_rows(keys, action)
                 if action == "move":
                     outcome = await move_candidates(store, rows, to_state="approved")
                 else:
