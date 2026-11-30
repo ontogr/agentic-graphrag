@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -266,14 +267,20 @@ class TestAgentAnswerIntegration:
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
-        try:
+        tracer = provider.get_tracer(__name__)
+        async with AsyncExitStack() as cleanup:
+            cleanup.callback(provider.shutdown)
+            traced_store = build_test_store(tracer=tracer)
+            cleanup.push_async_callback(traced_store.close)
+            await traced_store.connect()
+            cleanup.push_async_callback(_delete_project_history, env.store, project_id)
             result = await _build(
                 monkeypatch,
-                env.store,
+                traced_store,
                 project_id,
                 model,
                 scope=frozenset({env.keep}),
-                tracer=provider.get_tracer(__name__),
+                tracer=tracer,
             ).ainvoke({"task_name": "source-citations", "question": "Cite the source."})
 
             assert result["answer"] == (
@@ -287,12 +294,16 @@ class TestAgentAnswerIntegration:
             assert [source.evidence_id for source in result["citations"]] == [parent]
             assert result["citations"][0].text == text[:30]
             spans = exporter.get_finished_spans()
-            span_ids = {span.get_span_context().span_id for span in spans}
-            assert any(
-                span.attributes
+            tool_span_ids = {
+                span.get_span_context().span_id
+                for span in spans
+                if span.attributes
                 and span.attributes.get("openinference.span.kind") == "TOOL"
+            }
+            assert any(
+                span.name == "agrag.graphdb.execute_read"
                 and span.parent is not None
-                and span.parent.span_id in span_ids
+                and span.parent.span_id in tool_span_ids
                 for span in spans
             )
             (tmp_path / "agent-citations.json").write_text(
@@ -308,8 +319,6 @@ class TestAgentAnswerIntegration:
                     indent=2,
                 )
             )
-        finally:
-            await _delete_project_history(env.store, project_id)
 
     async def test_insufficient_evidence_status_is_structured(
         self, monkeypatch: MonkeyPatch
