@@ -132,7 +132,9 @@ record when the agent run that received them fails later.
 
 **Returns:**
 
-- <code>bool</code> – True when the ids were recorded, False for a missing or hidden task.
+- <code>bool</code> – True when the ids were recorded. False for a missing or hidden task,
+- <code>bool</code> – and for a task created before decision reads were tracked, which
+- <code>bool</code> – keeps no id list.
 
 ## `record_event` \{#agrag-history-tasks-ConversationHistory-record_event}
 

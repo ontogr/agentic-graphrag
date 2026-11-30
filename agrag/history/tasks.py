@@ -429,7 +429,9 @@ class ConversationHistory:
             decision_ids: Ids of the decisions whose content was delivered.
 
         Returns:
-            True when the ids were recorded, False for a missing or hidden task.
+            True when the ids were recorded. False for a missing or hidden task,
+            and for a task created before decision reads were tracked, which
+            keeps no id list.
         """
         if not decision_ids:
             return False
@@ -441,7 +443,7 @@ class ConversationHistory:
         await self._ensure_schema()
 
         async def work(tx: GraphStoreTransaction) -> bool:
-            await tx.execute_write(
+            rows = await tx.execute_write(
                 union_task_read_decision_ids_query(),
                 {
                     "project_id": self._project_id,
@@ -449,7 +451,7 @@ class ConversationHistory:
                     "ids": sorted(set(decision_ids)),
                 },
             )
-            return True
+            return bool(rows and rows[0]["stored"])
 
         return bool(await self._store.run_in_transaction(work))
 

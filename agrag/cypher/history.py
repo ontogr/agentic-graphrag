@@ -610,13 +610,13 @@ def union_task_read_decision_ids_query() -> str:
     """Build the write that adds delivered decision ids to one task.
 
     Only tasks that already carry a decision-id list are updated. Older tasks
-    are left alone, and the ids are deduplicated in the same statement. The
-    list is locked before it is read, so concurrent writers merge into the
-    latest value instead of overwriting one another.
+    are left alone and report ``stored`` as 0. The ids are deduplicated in the
+    same statement. The list is locked before it is read, so concurrent writers
+    merge into the latest value instead of overwriting one another.
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
-        ``$ids``.
+        ``$ids``. Returns ``stored``, the number of tasks updated.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
@@ -626,7 +626,8 @@ def union_task_read_decision_ids_query() -> str:
         "WITH t "
         "UNWIND ($ids + t.read_decision_ids) AS id "
         "WITH t, collect(DISTINCT id) AS ids "
-        "SET t.read_decision_ids = ids"
+        "SET t.read_decision_ids = ids "
+        "RETURN count(t) AS stored"
     )
 
 
