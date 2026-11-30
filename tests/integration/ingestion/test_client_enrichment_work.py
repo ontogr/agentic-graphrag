@@ -9,6 +9,7 @@ import pytest
 from agrag.common.data_models.client_enrichment import UnverifiedPair
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
+from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
@@ -16,6 +17,7 @@ from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
+from agrag.ingestion import extract as extract_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
     list_pending_communities,
@@ -1122,6 +1124,107 @@ class TestClientEnrichmentWork:
             await vector_store.close()
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_consolidate_skips_the_summarization_llm(
+        self, monkeypatch
+    ) -> None:
+        """Client-mode consolidation joins conflicting descriptions without a model."""
+        store = build_test_store()
+        await store.connect()
+        llm_calls: list[str] = []
+
+        def _fail_if_called() -> None:
+            llm_calls.append("summarize")
+            raise RuntimeError("the server LLM must not be called in client mode")
+
+        monkeypatch.setattr(
+            extract_module, "load_extraction_llm_settings", _fail_if_called
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+        )
+        first = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Acme Industries",
+            properties={"description": "first"},
+            description_sources=["first"],
+            embedding=[0.25] * FAKE_EMBEDDING_DIMENSIONS,
+        )
+        second = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Acme Industry",
+            properties={"description": "second"},
+            description_sources=["second"],
+            embedding=[0.25] * FAKE_EMBEDDING_DIMENSIONS,
+        )
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+
+            report = await graph.consolidate(apply=True)
+
+            assert len(report.would_match) == 1
+            assert report.applied is True
+            assert llm_calls == []
+        finally:
+            await store.execute_write("MATCH (n:Person) DETACH DELETE n")
+            await store.close()
+
+    async def test_client_mode_reevaluate_skips_the_summarization_llm(
+        self, monkeypatch
+    ) -> None:
+        """Client-mode reevaluation joins conflicting descriptions without a model."""
+        store = build_test_store()
+        await store.connect()
+        llm_calls: list[str] = []
+
+        def _fail_if_called() -> None:
+            llm_calls.append("summarize")
+            raise RuntimeError("the server LLM must not be called in client mode")
+
+        monkeypatch.setattr(
+            extract_module, "load_extraction_llm_settings", _fail_if_called
+        )
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+        )
+        first = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Acme Industries",
+            properties={"description": "first"},
+            description_sources=["first"],
+        )
+        second = Entity(
+            id=uuid4(),
+            label="Person",
+            name="Acme Industry",
+            properties={"description": "second"},
+            description_sources=["second"],
+        )
+        try:
+            await store.upsert_nodes(
+                "Person", [first.to_node_record(), second.to_node_record()]
+            )
+
+            report = await graph.reevaluate([first.id, second.id])
+
+            assert len(report.matches_added) == 1
+            assert llm_calls == []
+        finally:
+            await store.execute_write("MATCH (n:Person) DETACH DELETE n")
             await store.close()
 
     async def test_client_mode_stores_a_review_band_pair_as_pending_work(self) -> None:

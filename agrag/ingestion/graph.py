@@ -1387,6 +1387,7 @@ class Graph:
             tracer=self._tracer,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
+            llm_enabled=self._llm_enabled,
         )
 
     async def convert_candidates(
@@ -1565,6 +1566,7 @@ class Graph:
             tracer=self._tracer,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
+            llm_enabled=self._llm_enabled,
         )
 
     async def detect_communities(

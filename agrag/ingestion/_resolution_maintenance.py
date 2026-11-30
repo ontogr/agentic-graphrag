@@ -338,6 +338,7 @@ async def consolidate(
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> ConsolidationReport:
     """Run resolution against every persisted entity. See ``Graph.consolidate``."""
     with tracer.start_as_current_span("agrag.ingestion.consolidate"):
@@ -420,6 +421,7 @@ async def consolidate(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
                 no_match_pairs=no_match_pairs,
+                llm_enabled=llm_enabled,
             )
             consolidation_failures.extend(rebuild_failures)
 
@@ -445,6 +447,7 @@ async def reevaluate(  # noqa: PLR0915
     max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> ReevaluationReport:
     """Reevaluate matches among the given entities. See ``Graph.reevaluate``."""
     with tracer.start_as_current_span(
@@ -545,6 +548,7 @@ async def reevaluate(  # noqa: PLR0915
                     tracer=tracer,
                     vector_sync=vector_sync,
                     model_blocks=no_match_pairs,
+                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(rebuild.resolved_entities)
             refused_matches += len(rebuild.refused_decisions)
