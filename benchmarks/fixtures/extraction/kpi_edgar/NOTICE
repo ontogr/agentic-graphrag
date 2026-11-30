@@ -29,4 +29,5 @@ Changes made:
 - Entity descriptions in schema.json are written from Table I of the paper and
   the annotation guide in kpi_edgar.xlsx.
 - Data is stored as agrag ExtractionResult objects. Run
-  build_kpi_edgar_fixture.py against a clone of KPI-EDGAR to rebuild the files.
+  benchmarks/fixtures/builders/build_kpi_edgar_fixture.py against a clone of
+  KPI-EDGAR to rebuild the files.
