@@ -305,6 +305,7 @@ def append_event_query() -> str:
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id}) "
+        "SET t.id = t.id "
         "SET t.event_seq = coalesce(t.event_seq, 0) + 1 "
         "WITH t, t.event_seq AS seq "
         f"CREATE (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
