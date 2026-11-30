@@ -59,7 +59,7 @@ class TestAlreadyDecidedPairs:
             {"a_id": str(first_id), "b_id": str(other_id)},
         ]
 
-        decided = await _already_decided_pairs(
+        decided, blocked = await _already_decided_pairs(
             {0: first_id, 1: second_id, 2: other_id},
             {0: [1], 1: [0]},
             store,
@@ -67,22 +67,27 @@ class TestAlreadyDecidedPairs:
         )
 
         assert decided == {(0, 1)}
+        assert blocked == set()
         params = store.execute_read.await_args.args[1]
         assert params["pairs"] == [sorted((str(first_id), str(second_id)))]
 
-    async def test_skips_read_without_recording(self) -> None:
-        """Disabled tracing never issues the diagnostic database read."""
+    async def test_reads_blocks_without_a_tracer(self) -> None:
+        """The default no-op tracer still loads stored blocks."""
+        first_id, second_id = uuid4(), uuid4()
         store = AsyncMock()
-        store.execute_read.side_effect = RuntimeError("database unavailable")
+        store.execute_read.return_value = [
+            {"a_id": str(first_id), "b_id": str(second_id), "kind": "block"}
+        ]
 
-        decided = await _already_decided_pairs(
-            {0: uuid4(), 1: uuid4()},
+        decided, blocked = await _already_decided_pairs(
+            {0: first_id, 1: second_id},
             {0: [1]},
             store,
         )
 
         assert decided == set()
-        store.execute_read.assert_not_awaited()
+        assert blocked == {(0, 1)}
+        store.execute_read.assert_awaited_once()
 
 
 class TestResolveBatchTelemetryRead:

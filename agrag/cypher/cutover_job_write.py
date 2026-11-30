@@ -46,7 +46,8 @@ def steal_terminal_job_query() -> str:
     died while its tagged rows still exist, so the
     caller rolls it back first (see ``_acquire_lease``). Committed and
     cleaning jobs never match either: they are mid-roll-forward under the
-    resume hook, and stealing one would fork the cleanup phase.
+    resume hook, and stealing one would fork the cleanup phase. The refusal
+    count resets, so the new run cannot report the previous run's refusals.
 
     The steal adopts ``$job_id`` as well as ``$lease_token``: every later
     step of this job's run — commit, clean, done — fences on the new
@@ -72,7 +73,8 @@ def steal_terminal_job_query() -> str:
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at, job.commit_started = false, "
         "job.commit_docs_applied = false, job.commit_plan = null, "
-        "job.commit_replayed = 0, job.parts_closed = null "
+        "job.commit_replayed = 0, job.parts_closed = null, "
+        "job.refused_matches = 0 "
         "RETURN job.lease_token AS lease_token"
     )
 
@@ -172,7 +174,7 @@ def job_owner_live_query() -> str:
 
 
 def job_status_query() -> str:
-    """Read a job's status, lease token, closed-edge count and commit progress.
+    """Read a job's status, lease token, refused matches and commit progress.
 
     The commit fields tell a retry whether the commit mark persisted and how
     far the commit got. A missing mark reads as false and zero.
@@ -181,6 +183,7 @@ def job_status_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         "RETURN job.status AS status, job.lease_token AS lease_token, "
         "job.parts_closed AS parts_closed, "
+        "coalesce(job.refused_matches, 0) AS refused_matches, "
         "coalesce(job.commit_started, false) AS commit_started, "
         "coalesce(job.commit_replayed, 0) AS commit_replayed, "
         "coalesce(job.commit_docs_applied, false) AS commit_docs_applied"
@@ -218,6 +221,14 @@ def record_parts_closed_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         "SET job.commit_docs_applied = true"
+    )
+
+
+def record_refused_matches_query() -> str:
+    """Record how many pending matches the commit admission check refused."""
+    return (
+        f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
+        "SET job.refused_matches = $refused_matches"
     )
 
 

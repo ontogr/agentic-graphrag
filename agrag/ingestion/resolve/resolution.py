@@ -68,6 +68,7 @@ SYSTEM_RELATION_TYPES = [
     HAS_ACTIVATION,
     "MATCHES",
     "RESOLVED_AS",
+    "KEEP_APART",
 ]
 
 
@@ -83,13 +84,18 @@ async def _already_decided_pairs(
     *,
     tracer: Tracer | None = None,
     job_id: UUID | str | None = None,
-) -> set[tuple[int, int]]:
-    """Count prior matches among candidates without changing pair selection.
+) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+    """Return index pairs already joined and index pairs kept apart.
 
-    Only recording spans issue the database read. Read failures are recorded
+    The read runs even without a recording span. Read failures are recorded
     in the trace without changing comparisons or ingestion failure reports.
+
+    Returns:
+        The already decided pairs and the blocked pairs, each with the lower
+        index first.
     """
     decided: set[tuple[int, int]] = set()
+    blocked: set[tuple[int, int]] = set()
     indices_by_entity_pair: dict[tuple[str, str], set[tuple[int, int]]] = defaultdict(
         set
     )
@@ -108,13 +114,9 @@ async def _already_decided_pairs(
             else:
                 indices_by_entity_pair[(left, right)].add(pair)
     if not indices_by_entity_pair:
-        return decided
+        return decided, blocked
     pairs = [list(pair) for pair in sorted(indices_by_entity_pair)]
-    with get_tracer(tracer).start_as_current_span(
-        "agrag.resolution.decided_pairs"
-    ) as span:
-        if not span.is_recording():
-            return decided
+    with get_tracer(tracer).start_as_current_span("agrag.resolution.decided_pairs"):
         try:
             rows = await graph_store.execute_read(
                 fetch_decided_pairs_query(),
@@ -122,11 +124,15 @@ async def _already_decided_pairs(
             )
         except Exception as exc:  # noqa: BLE001
             record_swallowed_exception(exc)
-            return decided
+            return decided, blocked
     for row in rows:
         entity_pair = tuple(sorted((str(row.get("a_id")), str(row.get("b_id")))))
-        decided.update(indices_by_entity_pair.get(entity_pair, ()))
-    return decided
+        indices = indices_by_entity_pair.get(entity_pair, ())
+        if row.get("kind") == "block":
+            blocked.update(indices)
+        else:
+            decided.update(indices)
+    return decided, blocked
 
 
 @dataclass
@@ -434,7 +440,7 @@ async def resolve_batch(  # noqa: PLR0915
             for index, entity_id in persisted_ids.items()
         }
     )
-    decided = await _already_decided_pairs(
+    decided, blocked = await _already_decided_pairs(
         {
             **{index: entity.id for index, entity in exact_matches.items()},
             **persisted_ids,
@@ -451,6 +457,7 @@ async def resolve_batch(  # noqa: PLR0915
             similarity_by_pair=similarity_by_pair,
             chunk_ids_by_index=chunk_ids_by_index,
             already_decided_pairs=decided,
+            blocked_pairs=blocked,
         )
         if mentions
         else None
@@ -537,7 +544,7 @@ async def resolve_persisted(
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
-    already_decided = await _already_decided_pairs(
+    already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(entities)},
         candidate_indices,
         graph_store,
@@ -551,6 +558,7 @@ async def resolve_persisted(
             index: set(entity.source_chunk_ids) for index, entity in enumerate(entities)
         },
         already_decided_pairs=already_decided,
+        blocked_pairs=blocked,
     )
     return result, failures
 
@@ -683,7 +691,7 @@ async def resolve_created(
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
-    already_decided = await _already_decided_pairs(
+    already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(pool)},
         peers_by_index,
         graph_store,
@@ -700,6 +708,7 @@ async def resolve_created(
             index: set(entity.source_chunk_ids) for index, entity in enumerate(pool)
         },
         already_decided_pairs=already_decided,
+        blocked_pairs=blocked,
     )
     return pool, result, failures
 
@@ -712,6 +721,7 @@ async def resolve_among(
     max_llm_pairs: int,
     schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    graph_store: GraphStore | None = None,
 ) -> ResolutionResult:
     """Resolve a fixed set of persisted entities by comparing same-label pairs.
 
@@ -724,6 +734,8 @@ async def resolve_among(
         schema: Declared entity types. Each LLM request describes the types
             present in its pairs, with their descriptions.
         llm_concurrency: Maximum simultaneous verification requests.
+        graph_store: When set, blocks already stored for a pair keep it out
+            of the comparison.
 
     Returns:
         The resolver result, indexed like ``entities``.
@@ -746,11 +758,20 @@ async def resolve_among(
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
     )
+    blocked: set[tuple[int, int]] = set()
+    if graph_store is not None:
+        _, blocked = await _already_decided_pairs(
+            {index: entity.id for index, entity in enumerate(entities)},
+            candidates_by_index,
+            graph_store,
+            tracer=tracer,
+        )
     return await resolver.resolve(
         mentions,
         chunk_ids_by_index={
             index: set(entity.source_chunk_ids) for index, entity in enumerate(entities)
         },
+        blocked_pairs=blocked,
     )
 
 

@@ -1,10 +1,13 @@
 """Validate that a graph continues to use its original vector placement."""
 
+import math
 from datetime import UTC, datetime
 
-from agrag.common.data_models.vector_record import Distance
+from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import (
     VECTOR_PLACEMENT_ID,
+    claim_legacy_placement_query,
+    has_graph_vectors_query,
     read_placement_query,
     write_placement_query,
 )
@@ -13,8 +16,34 @@ from agrag.vectordb.base import VectorStore
 from agrag.vectordb.errors import VectorPlacementError
 
 
-# These name the store rather than the embedding, so every caller checks them.
-_IDENTITY_FIELDS = ("store", "collection_prefix")
+PROBE_TEXT = "agrag embedding identity probe"
+PROBE_MIN_COSINE = 0.995
+
+
+async def _holds_vectors(
+    graph_store: GraphStore, vector_store: VectorStore | None
+) -> bool:
+    """Report whether the graph or its external collections hold vectors."""
+    if await graph_store.execute_read(has_graph_vectors_query(), {}):
+        return True
+    if vector_store is None:
+        return False
+    for kind in VectorKind:
+        info = await vector_store.collection_info(kind, exact_count=False)
+        if info is not None and info.count > 0:
+            return True
+    return False
+
+
+def _probe_matches(stored: object, current: list[float]) -> bool:
+    """Compare a stored probe vector with the current embedder's probe."""
+    if not isinstance(stored, (list, tuple)) or len(stored) != len(current):
+        return False
+    dot = sum(a * b for a, b in zip(stored, current, strict=True))
+    norm = math.sqrt(sum(a * a for a in stored)) * math.sqrt(
+        sum(b * b for b in current)
+    )
+    return norm > 0 and dot / norm >= PROBE_MIN_COSINE
 
 
 async def validate_placement(
@@ -23,15 +52,20 @@ async def validate_placement(
     vector_store: VectorStore | None,
     dimensions: int,
     distance: Distance,
+    embedding_model: str,
+    probe_vector: list[float],
     write: bool,
-    check_embedding: bool = True,
 ) -> None:
-    """Compare placement, creating it on first open only when write is true.
+    """Compare the graph's placement with the embedder used to open it.
 
-    The store and collection prefix always have to match. Dimensions and
-    distance describe the embedding, so they are compared only when
-    ``check_embedding`` is true. A reader that checks the embedding on each
-    search can leave that check to the search.
+    The store, collection prefix, dimensions, distance, and embedding model
+    name must all match a recorded placement, and the recorded probe vector
+    must agree with the embedder's output for ``PROBE_TEXT``. A graph that
+    holds vectors but has no placement is refused. A graph without vectors may
+    claim the identity when ``write`` is true, including when its record
+    predates the embedding identity fields. A read-only check defers the
+    identity comparison until a writer can claim that older record. A writer
+    whose claim loses to another checks the identity of the winning record.
 
     Args:
         graph_store: The graph that holds the placement record.
@@ -39,11 +73,13 @@ async def validate_placement(
             indexes.
         dimensions: The dimensions of the embedding in use.
         distance: The distance metric of the embedding in use.
-        write: Whether to record the placement when the graph has none.
-        check_embedding: Whether to compare dimensions and distance.
+        embedding_model: Name of the embedding model in use.
+        probe_vector: This embedder's embedding of ``PROBE_TEXT``.
+        write: Whether to record the placement on an empty graph.
 
     Raises:
-        VectorPlacementError: Store, prefix, dimensions or distance differ.
+        VectorPlacementError: A field or the probe differs from the stored
+            placement, or the graph has content without a placement record.
     """
     expected = {
         "store": vector_store.name if vector_store is not None else "graph",
@@ -52,20 +88,62 @@ async def validate_placement(
         ),
         "dimensions": dimensions,
         "distance": distance.value,
+        "embedding_model": embedding_model,
     }
     params = {"id": str(VECTOR_PLACEMENT_ID)}
     rows = await graph_store.execute_read(read_placement_query(), params)
-    if not rows and write:
+    if not rows:
+        if await _holds_vectors(graph_store, vector_store):
+            raise VectorPlacementError(
+                "The graph holds vectors but has no vector placement record; "
+                "rebuild the graph before using it with this embedder"
+            )
+        if not write:
+            return
         rows = await graph_store.execute_write(
             write_placement_query(),
-            {**params, **expected, "created_at": datetime.now(UTC).isoformat()},
+            {
+                **params,
+                **expected,
+                "probe_vector": probe_vector,
+                "created_at": datetime.now(UTC).isoformat(),
+            },
         )
     if not rows:
         return
+    row = rows[0]
+    legacy = row.get("embedding_model") is None and row.get("probe_vector") is None
+    empty = not await _holds_vectors(graph_store, vector_store) if legacy else False
+    defer_identity = legacy and empty and not write
+    if (
+        legacy
+        and empty
+        and write
+        and all(
+            row.get(key) == value
+            for key, value in expected.items()
+            if key != "embedding_model"
+        )
+    ):
+        claimed = await graph_store.execute_write(
+            claim_legacy_placement_query(),
+            {**params, **expected, "probe_vector": probe_vector},
+        )
+        if claimed:
+            row = claimed[0]
+        else:
+            winner = await graph_store.execute_read(read_placement_query(), params)
+            row = winner[0] if winner else row
     for key, value in expected.items():
-        if not check_embedding and key not in _IDENTITY_FIELDS:
+        if defer_identity and key == "embedding_model":
             continue
-        if rows[0][key] != value:
+        if row.get(key) != value:
             raise VectorPlacementError(
-                f"Vector placement {key} is {rows[0][key]!r}, requested {value!r}"
+                f"Vector placement {key} is {row.get(key)!r}, requested {value!r}"
             )
+    if defer_identity:
+        return
+    if not _probe_matches(row.get("probe_vector"), probe_vector):
+        raise VectorPlacementError(
+            "Vector placement probe does not match the embedding model in use"
+        )

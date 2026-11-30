@@ -40,7 +40,10 @@ from agrag.cypher.stored_schema import (
     read_stored_schema_query,
     write_stored_schema_query,
 )
-from agrag.cypher.vector_placement import read_placement_query
+from agrag.cypher.vector_placement import (
+    has_graph_vectors_query,
+    read_placement_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.serialize import parse_entity_node
@@ -111,6 +114,7 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         self.execute_read_calls.append((query, parameters))
         if query in {
             find_incomplete_jobs_query(),
+            has_graph_vectors_query(),
             read_placement_query(),
             read_stored_schema_query(),
             read_stored_fingerprint_query(),
@@ -1117,15 +1121,21 @@ class TestGraphAddPipeline:
         store = MockStore()
 
         class _FailingEmbedder(MockEmbedder):
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                raise RuntimeError("embed backend down")
+            fail = False
 
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                if self.fail:
+                    raise RuntimeError("embed backend down")
+                return await super().embed(texts)
+
+        embedder = _FailingEmbedder()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_FailingEmbedder(),
+            embedder=embedder,
             extractor=MockExtractor(),
         )
+        embedder.fail = True
 
         class BobExtractor(Extractor):
             async def extract(

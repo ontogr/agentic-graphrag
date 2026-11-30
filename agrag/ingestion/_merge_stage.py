@@ -20,6 +20,7 @@ from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._stage_context import StageContext
+from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import (
     apply_merge,
     compute_merge,
@@ -51,6 +52,7 @@ class MergeStageResult:
         created_entity_ids: The ids of survivors that no committed entity existed
             for, so this call created them.
         resolved_vector_failures: Failures from embedding resolved entities.
+        refused_matches: Match decisions rejected by the admission check.
         relation_records: Domain relations between the batch's survivors, merged
             with the relations the graph already holds.
         mentioned_in_records: MENTIONED_IN edges from each real mention's chunk
@@ -65,6 +67,7 @@ class MergeStageResult:
     relation_records: list[RelationRecord]
     mentioned_in_records: list[RelationRecord]
     mention_to_entity: dict[int, UUID]
+    refused_matches: int = 0
 
 
 async def merge_stage(
@@ -121,7 +124,7 @@ async def merge_stage(
         ctx,
         graph_schema=graph_schema,
     )
-    resolved_vector_failures = await _rebuild_components(
+    resolved_vector_failures, refused_matches = await _rebuild_components(
         batch,
         survivors,
         mention_to_entity,
@@ -161,6 +164,7 @@ async def merge_stage(
         survivors=survivors,
         created_entity_ids=created_entity_ids,
         resolved_vector_failures=resolved_vector_failures,
+        refused_matches=refused_matches,
         relation_records=relation_records,
         mentioned_in_records=mentioned_in_records,
         mention_to_entity=mention_to_entity,
@@ -297,11 +301,11 @@ async def _rebuild_components(
     graph_schema: GraphSchema,
     pending_job_id: str | None,
     rebuilt_components: list[MatchComponent] | None,
-) -> list[StageFailure]:
+) -> tuple[list[StageFailure], int]:
     """Rebuild each resolver component around its merged members.
 
     Components that raise are appended to ``merge_failures``. Returns the
-    resolved-entity embedding failures from the components that rebuilt.
+    resolved-entity embedding failures and the number of refused decisions.
 
     Raises:
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
@@ -310,11 +314,22 @@ async def _rebuild_components(
             entity was not. Raised under every error policy.
     """
     if batch.result is None:
-        return []
+        return [], 0
     resolved_tracer = ctx.tracer
     resolved_vector_failures: list[StageFailure] = []
+    refused_matches = 0
     mention_to_entity.update(batch.persisted_ids)
-    for decisions in decisions_by_component(batch.result.matches, mention_to_entity):
+    model_blocks = [
+        (mention_to_entity[left], mention_to_entity[right])
+        for left, right in batch.result.no_match_pairs
+        if left in mention_to_entity and right in mention_to_entity
+    ]
+    components = decisions_by_component(batch.result.matches, mention_to_entity)
+    if model_blocks and not components:
+        await write_model_blocks(
+            ctx.graph_store, model_blocks, pending_job_id=pending_job_id
+        )
+    for decisions in components:
         member_ids = {decision.entity_a_id for decision in decisions} | {
             decision.entity_b_id for decision in decisions
         }
@@ -335,6 +350,7 @@ async def _rebuild_components(
                     pending_job_id=pending_job_id,
                     deferred=ctx.deferred,
                     tracer=ctx.tracer,
+                    model_blocks=model_blocks,
                 )
             except Exception as exc:  # noqa: BLE001
                 if ctx.error_policy is ErrorPolicy.RAISE or isinstance(
@@ -359,7 +375,7 @@ async def _rebuild_components(
             # embeddings of components already committed above.
             resolved_vector_failures.extend(
                 await embed_resolved_entities(
-                    [rebuild.resolved_entity],
+                    rebuild.resolved_entities,
                     embedder=ctx.embedder,
                     graph_store=ctx.graph_store,
                     error_policy=ctx.error_policy,
@@ -368,7 +384,8 @@ async def _rebuild_components(
                     vector_sync=ctx.vector_sync,
                 )
             )
-    return resolved_vector_failures
+            refused_matches += len(rebuild.refused_decisions)
+    return resolved_vector_failures, refused_matches
 
 
 async def _domain_relation_records(

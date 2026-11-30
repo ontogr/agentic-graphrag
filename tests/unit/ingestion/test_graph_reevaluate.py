@@ -282,10 +282,12 @@ class TestGraphReevaluate:
         store = _ScriptedStore(
             reads=[
                 _load_rows(names),
+                [],
                 [
                     _edge_row(stale_match, third, fourth),
                     _edge_row(kept_match, sixth, seventh),
                 ],
+                [],
                 [],
                 [{"a": _node(third, _C_NAME), "b": _node(fourth, _D_NAME)}],
                 [

@@ -855,6 +855,7 @@ async def ingest_chunks(
         merge=merge.stats,
         storage=storage,
         chunks=list(chunks) if return_chunks else [],
+        refused_matches=merge.refused_matches,
     )
     return BatchResult(
         add_result=add_result,

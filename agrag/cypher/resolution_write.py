@@ -50,6 +50,16 @@ def upsert_matches_query() -> str:
     )
 
 
+def delete_pending_matches_query() -> str:
+    """Delete one job's pending matches that failed the commit admission check."""
+    return (
+        "UNWIND $match_ids AS match_id "
+        f"MATCH ()-[r:{MATCHES_RELATION} {{id: match_id}}]->() "
+        f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
+        "WITH r, count(*) AS removed DELETE r RETURN removed"
+    )
+
+
 def deactivate_match_query() -> str:
     """Build Cypher that retains but deactivates a match edge."""
     return (
@@ -73,6 +83,35 @@ def replace_component_resolved_entities_query() -> str:
         f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
         f"-[membership:{RESOLVED_AS_RELATION}]->"
         f"(resolved:{RESOLVED_ENTITY_LABEL}) "
+        "WITH collect(DISTINCT membership) AS memberships, "
+        "collect(DISTINCT resolved) AS resolved_entities "
+        "FOREACH (membership IN memberships | DELETE membership) "
+        "WITH resolved_entities "
+        "UNWIND resolved_entities AS resolved "
+        "WITH resolved, resolved.id AS resolved_id "
+        f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
+        f"-[:{RESOLVED_AS_RELATION}]->(resolved) "
+        "WITH resolved, resolved_id, count(remaining) AS remaining_members "
+        "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
+        "DETACH DELETE resolved) "
+        "RETURN collect(CASE WHEN remaining_members = 0 THEN resolved_id END) "
+        "AS removed_resolved_entity_ids"
+    )
+
+
+def delete_pending_refused_resolved_query() -> str:
+    """Remove a job's derived rows for matches refused at commit.
+
+    The refused match is deleted before the job's rows are published. Its
+    pending resolved entity and memberships would otherwise survive as a
+    committed group of entities that are no longer matched.
+    """
+    return (
+        "UNWIND $member_ids AS member_id "
+        f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
+        f"-[membership:{RESOLVED_AS_RELATION}]->"
+        f"(resolved:{RESOLVED_ENTITY_LABEL}) "
+        f"WHERE membership.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
         "WITH collect(DISTINCT membership) AS memberships, "
         "collect(DISTINCT resolved) AS resolved_entities "
         "FOREACH (membership IN memberships | DELETE membership) "

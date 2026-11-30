@@ -87,6 +87,8 @@ class ResolutionResult(BaseModel):
             settings were found or the resolver has no LLM comparator.
         unresolved_pairs: Every pair the resolver could not decide, sorted as
             ``(left_index, right_index)`` with the lower index first.
+        no_match_pairs: Pairs the resolver explicitly rejected, with the lower
+            index first. A caller can record these as keep apart blocks.
     """
 
     groups: list[ResolutionGroup]
@@ -96,6 +98,7 @@ class ResolutionResult(BaseModel):
     cap_truncated_pairs: int = 0
     llm_unavailable_pairs: int = 0
     unresolved_pairs: list[tuple[int, int]] = Field(default_factory=list)
+    no_match_pairs: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class ComparisonVerdict(StrEnum):
@@ -594,6 +597,7 @@ class _LlmTier:
     unavailable_reason: str | None = None
     unresolved_pairs: tuple[tuple[int, int], ...] = ()
     cannot_link: frozenset[tuple[int, int]] = frozenset()
+    no_match_pairs: tuple[tuple[int, int], ...] = ()
     pairs_sent_to_model: int = 0
 
 
@@ -684,6 +688,7 @@ class Resolver:
         similarity_by_pair: dict[tuple[int, int], float] | None = None,
         chunk_ids_by_index: dict[int, set[UUID]] | None = None,
         already_decided_pairs: set[tuple[int, int]] | None = None,
+        blocked_pairs: set[tuple[int, int]] | None = None,
     ) -> ResolutionResult:
         """Resolve entity groups and retain each confirmed non-exact match.
 
@@ -705,6 +710,8 @@ class Resolver:
             chunk_ids_by_index: Actual source chunks per mention or persisted entity.
                 Omitted entries mean unknown; None uses mention chunk ids.
             already_decided_pairs: Previously joined pairs to count, not skip.
+            blocked_pairs: Pairs with a keep apart block, excluded from every
+                comparison tier.
 
         Returns:
             Groups and evidence, plus counts of uncertain verdicts, failed
@@ -734,6 +741,7 @@ class Resolver:
                 if reason is not None:
                     counts[reason] += 1
                     gated.add((left, right))
+            gated.update(blocked_pairs or ())
             chunks = (
                 chunk_ids_by_index
                 if chunk_ids_by_index is not None
@@ -782,6 +790,7 @@ class Resolver:
                 cap_truncated_pairs=tier.cap_truncated_pairs,
                 llm_unavailable_pairs=tier.unavailable_pairs,
                 unresolved_pairs=sorted(set(tier.unresolved_pairs) | gated | rejected),
+                no_match_pairs=sorted(tier.no_match_pairs),
             )
             if (
                 result.failed_llm_requests
@@ -1078,6 +1087,7 @@ class Resolver:
             unavailable_before = self._llm.unavailable_pairs
             ambiguous_count = 0
             cannot_link: set[tuple[int, int]] = set()
+            no_match_pairs: set[tuple[int, int]] = set()
             batches = [
                 selected[start : start + self.llm_batch_size]
                 for start in range(0, len(selected), self.llm_batch_size)
@@ -1148,6 +1158,7 @@ class Resolver:
                         )
                     elif comparison.verdict is ComparisonVerdict.NO_MATCH:
                         cannot_link.add((left, right))
+                        no_match_pairs.add((left, right))
                     elif comparison.verdict is ComparisonVerdict.UNCERTAIN:
                         unresolved.append((left, right))
             failed_llm_requests = self._llm.failed_requests - failed_before
@@ -1163,5 +1174,6 @@ class Resolver:
             unavailable_reason=self._llm.unavailable_reason,
             unresolved_pairs=tuple(unresolved),
             cannot_link=frozenset(cannot_link),
+            no_match_pairs=tuple(sorted(no_match_pairs)),
             pairs_sent_to_model=len(selected),
         )
