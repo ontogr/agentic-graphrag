@@ -6,13 +6,14 @@ sidebar_label: resolve_description
 # `agrag.ingestion.merge.resolve_description` \{#agrag-ingestion-merge-resolve_description}
 
 ```python
-resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None, type_descriptions:Sequence[SchemaTypeDescription] | None = None) -> tuple[object, bool, StageFailure | None]
+resolve_description(candidates:list[object], *, settings:Any | None = None, client:Any | None = None, tracer:Tracer | None = None, type_descriptions:Sequence[SchemaTypeDescription] | None = None, llm_enabled:bool = True) -> tuple[object, bool, StageFailure | None]
 ```
 
 Resolve a description field, trying LLM summarization.
 
 A single distinct candidate needs no LLM call. Multiple candidates try
-LLM summarization. On failure, fall back to concatenation.
+LLM summarization. On failure, fall back to concatenation. Inside
+`no_llm_descriptions()`, multiple candidates join without a call.
 
 **Parameters:**
 
@@ -25,6 +26,8 @@ LLM summarization. On failure, fall back to concatenation.
   LLM call spans below it.
 - **type_descriptions** (<code>Sequence\[[SchemaTypeDescription](../../common/data_models/graph_schema/SchemaTypeDescription.md)\] | None</code>) – Declared entity types for this batch, with their
   descriptions. Passed to the model as data.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize. False joins the distinct
+  values without loading LLM settings or calling a model.
 
 **Returns:**
 

@@ -26,19 +26,22 @@ A write whose fingerprint check detects a replacement raises
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
+- [**list_documents**](#agrag-ingestion-graph-Graph-list_documents) – List one current-version summary per stored document.
 - [**list_match_blocks**](#agrag-ingestion-graph-Graph-list_match_blocks) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](#agrag-ingestion-graph-Graph-list_matches) – Return committed match records in decided-time order.
+- [**list_pending_work**](#agrag-ingestion-graph-Graph-list_pending_work) – Return one page of pending work for a client model to perform.
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Reevaluate matches among the given entities.
 - [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent nodes.
 - [**source_status**](#agrag-ingestion-graph-Graph-source_status) – Read a source's version, job lease and search index state.
+- [**submit_work_results**](#agrag-ingestion-graph-Graph-submit_work_results) – Validate and apply client results for pending work.
 - [**update**](#agrag-ingestion-graph-Graph-update) – Replace one document version, or re-extract it in place.
 
 **Attributes:**
 
 - [**chunker**](#agrag-ingestion-graph-Graph-chunker) (<code>[Chunker](../../chunking/chunker/Chunker-ref.md)</code>) – The chunker that splits every document.
-- [**effective_mode**](#agrag-ingestion-graph-Graph-effective_mode) (<code>Literal['gliner', 'hybrid', 'llm']</code>) – The extraction mode this graph uses.
+- [**effective_mode**](#agrag-ingestion-graph-Graph-effective_mode) (<code>Literal['gliner', 'hybrid', 'llm', 'client']</code>) – The extraction mode this graph uses.
 - [**extraction_settings**](#agrag-ingestion-graph-Graph-extraction_settings) –
 - [**llm_extractor**](#agrag-ingestion-graph-Graph-llm_extractor) (<code>[LLMExtractor](../extract/LLMExtractor.md) | None</code>) – The LLM slot, whether injected or built from environment settings.
 - [**llm_model_name**](#agrag-ingestion-graph-Graph-llm_model_name) (<code>str | None</code>) – The model name of the LLM slot, or None when it is unset.
@@ -386,7 +389,7 @@ output with a previous one.
 ## `effective_mode` \{#agrag-ingestion-graph-Graph-effective_mode}
 
 ```python
-effective_mode: Literal['gliner', 'hybrid', 'llm']
+effective_mode: Literal['gliner', 'hybrid', 'llm', 'client']
 ```
 
 The extraction mode this graph uses.
@@ -396,6 +399,14 @@ The extraction mode this graph uses.
 ```python
 extraction_settings = settings
 ```
+
+## `list_documents` \{#agrag-ingestion-graph-Graph-list_documents}
+
+```python
+list_documents() -> list[DocumentSummary]
+```
+
+List one current-version summary per stored document.
 
 ## `list_match_blocks` \{#agrag-ingestion-graph-Graph-list_match_blocks}
 
@@ -432,6 +443,27 @@ Return committed match records in decided-time order.
 
 - <code>list\[[MatchRecord](../../common/data_models/resolved_entity/MatchRecord.md)\]</code> – The match records, in ascending decided-time and id order.
 
+## `list_pending_work` \{#agrag-ingestion-graph-Graph-list_pending_work}
+
+```python
+list_pending_work(kind:PendingWorkKind, *, limit:int) -> PendingWorkBatch
+```
+
+Return one page of pending work for a client model to perform.
+
+Each item carries an id, a content version and the untrusted source
+text. The batch also carries the model instructions, the output schema
+and the graph types the result may name.
+
+**Parameters:**
+
+- **kind** (<code>[PendingWorkKind](../../common/data_models/client_work/PendingWorkKind.md)</code>) – The kind of work to list.
+- **limit** (<code>int</code>) – The largest number of items to return.
+
+**Returns:**
+
+- <code>[PendingWorkBatch](../../common/data_models/client_work/PendingWorkBatch.md)</code> – The batch and how many items remain after it.
+
 ## `llm_extractor` \{#agrag-ingestion-graph-Graph-llm_extractor}
 
 ```python
@@ -451,7 +483,7 @@ The model name of the LLM slot, or None when it is unset.
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
@@ -501,6 +533,16 @@ observed, so a writer that started from an obsolete schema is refused.
   resolution call. Concurrent operations have separate limits.
 - **replace_schema** (<code>bool</code>) – Accept changes that remove or tighten the stored
   schema. False raises `SchemaChangeError` for such changes.
+- **expect_absent** (<code>bool</code>) – Require that no schema is stored, both when the open
+  starts and when it publishes. True makes a first-only
+  publication fail if another writer published a schema first.
+- **expect_fingerprint** (<code>str | None</code>) – The fingerprint of the stored schema that the
+  caller approved. The open fails when the store holds another
+  schema, and publication commits only while the store still holds
+  this one. None uses the schema the open observes.
+- **close_stores_on_error** (<code>bool</code>) – Close the graph store, and the vector store
+  when present, if provisioning fails. Set False when the caller
+  shares those stores with active readers.
 
 **Returns:**
 
@@ -516,9 +558,12 @@ observed, so a writer that started from an obsolete schema is refused.
   produces.
 - <code>VectorPlacementError</code> – The graph records a different embedding model
   or probe, or holds content with no placement record.
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – `expect_absent` is true but a schema is stored, or
+  the stored schema is not `expect_fingerprint` when the open
+  starts or when it publishes.
 - <code>Exception</code> – Whatever connect(), registration, constraint/index
-  setup, or vector-index provisioning raises. graph_store is
-  closed first, so a failed open() never leaks a connection.
+  setup, or vector-index provisioning raises. The stores are
+  closed first unless `close_stores_on_error` is false.
 
 ## `purge_document` \{#agrag-ingestion-graph-Graph-purge_document}
 
@@ -634,6 +679,29 @@ source_status(document_key:str) -> SourceStatus
 ```
 
 Read a source's version, job lease and search index state.
+
+## `submit_work_results` \{#agrag-ingestion-graph-Graph-submit_work_results}
+
+```python
+submit_work_results(kind:PendingWorkKind, results:Sequence[WorkResult]) -> SubmitOutcome
+```
+
+Validate and apply client results for pending work.
+
+The whole submission is checked before anything is written. A validation
+error refuses the batch. Each validated result is then applied separately;
+a result that becomes stale can be refused after earlier results are saved.
+An identical repeat changes nothing. Check `accepted` and `errors`
+and resubmit refused items.
+
+**Parameters:**
+
+- **kind** (<code>[PendingWorkKind](../../common/data_models/client_work/PendingWorkKind.md)</code>) – The kind of work being submitted.
+- **results** (<code>Sequence\[[WorkResult](../../common/data_models/client_work/WorkResult.md)\]</code>) – The results to validate and apply.
+
+**Returns:**
+
+- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – The number of applied results and one error per refused result.
 
 ## `update` \{#agrag-ingestion-graph-Graph-update}
 

@@ -17,7 +17,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import MEMBER_OF_RELATION
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH, GraphSchema
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
@@ -69,6 +69,7 @@ SYSTEM_RELATION_TYPES = [
     "MATCHES",
     "RESOLVED_AS",
     "KEEP_APART",
+    UNVERIFIED_MATCH,
 ]
 
 
@@ -291,6 +292,7 @@ async def resolve_batch(  # noqa: PLR0915
     job_id: UUID | str | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
+    llm_enabled: bool = True,
 ) -> BatchResolution:
     """Resolve one extraction batch against itself and the persisted graph.
 
@@ -317,6 +319,8 @@ async def resolve_batch(  # noqa: PLR0915
             Other policies record candidate-read failures and leave those
             mentions unresolved. Telemetry reads never change the result.
         job_id: The in-flight Cutover Job's id for the exact-match read.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
+            False leaves them undecided without reading LLM settings.
 
     Returns:
         The exact matches, exact groups, resolver result, persisted
@@ -430,6 +434,7 @@ async def resolve_batch(  # noqa: PLR0915
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
         on_progress=on_progress,
+        llm_enabled=llm_enabled,
     )
     chunk_ids_by_index = {
         index: {mention.chunk_id} for index, mention in enumerate(mentions)
@@ -485,6 +490,7 @@ async def resolve_persisted(
     schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    llm_enabled: bool = True,
 ) -> tuple[ResolutionResult, list[StageFailure]]:
     """Resolve persisted entities against each other.
 
@@ -501,6 +507,7 @@ async def resolve_persisted(
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         error_policy: RAISE propagates candidate-read failures.
             Other policies record candidate-read failures and leave those
             entities out of this pass. Telemetry reads never change the result.
@@ -543,6 +550,7 @@ async def resolve_persisted(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(entities)},
@@ -575,6 +583,7 @@ async def resolve_created(
     schema: GraphSchema | None = None,
     vector_store: VectorStore | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    llm_enabled: bool = True,
 ) -> tuple[list[Entity], ResolutionResult, list[StageFailure]]:
     """Resolve newly committed entities against everything committed.
 
@@ -595,6 +604,7 @@ async def resolve_created(
         tracer: Traces the resolver.
         max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         error_policy: RAISE propagates candidate-read failures.
             Other policies record candidate-read failures and leave those
             entities out of this pass. Telemetry reads never change the result.
@@ -690,6 +700,7 @@ async def resolve_created(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     already_decided, blocked = await _already_decided_pairs(
         {index: entity.id for index, entity in enumerate(pool)},
@@ -722,6 +733,7 @@ async def resolve_among(
     schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     graph_store: GraphStore | None = None,
+    llm_enabled: bool = True,
 ) -> ResolutionResult:
     """Resolve a fixed set of persisted entities by comparing same-label pairs.
 
@@ -734,6 +746,7 @@ async def resolve_among(
         schema: Declared entity types. Each LLM request describes the types
             present in its pairs, with their descriptions.
         llm_concurrency: Maximum simultaneous verification requests.
+        llm_enabled: Whether ambiguous pairs may be sent to a server-side LLM.
         graph_store: When set, blocks already stored for a pair keep it out
             of the comparison.
 
@@ -757,6 +770,7 @@ async def resolve_among(
         schema=schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
+        llm_enabled=llm_enabled,
     )
     blocked: set[tuple[int, int]] = set()
     if graph_store is not None:
@@ -785,12 +799,18 @@ def _build_resolver(
     schema: GraphSchema | None = None,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     on_progress: Callable[[int, int, float], None] | None = None,
+    llm_enabled: bool = True,
 ) -> Resolver:
     """Build the zone-routed resolver: ExactMatch, FuzzyMatch, then LLMVerify."""
     comparators: list[Comparator] = [
         ExactMatch(),
         FuzzyMatch(),
-        LLMVerify(chunks_by_id=chunks_by_id, tracer=tracer, schema=schema),
+        LLMVerify(
+            chunks_by_id=chunks_by_id,
+            tracer=tracer,
+            schema=schema,
+            enabled=llm_enabled,
+        ),
     ]
     return Resolver(
         comparators=comparators,

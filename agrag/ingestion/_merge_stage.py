@@ -20,6 +20,10 @@ from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._stage_context import StageContext
+from agrag.ingestion.client_work.matches import (
+    pairs_from_resolution,
+    store_unverified_matches,
+)
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import (
     apply_merge,
@@ -78,6 +82,7 @@ async def merge_stage(
     *,
     graph_schema: GraphSchema,
     rebuilt_components: list[MatchComponent] | None,
+    llm_enabled: bool = True,
 ) -> MergeStageResult:
     """Merge resolved mentions into survivors and map relations onto them.
 
@@ -94,6 +99,7 @@ async def merge_stage(
         graph_schema: The schema the merge and rebuild work against.
         rebuilt_components: When set, each rebuilt component is appended with
             its decisions and members.
+        llm_enabled: Whether description conflicts may use a server-side LLM.
 
     Returns:
         The survivors, relation records, merge counts and mention-to-entity map.
@@ -123,6 +129,7 @@ async def merge_stage(
         merge_failures,
         ctx,
         graph_schema=graph_schema,
+        llm_enabled=llm_enabled,
     )
     resolved_vector_failures, refused_matches = await _rebuild_components(
         batch,
@@ -133,7 +140,14 @@ async def merge_stage(
         graph_schema=graph_schema,
         pending_job_id=pending_job_id,
         rebuilt_components=rebuilt_components,
+        llm_enabled=llm_enabled,
     )
+    if not llm_enabled:
+        await store_unverified_matches(
+            ctx.graph_store,
+            pairs_from_resolution(batch, mention_to_entity),
+            pending_job_id=pending_job_id,
+        )
     relation_records, relations_dropped = await _domain_relation_records(
         relations,
         mention_to_entity,
@@ -178,6 +192,7 @@ async def _merge_mention_groups(
     ctx: StageContext,
     *,
     graph_schema: GraphSchema,
+    llm_enabled: bool = True,
 ) -> tuple[dict[UUID, Entity], dict[int, UUID], int, int, int, list[UUID]]:
     """Merge each resolved group into a survivor and count the outcomes.
 
@@ -226,6 +241,7 @@ async def _merge_mention_groups(
                     schema=graph_schema,
                     job_id=ctx.job_id,
                     tracer=ctx.tracer,
+                    llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
                 if ctx.error_policy is ErrorPolicy.RAISE:
@@ -301,6 +317,7 @@ async def _rebuild_components(
     graph_schema: GraphSchema,
     pending_job_id: str | None,
     rebuilt_components: list[MatchComponent] | None,
+    llm_enabled: bool,
 ) -> tuple[list[StageFailure], int]:
     """Rebuild each resolver component around its merged members.
 
@@ -351,6 +368,7 @@ async def _rebuild_components(
                     deferred=ctx.deferred,
                     tracer=ctx.tracer,
                     model_blocks=model_blocks,
+                    llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
                 if ctx.error_policy is ErrorPolicy.RAISE or isinstance(

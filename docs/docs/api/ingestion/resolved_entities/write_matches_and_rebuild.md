@@ -6,7 +6,7 @@ sidebar_label: write_matches_and_rebuild
 # `agrag.ingestion.resolved_entities.write_matches_and_rebuild` \{#agrag-ingestion-resolved_entities-write_matches_and_rebuild}
 
 ```python
-write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = ()) -> RebuildResult
+write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = (), llm_enabled:bool = True, pending_pair_id:str | None = None, pending_check:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None) -> RebuildResult
 ```
 
 Persist admitted matches and rebuild each component they change.
@@ -35,6 +35,12 @@ the job's lock.
 - **vector_sync** (<code>[VectorSync](../vector_sync/VectorSync.md) | None</code>) – Removes stale resolved-entity vectors when set.
 - **model_blocks** (<code>Sequence\[tuple\[UUID, UUID\]\]</code>) – Fresh no-match pairs to record as model blocks before
   the admission check runs.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize the derived entity's
+  description. False keeps this operation LLM-free.
+- **pending_pair_id** (<code>str | None</code>) – Client-verification pair to check and close in the
+  match write transaction.
+- **pending_check** (<code>Callable\[\[[GraphStoreTransaction](../../graphdb/base/GraphStoreTransaction.md)\], Awaitable[None]\] | None</code>) – Runs in that transaction under the match write lock,
+  before the first write. It raises to abort the write.
 
 **Returns:**
 

@@ -6,7 +6,7 @@ sidebar_label: compute_merge
 # `agrag.ingestion.merge.compute_merge` \{#agrag-ingestion-merge-compute_merge}
 
 ```python
-compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None, description_settings:Any | None = None, description_client:Any | None = None, job_id:UUID | str | None = None, tracer:Tracer | None = None) -> tuple[MergePlan, list[StageFailure]]
+compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None, description_settings:Any | None = None, description_client:Any | None = None, job_id:UUID | str | None = None, tracer:Tracer | None = None, llm_enabled:bool = True) -> tuple[MergePlan, list[StageFailure]]
 ```
 
 Compute how existing_entities and mentions combine into one Entity.
@@ -32,6 +32,8 @@ property values and accepted merge-key aliases.
   replaying the job after a crash reproduces the same id. None
   keeps today's random-id behavior for callers outside a job.
 - **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
+- **llm_enabled** (<code>bool</code>) – Whether a model may summarize descriptions. False keeps
+  the joined value and records its sources as pending work.
 
 **Returns:**
 

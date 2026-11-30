@@ -17,7 +17,7 @@ reports.
 
 **Attributes:**
 
-- [**mode**](#agrag-ingestion-reports-escalation_report-EscalationReport-mode) (<code>Literal['gliner', 'hybrid', 'llm']</code>) – The effective extraction mode of the run. A run with no LLM
+- [**mode**](#agrag-ingestion-reports-escalation_report-EscalationReport-mode) (<code>Literal['gliner', 'hybrid', 'llm', 'client']</code>) – The effective extraction mode of the run. A run with no LLM
   extractor reports `gliner`.
 - [**total**](#agrag-ingestion-reports-escalation_report-EscalationReport-total) (<code>int</code>) – The chunks that the run extracted from.
 - [**skipped_short**](#agrag-ingestion-reports-escalation_report-EscalationReport-skipped_short) (<code>int</code>) – In `llm` mode, the chunks under `min_escalation_words`
@@ -111,7 +111,7 @@ Combine the reports of several batches into one.
 ## `mode` \{#agrag-ingestion-reports-escalation_report-EscalationReport-mode}
 
 ```python
-mode: Literal['gliner', 'hybrid', 'llm'] = 'gliner'
+mode: Literal['gliner', 'hybrid', 'llm', 'client'] = 'gliner'
 ```
 
 ## `primary_seconds` \{#agrag-ingestion-reports-escalation_report-EscalationReport-primary_seconds}

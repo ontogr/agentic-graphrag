@@ -18,7 +18,6 @@ Each threshold is the lowest of three baseline runs minus 0.05, rounded down to
 """
 
 import os
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -28,6 +27,7 @@ from agrag.eval import (
     ExtractionGold,
     entity_quality_metric,
     micro_scores,
+    per_type_scores,
     relation_quality_metric,
     run_extractor,
 )
@@ -72,16 +72,16 @@ async def test_extractor_scores_meet_thresholds_on_kpi_edgar(
     cases = await run_extractor(extractor, items, schema, concurrency=CONCURRENCY)
 
     metrics = []
-    per_type: dict[str, Counter[str]] = {}
+    entity_metrics = []
     for case in cases:
         entity_metric = entity_quality_metric()
         relation_metric = relation_quality_metric(symmetric_labels=SYMMETRIC_LABELS)
         entity_metric.measure(case)
         relation_metric.measure(case)
         metrics += [entity_metric, relation_metric]
-        for label, counts in entity_metric.score_breakdown["per_label"].items():
-            per_type.setdefault(label, Counter()).update(counts)
+        entity_metrics.append(entity_metric)
     scores = micro_scores(metrics)
+    per_type = per_type_scores(entity_metrics)
 
     if "E2E_ARTIFACT_DIR" not in os.environ:
         monkeypatch.setenv("E2E_ARTIFACT_DIR", str(REPORT_DIR))
@@ -90,8 +90,9 @@ async def test_extractor_scores_meet_thresholds_on_kpi_edgar(
         {
             "items": len(items),
             "scores": scores.model_dump(),
-            "entity_counts_by_type": {
-                label: dict(counts) for label, counts in sorted(per_type.items())
+            "per_type": {
+                label: type_scores.model_dump()
+                for label, type_scores in sorted(per_type.items())
             },
         },
     )

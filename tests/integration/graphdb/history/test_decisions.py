@@ -1,10 +1,12 @@
 """Decision writes, source supports, project scope and precedent reads."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
 from agrag.common.data_models.decision import (
+    DecisionStatus,
     DecisionSupportInput,
     DocumentSupport,
     DocumentSupportInput,
@@ -18,8 +20,9 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.common.data_models.task import EventKind
 from agrag.common.data_models.write_result import WriteErrorCode
-from agrag.decisions import DecisionTraces
+from agrag.decisions import DecisionTraces, decision_revision
 from agrag.evidence import fetch_evidence, search_evidence
+from agrag.history.retention import HistoryRetention
 from agrag.history.tasks import ConversationHistory
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_SENTENCE,
@@ -182,7 +185,9 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     search = await history.search_decisions("north")
     conflicts = await history.list_conflicts()
     view = await task.get_task("first")
+    before = datetime.now(UTC)
     rejected = await history.reject_decision(other.decision.id, "withdrawn")
+    after = datetime.now(UTC)
 
     assert replacement.decision.revision == 2
     assert (
@@ -194,6 +199,8 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     assert conflicts.groups[0].choice_key == "route"
     assert [d.id for d in view.view.decisions] == [replacement.decision.id]
     assert rejected.decision.status.value == "rejected"
+    assert rejected.decision.rejected_at is not None
+    assert before <= rejected.decision.rejected_at <= after
     assert other_project != project
 
 
@@ -268,6 +275,34 @@ async def test_concurrent_reject_and_supersede_have_one_winner(store, project):
         if superseded.recorded
         else history_page.page.count == 1
     )
+
+
+async def test_rejection_refuses_a_decision_changed_after_approval(store, project):
+    """A rejection approved for an older decision state changes nothing."""
+    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+    await tasks.create_task("source", "source work")
+    await tasks.create_task("consumer", "consumer work")
+    event = await tasks.record_event("source", EventKind.NOTE, payload="private text")
+    history = DecisionTraces(store, project_id=project, agent_id="agent")
+    recorded = await history.record_decision(
+        "consumer",
+        "route",
+        "north",
+        "why",
+        supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+    )
+    approved = decision_revision(await history.get_decision(recorded.decision.id))
+    await HistoryRetention(store, project, "agent").redact_event(str(event.event.id))
+
+    result = await history.reject_decision(
+        recorded.decision.id, "withdrawn", expected_revision=approved
+    )
+    current = await history.get_decision(recorded.decision.id)
+
+    assert not result.recorded
+    assert result.error is WriteErrorCode.REVISION_CHANGED
+    assert current.decision.status is DecisionStatus.ACTIVE
+    assert current.decision.review_state is ReviewState.NEEDS_REVIEW
 
 
 async def test_lists_are_capped_and_resume_keeps_older_active_decision(store, project):

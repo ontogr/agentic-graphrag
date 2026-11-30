@@ -1,15 +1,33 @@
-"""Command line: ``python -m benchmarks run|dry-run|report|clean|healthcare``."""
+"""Command line for benchmark runs, reports and extraction scoring."""
 
 import argparse
 import asyncio
 import sys
+from pathlib import Path
+from typing import Any, NotRequired, TypedDict
 
 from agrag.chunking import Chunker
+from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.eval import ExtractionGold
+from agrag.ingestion.extract import (
+    BAMLExtractor,
+    ExtractionSettings,
+    Extractor,
+    GlinerExtractor,
+    LLMExtractor,
+    load_extraction_llm_settings,
+)
 from benchmarks.datasets.base import DOMAINS
 from benchmarks.datasets.healthcare_index import INDEX_PATH, build_index, check_index
 from benchmarks.harness.config import BENCH_CHUNKING, COST_MODEL, RUN_LIMITS
 from benchmarks.harness.dry_run import DryRun, SpendCapError
-from benchmarks.harness.record import code_identity
+from benchmarks.harness.extraction import run_extraction
+from benchmarks.harness.planted_error import (
+    PLANTED_FIXTURE,
+    PlantedFixture,
+    run_planted_error,
+)
+from benchmarks.harness.record import ModelInfo, code_identity, sha256_file
 from benchmarks.harness.report import load_records, report
 from benchmarks.harness.runner import (
     RunEnvironment,
@@ -125,6 +143,96 @@ def _positive_int(text: str) -> int:
     return value
 
 
+# KPI-EDGAR links a value to its KPI without a direction.
+_KPI_EDGAR_SYMMETRIC_LABELS = frozenset({"RELATED_VALUE"})
+_RECORDED_LLM_OPTIONS = frozenset(
+    {"temperature", "top_p", "max_tokens", "seed", "reasoning_effort"}
+)
+
+
+class _RecordedRetry(TypedDict):
+    """The backoff settings of an extraction LLM call."""
+
+    max_retries: int
+    delay_ms: int
+    multiplier: float
+    max_delay_ms: int
+    timeout_ms: int
+    request_timeout_ms: int
+
+
+class _RecordedClient(TypedDict):
+    """One extraction LLM client as the record names it."""
+
+    provider: str
+    model: str
+    temperature: NotRequired[float | None]
+    top_p: NotRequired[float | None]
+    max_tokens: NotRequired[int | None]
+    seed: NotRequired[int | None]
+    reasoning_effort: NotRequired[str | None]
+
+
+class _RecordedLLMSettings(TypedDict):
+    """The extraction LLM settings that shape the extractor's output."""
+
+    strategy: str
+    retry: _RecordedRetry
+    clients: list[_RecordedClient]
+
+
+def _extraction_model(
+    args: argparse.Namespace,
+) -> tuple[Extractor | LLMExtractor, ModelInfo, _RecordedLLMSettings | dict[str, Any]]:
+    """Build the extractor, its model identity and its recorded settings."""
+    if args.extractor == "gliner":
+        settings = ExtractionSettings()
+        extractor = GlinerExtractor(settings=settings)
+        model = ModelInfo(model_id=settings.model_name, provider="gliner")
+        return extractor, model, settings.model_dump(mode="json")
+    settings_llm = load_extraction_llm_settings()
+    if settings_llm is None:
+        raise SystemExit("no extraction LLM endpoint is configured")
+    # Only the single strategy sends every call to clients[0]. The others can
+    # reach any client, so the identity names all of them.
+    active = (
+        settings_llm.clients[:1]
+        if settings_llm.strategy == "single"
+        else settings_llm.clients
+    )
+    model = ModelInfo(
+        model_id=", ".join(client.model for client in active),
+        provider=", ".join(client.provider for client in active),
+    )
+    # Provider options can name private resources, so only generation
+    # parameters are recorded, and credentials and endpoints never are.
+    retry = settings_llm.retry
+    recorded: _RecordedLLMSettings = {
+        "strategy": settings_llm.strategy,
+        "retry": {
+            "max_retries": retry.max_retries,
+            "delay_ms": retry.delay_ms,
+            "multiplier": retry.multiplier,
+            "max_delay_ms": retry.max_delay_ms,
+            "timeout_ms": retry.timeout_ms,
+            "request_timeout_ms": retry.request_timeout_ms,
+        },
+        "clients": [
+            {
+                "provider": item.provider,
+                "model": item.model,
+                **{
+                    key: value
+                    for key, value in item.options.items()
+                    if key in _RECORDED_LLM_OPTIONS
+                },
+            }
+            for item in settings_llm.clients
+        ],
+    }
+    return BAMLExtractor(settings=settings_llm), model, recorded
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m benchmarks", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -159,23 +267,100 @@ def _parser() -> argparse.ArgumentParser:
     build_index.add_argument(
         "--check", action="store_true", help="Check the index against the fixtures."
     )
+    extraction = commands.add_parser(
+        "extraction", help="Score a labeled set with one extractor."
+    )
+    extraction.add_argument("fixture", help="Directory with the jsonl and schema.")
+    extraction.add_argument("--extractor", choices=("gliner", "llm"), required=True)
+    planted = commands.add_parser(
+        "planted-error", help="Compare runs with and without a planted decision."
+    )
+    planted.add_argument(
+        "fixture",
+        nargs="?",
+        default=str(PLANTED_FIXTURE),
+        help="Directory or JSON file with the planted cases.",
+    )
+    planted.add_argument("--repeats", type=_positive_int, default=1)
+    planted.add_argument("--max-llm-calls", type=int)
+    planted.add_argument("--max-tokens", type=int)
+    planted.add_argument(
+        "--chunk-size",
+        type=_positive_int,
+        help="Chunk size in tokens. The default is 1000 tokens.",
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     """Run the command line and return the exit code."""
     args = _parser().parse_args(argv)
-    if args.command == "report":
-        print(report(load_records(), show_all=args.all, domain=args.domain))
-        return 0
-    if args.command == "clean":
-        services = Services()
-        for service in [args.corpus] if args.corpus else sorted(SERVICE_PORTS):
-            services.remove(service)
+    if args.command in ("report", "clean"):
+        if args.command == "report":
+            print(report(load_records(), show_all=args.all, domain=args.domain))
+        else:
+            services = Services()
+            for service in [args.corpus] if args.corpus else sorted(SERVICE_PORTS):
+                services.remove(service)
         return 0
 
     if args.command == "healthcare":
         return _build_index(check=args.check)
+
+    if args.command == "planted-error":
+        path = Path(args.fixture)
+        fixture_path = path / "full-subset.json" if path.is_dir() else path
+        planted = PlantedFixture.model_validate_json(
+            fixture_path.read_text(encoding="utf-8")
+        )
+        domain = _domain(planted.domain)
+        try:
+            _, output = asyncio.run(
+                run_planted_error(
+                    planted.name,
+                    domain,
+                    planted.mode,
+                    planted.cases,
+                    RunOptions(
+                        max_llm_calls=args.max_llm_calls, max_tokens=args.max_tokens
+                    ),
+                    _environment(_chunking(args), planted.domain, planted.mode),
+                    repeats=args.repeats,
+                    fixture=fixture_path,
+                )
+            )
+        except (SpendCapError, RunRefusedError) as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return 1
+        print(f"wrote {output}")
+        return 0
+
+    if args.command == "extraction":
+        fixture = Path(args.fixture)
+        items_path = fixture / "kpi_edgar_test_slice.jsonl"
+        lines = items_path.read_text(encoding="utf-8").splitlines()
+        items = [
+            ExtractionGold.model_validate_json(line) for line in lines if line.strip()
+        ]
+        schema = GraphSchema.model_validate_json(
+            (fixture / "schema.json").read_text(encoding="utf-8")
+        )
+        extractor, extractor_model, extractor_settings = _extraction_model(args)
+        _, path = asyncio.run(
+            run_extraction(
+                fixture.name,
+                extractor,
+                extractor_model,
+                items,
+                schema,
+                dataset_sha256=sha256_file(items_path),
+                code=code_identity(),
+                extractor_settings=extractor_settings,
+                symmetric_labels=_KPI_EDGAR_SYMMETRIC_LABELS,
+            )
+        )
+        print(f"wrote {path}")
+        return 0
 
     domain = _domain(args.domain)
     try:

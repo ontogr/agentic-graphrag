@@ -29,6 +29,29 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TEE = Path(__file__).with_name("_stdio_tee.py")
 _QUERY = "keep upload activity database"
+_WITHOUT_POSIX_FLAGS = """
+import asyncio
+import os
+from unittest.mock import MagicMock
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
+    delattr(os, name)
+
+from agrag.mcp_server.ingest_paths import read_ingest_file
+from agrag.mcp_server.server import build_server
+from agrag.mcp_server.settings import McpServerSettings
+
+settings = McpServerSettings()
+server = build_server(MagicMock(), MagicMock(), settings)
+names = {tool.name for tool in asyncio.run(server.list_tools())}
+print("add_file listed", "add_file" in names)
+try:
+    read_ingest_file(settings, "notes.txt")
+except ToolError:
+    print("refused")
+"""
 
 
 def _server_environment(
@@ -78,14 +101,62 @@ class TestStdioSession:
             )
 
         assert sorted(tool.name for tool in listing.tools) == [
+            "add_document",
+            "add_file",
+            "allow_match",
+            "apply_communities",
+            "apply_schema_additions",
+            "apply_schema_patch",
+            "cancel_job",
             "check_citations",
+            "consolidate_entities",
+            "continue_decision_review",
+            "convert_candidates",
+            "create_task",
+            "deactivate_match",
+            "delete_document",
+            "delete_task",
             "entity_search",
             "explore_relationships",
+            "fetch_event",
             "fetch_evidence",
+            "get_candidate_patch",
+            "get_decision",
+            "get_job",
             "get_schema",
+            "get_task",
+            "guide",
+            "list_candidates",
+            "list_conflicts",
+            "list_decisions",
+            "list_decisions_for_review",
+            "list_documents",
+            "list_events",
+            "list_matches",
+            "list_pending_work",
+            "list_steps",
+            "list_support_history",
             "navigate_document_tree",
+            "preview_communities",
+            "preview_schema_source",
+            "prune_candidates",
+            "prune_vectors",
+            "reaffirm_decision",
+            "record_decision",
+            "record_event",
+            "redact_event",
+            "reevaluate_matches",
+            "reject_decision",
+            "repair_vectors",
+            "replace_schema",
+            "review_candidates",
+            "search_decisions",
             "search_evidence",
             "search_themes",
+            "set_step",
+            "submit_work_results",
+            "supersede_decision",
+            "update_document",
         ]
         assert hits[0].document_key == env.keep
         assert outcome.status is FetchStatus.OK
@@ -117,3 +188,25 @@ class TestStdioRefusal:
         assert completed.returncode != 0
         assert completed.stdout == b""
         assert b"at least one document key" in completed.stderr
+
+
+class TestPlatformWithoutPosixFlags:
+    """The server starts where os.O_DIRECTORY and os.O_NOFOLLOW are missing."""
+
+    def test_server_imports_and_refuses_file_ingestion_without_the_flags(
+        self,
+    ) -> None:
+        """Import and list tools, and refuse file reads, without the POSIX flags."""
+        completed = subprocess.run(
+            [sys.executable, "-c", _WITHOUT_POSIX_FLAGS],
+            env=_server_environment("*", {}),
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+        assert completed.returncode == 0, completed.stderr
+        assert "add_file listed True" in completed.stdout
+        assert "refused" in completed.stdout

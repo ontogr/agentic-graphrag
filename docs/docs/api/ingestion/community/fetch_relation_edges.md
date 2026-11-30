@@ -6,7 +6,7 @@ sidebar_label: fetch_relation_edges
 # `agrag.ingestion.community.fetch_relation_edges` \{#agrag-ingestion-community-fetch_relation_edges}
 
 ```python
-fetch_relation_edges(graph_store:GraphStore, *, schema:GraphSchema, page_size:int = 5000) -> list[WeightedEdge]
+fetch_relation_edges(graph_store:GraphStore | GraphStoreTransaction, *, schema:GraphSchema, page_size:int = 5000) -> list[WeightedEdge]
 ```
 
 Return current-schema entity relations as weighted edge tuples.
@@ -24,7 +24,7 @@ both carry a declared entity label are read. Pages by keyset on
 
 **Parameters:**
 
-- **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Where the relations are read from.
+- **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md) | [GraphStoreTransaction](../../graphdb/base/GraphStoreTransaction.md)</code>) – Where the relations are read from.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The active entity and relation types for this graph.
 - **page_size** (<code>int</code>) – Rows fetched per page.
 

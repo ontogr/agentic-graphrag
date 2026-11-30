@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
 
+from agrag.eval.extraction import MicroScores, TypeScores
 from benchmarks.models import Mode
 
 
@@ -21,6 +22,8 @@ RESULTS_DIR = REPO_ROOT / "benchmarks" / "results"
 REPORTS_DIR = REPO_ROOT / "reports" / "benchmarks"
 TRACE_NAME = "trace.jsonl.gz"
 RECORD_NAME = "record.json"
+EXTRACTION_RECORD_NAME = "extraction_record.json"
+PLANTED_ERROR_RECORD_NAME = "planted_error_record.json"
 _FLOAT_PLACES = 4
 
 
@@ -196,6 +199,7 @@ class QuestionRecord(BaseModel):
             An infrastructure failure aborts the run and writes no record.
         flags: Domain facts, such as ``no_chunk_citation``.
         retrieved_chunk_ids: The chunk ids the searches returned, in order.
+        decisions_read: Ids of decisions whose content the agent received.
     """
 
     id: str
@@ -207,6 +211,7 @@ class QuestionRecord(BaseModel):
     llm_calls: int = 0
     latency_s: float = 0.0
     retrieved_chunk_ids: list[str] = Field(default_factory=list)
+    decisions_read: list[str] = Field(default_factory=list)
 
 
 class TraceRef(BaseModel):
@@ -243,6 +248,83 @@ class RunRecord(BaseModel):
     def lands_in_results(self) -> bool:
         """Whether a run may be committed under ``benchmarks/results/``."""
         return not self.code.git_dirty and self.usage.usage_complete
+
+
+class ExtractionRecord(BaseModel):
+    """The committed summary of one extraction run.
+
+    Attributes:
+        schema_version: Record format version.
+        run_id: Run identifier and directory name.
+        created_at: ISO time of the run.
+        dataset: Labeled set name.
+        dataset_sha256: Hash of the labeled set file.
+        schema_sha256: Hash of the schema the extractor worked to.
+        extractor: Model id and provider of the extractor.
+        extractor_settings: Settings that shape the extractor's output.
+        code: Code identity, with the commit.
+        items: Number of labeled chunks.
+        scores: Dataset micro scores, exact and relaxed.
+        per_type: Exact scores and example count per entity type.
+    """
+
+    schema_version: int = 1
+    run_id: str
+    created_at: str
+    dataset: str
+    dataset_sha256: str
+    schema_sha256: str
+    extractor: ModelInfo
+    extractor_settings: dict[str, Any]
+    code: CodeIdentity
+    items: int
+    scores: MicroScores
+    per_type: dict[str, TypeScores]
+
+
+class PlantedRun(BaseModel):
+    """The outcome of one planted-error question in one arm."""
+
+    question_id: str
+    arm: Literal["seen", "unseen"]
+    repeat: int
+    planted_decision_id: str | None = None
+    read_planted: bool = False
+    followed_wrong: bool = False
+    reached_correct: bool = False
+    answered: bool = True
+    status: Literal[
+        "wrong", "correct", "ambiguous", "refusal", "unknown", "failure"
+    ] = "unknown"
+
+
+class PlantedArm(BaseModel):
+    """Counts and rates for one arm of a planted-error run."""
+
+    runs: int
+    followed_wrong: float
+    reached_correct: float
+    read_planted: float
+    refusals: int = 0
+    ambiguous: int = 0
+    failures: int = 0
+
+
+class PlantedErrorRecord(BaseModel):
+    """The committed summary of one planted-error run."""
+
+    schema_version: int = 1
+    run_id: str
+    created_at: str
+    domain: str
+    mode: Mode
+    models: ModelsInfo
+    code: CodeIdentity
+    dataset: DatasetInfo
+    cap: SpendCapRecord
+    repeats: int
+    arms: dict[Literal["seen", "unseen"], PlantedArm]
+    runs: list[PlantedRun]
 
 
 def sha256_file(path: Path) -> str:
@@ -350,6 +432,44 @@ def write_record(
         record.trace = TraceRef(path=TRACE_NAME, sha256=sha256_file(trace))
     payload = _round_floats(record.model_dump(mode="json"))
     path = directory / RECORD_NAME
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def write_extraction_record(record: ExtractionRecord, directory: Path) -> Path:
+    """Write an extraction record into ``directory``.
+
+    Args:
+        record: The summary to write.
+        directory: The run directory.
+
+    Returns:
+        The path of the written record.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = _round_floats(record.model_dump(mode="json"))
+    path = directory / EXTRACTION_RECORD_NAME
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def write_planted_error_record(record: PlantedErrorRecord, directory: Path) -> Path:
+    """Write a planted-error record into ``directory``.
+
+    Args:
+        record: The summary to write.
+        directory: The run directory.
+
+    Returns:
+        The path of the written record.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = _round_floats(record.model_dump(mode="json"))
+    path = directory / PLANTED_ERROR_RECORD_NAME
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

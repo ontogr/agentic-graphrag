@@ -22,6 +22,7 @@ from agrag.eval.extraction import (
     entity_quality_metric,
     extraction_case,
     micro_scores,
+    per_type_scores,
     relation_quality_metric,
     run_extractor,
 )
@@ -232,6 +233,51 @@ class TestMicroScores:
 
         with pytest.raises(ValueError, match="relation"):
             micro_scores([metric])
+
+
+class TestPerTypeScores:
+    """Exact scores pool per-label counts over measured entity metrics."""
+
+    def test_reports_every_type_with_its_gold_example_count(self) -> None:
+        """Types with no prediction still get a score and an example count."""
+        predicted = _result([_entity("Person", 0, 5)])
+        gold = _result([_entity("Person", 0, 5), _entity("Organization", 10, 15)])
+        first = entity_quality_metric()
+        first.measure(extraction_case("text", predicted, gold))
+
+        predicted = _result([_entity("Product", 20, 25)])
+        gold = _result([_entity("Organization", 10, 15)])
+        second = entity_quality_metric()
+        second.measure(extraction_case("text", predicted, gold))
+
+        scores = per_type_scores([first, second])
+
+        assert scores["Person"].model_dump() == {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "examples": 1,
+        }
+        assert scores["Organization"].model_dump() == {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "examples": 2,
+        }
+        assert scores["Product"].model_dump() == {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "examples": 0,
+        }
+
+    def test_rejects_a_metric_without_a_per_label_breakdown(self) -> None:
+        """A relation metric cannot contribute entity scores."""
+        metric = relation_quality_metric()
+        metric.measure(extraction_case("text", _result([]), _result([])))
+
+        with pytest.raises(ValueError, match="per-label"):
+            per_type_scores([metric])
 
 
 class _FixedExtractor(Extractor):

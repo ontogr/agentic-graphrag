@@ -12,6 +12,10 @@ Evidence-linked decisions scoped to one project.
 
 - [**DecisionTraces**](DecisionTraces.md) – Write and search durable decisions for one configured project.
 
+**Functions:**
+
+- [**decision_revision**](decision_revision.md) – Serialize a decision read so an approval can bind to its exact state.
+
 **Attributes:**
 
 - [**DECISION_PAGE_LIMIT**](DECISION_PAGE_LIMIT.md) –

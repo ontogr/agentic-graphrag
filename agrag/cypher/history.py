@@ -126,7 +126,8 @@ def decision_status_query() -> str:
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: $id}}) "
         "SET d.status = $status, d.rejection_reason = $reason, "
-        "d.rejected_by = $by, d.review_state = 'clear', d.review_reason = null "
+        "d.rejected_by = $by, d.rejected_at = $rejected_at, "
+        "d.review_state = 'clear', d.review_reason = null "
         f"WITH d MATCH (p:{_PROJECT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, project_id: $project_id}}) "
         "SET d.review_pending = true, p.review_incomplete = true, "
@@ -284,7 +285,8 @@ def create_task_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
         "goal: $goal, status: $status, event_seq: 0, author: $author, "
-        "created_at: $created_at, read_document_keys: []}) "
+        "created_at: $created_at, read_document_keys: [], "
+        "read_decision_ids: []}) "
         "RETURN t.id AS id"
     )
 
@@ -602,6 +604,31 @@ def forget_task_read_keys_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name}) "
         "REMOVE t.read_document_keys"
+    )
+
+
+def union_task_read_decision_ids_query() -> str:
+    """Build the write that adds delivered decision ids to one task.
+
+    Only tasks that already carry a decision-id list are updated. Older tasks
+    are left alone and report ``stored`` as 0. The ids are deduplicated in the
+    same statement. The list is locked before it is read, so concurrent writers
+    merge into the latest value instead of overwriting one another.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id``, ``$task_name`` and
+        ``$ids``. Returns ``stored``, the number of tasks updated.
+    """
+    return (
+        f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id, name: $task_name}) "
+        "WHERE t.read_decision_ids IS NOT NULL "
+        "SET t.read_decision_ids = t.read_decision_ids + [] "
+        "WITH t "
+        "UNWIND ($ids + t.read_decision_ids) AS id "
+        "WITH t, collect(DISTINCT id) AS ids "
+        "SET t.read_decision_ids = ids "
+        "RETURN count(t) AS stored"
     )
 
 

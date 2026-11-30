@@ -6,7 +6,7 @@ sidebar_label: RunState
 # `agrag.agents.middleware.RunState` \{#agrag-agents-middleware-RunState}
 
 ```python
-RunState(max_tool_calls:int, tool_calls:int = 0, budget_exhausted:bool = False, recording_failed:bool = False, recording_failures:list[str] = list(), retrieval_failed:bool = False, fetched_ids:list[str] = list(), fetches:dict[str, Any] = dict(), read_document_keys:set[str] = set(), open_steps:dict[str, StepKind] = dict()) -> None
+RunState(max_tool_calls:int, tool_calls:int = 0, budget_exhausted:bool = False, recording_failed:bool = False, recording_failures:list[str] = list(), retrieval_failed:bool = False, fetched_ids:list[str] = list(), fetches:dict[str, Any] = dict(), read_document_keys:set[str] = set(), decisions_read:list[str] = list(), open_steps:dict[str, StepKind] = dict()) -> None
 ```
 
 Mutable facts accumulated by tools and middleware during one run.
@@ -23,6 +23,7 @@ Mutable facts accumulated by tools and middleware during one run.
 - [**fetches**](#agrag-agents-middleware-RunState-fetches) (<code>dict\[str, Any\]</code>) – Fetch outcomes by evidence id.
 - [**read_document_keys**](#agrag-agents-middleware-RunState-read_document_keys) (<code>set\[str\]</code>) – Keys of documents whose text this run delivered.
   They are recorded on the task with every event.
+- [**decisions_read**](#agrag-agents-middleware-RunState-decisions_read) (<code>list\[str\]</code>) – Ids of decisions whose content this run received.
 - [**open_steps**](#agrag-agents-middleware-RunState-open_steps) (<code>dict\[str, [StepKind](../../common/data_models/task/StepKind.md)\]</code>) – Steps this run set in progress and has not yet resolved,
   by name, with their kind.
 
@@ -34,6 +35,12 @@ Mutable facts accumulated by tools and middleware during one run.
 
 ```python
 budget_exhausted: bool = False
+```
+
+## `decisions_read` \{#agrag-agents-middleware-RunState-decisions_read}
+
+```python
+decisions_read: list[str] = field(default_factory=list)
 ```
 
 ## `fail_recording` \{#agrag-agents-middleware-RunState-fail_recording}

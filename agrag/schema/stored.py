@@ -16,6 +16,10 @@ from agrag.schema.canonical import dump_schema
 from agrag.schema.errors import StaleSchemaError, StoredSchemaMissingError
 
 
+NO_SCHEMA_FINGERPRINT = "no-schema"
+"""Expected fingerprint for a publication that requires no stored schema."""
+
+
 def stored_schema_fingerprint(schema: GraphSchema) -> str:
     """Hash the published schema, including descriptions and declaration order."""
     return fingerprint_of(dump_schema(schema))

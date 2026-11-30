@@ -23,6 +23,7 @@ returns `request_id_reused`.
 - [**get_task**](#agrag-history-tasks-ConversationHistory-get_task) – Read the bounded resume view of a task.
 - [**list_events**](#agrag-history-tasks-ConversationHistory-list_events) – Read events of a task in sequence order, one page at a time.
 - [**list_steps**](#agrag-history-tasks-ConversationHistory-list_steps) – Read one bounded page of steps, with a name cursor for continuation.
+- [**record_decision_reads**](#agrag-history-tasks-ConversationHistory-record_decision_reads) – Persist decision ids delivered to a task without writing an event.
 - [**record_event**](#agrag-history-tasks-ConversationHistory-record_event) – Append one raw event to a task.
 - [**record_read_keys**](#agrag-history-tasks-ConversationHistory-record_read_keys) – Persist document keys delivered to a task without writing an event.
 - [**record_source_reads**](#agrag-history-tasks-ConversationHistory-record_source_reads) – Persist the documents behind history content delivered to a task.
@@ -112,6 +113,28 @@ list_steps(task_name:str, state:StepState, *, after_name:str | None = None, limi
 ```
 
 Read one bounded page of steps, with a name cursor for continuation.
+
+## `record_decision_reads` \{#agrag-history-tasks-ConversationHistory-record_decision_reads}
+
+```python
+record_decision_reads(task_name:str, decision_ids:Sequence[str]) -> bool
+```
+
+Persist decision ids delivered to a task without writing an event.
+
+A task hidden by the scope is not attributed. This keeps reads on
+record when the agent run that received them fails later.
+
+**Parameters:**
+
+- **task_name** (<code>str</code>) – The task the decision content contributed to.
+- **decision_ids** (<code>Sequence\[str\]</code>) – Ids of the decisions whose content was delivered.
+
+**Returns:**
+
+- <code>bool</code> – True when the ids were recorded. False for a missing or hidden task,
+- <code>bool</code> – and for a task created before decision reads were tracked, which
+- <code>bool</code> – keeps no id list.
 
 ## `record_event` \{#agrag-history-tasks-ConversationHistory-record_event}
 

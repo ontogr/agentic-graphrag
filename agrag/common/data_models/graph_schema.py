@@ -14,6 +14,7 @@ from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
+from agrag.common.data_models.mcp_job import MCP_JOB_LABEL
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
@@ -44,6 +45,8 @@ _RESERVED_ENTITY_PROPERTY_NAMES = frozenset(
         "source_chunk_ids",
         "created_at",
         "embedding",
+        "description_sources",
+        "description_state",
         PENDING_JOB_ID_PROPERTY,
     }
 )
@@ -62,6 +65,7 @@ RESERVED_ENTITY_LABELS = frozenset(
         CUTOVER_JOB_LABEL,
         "Candidate",
         "VectorPlacement",
+        MCP_JOB_LABEL,
         "StoredSchema",
         "MatchLock",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are
@@ -71,6 +75,10 @@ RESERVED_ENTITY_LABELS = frozenset(
         "_MergeAlias",
     }
 )
+
+UNVERIFIED_MATCH = "UNVERIFIED_MATCH"
+"""Relationship type holding a match pair a client has yet to verify."""
+
 
 # Relationship types the graph writes itself. A schema relation with one of
 # these names would be written and then ignored or mistaken for a system edge
@@ -87,6 +95,7 @@ RESERVED_RELATION_TYPES = frozenset(
         "MATCHES",
         "RESOLVED_AS",
         "KEEP_APART",
+        UNVERIFIED_MATCH,
         "EVIDENCED_BY",
         "SOURCE",
         "TARGET",

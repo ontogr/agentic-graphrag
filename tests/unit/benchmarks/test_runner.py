@@ -48,11 +48,13 @@ class TestRunner:
     ):
         """Writes one corpus entry per corpus and sums usage by path."""
         behaviour = Behaviour()
+        behaviour.decisions_read = ["id-1"]
         env, commands = make_environment(tmp_path, behaviour)
 
         record, path = await run("fake", DOMAIN, "lite", options(), env)
 
         assert [c.corpus_id for c in record.corpora] == ["c1", "c2"]
+        assert all(q.decisions_read == ["id-1"] for q in record.questions)
         by_path = record.usage.by_path
         assert by_path["extraction"].llm_calls == 4
         assert by_path["extraction"].input_tokens == 400
@@ -209,6 +211,7 @@ class TestRunner:
         """Agent failure and timeout score zero and are flagged."""
         behaviour = Behaviour()
         behaviour.agent_failures = {"q11"}
+        behaviour.decisions_read = ["id-1"]
         behaviour.slow = {"q21"}
         env, _ = make_environment(tmp_path, behaviour)
 
@@ -219,6 +222,7 @@ class TestRunner:
         by_id = {q.id: q for q in record.questions}
         assert by_id["q11"].status == "agent_failure"
         assert by_id["q11"].scores == {"correctness": 0.0}
+        assert by_id["q11"].decisions_read == ["id-1"]
         assert by_id["q21"].status == "agent_failure"
         assert by_id["q21"].flags == ["timeout"]
         assert by_id["q12"].scores == {"correctness": 1.0}

@@ -161,6 +161,8 @@ def parse_entity_node(node: object) -> Entity | None:
         "source_chunk_ids",
         "created_at",
         "embedding",
+        "description_sources",
+        "description_state",
         "id",
         PENDING_JOB_ID_PROPERTY,
     }
@@ -181,6 +183,12 @@ def parse_entity_node(node: object) -> Entity | None:
         }
         if node.get("embedding") is not None:
             kwargs["embedding"] = list(node["embedding"])
+        if isinstance(node.get("description_sources"), list):
+            kwargs["description_sources"] = [
+                str(value) for value in node["description_sources"]
+            ]
+        if node.get("description_state") in ("pending", "summarized"):
+            kwargs["description_state"] = node["description_state"]
         created_at = node.get("created_at")
         if isinstance(created_at, str):
             with contextlib.suppress(ValueError):

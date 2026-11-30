@@ -21,3 +21,4 @@ The GraphSchema contract: entity and relation types extraction validates against
 - [**PropertyType**](PropertyType.md) – The value types an entity property can declare.
 - [**RESERVED_ENTITY_LABELS**](RESERVED_ENTITY_LABELS.md) –
 - [**RESERVED_RELATION_TYPES**](RESERVED_RELATION_TYPES.md) –
+- [**UNVERIFIED_MATCH**](UNVERIFIED_MATCH.md) – Relationship type holding a match pair a client has yet to verify.

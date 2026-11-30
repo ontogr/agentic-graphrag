@@ -6,7 +6,7 @@ sidebar_label: resolve_persisted
 # `agrag.ingestion.resolve.resolution.resolve_persisted` \{#agrag-ingestion-resolve-resolution-resolve_persisted}
 
 ```python
-resolve_persisted(entities:list[Entity], *, graph_store:GraphStore, embedder:Embedder, entity_labels:Sequence[str], tracer:Tracer | None, max_llm_pairs:int, error_policy:ErrorPolicy, schema:GraphSchema | None = None, vector_store:VectorStore | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY) -> tuple[ResolutionResult, list[StageFailure]]
+resolve_persisted(entities:list[Entity], *, graph_store:GraphStore, embedder:Embedder, entity_labels:Sequence[str], tracer:Tracer | None, max_llm_pairs:int, error_policy:ErrorPolicy, schema:GraphSchema | None = None, vector_store:VectorStore | None = None, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, llm_enabled:bool = True) -> tuple[ResolutionResult, list[StageFailure]]
 ```
 
 Resolve persisted entities against each other.
@@ -25,6 +25,7 @@ ANN search bounds the pairs the resolver compares.
 - **tracer** (<code>Tracer | None</code>) – Traces the resolver.
 - **max_llm_pairs** (<code>int</code>) – The most ambiguous pairs per label sent to the LLM.
 - **llm_concurrency** (<code>int</code>) – Maximum simultaneous verification requests.
+- **llm_enabled** (<code>bool</code>) – Whether ambiguous pairs may be sent to a server-side LLM.
 - **error_policy** (<code>[ErrorPolicy](../../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates candidate-read failures.
   Other policies record candidate-read failures and leave those
   entities out of this pass. Telemetry reads never change the result.

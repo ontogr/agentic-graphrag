@@ -13,6 +13,8 @@ Shared data models used by agrag components.
 - [**candidate**](candidate/index.md) – Candidate items rejected by the extraction schema.
 - [**candidate_review**](candidate_review/index.md) – Models for candidate review and schema patches.
 - [**chunk**](chunk/index.md) – The Chunk model: one retrieval-sized piece of a Document.
+- [**client_enrichment**](client_enrichment/index.md) – Models shared by the client match, description and report work kinds.
+- [**client_work**](client_work/index.md) – Models for LLM work an MCP client performs on the graph's behalf.
 - [**community**](community/index.md) – The Community model: a Leiden-detected entity cluster with an LLM report.
 - [**cutover_job**](cutover_job/index.md) – Names and lifecycle states of the Cutover Job node.
 - [**data_point**](data_point/index.md) – The base class for a graph node.
@@ -28,6 +30,7 @@ Shared data models used by agrag components.
 - [**graph_record**](graph_record/index.md) – Graph storage record shapes for GraphStore.
 - [**graph_schema**](graph_schema/index.md) – The GraphSchema contract: entity and relation types extraction validates against.
 - [**index_record**](index_record/index.md) – Index descriptions that a graph store reports to retrieval and ingestion.
+- [**mcp_job**](mcp_job/index.md) – Models for long-running MCP operations.
 - [**navigation**](navigation/index.md) – Models for bounded navigation around one evidence passage.
 - [**normalization**](normalization/index.md) – The Normalization model: how a loader turned source bytes into text.
 - [**presets**](presets/index.md) – Preset schema fragments that add entity types to a base schema.

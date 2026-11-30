@@ -14,8 +14,9 @@ Configuration for ingestion: the Cutover Job and local extraction.
 
 **Functions:**
 
-- [**effective_mode**](effective_mode.md) – Return the run mode, degrading hybrid to GLiNER when no LLM is available.
+- [**effective_mode**](effective_mode.md) – Return the run mode for one extraction run.
 
 **Attributes:**
 
+- [**CLIENT_EXTRACTION_PROMPT_ID**](CLIENT_EXTRACTION_PROMPT_ID.md) –
 - [**EXTRACTION_PROMPT_ID**](EXTRACTION_PROMPT_ID.md) –

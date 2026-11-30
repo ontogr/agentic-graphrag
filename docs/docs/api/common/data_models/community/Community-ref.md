@@ -33,6 +33,8 @@ A cluster of entities detected by hierarchical Leiden, with an LLM report.
 - [**endpoint_triples**](#agrag-common-data_models-community-Community-endpoint_triples) (<code>list\[str\]</code>) – JSON-encoded `[source type, relation, target type]`
   inputs used to build the report. A report is hidden when one of its
   pairs is no longer allowed.
+- [**report_source**](#agrag-common-data_models-community-Community-report_source) (<code>Literal['template', 'pending', 'llm', 'client']</code>) – How the report text was made. `pending` means a client
+  may still write it. `client` means a client did.
 
 **Functions:**
 
@@ -116,6 +118,12 @@ rating_explanation: str
 
 ```python
 relation_types: list[str] = Field(default_factory=list)
+```
+
+## `report_source` \{#agrag-common-data_models-community-Community-report_source}
+
+```python
+report_source: Literal['template', 'pending', 'llm', 'client'] = 'llm'
 ```
 
 ## `summary` \{#agrag-common-data_models-community-Community-summary}

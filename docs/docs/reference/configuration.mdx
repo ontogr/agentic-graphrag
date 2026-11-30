@@ -86,7 +86,7 @@ Class: `ExtractionSettings`. Prefix: `EXTRACTION_`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EXTRACTION_MODE` | `hybrid` | Selects `gliner`, `hybrid`, or `llm`. If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. `llm` mode sends chunks that meet the word minimum to the LLM. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx) for tradeoffs and [Control LLM cost during extraction](../guides/control-llm-cost-during-extraction.mdx) for budget details. |
+| `EXTRACTION_MODE` | `hybrid` | Selects `gliner`, `hybrid`, or `llm`. The MCP server selects client work for its own graph without changing this setting. If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. `llm` mode sends chunks that meet the word minimum to the LLM. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx) for tradeoffs and [Control LLM cost during extraction](../guides/control-llm-cost-during-extraction.mdx) for budget details. |
 | `EXTRACTION_MODEL_NAME` | `fastino/gliner2.5-base-v1` | GLiNER checkpoint loaded by `GlinerExtractor`. |
 | `EXTRACTION_DTYPE` | `fp32` | Model precision: `fp32`, `fp16`, or `bf16`. The model loads in `fp32` before the extractor casts it. |
 | `EXTRACTION_ENTITY_THRESHOLD` | `0.5` | Minimum score for a kept entity span. |
@@ -244,11 +244,11 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MCP_SCOPE_DOCUMENT_KEYS` | none | Required. A comma-separated list with at least one document key that the server may read. Blank entries are ignored. With no key left, the server refuses to start. A file document's key is its resolved absolute path. |
-| `MCP_READ_ONLY` | `true` | When `true`, the server registers no write tools. Set it to `false` to enable conversation-history and decision writes. |
-| `MCP_PROJECT_ID` | none | The project that conversation-history and decision tools read and write. Required when `MCP_READ_ONLY` is `false`. |
-| `MCP_AGENT_ID` | none | The author recorded on writes. Required when `MCP_READ_ONLY` is `false`. |
-| `MCP_ALLOW_REJECT` | `false` | Set to `true` to register `reject_decision`. |
+| `MCP_SCOPE_DOCUMENT_KEYS` | `*` | A comma-separated list of exact document keys or folder prefixes ending in `/`. The default selects every document. A file document's key is its resolved absolute path. An empty scope stops the server at startup. |
+| `MCP_INGEST_ROOTS` | none | Comma-separated directories, besides the working directory, that file ingestion may read. A file is read only when its resolved path lies under one of these directories, and a symbolic link cannot lead out of one. |
+| `MCP_READ_ONLY` | `false` | Set to `true` to refuse writes while keeping all tools listed. |
+| `MCP_PROJECT_ID` | `default` | The project that conversation history and decision tools read and write. |
+| `MCP_AGENT_ID` | `default` | The author recorded on writes. |
 | `MCP_GRAPH_STORE` | `neo4j` | The graph store the server reads: `neo4j` or `falkordb`. |
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_MAX_HITS` | `10` | The most hits one search returns. |
@@ -259,6 +259,10 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
 The server reads `NEO4J_*` or `FALKORDB_*` according to `MCP_GRAPH_STORE`, along with `EMBEDDING_*`. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` selects the backend only for MCP. Python callers select it with `build_graph_store("neo4j")` or `build_graph_store("falkordb")`.
+
+### File ingestion roots
+
+The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server opens a file beneath a matching root one component at a time and refuses symbolic links, parent paths, glob patterns, and paths that leave every root. The resolved path becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
 
 ## Weaviate
 

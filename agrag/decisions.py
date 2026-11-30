@@ -138,6 +138,16 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
     return Decision.model_validate(raw)
 
 
+def decision_revision(lookup: DecisionLookup) -> str:
+    """Serialize a decision read so an approval can bind to its exact state."""
+    return json.dumps(
+        lookup.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
 def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> set[str]:
     """Return the document keys of readable fetch outcomes."""
     return {key for outcome in outcomes if (key := outcome.document_key)}
@@ -340,16 +350,26 @@ class DecisionTraces:
         )
 
     async def reject_decision(
-        self, decision_id: UUID, reason: str, *, request_id: str | None = None
+        self,
+        decision_id: UUID,
+        reason: str,
+        *,
+        request_id: str | None = None,
+        expected_revision: str | None = None,
     ) -> RejectDecisionResult:
-        """Mark a decision rejected without changing its recorded conclusion."""
+        """Mark a decision rejected without changing its recorded conclusion.
+
+        When an approved revision is supplied, it is checked against the decision
+        inside the write transaction, so a decision changed after approval is not
+        rejected under the old approval.
+        """
         args = {"id": str(decision_id), "reason": reason}
         return await self._write(
             "reject_decision",
             args,
             request_id,
             RejectDecisionResult,
-            lambda tx: self._reject(tx, decision_id, reason),
+            lambda tx: self._reject(tx, decision_id, reason, expected_revision),
         )
 
     async def reaffirm_decision(
@@ -773,7 +793,11 @@ class DecisionTraces:
         )
 
     async def _reject(
-        self, tx: GraphStoreTransaction, decision_id: UUID, reason: str
+        self,
+        tx: GraphStoreTransaction,
+        decision_id: UUID,
+        reason: str,
+        expected_revision: str | None,
     ) -> RejectDecisionResult:
         lookup = await self._get_decision_tx(tx, str(decision_id))
         if lookup is None:
@@ -800,6 +824,11 @@ class DecisionTraces:
         lookup = await self._get_decision_tx(tx, str(decision_id))
         if lookup is None:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
+        if expected_revision is not None and (
+            decision_revision(DecisionLookup(found=True, decision=lookup))
+            != expected_revision
+        ):
+            raise _DecisionRefusedError(WriteErrorCode.REVISION_CHANGED)
         if lookup.status is not DecisionStatus.ACTIVE:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_ACTIVE)
         await tx.execute_write(
@@ -810,6 +839,7 @@ class DecisionTraces:
                 "status": DecisionStatus.REJECTED.value,
                 "reason": reason,
                 "by": self._agent_id,
+                "rejected_at": datetime.now(UTC).isoformat(),
             },
         )
         await tx.execute_write(

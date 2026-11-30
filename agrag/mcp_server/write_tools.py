@@ -1,15 +1,19 @@
 """Register bounded task and decision tools on the local MCP server."""
 
+import json
 from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 from uuid import UUID
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agrag.common.data_models.decision import (
+    Decision,
     DocumentSupportInput,
     ReaffirmDecisionResult,
     RecordDecisionResult,
@@ -17,6 +21,7 @@ from agrag.common.data_models.decision import (
     SupportInput,
 )
 from agrag.common.data_models.evidence import FetchOutcome
+from agrag.common.data_models.retention import RetentionErrorCode, RetentionResult
 from agrag.common.data_models.task import (
     CreateTaskResult,
     EventKind,
@@ -25,10 +30,20 @@ from agrag.common.data_models.task import (
     StepKind,
     StepResultBasis,
     StepState,
+    TaskLookup,
 )
-from agrag.decisions import DecisionTraces
+from agrag.common.data_models.write_result import WriteErrorCode
+from agrag.decisions import DecisionTraces, decision_revision
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
+from agrag.history.retention import HistoryRetention, event_revision
+from agrag.mcp_server.confirm import (
+    ConfirmAction,
+    ConfirmationResult,
+    PreviewOnly,
+    gate_confirmation,
+    run_destructive,
+)
 from agrag.mcp_server.results import bounded_result
 from agrag.mcp_server.settings import McpServerSettings
 
@@ -39,15 +54,34 @@ _WRITE = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
-_REJECT = ToolAnnotations(
+_DESTRUCTIVE = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=True,
-    idempotent_hint=True,
+    idempotent_hint=False,
     open_world_hint=False,
 )
 
 
-def register_write_tools(
+class DestructiveOutcome(BaseModel):
+    """A destructive result: an applied change, a preview, or a decline."""
+
+    recorded: bool | None = None
+    error: WriteErrorCode | RetentionErrorCode | None = None
+    decision: Decision | None = None
+    affected_decision_ids: list[str] = Field(default_factory=list)
+    operation: str | None = None
+    preview: str | None = None
+    confirmation_token: str | None = None
+    declined: bool | None = None
+
+
+def _require_writable(settings: McpServerSettings) -> None:
+    """Refuse a mutation when the server is configured read-only."""
+    if settings.read_only:
+        raise ToolError("the server is read-only")
+
+
+def register_write_tools(  # noqa: PLR0915
     server: MCPServer,
     store: GraphStore,
     settings: McpServerSettings,
@@ -78,6 +112,9 @@ def register_write_tools(
         agent_id=settings.agent_id,
         scope=settings.scope,
     )
+    retention = HistoryRetention(
+        store, project_id=settings.project_id, agent_id=settings.agent_id
+    )
     deadline = settings.request_deadline_seconds
 
     @server.tool(
@@ -93,6 +130,7 @@ def register_write_tools(
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
     ) -> Annotated[CallToolResult, CreateTaskResult]:
         """Create a task in the configured project with a retry key."""
+        _require_writable(settings)
         return await bounded_result(
             deadline,
             settings.max_response_chars,
@@ -115,6 +153,7 @@ def register_write_tools(
         name: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, RecordEventResult]:
         """Append one message, tool call, tool result or note."""
+        _require_writable(settings)
         return await bounded_result(
             deadline,
             settings.max_response_chars,
@@ -141,6 +180,7 @@ def register_write_tools(
         supports: Annotated[list[SupportInput] | None, Field(max_length=20)] = None,
     ) -> Annotated[CallToolResult, SetStepResult]:
         """Set a step state with its result basis and trusted source evidence."""
+        _require_writable(settings)
         fetched = list(fetched_evidence_for(ctx))
         return await bounded_result(
             deadline,
@@ -177,6 +217,7 @@ def register_write_tools(
         open_questions: Annotated[list[str], Field(max_length=20)],
     ) -> Annotated[CallToolResult, RecordDecisionResult]:
         """Record a supported decision with a safe retry key."""
+        _require_writable(settings)
         fetched = list(fetched_evidence_for(ctx))
         consulted = list(consulted_for(ctx))
         return await bounded_result(
@@ -212,6 +253,7 @@ def register_write_tools(
         open_questions: Annotated[list[str], Field(max_length=20)],
     ) -> Annotated[CallToolResult, RecordDecisionResult]:
         """Record a same-choice replacement with its reason and support."""
+        _require_writable(settings)
         return await bounded_result(
             deadline,
             settings.max_response_chars,
@@ -243,6 +285,7 @@ def register_write_tools(
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
     ) -> Annotated[CallToolResult, ReaffirmDecisionResult]:
         """Reaffirm a decision with evidence fetched in this server session."""
+        _require_writable(settings)
         supports = [DocumentSupportInput(evidence_id=item) for item in evidence_ids]
         return await bounded_result(
             deadline,
@@ -264,26 +307,249 @@ def register_write_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
     ) -> Annotated[CallToolResult, int]:
         """Process at most the requested number of queued review units."""
+        _require_writable(settings)
         return await bounded_result(
             deadline,
             settings.max_response_chars,
             decisions.continue_decision_review(limit=limit),
         )
 
-    if settings.allow_reject:
-
-        @server.tool(
-            annotations=_REJECT,
-            description="Reject a decision while preserving its history.",
+    async def decision_rejection_preview(
+        decision_id: UUID, reason: str
+    ) -> tuple[str, str]:
+        """Describe the decision to reject and bind approval to its state."""
+        lookup = await decisions.get_decision(decision_id)
+        state = lookup.model_dump(mode="json")
+        status = (state.get("decision") or {}).get("status") or "not found"
+        return (
+            f"Reject decision {decision_id}: {reason}. Current status: {status}.",
+            decision_revision(lookup),
         )
-        async def reject_decision(
-            decision_id: UUID,
-            reason: Annotated[str, Field(min_length=1, max_length=4000)],
-            request_id: Annotated[str, Field(min_length=1, max_length=64)],
-        ) -> Annotated[CallToolResult, RejectDecisionResult]:
-            """Mark a decision rejected using the operator-authorized tool."""
-            return await bounded_result(
-                deadline,
-                settings.max_response_chars,
-                decisions.reject_decision(decision_id, reason, request_id=request_id),
+
+    async def reject_decision_gate(
+        ctx: Context[Any, Any],
+        decision_id: UUID,
+        reason: str,
+        request_id: str,
+        confirmation_token: str | None = None,
+    ) -> Elicit[ConfirmAction] | ConfirmAction | PreviewOnly:
+        """Preview a decision rejection and ask the client for consent."""
+        _require_writable(settings)
+        return await gate_confirmation(
+            ctx,
+            operation="reject_decision",
+            arguments={
+                "decision_id": str(decision_id),
+                "reason": reason,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=lambda: decision_rejection_preview(decision_id, reason),
+            confirmation_token=confirmation_token,
+        )
+
+    @server.tool(
+        annotations=_DESTRUCTIVE,
+        description="Reject a decision while preserving its history.",
+    )
+    async def reject_decision(  # noqa: PLR0917
+        ctx: Context[Any, Any],
+        confirmation: Annotated[ConfirmationResult, Resolve(reject_decision_gate)],
+        decision_id: UUID,
+        reason: Annotated[str, Field(min_length=1, max_length=4000)],
+        request_id: Annotated[str, Field(min_length=1, max_length=64)],
+        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
+        """Reject a decision after the client confirms the change."""
+        _require_writable(settings)
+
+        async def apply(revision: str) -> RejectDecisionResult:
+            return await decisions.reject_decision(
+                decision_id,
+                reason,
+                request_id=request_id,
+                expected_revision=revision,
             )
+
+        return await run_destructive(
+            ctx,
+            confirmation,
+            operation="reject_decision",
+            arguments={
+                "decision_id": str(decision_id),
+                "reason": reason,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=lambda: decision_rejection_preview(decision_id, reason),
+            confirmation_token=confirmation_token,
+            deadline=deadline,
+            response_limit=settings.max_response_chars,
+            apply=apply,
+        )
+
+    async def event_redaction_preview(task_name: str, seq: int) -> tuple[str, str, str]:
+        """Resolve an event, describe its redaction and bind the preview state."""
+        lookup = await history.fetch_event(task_name, seq)
+        if not lookup.found or lookup.event is None:
+            raise ToolError("event not found")
+        event = lookup.event
+        revision = event_revision(event)
+        text = (
+            f"Redact event {seq} of task {task_name} ({event.kind.value}). "
+            "Its body will be replaced and decisions resting on it will be flagged."
+        )
+        return str(event.id), text, revision
+
+    async def redact_event_gate(
+        ctx: Context[Any, Any],
+        task_name: str,
+        seq: int,
+        request_id: str,
+        confirmation_token: str | None = None,
+    ) -> Elicit[ConfirmAction] | ConfirmAction | PreviewOnly:
+        """Preview an event redaction and ask the client for consent."""
+        _require_writable(settings)
+
+        async def preview() -> tuple[str, str]:
+            _, text, revision = await event_redaction_preview(task_name, seq)
+            return text, revision
+
+        return await gate_confirmation(
+            ctx,
+            operation="redact_event",
+            arguments={
+                "task_name": task_name,
+                "seq": seq,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=preview,
+            confirmation_token=confirmation_token,
+        )
+
+    @server.tool(
+        annotations=_DESTRUCTIVE,
+        description="Blank an event body while keeping its identity and history.",
+    )
+    async def redact_event(  # noqa: PLR0917
+        ctx: Context[Any, Any],
+        confirmation: Annotated[ConfirmationResult, Resolve(redact_event_gate)],
+        task_name: Annotated[str, Field(min_length=1, max_length=200)],
+        seq: Annotated[int, Field(ge=1)],
+        request_id: Annotated[str, Field(min_length=1, max_length=64)],
+        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
+        """Redact one event after the client confirms the change."""
+        _require_writable(settings)
+
+        async def preview() -> tuple[str, str]:
+            _, text, revision = await event_redaction_preview(task_name, seq)
+            return text, revision
+
+        async def apply(revision: str) -> RetentionResult:
+            event_id, _, _ = await event_redaction_preview(task_name, seq)
+            return await retention.redact_event(
+                event_id, request_id=request_id, expected_revision=revision
+            )
+
+        return await run_destructive(
+            ctx,
+            confirmation,
+            operation="redact_event",
+            arguments={
+                "task_name": task_name,
+                "seq": seq,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=preview,
+            confirmation_token=confirmation_token,
+            deadline=deadline,
+            response_limit=settings.max_response_chars,
+            apply=apply,
+        )
+
+    async def task_deletion_preview(
+        task_name: str, include_decisions: bool
+    ) -> tuple[str, str]:
+        """Describe the task to delete and bind approval to its stored id and view."""
+        lookup = await history.get_task(task_name)
+        if not lookup.found or lookup.view is None:
+            raise ToolError("task not found")
+        revision = json.dumps(
+            lookup.model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        text = (
+            f"Delete task {task_name} and its events and steps"
+            f"{' and decisions' if include_decisions else ''}. "
+            "Dependent decisions elsewhere will be flagged for review."
+        )
+        return text, revision
+
+    async def delete_task_gate(
+        ctx: Context[Any, Any],
+        task_name: str,
+        include_decisions: bool,
+        request_id: str,
+        confirmation_token: str | None = None,
+    ) -> Elicit[ConfirmAction] | ConfirmAction | PreviewOnly:
+        """Preview a task deletion and ask the client for consent."""
+        _require_writable(settings)
+        return await gate_confirmation(
+            ctx,
+            operation="delete_task",
+            arguments={
+                "task_name": task_name,
+                "include_decisions": include_decisions,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=lambda: task_deletion_preview(task_name, include_decisions),
+            confirmation_token=confirmation_token,
+        )
+
+    @server.tool(
+        annotations=_DESTRUCTIVE,
+        description="Delete a task and its history, and flag dependent decisions.",
+    )
+    async def delete_task(  # noqa: PLR0917
+        ctx: Context[Any, Any],
+        confirmation: Annotated[ConfirmationResult, Resolve(delete_task_gate)],
+        task_name: Annotated[str, Field(min_length=1, max_length=200)],
+        request_id: Annotated[str, Field(min_length=1, max_length=64)],
+        include_decisions: bool = True,
+        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
+        """Delete a task after the client confirms the change."""
+        _require_writable(settings)
+
+        async def apply(revision: str) -> RetentionResult:
+            approved = TaskLookup.model_validate_json(revision)
+            return await retention.delete_task(
+                task_name,
+                include_decisions=include_decisions,
+                request_id=request_id,
+                expected_task_id=approved.task_id,
+                expected_created_at=approved.created_at,
+            )
+
+        return await run_destructive(
+            ctx,
+            confirmation,
+            operation="delete_task",
+            arguments={
+                "task_name": task_name,
+                "include_decisions": include_decisions,
+                "request_id": request_id,
+            },
+            scope=settings.scope,
+            preview=lambda: task_deletion_preview(task_name, include_decisions),
+            confirmation_token=confirmation_token,
+            deadline=deadline,
+            response_limit=settings.max_response_chars,
+            apply=apply,
+        )

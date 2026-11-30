@@ -96,6 +96,28 @@ def _note_read_keys(run_state: RunState, keys: Sequence[str | None]) -> None:
     run_state.read_document_keys.update(key for key in keys if key)
 
 
+async def note_decision_read(
+    run_state: RunState,
+    history: ConversationHistory,
+    task_name: str,
+    decision_ids: Sequence[str],
+) -> None:
+    """Record delivered decision ids on the run and on its task."""
+    new_ids = [
+        str(item) for item in decision_ids if str(item) not in run_state.decisions_read
+    ]
+    if not new_ids:
+        return
+    run_state.decisions_read.extend(new_ids)
+    try:
+        saved = await history.record_decision_reads(task_name, new_ids)
+    except Exception as exc:  # noqa: BLE001 - a store error must flag the run
+        run_state.fail_recording(f"decision reads: {exc!r}")
+        return
+    if not saved:
+        run_state.fail_recording(f"decision reads for {task_name}: not saved")
+
+
 async def _note_source_reads(
     run_state: RunState,
     history: ConversationHistory,
@@ -399,6 +421,10 @@ def make_core_tools(  # noqa: PLR0915
     async def get_task() -> str:
         """Read this task's bounded resume view."""
         lookup = await history.get_task(task_name)
+        if lookup.view is not None:
+            await note_decision_read(
+                run_state, history, bound_task_name, lookup.view.decision_ids()
+            )
         return lookup.model_dump_json()
 
     @tool
@@ -539,6 +565,12 @@ def make_core_tools(  # noqa: PLR0915
             if hit.decision.review_state.value == "clear"
             and all(support.current for support in hit.decision.supports)
         ]
+        await note_decision_read(
+            run_state,
+            history,
+            bound_task_name,
+            [str(hit["decision"]["id"]) for hit in usable],
+        )
         await _note_source_reads(
             run_state,
             history,
@@ -602,6 +634,9 @@ def make_core_tools(  # noqa: PLR0915
             return "decision_id must be a UUID."
         lookup = await decisions.get_decision(parsed_id)
         if lookup.decision is not None:
+            await note_decision_read(
+                run_state, history, bound_task_name, [str(lookup.decision.id)]
+            )
             await _note_source_reads(
                 run_state,
                 history,
@@ -639,6 +674,13 @@ def make_core_tools(  # noqa: PLR0915
         page = await decisions.list_decisions(
             task_name, include_history=include_history
         )
+        if page.found:
+            await note_decision_read(
+                run_state,
+                history,
+                bound_task_name,
+                [str(decision.id) for decision in page.page.decisions],
+            )
         return page.model_dump_json()
 
     @tool
@@ -648,6 +690,12 @@ def make_core_tools(  # noqa: PLR0915
             return "Limit must be between 1 and 50."
         page = await decisions.list_decisions_for_review(
             task_name=task_name, limit=limit
+        )
+        await note_decision_read(
+            run_state,
+            history,
+            bound_task_name,
+            [str(decision.id) for decision in page.decisions],
         )
         return page.model_dump_json()
 

@@ -100,7 +100,10 @@ class CommunityDetectionMissingExtraError(Exception):
 
 
 async def fetch_relation_edges(
-    graph_store: GraphStore, *, schema: GraphSchema, page_size: int = 5000
+    graph_store: GraphStore | GraphStoreTransaction,
+    *,
+    schema: GraphSchema,
+    page_size: int = 5000,
 ) -> list[WeightedEdge]:
     """Return current-schema entity relations as weighted edge tuples.
 
@@ -377,6 +380,7 @@ def _apply_heuristic_report(
         "Rated by internal edge weight; no LLM summary generated."
     )
     community.findings = []
+    community.report_source = "template"
 
 
 async def generate_community_reports(  # noqa: PLR0915
@@ -392,6 +396,7 @@ async def generate_community_reports(  # noqa: PLR0915
     error_policy: ErrorPolicy = ErrorPolicy.SKIP,
     tracer: Tracer | None = None,
     schema: GraphSchema | None = None,
+    llm_enabled: bool = True,
 ) -> list[StageFailure]:
     """Generate a report for each community, in place.
 
@@ -452,6 +457,9 @@ async def generate_community_reports(  # noqa: PLR0915
         tracer: Opens one span per batch.
         schema: Declared entity types. Each batch describes the member types
             it contains, with their descriptions.
+        llm_enabled: Whether a model may write reports. False gives every
+            community a template and leaves the heavy ones pending for a
+            client, without loading LLM settings.
 
     Returns:
         One StageFailure per community whose batch call failed.
@@ -467,10 +475,13 @@ async def generate_community_reports(  # noqa: PLR0915
 
     llm_candidates = []
     for community in communities:
-        if community.internal_weight >= min_importance_for_llm_report:
+        heavy = community.internal_weight >= min_importance_for_llm_report
+        if heavy and llm_enabled:
             llm_candidates.append(community)
         else:
             _apply_heuristic_report(community, entities_by_id)
+            if heavy:
+                community.report_source = "pending"
 
     failures: list[StageFailure] = []
     if not llm_candidates:
@@ -640,6 +651,7 @@ async def generate_community_reports(  # noqa: PLR0915
                         community.rating = max(0.0, min(10.0, report.rating))
                         community.rating_explanation = report.rating_explanation
                         community.findings = report.findings
+                        community.report_source = "llm"
 
     batches = [
         llm_candidates[i : i + batch_size]
@@ -851,6 +863,7 @@ async def _write_communities(
     tracer: Tracer | None,
     schema: GraphSchema,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[StageFailure]:
     """Report, embed and store the communities, replacing earlier ones."""
     entities_by_id = await load_entities(
@@ -863,6 +876,7 @@ async def _write_communities(
         error_policy=ErrorPolicy.SKIP,
         tracer=tracer,
         schema=schema,
+        llm_enabled=llm_enabled,
     )
     # The report reads only some members, but theme search must know the type of
     # every member and relation to hide a report after the schema changes.
@@ -903,6 +917,7 @@ async def detect_communities(
     max_cluster_size: int = 10,
     resolution: float = 1.0,
     seed: int | None = 0xDEADBEEF,
+    llm_enabled: bool = True,
 ) -> CommunityDetectionReport:
     """Detect entity communities via hierarchical Leiden.
 
@@ -924,6 +939,8 @@ async def detect_communities(
         max_cluster_size: Forwarded to ``compute_communities``.
         resolution: Forwarded to ``compute_communities``.
         seed: Forwarded to ``compute_communities``.
+        llm_enabled: Whether a model may write reports. False leaves the heavy
+            communities pending for a client and calls no model.
 
     Returns:
         A report of every community found, applied or not. A community report
@@ -965,6 +982,7 @@ async def detect_communities(
             tracer=tracer,
             schema=schema,
             vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
         )
         return CommunityDetectionReport(
             communities=communities, applied=True, failures=failures

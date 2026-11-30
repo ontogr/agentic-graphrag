@@ -1,6 +1,7 @@
 """Trusted settings for the local MCP server.
 
-Scope comes from these settings only. No tool argument can widen it.
+Scope comes from these settings only. No tool argument can widen it. Settings
+restrict access; they never enable a tool.
 """
 
 from typing import Literal
@@ -8,16 +9,18 @@ from typing import Literal
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agrag.common.data_models.scope import parse_document_scope
+
 
 class McpServerSettings(BaseSettings):
-    """Scope and output limits of the MCP server.
+    """Scope, limits and safety gates of the MCP server.
 
-    The server refuses to start with an empty scope, because an empty scope
-    would otherwise read as no restriction in the caller's mind. It starts
-    read-only; write access also requires a project id and agent id.
+    Every tool is registered for every client. The document scope and
+    ``read_only`` can only restrict what a registered tool does. The server
+    starts with all documents in scope and writes enabled.
 
     Attributes:
-        graph_store: The graph store the server reads, ``neo4j`` or
+        graph_store: The graph store the server reads and writes, ``neo4j`` or
             ``falkordb``. The store's own settings come from its usual
             environment variables. Env: ``MCP_GRAPH_STORE``.
         vector_store: Optional exclusive vector index. None keeps graph-native
@@ -25,6 +28,8 @@ class McpServerSettings(BaseSettings):
         scope_document_keys: Comma-separated document keys the server may read.
             An entry is an exact key, a folder prefix ending in ``/``, or ``*``
             for every document. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
+        ingest_roots: Comma-separated directories outside the working directory
+            that file tools may read. Env: ``MCP_INGEST_ROOTS``.
         max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
         max_snippet_chars: The most characters of a hit snippet. Env:
             ``MCP_MAX_SNIPPET_CHARS``.
@@ -43,14 +48,12 @@ class McpServerSettings(BaseSettings):
             ``MCP_PROJECT_ID``.
         agent_id: Trusted author for task and decision writes. Env:
             ``MCP_AGENT_ID``.
-        read_only: Whether the server omits and blocks all write tools. Env:
+        read_only: Whether mutation tools refuse every call. Env:
             ``MCP_READ_ONLY``.
-        allow_reject: Whether ``reject_decision`` is registered. Env:
-            ``MCP_ALLOW_REJECT``.
 
     Raises:
-        ValueError: The document scope is empty, or write access lacks either
-            trusted identity.
+        ValueError: The document scope names no document key, or writes are
+            enabled with a blank project or agent id.
     """
 
     model_config = SettingsConfigDict(
@@ -62,23 +65,28 @@ class McpServerSettings(BaseSettings):
 
     graph_store: Literal["neo4j", "falkordb"] = "neo4j"
     vector_store: Literal["qdrant", "milvus", "weaviate"] | None = None
-    scope_document_keys: str = ""
+    scope_document_keys: str = "*"
+    ingest_roots: str = ""
     max_hits: int = Field(default=10, ge=1)
     max_snippet_chars: int = Field(default=240, ge=1)
     max_fetch_chars: int = Field(default=4000, ge=1)
     max_fetch_ids: int = Field(default=20, ge=1, le=20)
     max_response_chars: int = Field(default=60000, ge=1)
     request_deadline_seconds: float = Field(default=30.0, gt=0)
-    project_id: str = ""
-    agent_id: str = ""
-    read_only: bool = True
-    allow_reject: bool = False
+    project_id: str = "default"
+    agent_id: str = "default"
+    read_only: bool = False
 
     @model_validator(mode="after")
     def _require_scope(self) -> "McpServerSettings":
         """Reject a scope that names no document key."""
         if not self.scope:
             raise ValueError("scope_document_keys must list at least one document key")
+        return self
+
+    @model_validator(mode="after")
+    def _require_identities_for_writes(self) -> "McpServerSettings":
+        """Reject blank trusted identities while writes are enabled."""
         if not self.read_only and (
             not self.project_id.strip() or not self.agent_id.strip()
         ):
@@ -90,4 +98,20 @@ class McpServerSettings(BaseSettings):
         """The document keys in scope, without blank entries or surrounding spaces."""
         return frozenset(
             key.strip() for key in self.scope_document_keys.split(",") if key.strip()
+        )
+
+    def allows_document(self, document_key: str) -> bool:
+        """Report whether a document key is visible under the configured scope."""
+        parsed = parse_document_scope(self.scope)
+        return (
+            parsed.all_documents
+            or document_key in parsed.keys
+            or any(document_key.startswith(prefix) for prefix in parsed.prefixes)
+        )
+
+    @property
+    def roots(self) -> frozenset[str]:
+        """The configured ingestion directories, without blanks or spaces."""
+        return frozenset(
+            root.strip() for root in self.ingest_roots.split(",") if root.strip()
         )

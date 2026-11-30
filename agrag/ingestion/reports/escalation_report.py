@@ -45,7 +45,7 @@ class EscalationReport(BaseModel):
             over batches.
     """
 
-    mode: Literal["gliner", "hybrid", "llm"] = "gliner"
+    mode: Literal["gliner", "hybrid", "llm", "client"] = "gliner"
     total: int = Field(default=0, ge=0)
     skipped_short: int = Field(default=0, ge=0)
     eligible: int = Field(default=0, ge=0)

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
+from agrag.common.data_models.client_enrichment import UnverifiedPair
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
@@ -20,6 +21,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.serialize import parse_entity_node
+from agrag.ingestion.client_work.matches import store_unverified_matches
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
 from agrag.ingestion.resolve import resolve_among, resolve_created, resolve_persisted
@@ -102,6 +104,7 @@ async def write_and_rebuild_components(
     error_policy: ErrorPolicy,
     vector_sync: VectorSync | None = None,
     no_match_pairs: Sequence[tuple[UUID, UUID]] = (),
+    llm_enabled: bool = True,
 ) -> tuple[list[ResolvedEntity], list[StageFailure], int]:
     """Rebuild committed match components and embed the resolved entities.
 
@@ -120,6 +123,7 @@ async def write_and_rebuild_components(
             policy records it and continues.
         vector_sync: Mirrors rebuilt resolved-entity vectors when set.
         no_match_pairs: Fresh explicit rejections to record as model blocks.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         The rebuilt resolved entities, the recorded failures, and the number
@@ -148,6 +152,7 @@ async def write_and_rebuild_components(
                         tracer=tracer,
                         vector_sync=vector_sync,
                         model_blocks=no_match_pairs,
+                        llm_enabled=llm_enabled,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if error_policy is ErrorPolicy.RAISE:
@@ -185,6 +190,7 @@ async def deactivate_match(
     embedder: Embedder,
     tracer: Tracer,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[ResolvedEntity]:
     """Deactivate a semantic match and embed the replacement resolved entities."""
     with tracer.start_as_current_span(
@@ -198,6 +204,7 @@ async def deactivate_match(
             tracer=tracer,
             vector_sync=vector_sync,
             block_source=BlockSource.USER,
+            llm_enabled=llm_enabled,
         )
         await embed_resolved_entities(
             result.resolved_entities,
@@ -220,6 +227,7 @@ async def reconcile_created_entities(
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> list[StageFailure]:
     """Resolve entities a committed job created against everything committed.
 
@@ -239,6 +247,7 @@ async def reconcile_created_entities(
         llm_concurrency: Maximum concurrent LLM verification requests.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Uses the configured external vector store when set.
+        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         The recorded failures.
@@ -265,6 +274,7 @@ async def reconcile_created_entities(
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
                 error_policy=ErrorPolicy.SKIP,
+                llm_enabled=llm_enabled,
             )
             decisions = [
                 MatchDecision(
@@ -302,6 +312,7 @@ async def reconcile_created_entities(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
                 no_match_pairs=no_match_pairs,
+                llm_enabled=llm_enabled,
             )
         except Exception as exc:  # noqa: BLE001
             trace_id, span_id = record_stage_failure(exc)
@@ -330,6 +341,7 @@ async def consolidate(
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> ConsolidationReport:
     """Run resolution against every persisted entity. See ``Graph.consolidate``."""
     with tracer.start_as_current_span("agrag.ingestion.consolidate"):
@@ -340,6 +352,7 @@ async def consolidate(
         cap_truncated_pairs = 0
         llm_unavailable_pairs = 0
         entities_by_id: dict[UUID, Entity] = {}
+        undecided_pairs: list[UnverifiedPair] = []
         candidate_read_failures: list[StageFailure] = []
         # For each label, fetch all entities, then pairwise compare via Resolver
         for entity_type in schema.entities:
@@ -358,6 +371,7 @@ async def consolidate(
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
                 error_policy=ErrorPolicy.SKIP,
+                llm_enabled=llm_enabled,
             )
             candidate_read_failures.extend(candidate_failures)
             ambiguous_count += resolution_result.ambiguous_count
@@ -370,6 +384,16 @@ async def consolidate(
                 for left, right in resolution_result.no_match_pairs
                 if left < len(all_entities) and right < len(all_entities)
             )
+            if not llm_enabled:
+                undecided_pairs.extend(
+                    UnverifiedPair(
+                        a_id=all_entities[left].id,
+                        b_id=all_entities[right].id,
+                        similarity=0.0,
+                    )
+                    for left, right in resolution_result.unresolved_pairs
+                    if left < len(all_entities) and right < len(all_entities)
+                )
             for match in resolution_result.matches:
                 would_match.append(
                     MatchDecision(
@@ -412,8 +436,15 @@ async def consolidate(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
                 no_match_pairs=no_match_pairs,
+                llm_enabled=llm_enabled,
             )
             consolidation_failures.extend(rebuild_failures)
+            if not llm_enabled:
+                await store_unverified_matches(
+                    graph_store,
+                    undecided_pairs,
+                    reopen_uncertain=True,
+                )
 
         return ConsolidationReport(
             would_match=would_match,
@@ -437,6 +468,7 @@ async def reevaluate(  # noqa: PLR0915
     max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
 ) -> ReevaluationReport:
     """Reevaluate matches among the given entities. See ``Graph.reevaluate``."""
     with tracer.start_as_current_span(
@@ -461,6 +493,7 @@ async def reevaluate(  # noqa: PLR0915
             schema=schema,
             llm_concurrency=llm_concurrency,
             graph_store=graph_store,
+            llm_enabled=llm_enabled,
         )
         no_match_pairs = [
             (unique_ids[left], unique_ids[right])
@@ -483,6 +516,20 @@ async def reevaluate(  # noqa: PLR0915
             frozenset((unique_ids[left], unique_ids[right]))
             for left, right in resolution.unresolved_pairs
         }
+        if not llm_enabled:
+            await store_unverified_matches(
+                graph_store,
+                [
+                    UnverifiedPair(
+                        a_id=unique_ids[left],
+                        b_id=unique_ids[right],
+                        similarity=0.0,
+                    )
+                    for left, right in resolution.unresolved_pairs
+                    if left < len(unique_ids) and right < len(unique_ids)
+                ],
+                reopen_uncertain=True,
+            )
         edge_rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
             {"ids": [str(e) for e in unique_ids], "job_id": None},
@@ -537,6 +584,7 @@ async def reevaluate(  # noqa: PLR0915
                     tracer=tracer,
                     vector_sync=vector_sync,
                     model_blocks=no_match_pairs,
+                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(rebuild.resolved_entities)
             refused_matches += len(rebuild.refused_decisions)
@@ -569,6 +617,7 @@ async def reevaluate(  # noqa: PLR0915
                     schema=schema,
                     tracer=tracer,
                     vector_sync=vector_sync,
+                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(deactivation.resolved_entities)
             matches_removed.append(match_id)

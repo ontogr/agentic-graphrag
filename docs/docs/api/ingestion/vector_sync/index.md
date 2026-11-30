@@ -11,6 +11,10 @@ Synchronize graph-owned embeddings with an external vector store.
 
 - [**VectorSync**](VectorSync.md) – Own guarded embedding, deletion and repair operations for one graph.
 
+**Functions:**
+
+- [**parse_resolved_entity**](parse_resolved_entity.md) – Parse a resolved entity row without filtering by its sync status.
+
 **Attributes:**
 
 - [**VectorItem**](VectorItem.md) (<code>TypeAlias</code>) –

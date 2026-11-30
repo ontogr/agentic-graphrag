@@ -177,6 +177,26 @@ async def _failing_writes(store: GraphStore, *, fail_on_write: int):
 class TestHistoryRetention:
     """Project-scoped event and task retention behavior."""
 
+    async def test_redact_event_refuses_a_stale_revision(self, store, project):
+        """A redaction approved for an older event state changes nothing."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("revision", "record a redactable event")
+        event = await tasks.record_event(
+            "revision", EventKind.NOTE, payload="private text", request_id="revision-1"
+        )
+
+        result = await HistoryRetention(store, project, "agent").redact_event(
+            str(event.event.id), expected_revision='{"stale": true}'
+        )
+        rows = await store.execute_read(
+            "MATCH (e:Event {id: $id}) RETURN e.payload AS payload",
+            {"id": str(event.event.id)},
+        )
+
+        assert not result.recorded
+        assert result.error is RetentionErrorCode.REVISION_CHANGED
+        assert rows[0]["payload"] == "private text"
+
     async def test_redact_event_is_idempotent_and_preserves_event_identity(
         self, store, project, other_project
     ):
@@ -896,25 +916,54 @@ class TestHistoryRetention:
             _wrapped_transactions(
                 deletion_store,
                 lambda tx: _PausedTransaction(
-                    tx, reached=reached, release=release, pause_on_write=2
+                    tx,
+                    reached=reached,
+                    release=release,
+                    pause_on_write=1 if selected_backend() == "neo4j" else 2,
                 ),
             ),
         ):
             deletion = asyncio.create_task(
                 HistoryRetention(deletion_store, project, "agent").delete_task("doomed")
             )
-            await reached.wait()
-            added = await tasks.record_event(
+            await asyncio.wait_for(reached.wait(), timeout=30)
+            if selected_backend() == "neo4j":
+                added_task = asyncio.create_task(
+                    tasks.record_event(
+                        "doomed",
+                        EventKind.NOTE,
+                        payload="DOOMED-PAYLOAD",
+                        request_id="doomed-ev",
+                    )
+                )
+                await asyncio.sleep(0.1)
+                assert not added_task.done()
+                release.set()
+                try:
+                    added = await asyncio.wait_for(added_task, timeout=30)
+                except Exception as error:
+                    added = error
+            else:
+                added = await asyncio.wait_for(
+                    tasks.record_event(
+                        "doomed",
+                        EventKind.NOTE,
+                        payload="DOOMED-PAYLOAD",
+                        request_id="doomed-ev",
+                    ),
+                    timeout=30,
+                )
+                release.set()
+            result = await asyncio.wait_for(deletion, timeout=30)
+
+        replayed = await asyncio.wait_for(
+            tasks.record_event(
                 "doomed",
                 EventKind.NOTE,
                 payload="DOOMED-PAYLOAD",
                 request_id="doomed-ev",
-            )
-            release.set()
-            result = await deletion
-
-        replayed = await tasks.record_event(
-            "doomed", EventKind.NOTE, payload="DOOMED-PAYLOAD", request_id="doomed-ev"
+            ),
+            timeout=30,
         )
         rows = await store.execute_read(
             "MATCH (r:Request {project_id: $project_id}) "
@@ -922,8 +971,49 @@ class TestHistoryRetention:
             {"project_id": project},
         )
 
-        assert added.recorded
         assert result.recorded
+        if selected_backend() == "neo4j":
+            # The append waits on the task lock and then finds the node deleted.
+            assert "EntityNotFound" in str(added)
+        else:
+            assert added.recorded
         assert not replayed.recorded
         assert replayed.error == WriteErrorCode.TASK_NOT_FOUND
         assert all("DOOMED-PAYLOAD" not in (row["result_json"] or "") for row in rows)
+
+    @pytest.mark.neo4j_only
+    async def test_approved_delete_spares_a_task_recreated_mid_delete(
+        self, store: GraphStore, project
+    ):
+        """A delete approved for one task never removes its same-named successor."""
+        tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+        await tasks.create_task("swapped", "approved work")
+        approved = await tasks.get_task("swapped")
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async with (
+            build_test_store() as deletion_store,
+            _wrapped_transactions(
+                deletion_store,
+                lambda tx: _PausedTransaction(tx, reached=reached, release=release),
+            ),
+        ):
+            deletion = asyncio.create_task(
+                HistoryRetention(deletion_store, project, "agent").delete_task(
+                    "swapped",
+                    expected_task_id=approved.task_id,
+                    expected_created_at=approved.created_at,
+                )
+            )
+            await asyncio.wait_for(reached.wait(), timeout=30)
+            await HistoryRetention(store, project, "agent").delete_task("swapped")
+            await tasks.create_task("swapped", "approved work")
+            release.set()
+            result = await asyncio.wait_for(deletion, timeout=30)
+
+        after = await tasks.get_task("swapped")
+
+        assert not result.recorded
+        assert result.error is RetentionErrorCode.REVISION_CHANGED
+        assert after.found

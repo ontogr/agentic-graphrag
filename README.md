@@ -94,7 +94,7 @@ Extraction reads each chunk and returns typed entities and the relationships bet
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction.svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
 </p>
 
-- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `gliner` (local model only), `hybrid` (the default), or `llm` (LLM only).
+- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `gliner` (local model only), `hybrid` (the default), `llm` (LLM only), or `client` (the local model only in the graph, with an MCP client's model doing the LLM work).
 - **Schema-constrained LLM:** In hybrid mode, the LLM reads the chunks the local model is least sure about, chunks with no local entity and at least eight words, and chunks with an entity whose type declares or inherits properties, up to the budget you set. [BAML](https://boundaryml.com/) builds its allowed entity and relation labels from your schema at call time, so it can only return declared types. It keeps, corrects, or adds to the local entities. It does not remove a local entity that it leaves out. Validation then removes anything undeclared, including relations whose pair of types is not allowed.
 - **Candidate review:** Anything outside the schema, or below a confidence threshold, is saved as a candidate with a link to its source chunk, and it stays out of search. You approve or reject each one. Approval returns a schema patch. You apply it, raise the schema version, and convert approved candidates into entities, relations, or properties. A rejected candidate is not created again.
 
@@ -134,7 +134,7 @@ The steps, in order:
 </p>
 
 - **Clustering:** Hierarchical Leiden ([Traag et al.](https://doi.org/10.1038/s41598-019-41695-z)), from the native implementation in [graspologic](https://github.com/graspologic-org/graspologic), groups entities that are densely connected by relations. Each relation is weighted by the passages that state it, and a relation with no supporting passage weighs zero. The graph keeps one level of groups, each with at least two entities.
-- **Reports:** A well-supported group gets an LLM-written report with a title, summary, and findings. Other groups, and every group when no LLM is set up, get a template report with no LLM call.
+- **Reports:** A well-supported group gets an LLM-written report with a title, summary, and findings. Other groups, and every group when no LLM is set up, get a template report with no LLM call. Through MCP, the client's model can write reports for groups that are still templates.
 - **Thematic search:** Each report is embedded, so a broad question, such as the main themes of a corpus, is matched against the reports by meaning. Theme search returns the matching themes with their entities and the passages that mention them, inside your document scope. It never returns the report text.
 - **Schema fit:** Communities group the entities your schema defines through their relations, and extraction writes only the relations your schema declares. Document structure, links from entities to passages, history, and candidates are not part of the clustering. `Community` is a graph-owned label, so a schema cannot declare an entity type with that name.
 - **Freshness:** Detection runs when you ask, with a dry run by default, and applying it replaces the previous communities. Membership is as current as the last run, and deleted or superseded passages drop out at once.
@@ -187,7 +187,7 @@ The same records are available from Python without the built-in agent. The [deci
 - **Every citation is checked:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
 - **Every run ends with a status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.
 - **Choose your model:** Use Anthropic, OpenAI, Google, or any OpenAI-compatible model, alone, in a fallback chain, or in rotation.
-- **The same tools work through MCP:** A local MCP server gives other agents the same tools. It starts read-only and shows only the documents you choose. You control whether a client may record conversation history and decisions.
+- **Use the evidence tools through MCP.** A local MCP server gives other agents access to evidence, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access. Clients can also list the LLM work that the graph left pending and return their own results.
 - **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
 
 ### Tracing
@@ -316,7 +316,7 @@ To run the example on FalkorDB, follow the [FalkorDB setup](https://ontogr.githu
 
 ## MCP
 
-Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, and access conversation history and decision traces.
+Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, inspect documents, matches, candidates and schema, and access conversation history and decision traces.
 
 Install the server in the same virtual environment as before:
 
@@ -335,18 +335,26 @@ The server must read the graph that you built with ingestion, with the same embe
         "NEO4J_URI": "bolt://localhost:7687",
         "NEO4J_USERNAME": "neo4j",
         "NEO4J_PASSWORD": "your-neo4j-password",
-        "MCP_SCOPE_DOCUMENT_KEYS": "/full/path/to/your-document.md",
-        "MCP_PROJECT_ID": "my-project",
-        "MCP_AGENT_ID": "researcher"
+        "MCP_SCOPE_DOCUMENT_KEYS": "/full/path/to/your-document.md"
       }
     }
   }
 }
 ```
 
-If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server starts read-only and reads only the documents you list. The list also accepts folder prefixes that end in `/` and `*` for all documents. The project and agent IDs enable history and decision tools, but writes remain disabled until you change the server settings. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
+If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server reads all documents by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to select exact keys or folder prefixes ending in `/`. Write tools are enabled by default, and destructive operations ask for confirmation. Set `MCP_READ_ONLY=true` to restrict the server to reads. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
+
+The server also gives clients a `guide` tool. Call it with no topic for the index, or with a topic for a workflow: ingestion jobs, client work, retrieval and citations, decisions and history, review, or destructive changes. Clients that support MCP Skills can read the same guides from the server. Other clients can install them with `agrag-mcp install-skills --project-dir /path/to/your/project`. The command writes to `.claude/skills/` and `.agents/skills/` and keeps files you have edited. Add `--force` to replace an edited file.
+
+To let the client's model do the LLM steps, the MCP server runs ingestion with local models only. Call `list_pending_work` to read the pending chunks and `submit_work_results` to return validated results. The server never calls an LLM.
 
 For FalkorDB, install `agentic-graphrag[falkordb,mcp]` instead. In the client configuration, replace the `NEO4J_*` entries with `"MCP_GRAPH_STORE": "falkordb"`, `"FALKORDB_URL": "redis://localhost:6379"`, and `"FALKORDB_GRAPH": "agrag"`.
+
+### Write and ingest documents
+
+A writable MCP server can publish the first schema with `apply_schema_additions` and add or change text with `add_document`, `update_document`, and `add_file`. The graph destructive tools, such as `delete_document` and `replace_schema`, ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,mcp,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
+
+`add_file` reads UTF-8 files from the working directory and from the directories listed in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, which must be inside `MCP_SCOPE_DOCUMENT_KEYS`. The server opens each path beneath a matching root, so parent paths, glob patterns, symbolic links, and files outside the roots are refused.
 
 ## Contributing
 

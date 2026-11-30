@@ -20,6 +20,7 @@ Outcome, answer, evidence references and conversation for one run.
   actual fetched parent here.
 - [**invalid_citations**](#agrag-agents-result-AgentRunResult-invalid_citations) (<code>list\[str\]</code>) – Cited evidence ids that did not pass validation.
 - [**recording_failures**](#agrag-agents-result-AgentRunResult-recording_failures) (<code>list\[str\]</code>) – Descriptions of task writes that did not complete.
+- [**decisions_read**](#agrag-agents-result-AgentRunResult-decisions_read) (<code>list\[str\]</code>) – Ids of decisions whose content the run received.
 - [**task**](#agrag-agents-result-AgentRunResult-task) (<code>[AgentTaskRef](AgentTaskRef.md)</code>) – Task name and latest persisted event sequence.
 - [**messages**](#agrag-agents-result-AgentRunResult-messages) (<code>list\[Any\]</code>) – Messages produced by the agent.
 
@@ -33,6 +34,12 @@ answer: str
 
 ```python
 citations: list[FetchOutcome]
+```
+
+## `decisions_read` \{#agrag-agents-result-AgentRunResult-decisions_read}
+
+```python
+decisions_read: list[str]
 ```
 
 ## `invalid_citations` \{#agrag-agents-result-AgentRunResult-invalid_citations}

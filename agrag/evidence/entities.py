@@ -92,6 +92,8 @@ _INTERNAL_PROPERTIES = frozenset(
         "id",
         "name",
         "merge_key",
+        "description_sources",
+        "description_state",
         "merge_count",
         "merge_write_id",
         "source_chunk_ids",
