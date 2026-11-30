@@ -261,6 +261,7 @@ def append_event_query() -> str:
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id}) "
+        "SET t.id = t.id "
         "SET t.event_seq = coalesce(t.event_seq, 0) + 1 "
         "WITH t, t.event_seq AS seq "
         f"CREATE (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
@@ -439,8 +440,10 @@ def claim_request_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$request_id``, ``$id``,
-        ``$operation`` and ``$payload_sha256``. Returns the stored digest and
-        ``result_json``, which is null when this call created the claim.
+        ``$operation`` and ``$payload_sha256``. Returns the stored digest,
+        ``result_json`` (null when this call created the claim), the linked
+        event's ``redacted_at`` (null when it is not redacted), and whether the
+        linked decision has been redacted.
     """
     return (
         f"MERGE (r:{_REQUEST} "
@@ -448,20 +451,33 @@ def claim_request_query() -> str:
         "project_id: $project_id, request_id: $request_id}) "
         "ON CREATE SET r.id = $id, r.operation = $operation, "
         "r.payload_sha256 = $payload_sha256 "
-        "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json"
+        f"WITH r OPTIONAL MATCH (e:{_EVENT} "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.event_id}}) "
+        f"OPTIONAL MATCH (d:{_DECISION} "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.decision_id}}) "
+        "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json, "
+        "r.task_id AS task_id, "
+        "e.redacted_at AS event_redacted_at, "
+        "d.redacted_at IS NOT NULL AS decision_redacted"
     )
 
 
 def store_request_result_query() -> str:
-    """Build Cypher storing the serialized result on a request claim.
+    """Build Cypher storing a serialized result and its subject ids.
+
+    The links let redaction find replay copies of an event or decision, and let
+    task deletion remove the requests that a task wrote. Each link is null when
+    it does not apply to the operation.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$request_id`` and
-        ``$result_json``.
+        Parameterized Cypher expecting ``$project_id``, ``$request_id``,
+        ``$result_json``, ``$task_id``, ``$event_id`` and ``$decision_id``.
     """
     return (
         f"MATCH (r:{_REQUEST} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, request_id: $request_id}) "
-        "SET r.result_json = $result_json RETURN count(r) AS stored"
+        "SET r.result_json = $result_json, r.task_id = $task_id, "
+        "r.event_id = $event_id, r.decision_id = $decision_id "
+        "RETURN count(r) AS stored"
     )

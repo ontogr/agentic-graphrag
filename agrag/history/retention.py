@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import NAMESPACE_OID, uuid5
@@ -24,22 +24,133 @@ from agrag.cypher.history import (
     store_request_result_query,
 )
 from agrag.cypher.retention import (
+    begin_event_redaction_query,
+    begin_redaction_query,
+    clear_redaction_query,
+    decision_redaction_query,
     delete_task_children_query,
     delete_task_decisions_query,
     delete_task_node_query,
+    delete_task_requests_query,
+    dependent_decisions_query,
     detach_task_decisions_query,
     event_in_project_query,
     event_supports_query,
     flag_decisions_query,
-    redact_event_query,
+    lock_decisions_query,
+    requests_linked_query,
+    rewrite_request_results_query,
     task_dependent_decisions_query,
+    task_exists_query,
     task_in_project_query,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 
 
-_MARKER = "[REDACTED]"
+REDACTION_MARKER = "[REDACTED]"
+_DECISION_TEXT_PROPERTIES = ("conclusion", "rationale")
+_DECISION_WRITES = {
+    "record_decision",
+    "supersede_decision",
+    "reject_decision",
+    "reaffirm_decision",
+}
+
+
+def _result_links(operation: str, result_json: str) -> dict[str, str]:
+    """Read subject ids from a result stored before request links existed."""
+    result = json.loads(result_json)
+    if operation == "create_task" and (task := result.get("task")) is not None:
+        return {"task_id": task["id"]}
+    if operation == "set_step" and (step := result.get("step")) is not None:
+        return {"task_id": step["task_id"]}
+    if operation == "record_event" and (event := result.get("event")) is not None:
+        return {"task_id": event["task_id"], "event_id": event["id"]}
+    if (
+        operation in _DECISION_WRITES
+        and (decision := result.get("decision")) is not None
+    ):
+        return {"task_id": decision["task_id"], "decision_id": decision["id"]}
+    return {}
+
+
+async def _replay_result_json(
+    tx: GraphStoreTransaction,
+    project_id: str,
+    operation: str,
+    claim: Mapping[str, Any],
+) -> str:
+    """Return a replay result after checking its subject's redaction state."""
+    result_json = claim["result_json"]
+    if claim["event_redacted_at"] is not None or claim["decision_redacted"]:
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, claim["event_redacted_at"]
+        )
+    if claim["task_id"] is not None:
+        rows = await tx.execute_read(
+            task_exists_query(),
+            {"project_id": project_id, "task_id": claim["task_id"]},
+        )
+        if not rows or not rows[0]["exists"]:
+            return redact_stored_result(operation, result_json, REDACTION_MARKER, None)
+        return result_json
+    links = _result_links(operation, result_json)
+    if "event_id" in links:
+        rows = await tx.execute_read(
+            event_in_project_query(),
+            {"project_id": project_id, "event_id": links["event_id"]},
+        )
+    elif "decision_id" in links:
+        rows = await tx.execute_read(
+            decision_redaction_query(),
+            {"project_id": project_id, "decision_id": links["decision_id"]},
+        )
+    else:
+        return result_json
+    if rows and rows[0]["redacted_at"] is not None:
+        return redact_stored_result(
+            operation, result_json, REDACTION_MARKER, rows[0]["redacted_at"]
+        )
+    return result_json
+
+
+def redact_stored_result(
+    operation: str, result_json: str, marker: str, redacted_at: str | None
+) -> str:
+    """Remove redacted text from a serialized write result.
+
+    Event payloads become the marker and keep the redaction time. Decision text
+    and explanations become empty, while identities and hashes stay as they
+    were. An operation without removable text is returned unchanged.
+
+    Args:
+        operation: The stored ``Request.operation`` of the result.
+        result_json: The stored serialized result.
+        marker: The replacement text for a redacted event payload.
+        redacted_at: The event's redaction time, or None when no event is
+            redacted.
+
+    Returns:
+        Serialized result safe to replay after redaction.
+    """
+    result = json.loads(result_json)
+    if operation == "record_event":
+        event = result.get("event")
+        if event is not None:
+            event["payload"] = marker
+            event["redacted_at"] = redacted_at
+    elif operation in _DECISION_WRITES:
+        decision = result.get("decision")
+        if decision is not None:
+            decision["conclusion"] = ""
+            decision["rationale"] = ""
+            decision["assumptions"] = []
+            decision["open_questions"] = []
+            decision["rejection_reason"] = None
+            for support in decision.get("supports", []):
+                support["review_explanation"] = None
+    return json.dumps(result, sort_keys=True, separators=(",", ":"))
 
 
 def _request_digest(operation: str, arguments: dict[str, Any]) -> str:
@@ -121,27 +232,96 @@ class HistoryRetention:
             raise _RetentionRefusedError(RetentionErrorCode.EVENT_NOT_FOUND)
         timestamp = rows[0]["redacted_at"] or datetime.now(UTC).isoformat()
         await tx.execute_write(
-            redact_event_query(),
-            {**params, "marker": _MARKER, "redacted_at": timestamp},
+            begin_event_redaction_query(),
+            {**params, "marker": REDACTION_MARKER, "redacted_at": timestamp},
         )
-        supports = await tx.execute_read(event_supports_query(), params)
-        affected = sorted(str(row["id"]) for row in supports)
-        for decision_id in affected:
+
+        affected: set[str] = set()
+        frontier = {
+            str(row["id"])
+            for row in await tx.execute_read(event_supports_query(), params)
+        }
+        while frontier:
+            decision_ids = sorted(frontier)
+            # Locking each decision before its dependents are read makes a
+            # citation of it wait for this redaction, so no dependent is missed.
+            await tx.execute_write(
+                lock_decisions_query(),
+                {"project_id": self._project_id, "decision_ids": decision_ids},
+            )
+            affected.update(frontier)
+            dependents = await tx.execute_read(
+                dependent_decisions_query(),
+                {**params, "decision_ids": decision_ids},
+            )
+            frontier = {str(row["id"]) for row in dependents} - affected
+        decorated = sorted(affected)
+
+        # The event is marked first so new decisions cannot cite it. Blanking
+        # then precedes the replay scan so earlier writes are included there.
+        await tx.execute_write(
+            begin_redaction_query(
+                copy_set=self._store.fulltext_copy_set(
+                    "d", "d", _DECISION_TEXT_PROPERTIES
+                )
+            ),
+            {
+                **params,
+                "marker": REDACTION_MARKER,
+                "redacted_at": timestamp,
+                "decision_ids": decorated,
+            },
+        )
+
+        requests: dict[str, dict[str, str]] = {}
+        links = [("event_id", event_id)]
+        links.extend(("decision_id", decision_id) for decision_id in decorated)
+        for link, value in links:
+            found = await tx.execute_read(
+                requests_linked_query(link),
+                {"project_id": self._project_id, "value": value},
+            )
+            for row in found:
+                if row["result_json"] is None or row["id"] is None:
+                    continue
+                if (
+                    row["subject_id"] is None
+                    and _result_links(row["operation"], row["result_json"]).get(link)
+                    != value
+                ):
+                    continue
+                requests[str(row["id"])] = {
+                    "id": str(row["id"]),
+                    "result_json": redact_stored_result(
+                        str(row["operation"]),
+                        row["result_json"],
+                        REDACTION_MARKER,
+                        timestamp,
+                    ),
+                }
+
+        await tx.execute_write(
+            rewrite_request_results_query(),
+            {"project_id": self._project_id, "requests": list(requests.values())},
+        )
+        for decision_id in decorated:
             await tx.execute_write(
                 flag_decisions_query(),
                 {"project_id": self._project_id, "decision_id": decision_id},
             )
-        return RetentionResult(
-            recorded=True,
-            affected_decision_ids=affected,
+        await tx.execute_write(
+            clear_redaction_query(), {**params, "decision_ids": decorated}
         )
+        return RetentionResult(recorded=True, affected_decision_ids=decorated)
 
     async def _delete_task(
         self, tx: GraphStoreTransaction, name: str, include_decisions: bool
     ) -> RetentionResult:
         params = {"project_id": self._project_id, "name": name}
-        if not await tx.execute_read(task_in_project_query(), params):
+        task_rows = await tx.execute_read(task_in_project_query(), params)
+        if not task_rows:
             raise _RetentionRefusedError(RetentionErrorCode.TASK_NOT_FOUND)
+        task_id = str(task_rows[0]["id"])
         dependent_rows = await tx.execute_read(task_dependent_decisions_query(), params)
         affected = sorted({str(row["id"]) for row in dependent_rows if row["id"]})
         for decision_id in affected:
@@ -155,6 +335,27 @@ class HistoryRetention:
         else:
             await tx.execute_write(detach_task_decisions_query(), params)
         await tx.execute_write(delete_task_node_query(), params)
+        # Cleaning requests last leaves no window where a writer can add a
+        # replay copy after the task is gone.
+        requests = await tx.execute_read(
+            requests_linked_query("task_id"),
+            {"project_id": self._project_id, "value": task_id},
+        )
+        unlinked_ids = [
+            row["id"]
+            for row in requests
+            if row["subject_id"] is None
+            and _result_links(row["operation"], row["result_json"]).get("task_id")
+            == task_id
+        ]
+        await tx.execute_write(
+            delete_task_requests_query(),
+            {
+                "project_id": self._project_id,
+                "task_id": task_id,
+                "unlinked_ids": unlinked_ids,
+            },
+        )
         return RetentionResult(recorded=True, affected_decision_ids=affected)
 
     async def _write(
@@ -195,6 +396,9 @@ class HistoryRetention:
                     "project_id": self._project_id,
                     "request_id": request_id,
                     "result_json": result.model_dump_json(),
+                    "task_id": None,
+                    "event_id": None,
+                    "decision_id": None,
                 },
             )
             return result

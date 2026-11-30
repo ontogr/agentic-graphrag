@@ -25,8 +25,9 @@ Fixed error codes returned by decision trace writes.
 - [**SUPPORT_DOCUMENT_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DOCUMENT_NOT_FOUND) –
 - [**SUPPORT_EVENT_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_EVENT_NOT_FOUND) –
 - [**SUPPORT_MALFORMED**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_MALFORMED) –
+- [**SUPPORT_NEEDS_REVIEW**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NEEDS_REVIEW) –
+- [**SUPPORT_NOT_CURRENT**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NOT_CURRENT) –
 - [**SUPPORT_NOT_FETCHED**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NOT_FETCHED) –
-- [**SUPPORT_OUT_OF_SCOPE**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_OUT_OF_SCOPE) –
 - [**SUPPORT_REQUIRED**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_REQUIRED) –
 - [**TASK_EXISTS**](#agrag-common-data_models-write_result-WriteErrorCode-TASK_EXISTS) –
 - [**TASK_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-TASK_NOT_FOUND) –
@@ -115,16 +116,22 @@ SUPPORT_EVENT_NOT_FOUND = 'support_event_not_found'
 SUPPORT_MALFORMED = 'support_malformed'
 ```
 
+## `SUPPORT_NEEDS_REVIEW` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NEEDS_REVIEW}
+
+```python
+SUPPORT_NEEDS_REVIEW = 'support_needs_review'
+```
+
+## `SUPPORT_NOT_CURRENT` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NOT_CURRENT}
+
+```python
+SUPPORT_NOT_CURRENT = 'support_not_current'
+```
+
 ## `SUPPORT_NOT_FETCHED` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NOT_FETCHED}
 
 ```python
 SUPPORT_NOT_FETCHED = 'support_not_fetched'
-```
-
-## `SUPPORT_OUT_OF_SCOPE` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_OUT_OF_SCOPE}
-
-```python
-SUPPORT_OUT_OF_SCOPE = 'support_out_of_scope'
 ```
 
 ## `SUPPORT_REQUIRED` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_REQUIRED}

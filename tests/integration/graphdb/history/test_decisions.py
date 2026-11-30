@@ -11,15 +11,23 @@ from agrag.common.data_models.decision import (
     EventSupportInput,
     ReviewState,
 )
-from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
+from agrag.common.data_models.evidence import (
+    EvidenceSearchMode,
+    FetchStatus,
+    VersionStatus,
+)
 from agrag.common.data_models.task import EventKind
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.history.tasks import ConversationHistory
 from tests.integration.retrieval.evidence._corpus import (
+    HARBOR_SENTENCE,
+    HARBOR_TEXT,
+    HARBOR_TEXT_V2,
     BagOfWordsEmbedder,
     make_document,
+    span_evidence_id,
 )
 
 
@@ -364,3 +372,79 @@ async def test_refuses_inactive_decision_as_support(store, project):
 
     assert not child.recorded
     assert child.error is WriteErrorCode.SUPPORT_DECISION_NOT_ACTIVE
+
+
+async def test_refuses_superseded_passage_as_support(store, project, documents):
+    """A decision cannot cite a fetch of a version the document has replaced."""
+    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+    await tasks.create_task("stale", "choose")
+    start = HARBOR_TEXT.index(HARBOR_SENTENCE)
+    evidence_id = span_evidence_id(
+        documents.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
+    )
+    await documents.graph.add(
+        documents=[make_document(documents.harbor, HARBOR_TEXT_V2)]
+    )
+    stale = await fetch_evidence(
+        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+    )
+    assert stale.outcomes[0].status is FetchStatus.OK
+    assert stale.outcomes[0].status_of_version is VersionStatus.SUPERSEDED
+
+    history = DecisionTraces(store, project_id=project, agent_id="agent")
+    result = await history.record_decision(
+        "stale",
+        "source",
+        "keep the log",
+        "the old text says so",
+        supports=[DocumentSupportInput(evidence_id=evidence_id)],
+        fetched_evidence=stale.outcomes,
+    )
+
+    assert not result.recorded
+    assert result.error is WriteErrorCode.SUPPORT_NOT_CURRENT
+
+
+async def test_refuses_decision_that_needs_review_as_support(store, project, documents):
+    """A flagged decision cannot support another decision."""
+    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+    await tasks.create_task("review", "choose")
+    found = await search_evidence(
+        store,
+        BagOfWordsEmbedder(),
+        "harbor",
+        mode=EvidenceSearchMode.LEXICAL,
+        scope=frozenset({documents.harbor}),
+        limit=5,
+    )
+    evidence_id = found.hits[0].evidence_id
+    fetched = await fetch_evidence(
+        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+    )
+    await documents.graph.add(
+        documents=[
+            make_document(documents.harbor, "Harbor lighthouse replacement record.")
+        ]
+    )
+    history = DecisionTraces(store, project_id=project, agent_id="agent")
+    parent = await history.record_decision(
+        "review",
+        "parent",
+        "north",
+        "why",
+        supports=[DocumentSupportInput(evidence_id=evidence_id)],
+        fetched_evidence=fetched.outcomes,
+    )
+    assert parent.decision is not None
+    assert parent.decision.review_state is ReviewState.NEEDS_REVIEW
+
+    child = await history.record_decision(
+        "review",
+        "child",
+        "south",
+        "why",
+        supports=[DecisionSupportInput(decision_id=str(parent.decision.id))],
+    )
+
+    assert not child.recorded
+    assert child.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW

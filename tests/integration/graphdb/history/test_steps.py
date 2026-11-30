@@ -12,6 +12,7 @@ from agrag.common.data_models.task import (
     StepResultBasis,
     StepResultValidity,
     StepState,
+    WriteErrorCode,
 )
 from agrag.evidence import fetch_evidence
 from agrag.graphdb.base import GraphStore
@@ -104,12 +105,20 @@ class TestTaskView:
         """Sixty steps show at most fifty, report full counts, and read identically."""
         history = ConversationHistory(store, project_id=project, agent_id="agent-a")
         await history.create_task("bulk", "Process sixty items")
+        result_event = await history.record_event(
+            "bulk", EventKind.NOTE, payload="work finished"
+        )
         for index in range(10):
             await history.set_step(
                 "bulk", f"open-{index:02d}", StepState.IN_PROGRESS, kind=StepKind.READ
             )
         for index in range(50):
-            await history.set_step("bulk", f"done-{index:02d}", StepState.COMPLETED)
+            await history.set_step(
+                "bulk",
+                f"done-{index:02d}",
+                StepState.COMPLETED,
+                result_event_seq=result_event.event.seq,
+            )
 
         fresh = ConversationHistory(store, project_id=project, agent_id="agent-b")
         first = await fresh.get_task("bulk")
@@ -160,8 +169,16 @@ class TestTaskView:
         """A page exposes the next step name without loading later steps."""
         history = ConversationHistory(store, project_id=project, agent_id="agent-a")
         await history.create_task("paged", "Read steps a page at a time")
+        result_event = await history.record_event(
+            "paged", EventKind.NOTE, payload="work finished"
+        )
         for name in ("step-a", "step-b", "step-c"):
-            await history.set_step("paged", name, StepState.COMPLETED)
+            await history.set_step(
+                "paged",
+                name,
+                StepState.COMPLETED,
+                result_event_seq=result_event.event.seq,
+            )
 
         first = await history.list_steps("paged", StepState.COMPLETED, limit=2)
         second = await history.list_steps(
@@ -214,3 +231,17 @@ class TestTaskView:
 
         assert result.recorded is False
         assert result.error.value == "support_required"
+
+    async def test_completed_step_needs_a_result_event(
+        self, store: GraphStore, project: str
+    ) -> None:
+        """A completed step without a result event is refused and not stored."""
+        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
+        await history.create_task("no-result", "Record only finished work")
+
+        result = await history.set_step("no-result", "done", StepState.COMPLETED)
+        page = await history.list_steps("no-result", StepState.COMPLETED)
+
+        assert result.recorded is False
+        assert result.error is WriteErrorCode.RESULT_REQUIRED
+        assert page.steps == []

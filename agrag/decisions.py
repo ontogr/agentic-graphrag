@@ -42,7 +42,7 @@ from agrag.common.data_models.decision import (
     SupportInput,
     SupportKind,
 )
-from agrag.common.data_models.evidence import FetchOutcome, FetchStatus
+from agrag.common.data_models.evidence import FetchOutcome, FetchStatus, VersionStatus
 from agrag.common.data_models.task import (
     HISTORY_RECORD_PROPERTY,
     PROJECT_LABEL,
@@ -149,12 +149,13 @@ class DecisionTraces:
         open_questions: Sequence[str] = (),
         request_id: str | None = None,
     ) -> RecordDecisionResult:
-        """Record a decision only when every support is valid and in scope.
+        """Record a decision when every support is valid, current and clear.
 
-        Document evidence must appear in ``fetched_evidence`` with status
-        ``ok``. ``consulted`` contains text returned to the caller, including
-        outcomes that are not complete current fetches. All checks and writes
-        share one graph transaction.
+        A document support must appear in ``fetched_evidence`` with status
+        ``ok`` and must name the current version of its document. A decision
+        support must be active and must not need review. ``consulted`` holds
+        text returned to the caller, including outcomes that are not complete
+        current fetches. All checks and writes share one graph transaction.
         """
         if not supports:
             return RecordDecisionResult(
@@ -991,6 +992,8 @@ class DecisionTraces:
                     raise _DecisionRefusedError(
                         WriteErrorCode.SUPPORT_DECISION_NOT_ACTIVE
                     )
+                if decision.review_state is not ReviewState.CLEAR:
+                    raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NEEDS_REVIEW)
                 value = DecisionSupport(
                     kind=SupportKind.DECISION, decision_id=UUID(str(decision.id))
                 ).model_dump(mode="json")
@@ -1019,6 +1022,10 @@ class DecisionTraces:
             or outcome.reference != ref
             or not outcome.content_hash
         ):
+            raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
+        if outcome.status_of_version is VersionStatus.SUPERSEDED:
+            raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_CURRENT)
+        if outcome.status_of_version is not VersionStatus.CURRENT:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
         doc_id = str(ref.document_node_id)
         docs = await tx.execute_read(
@@ -1105,12 +1112,17 @@ class DecisionTraces:
     async def _event_support(
         self, tx: GraphStoreTransaction, source: EventSupportInput
     ) -> dict[str, Any]:
-        """Resolve an event only inside this project."""
-        rows = await tx.execute_read(
+        """Resolve an event only inside this project.
+
+        The no-op write takes an event lock so redaction cannot collect
+        dependents between the redaction check and the decision write.
+        """
+        rows = await tx.execute_write(
             f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
             "project_id: $project_id, name: $name})"
             f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
             "seq: $seq}) "
+            "SET e.id = e.id "
             "RETURN e.id AS id, e.redacted_at AS redacted_at",
             {
                 "project_id": self._project_id,
@@ -1167,14 +1179,29 @@ class DecisionTraces:
             if claim["payload_sha256"] != digest:
                 raise _DecisionRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
             if claim["result_json"] is not None:
-                return result_type.model_validate_json(claim["result_json"])
+                from agrag.history.retention import _replay_result_json  # noqa: PLC0415
+
+                result_json = await _replay_result_json(
+                    tx, self._project_id, operation, claim
+                )
+                return result_type.model_validate_json(result_json)
             result = await effect(tx)
+            links = {"task_id": None, "event_id": None, "decision_id": None}
+            decision_results = (
+                RecordDecisionResult,
+                RejectDecisionResult,
+                ReaffirmDecisionResult,
+            )
+            if isinstance(result, decision_results) and result.decision is not None:
+                links["task_id"] = str(result.decision.task_id)
+                links["decision_id"] = str(result.decision.id)
             await tx.execute_write(
                 store_request_result_query(),
                 {
                     "project_id": self._project_id,
                     "request_id": request_id,
                     "result_json": result.model_dump_json(),
+                    **links,
                 },
             )
             return result

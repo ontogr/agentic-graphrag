@@ -12,12 +12,17 @@ from uuid import uuid4
 import pytest
 from mcp import Client
 
+from agrag.common.data_models.evidence import VersionStatus
 from agrag.common.data_models.task import EventKind
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import (
+    HARBOR_SENTENCE,
+    HARBOR_TEXT,
+    HARBOR_TEXT_V2,
     BagOfWordsEmbedder,
     make_document,
+    span_evidence_id,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
@@ -508,3 +513,147 @@ class TestMcpHistoryTools:
                 "get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["status"] == "rejected"
+
+    async def test_mcp_refuses_the_supports_the_agent_refuses(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """MCP decision writes refuse superseded and review-needing supports."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            scope_document_keys=evidence_env.harbor,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=False,
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "harbor",
+                    "goal": "Review the log",
+                    "request_id": "create-harbor",
+                },
+            )
+            found = await client.call_tool(
+                "search_evidence",
+                {"query": "lighthouse", "mode": "lexical", "limit": 1},
+            )
+            evidence_id = found.structured_content["hits"][0]["evidence_id"]
+            await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 500}
+            )
+            await evidence_env.graph.add(
+                documents=[make_document(evidence_env.harbor, HARBOR_TEXT_V2)]
+            )
+            start = HARBOR_TEXT.index(HARBOR_SENTENCE)
+            old_id = span_evidence_id(
+                evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
+            )
+            stale = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [old_id], "max_chars": 500}
+            )
+            assert (
+                stale.structured_content["outcomes"][0]["status_of_version"]
+                == VersionStatus.SUPERSEDED.value
+            )
+            refused = await client.call_tool(
+                "record_decision",
+                {
+                    "task_name": "harbor",
+                    "choice_key": "stale",
+                    "conclusion": "Keep the log.",
+                    "rationale": "Old text.",
+                    "request_id": "stale-support",
+                    "supports": [{"evidence_id": old_id}],
+                    "assumptions": [],
+                    "open_questions": [],
+                },
+            )
+            assert refused.structured_content["recorded"] is False
+            assert refused.structured_content["error"] == "support_not_current"
+
+            found = await client.call_tool(
+                "search_evidence",
+                {"query": "lighthouse", "mode": "lexical", "limit": 1},
+            )
+            current_id = found.structured_content["hits"][0]["evidence_id"]
+            await client.call_tool(
+                "fetch_evidence",
+                {"evidence_ids": [current_id], "max_chars": 500},
+            )
+            parent = await client.call_tool(
+                "record_decision",
+                {
+                    "task_name": "harbor",
+                    "choice_key": "parent",
+                    "conclusion": "Keep the log.",
+                    "rationale": "Current text.",
+                    "request_id": "parent-decision",
+                    "supports": [{"evidence_id": current_id}],
+                    "assumptions": [],
+                    "open_questions": [],
+                },
+            )
+            assert parent.structured_content["recorded"] is True
+            await evidence_env.graph.add(
+                documents=[
+                    make_document(evidence_env.harbor, "A changed lighthouse log.")
+                ]
+            )
+            child = await client.call_tool(
+                "record_decision",
+                {
+                    "task_name": "harbor",
+                    "choice_key": "child",
+                    "conclusion": "Close the log.",
+                    "rationale": "Depends on parent.",
+                    "request_id": "child-decision",
+                    "supports": [
+                        {"decision_id": parent.structured_content["decision"]["id"]}
+                    ],
+                    "assumptions": [],
+                    "open_questions": [],
+                },
+            )
+            assert child.structured_content["recorded"] is False
+            assert child.structured_content["error"] == "support_needs_review"
+
+    async def test_mcp_completed_step_needs_a_result(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A completed step without a result event through MCP is refused."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            scope_document_keys=evidence_env.harbor,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=False,
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        async with Client(server) as client:
+            await client.call_tool(
+                "create_task",
+                {
+                    "task_name": "steps",
+                    "goal": "Record finished work",
+                    "request_id": "create-steps",
+                },
+            )
+            result = await client.call_tool(
+                "set_step",
+                {
+                    "task_name": "steps",
+                    "name": "finish",
+                    "state": "completed",
+                    "request_id": "result-missing",
+                },
+            )
+            listed = await client.call_tool(
+                "list_steps",
+                {"task_name": "steps", "state": "completed", "limit": 10},
+            )
+
+            assert result.structured_content["recorded"] is False
+            assert result.structured_content["error"] == "result_required"
+            assert listed.structured_content["steps"] == []

@@ -78,6 +78,7 @@ class WriteErrorCode(StrEnum):
     EVENT_NOT_FOUND = "event_not_found"
     SUPPORT_REQUIRED = "support_required"
     SUPPORT_INVALID = "support_invalid"
+    RESULT_REQUIRED = "result_required"
     REQUEST_ID_REUSED = "request_id_reused"
     INVALID_REQUEST_ID = "invalid_request_id"
 
@@ -118,7 +119,8 @@ class Event(BaseModel):
         role: Speaker role for a message, or None.
         name: Tool or source name for a tool event, or None.
         payload: Stored event text. Cut to the payload limit when
-            ``truncated`` is true.
+            ``truncated`` is true, and replaced with the redaction marker
+            after redaction.
         payload_sha256: SHA-256 of the full text, before any cut.
         truncated: Whether the stored payload is shorter than the full text.
         author: The agent that recorded the event.

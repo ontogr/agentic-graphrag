@@ -71,7 +71,7 @@ The staged commands print structured results as JSON. Entity extraction and agen
 
 ## Understand the decision record
 
-`DecisionTraces.record_decision` stores a conclusion with one or more support references. For document supports, the caller must pass the fetched evidence outcomes as well as the evidence ids. Those outcomes prove the supports refer to readable source versions. A rationale is a concise record attached to the decision.
+`DecisionTraces.record_decision` stores a conclusion with one or more support references. For document supports, the caller must pass the fetched evidence outcomes as well as the evidence ids. Those outcomes prove the supports refer to readable source versions. A document support must be fetched in its current version, and a decision support must be active and clear of review. The write is refused with `support_not_current` for a superseded passage and with `support_needs_review` for a decision that needs review. A rationale is a concise record attached to the decision.
 
 When the source changes, `list_decisions_for_review` returns affected decisions with a review state and reason. `get_decision` reads a decision in its project. `list_support_history` reads its current and superseded support records. `supersede_decision` preserves the old decision and records a new revision after the caller fetches current evidence.
 

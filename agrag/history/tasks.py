@@ -78,6 +78,7 @@ from agrag.cypher.history import (
 from agrag.decisions import DecisionTraces, _decision_from_row
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
+from agrag.history.retention import _replay_result_json
 
 
 MAX_PAYLOAD_CHARACTERS = 32_000
@@ -351,7 +352,8 @@ class ConversationHistory:
             request_id: Optional id of at most 64 characters for a safe retry.
 
         Returns:
-            The step when recorded. Otherwise ``task_not_found`` or
+            The step when recorded. A completed step without a result event
+            gives ``result_required``. Otherwise ``task_not_found`` or
             ``event_not_found`` when ``result_event_seq`` names no event.
         """
         arguments = {
@@ -688,30 +690,29 @@ class ConversationHistory:
         if claim["payload_sha256"] != digest:
             raise _WriteRefusedError(WriteErrorCode.REQUEST_ID_REUSED)
         if claim["result_json"] is not None:
-            result = result_type.model_validate_json(claim["result_json"])
-            if isinstance(result, RecordEventResult) and result.event is not None:
-                rows = await tx.execute_read(
-                    event_by_seq_query(),
-                    {
-                        "project_id": self._project_id,
-                        "task_id": str(result.event.task_id),
-                        "seq": result.event.seq,
-                    },
-                )
-                if rows and rows[0]["redacted_at"] is not None:
-                    result = result.model_copy(
-                        update={
-                            "event": Event.model_validate(rows[0]),
-                        }
-                    )
-            return result
+            result_json = await _replay_result_json(
+                tx, self._project_id, operation, claim
+            )
+            return result_type.model_validate_json(result_json)
         result = await effect(tx)
+        task_id = None
+        event_id = None
+        if isinstance(result, RecordEventResult) and result.event is not None:
+            task_id = str(result.event.task_id)
+            event_id = str(result.event.id)
+        elif isinstance(result, CreateTaskResult) and result.task is not None:
+            task_id = str(result.task.id)
+        elif isinstance(result, SetStepResult) and result.step is not None:
+            task_id = str(result.step.task_id)
         await tx.execute_write(
             store_request_result_query(),
             {
                 "project_id": self._project_id,
                 "request_id": request_id,
                 "result_json": result.model_dump_json(),
+                "task_id": task_id,
+                "event_id": event_id,
+                "decision_id": None,
             },
         )
         return result
@@ -819,6 +820,8 @@ class ConversationHistory:
         task = await _find_task(tx, self._project_id, task_name)
         if task is None:
             raise _WriteRefusedError(WriteErrorCode.TASK_NOT_FOUND)
+        if state is StepState.COMPLETED and result_event_seq is None:
+            raise _WriteRefusedError(WriteErrorCode.RESULT_REQUIRED)
         if state is StepState.COMPLETED and result_basis is StepResultBasis.SUPPORTED:
             if not supports:
                 raise _WriteRefusedError(WriteErrorCode.SUPPORT_REQUIRED)

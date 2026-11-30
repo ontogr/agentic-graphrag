@@ -7,11 +7,7 @@ from uuid import UUID
 
 from agrag.agents.middleware import RunState, record_event_or_flag
 from agrag.agents.tracing import tool_span_context
-from agrag.common.data_models.decision import (
-    DecisionSupportInput,
-    DocumentSupportInput,
-    SupportInput,
-)
+from agrag.common.data_models.decision import DocumentSupportInput, SupportInput
 from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     FetchOutcome,
@@ -71,6 +67,23 @@ from agrag.history import ConversationHistory
 from agrag.retrieval import RetrievalSettings
 from agrag.schema.errors import UnknownSchemaNameError
 from agrag.vectordb.base import VectorStore
+
+
+_SUPPORT_REFUSAL_MESSAGES = {
+    "support_not_fetched": "A decision support was not fetched in this session.",
+    "support_not_current": "A decision support cites a superseded passage.",
+    "support_needs_review": "A decision support needs review before it can be cited.",
+    "support_decision_not_active": "A decision support is no longer active.",
+    "support_decision_not_found": "A decision support could not be found.",
+    "support_invalid": "A step result basis does not match its supports.",
+}
+
+
+def _refusal_message(error: str | None) -> str | None:
+    """Return a model-facing message for a support refusal, or None."""
+    if error is None:
+        return None
+    return _SUPPORT_REFUSAL_MESSAGES.get(error)
 
 
 def make_core_tools(  # noqa: PLR0915
@@ -341,8 +354,6 @@ def make_core_tools(  # noqa: PLR0915
         A completed step requires result text that fits the event payload limit.
         Later runs reuse that result instead of repeating the completed work.
         """
-        if not await _support_inputs_are_current(decisions, supports or []):
-            return "A decision support is missing, inactive, or needs review."
         result_seq = None
         if state is StepState.COMPLETED:
             if not result:
@@ -371,12 +382,15 @@ def make_core_tools(  # noqa: PLR0915
                 result_event_seq=result_seq,
                 result_basis=result_basis,
                 supports=supports or [],
-                fetched_evidence=_current_fetches(run_state),
+                fetched_evidence=list(run_state.fetches.values()),
             )
         except Exception as exc:
             run_state.fail_recording(f"set_step {name}: {exc!r}")
             raise RuntimeError(f"Step {name!r} could not be recorded.") from exc
         if not outcome.recorded:
+            message = _refusal_message(outcome.error.value if outcome.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"set_step {name}: {outcome.error}")
             raise RuntimeError(f"Step {name!r} could not be recorded: {outcome.error}.")
         if state is StepState.IN_PROGRESS:
@@ -395,9 +409,7 @@ def make_core_tools(  # noqa: PLR0915
         open_questions: list[str] | None = None,
     ) -> str:
         """Record a decision with typed source and decision supports."""
-        if not await _support_inputs_are_current(decisions, supports):
-            return "A decision support is missing, inactive, or needs review."
-        fetched = _current_fetches(run_state)
+        fetched = list(run_state.fetches.values())
         result = await decisions.record_decision(
             task_name,
             choice_key,
@@ -410,6 +422,9 @@ def make_core_tools(  # noqa: PLR0915
             open_questions=open_questions or [],
         )
         if not result.recorded:
+            message = _refusal_message(result.error.value if result.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"record_decision: {result.error}")
         return result.model_dump_json()
 
@@ -424,9 +439,7 @@ def make_core_tools(  # noqa: PLR0915
         open_questions: list[str] | None = None,
     ) -> str:
         """Replace a decision with a supported conclusion."""
-        if not await _support_inputs_are_current(decisions, supports):
-            return "A decision support is missing, inactive, or needs review."
-        fetched = _current_fetches(run_state)
+        fetched = list(run_state.fetches.values())
         try:
             old_id = UUID(decision_id)
         except ValueError:
@@ -443,6 +456,9 @@ def make_core_tools(  # noqa: PLR0915
             open_questions=open_questions or [],
         )
         if not result.recorded:
+            message = _refusal_message(result.error.value if result.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"supersede_decision: {result.error}")
         return result.model_dump_json()
 
@@ -546,7 +562,11 @@ def make_core_tools(  # noqa: PLR0915
         except ValueError:
             return "decision_id must be a UUID."
         supports = [DocumentSupportInput(evidence_id=item) for item in evidence_ids]
-        fetched = _current_fetches(run_state, evidence_ids)
+        fetched = [
+            run_state.fetches[item]
+            for item in evidence_ids
+            if item in run_state.fetches
+        ]
         outcome = await decisions.reaffirm_decision(
             parsed_id,
             supports,
@@ -554,6 +574,9 @@ def make_core_tools(  # noqa: PLR0915
             explanation=explanation,
         )
         if not outcome.recorded:
+            message = _refusal_message(outcome.error.value if outcome.error else None)
+            if message is not None:
+                return message
             run_state.fail_recording(f"reaffirm_decision: {outcome.error}")
         return outcome.model_dump_json()
 
@@ -588,41 +611,3 @@ def make_core_tools(  # noqa: PLR0915
         reaffirm_decision,
         continue_decision_review,
     ], run_state
-
-
-def _current_fetches(
-    state: RunState, evidence_ids: Sequence[str] | None = None
-) -> list[FetchOutcome]:
-    """Return only complete fetches of current document versions."""
-    ids = evidence_ids if evidence_ids is not None else state.fetched_ids
-    return [
-        state.fetches[item]
-        for item in ids
-        if item in state.fetches
-        and state.fetches[item].status is FetchStatus.OK
-        and state.fetches[item].status_of_version is not None
-        and state.fetches[item].status_of_version.value == "current"
-    ]
-
-
-async def _support_inputs_are_current(
-    decisions: DecisionTraces, supports: Sequence[SupportInput]
-) -> bool:
-    """Reject decision dependencies that are not active and fully current."""
-    for support in supports:
-        if not isinstance(support, DecisionSupportInput):
-            continue
-        try:
-            decision_id = UUID(support.decision_id)
-        except ValueError:
-            return False
-        lookup = await decisions.get_decision(decision_id)
-        decision = lookup.decision
-        if (
-            decision is None
-            or decision.status.value != "active"
-            or decision.review_state.value != "clear"
-            or any(not item.current for item in decision.supports)
-        ):
-            return False
-    return True
