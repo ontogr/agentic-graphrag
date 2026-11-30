@@ -3,6 +3,7 @@
 import asyncio
 import importlib.util
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -20,6 +21,8 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion import extract as extract_module
+from agrag.ingestion import _resolution_maintenance as maintenance_module
+from agrag.ingestion import merge as merge_module
 from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
@@ -39,6 +42,11 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import compute_merge, no_llm_descriptions
 from agrag.ingestion.resolve import resolver as resolver_module
+from agrag.ingestion.resolve.resolver import (
+    ResolutionGroup,
+    ResolutionResult,
+)
+from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.vector_sync import VectorSync
 from tests.integration._backend import build_test_store
@@ -160,6 +168,96 @@ class TestClientEnrichmentWork:
                 {"ids": [str(first.id), str(second.id)]},
             )
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    async def test_client_mode_reevaluate_keeps_deactivation_llm_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Rebuilding a remaining group during reevaluation stays LLM-free."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        schema = _schema(label)
+        first = Entity(
+            id=uuid4(), label=label, name="Ada", properties={"description": "one"}
+        )
+        second = Entity(
+            id=uuid4(), label=label, name="Augusta", properties={"description": "two"}
+        )
+        third = Entity(
+            id=uuid4(), label=label, name="Byron", properties={"description": "three"}
+        )
+        graph = await Graph.open(
+            schema=schema,
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            extractor=_KeywordExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+        )
+
+        async def no_match(*args: Any, **kwargs: Any) -> ResolutionResult:
+            return ResolutionResult(
+                groups=[
+                    ResolutionGroup(entity_indices=[0]),
+                    ResolutionGroup(entity_indices=[1]),
+                ],
+                matches=[],
+                no_match_pairs=[(0, 1)],
+            )
+
+        original_resolve_description = merge_module.resolve_description
+
+        async def require_llm_disabled(*args: Any, **kwargs: Any) -> Any:
+            assert kwargs["llm_enabled"] is False
+            return await original_resolve_description(*args, **kwargs)
+
+        match_at = datetime.now(UTC)
+        try:
+            await store.upsert_nodes(
+                label,
+                [
+                    first.to_node_record(),
+                    second.to_node_record(),
+                    third.to_node_record(),
+                ],
+            )
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=second.id,
+                        comparator="test",
+                        decided_at=match_at,
+                    ),
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=third.id,
+                        comparator="test",
+                        decided_at=match_at,
+                    ),
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second, third],
+                llm_enabled=False,
+            )
+
+            monkeypatch.setattr(maintenance_module, "resolve_among", no_match)
+            monkeypatch.setattr(
+                merge_module, "resolve_description", require_llm_disabled
+            )
+
+            report = await graph.reevaluate([first.id, second.id])
+
+            assert len(report.matches_removed) == 1
+        finally:
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": [str(first.id), str(second.id), str(third.id)]},
+            )
             await store.close()
 
     async def test_uncertain_pair_not_listed_again(self) -> None:

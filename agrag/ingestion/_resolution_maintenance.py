@@ -584,6 +584,7 @@ async def reevaluate(  # noqa: PLR0915
                     schema=schema,
                     tracer=tracer,
                     vector_sync=vector_sync,
+                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(deactivation.resolved_entities)
             matches_removed.append(match_id)
