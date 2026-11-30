@@ -1,5 +1,6 @@
 """Register the MCP tools that list and apply work done by the client's model."""
 
+import asyncio
 from typing import Annotated, Any
 
 from mcp.server import MCPServer
@@ -86,14 +87,18 @@ def register_client_work_tools(
         del ctx
         parsed = parse_kind(kind)
         check_scope()
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
-        default, maximum = _LIMITS[parsed]
-        effective = min(default if limit is None else limit, maximum)
-        batch = await slot.write(
-            lambda graph: graph.list_pending_work(parsed, limit=effective)
-        )
-        return bounded_value(settings.max_response_chars, batch)
+        try:
+            async with asyncio.timeout(settings.request_deadline_seconds):
+                if not await slot.has_schema():
+                    raise ToolError(NO_SCHEMA_MESSAGE)
+                default, maximum = _LIMITS[parsed]
+                effective = min(default if limit is None else limit, maximum)
+                batch = await slot.dry_run(
+                    lambda graph: graph.list_pending_work(parsed, limit=effective)
+                )
+                return bounded_value(settings.max_response_chars, batch)
+        except TimeoutError:
+            raise ToolError("tool operation deadline exceeded") from None
 
     @server.tool(
         annotations=_WRITE,

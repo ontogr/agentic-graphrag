@@ -51,6 +51,9 @@ def extraction_content_version(
     content_hash: str,
     extraction_fingerprint: str | None,
     schema_fingerprint: str | None,
+    *,
+    current_schema_fingerprint: str,
+    prompt_id: str,
 ) -> str:
     """Return the hash of the inputs that determine one extraction item."""
     return fingerprint_of(
@@ -59,6 +62,8 @@ def extraction_content_version(
             "content_hash": content_hash,
             "extraction_fingerprint": extraction_fingerprint,
             "schema_fingerprint": schema_fingerprint,
+            "current_schema_fingerprint": current_schema_fingerprint,
+            "prompt_id": prompt_id,
         }
     )
 
