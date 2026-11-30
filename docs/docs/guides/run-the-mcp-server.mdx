@@ -104,6 +104,20 @@ Some operations return a job ID while work runs in the background. Call `get_job
 
 A job holds the graph write lease while it runs. If the server loses that lease, the job stops and `get_job` reports `failed` with the error `lost the write lease`. A graph write that was already sent to the database can still finish after the job reports `failed`. Check the graph before you run the operation again.
 
+## Give clients the workflow guides
+
+The server sends short instructions when a client connects. They point to `guide`, which returns a workflow guide for a topic. Call `guide` with no topic for the index.
+
+Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`) can list and read the guides from the server. Other clients can install them:
+
+```bash
+agrag-mcp install-skills --project-dir /path/to/your/project
+```
+
+The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files.
+
+`MCP_MAX_RESPONSE_CHARS` also caps a guide. When a guide is too large, the tool returns an error that names smaller reference files. When the guide has no smaller reference, the error points to its resource if the server serves that resource.
+
 ## Tune the limits
 
 The server caps what it returns. A result states when it left items out.
