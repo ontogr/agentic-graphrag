@@ -124,6 +124,11 @@ def _remember(session: Any, key: str, approval: _Approval) -> None:
     session.confirmations[key] = approval
 
 
+def _elicitation_key(ctx: Context[Any, Any]) -> str:
+    """Return the key for one in-flight elicitation request."""
+    return f"elicitation:{ctx.request_id}"
+
+
 async def gate_confirmation(
     ctx: Context[Any, Any],
     *,
@@ -151,7 +156,12 @@ async def gate_confirmation(
     session = session_of(ctx)
     if supports_form_elicitation(ctx):
         _remember(session, approval.digest, approval)
-        return Elicit(f"{operation}\n\n{text}\n\nConfirm this change?", ConfirmAction)
+        _remember(session, _elicitation_key(ctx), approval)
+        return Elicit(
+            f"{operation}\n\n{text}\n\nPreview revision: {approval.digest}\n\n"
+            "Confirm this change?",
+            ConfirmAction,
+        )
     token = secrets.token_urlsafe(24)
     _remember(session, token, approval)
     _remember(session, approval.digest, approval)
@@ -215,7 +225,11 @@ async def run_destructive(
         and isinstance(outcome.data, ConfirmAction)
         and outcome.data.confirm
     ):
-        approval = session.confirmations.get(digest)
+        elicitation_key = _elicitation_key(ctx)
+        approval_key = (
+            elicitation_key if elicitation_key in session.confirmations else digest
+        )
+        approval = session.confirmations.get(approval_key)
         if (
             approval is None
             or approval.revision != revision
@@ -223,7 +237,9 @@ async def run_destructive(
             or approval.expires_at <= time.monotonic()
         ):
             raise ToolError(_INVALID_CONFIRMATION)
-        del session.confirmations[digest]
+        del session.confirmations[approval_key]
+        if session.confirmations.get(digest) is approval:
+            del session.confirmations[digest]
         session.consumed_states[digest] = approval.expires_at
         _prune(session)
         return await bounded_result(deadline, response_limit, apply(revision))
