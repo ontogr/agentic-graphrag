@@ -801,6 +801,7 @@ class TestHistoryRetention:
         assert replayed.decision is not None
         assert replayed.decision.conclusion == ""
 
+    @pytest.mark.neo4j_only
     async def test_decision_citing_an_affected_decision_cannot_escape_redaction(
         self, store: GraphStore, project
     ):
