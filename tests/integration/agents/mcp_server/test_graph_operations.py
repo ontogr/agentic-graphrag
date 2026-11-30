@@ -6,6 +6,7 @@ with get_job.
 """
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -19,6 +20,7 @@ from agrag.common.data_models.candidate_review import CandidateQuery, CandidateR
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.match_blocks import fetch_keep_apart_query
+from agrag.cypher.mcp_jobs import MCP_GRAPH_SCOPE_KEY
 from agrag.cypher.resolution_read import list_matches_query
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
@@ -201,6 +203,7 @@ class TestMcpGraphOperations:
             preview, applied = await confirm(
                 client, "deactivate_match", {"match_id": match_id}
             )
+            job = await finish_job(client, applied["id"])
             rows = await seeded_store.execute_read(
                 list_matches_query(),
                 {
@@ -217,11 +220,12 @@ class TestMcpGraphOperations:
                     "pending_job_id": None,
                 },
             )
-            lifted_preview, _ = await confirm(
+            lifted_preview, lifted = await confirm(
                 client,
                 "allow_match",
                 {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
             )
+            await finish_job(client, lifted["id"])
             remaining = await seeded_store.execute_read(
                 fetch_keep_apart_query(),
                 {
@@ -232,7 +236,7 @@ class TestMcpGraphOperations:
 
         assert "match" in preview["preview"]
         # Both endpoints are left alone, so no resolved entity is rebuilt.
-        assert applied["result"] == []
+        assert job["result"]["result"] == []
         assert [row for row in rows if str(row["id"]) == match_id][0]["active"] is False
         assert blocks
         assert "block" in lifted_preview["preview"]
@@ -244,24 +248,28 @@ class TestMcpGraphOperations:
         """Rejecting and pruning candidates both wait for a token."""
         async with Client(graph_server(seeded_store)) as client:
             record = await seed_candidate(client, seeded_store)
-            _, rejected = await confirm(
+            _, rejected_applied = await confirm(
                 client,
                 "review_candidates",
                 {"keys": [record.key], "action": "reject"},
             )
+            rejected = await finish_job(client, rejected_applied["id"])
             groups = await list_candidates(
                 seeded_store, CandidateQuery(state="rejected")
             )
             replay = await client.call_tool(
                 "review_candidates", {"keys": [record.key], "action": "reject"}
             )
-            _, pruned = await confirm(client, "prune_candidates", {"rejected": True})
+            _, pruned_applied = await confirm(
+                client, "prune_candidates", {"rejected": True}
+            )
+            pruned = await finish_job(client, pruned_applied["id"])
             after = await list_candidates(seeded_store, CandidateQuery(state=None))
 
-        assert rejected["changed"] == [record.key]
+        assert rejected["result"]["changed"] == [record.key]
         assert [group.key for group in groups] == [record.key]
         assert replay.is_error is True
-        assert pruned["deleted"] == 1
+        assert pruned["result"]["deleted"] == 1
         assert after == []
 
     async def test_reject_undoes_an_approved_candidate_group(
@@ -270,17 +278,63 @@ class TestMcpGraphOperations:
         """Rejecting an approved candidate group moves it to rejected."""
         async with Client(graph_server(seeded_store)) as client:
             record = await seed_candidate(client, seeded_store, state="approved")
-            _, rejected = await confirm(
+            _, applied = await confirm(
                 client,
                 "review_candidates",
                 {"keys": [record.key], "action": "reject"},
             )
+            rejected = await finish_job(client, applied["id"])
             groups = await list_candidates(
                 seeded_store, CandidateQuery(state="rejected")
             )
 
-        assert rejected["changed"] == [record.key]
+        assert rejected["result"]["changed"] == [record.key]
         assert [group.key for group in groups] == [record.key]
+
+    @pytest.mark.parametrize(
+        "tool",
+        [
+            "deactivate_match",
+            "allow_match",
+            "review_candidates",
+            "prune_candidates",
+        ],
+    )
+    async def test_quick_writes_are_refused_while_a_job_holds_the_graph_lease(
+        self, seeded_store: GraphStore, tool: str
+    ) -> None:
+        """A quick write waits behind a running job, like the other graph writes."""
+        match_id = await seed_match(seeded_store)
+        arguments = {
+            "deactivate_match": {"match_id": match_id},
+            "allow_match": {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+            "review_candidates": {"keys": ["missing"], "action": "reject"},
+            "prune_candidates": {"rejected": True},
+        }[tool]
+        async with Client(graph_server(seeded_store)) as client:
+            if tool == "review_candidates":
+                record = await seed_candidate(client, seeded_store)
+                arguments = {**arguments, "keys": [record.key]}
+            await seeded_store.execute_write(
+                "MATCH (lock:CutoverJob {document_key: $key}) "
+                "SET lock.status = 'pending', lock.lease_token = $token, "
+                "lock.lease_expires_at = $expires_at",
+                {
+                    "key": MCP_GRAPH_SCOPE_KEY,
+                    "token": str(uuid4()),
+                    "expires_at": int(
+                        (datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000
+                    ),
+                },
+            )
+            preview = await client.call_tool(tool, arguments)
+            token = preview.structured_content["confirmation_token"]
+            applied = await client.call_tool(
+                tool, {**arguments, "confirmation_token": token}
+            )
+
+        assert applied.is_error is True
+        assert "already running" in text_of(applied)
 
     async def test_review_reaches_a_key_below_the_first_page_of_groups(
         self, seeded_store: GraphStore
@@ -314,13 +368,14 @@ class TestMcpGraphOperations:
             {"rows": rows},
         )
         async with Client(graph_server(seeded_store)) as client:
-            _, rejected = await confirm(
+            _, applied = await confirm(
                 client,
                 "review_candidates",
                 {"keys": [quiet.key], "action": "reject"},
             )
+            rejected = await finish_job(client, applied["id"])
 
-        assert rejected["changed"] == [quiet.key]
+        assert rejected["result"]["changed"] == [quiet.key]
 
     async def test_consolidation_approval_applies_to_an_unchanged_graph(
         self, seeded_store: GraphStore

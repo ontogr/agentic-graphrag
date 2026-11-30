@@ -90,11 +90,6 @@ class GraphDestructiveOutcome(BaseModel):
     result: Any = None
     error: str | None = None
     lease_expires_at: int | None = None
-    changed: list[str] | None = None
-    skipped: dict[str, str] | None = None
-    matched: int | None = None
-    deleted: int | None = None
-    applied: bool | None = None
 
 
 def _digest(*parts: str) -> str:
@@ -498,8 +493,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Deactivate one committed match and keep its pair apart, after "
-            "the client confirms the preview."
+            "Deactivate one committed match and keep its pair apart, as a "
+            "background job after the client confirms the preview."
         ),
     )
     async def deactivate_match(  # noqa: PLR0917
@@ -514,11 +509,13 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             return await match_preview(match_id)
 
         async def apply(revision: str) -> Any:
-            async def deactivate(graph: Graph) -> dict[str, Any]:
+            async def deactivate(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 entities = await graph.deactivate_match(match_id)
                 return {"result": [item.model_dump(mode="json") for item in entities]}
 
-            return await verified_write(preview, revision, deactivate)
+            return await confirmed_job(
+                "deactivate_match", "deactivating match", preview, revision, deactivate
+            )
 
         return await run_destructive(
             ctx,
@@ -556,8 +553,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Lift the keep apart block on a pair of entities after the client "
-            "confirms the preview."
+            "Lift the keep apart block on a pair of entities, as a background "
+            "job after the client confirms the preview."
         ),
     )
     async def allow_match(  # noqa: PLR0917
@@ -573,11 +570,13 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             return await block_preview(entity_a_id, entity_b_id)
 
         async def apply(revision: str) -> Any:
-            async def allow(graph: Graph) -> dict[str, Any]:
+            async def allow(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 await graph.allow_match(entity_a_id, entity_b_id)
                 return {"result": {"allowed": True}}
 
-            return await verified_write(preview, revision, allow)
+            return await confirmed_job(
+                "allow_match", "lifting keep apart block", preview, revision, allow
+            )
 
         return await run_destructive(
             ctx,
@@ -615,8 +614,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Approve or reject candidate groups. move approves the groups; "
-            "reject keeps them as suppression records. Requires the server "
+            "Approve or reject candidate groups as a background job. move "
+            "approves the groups; reject keeps them as suppression records. "
+            "Requires the server "
             "scope '*', because a group can rest on documents outside a narrower "
             "scope."
         ),
@@ -634,7 +634,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             return await candidate_preview(keys, action)
 
         async def apply(revision: str) -> Any:
-            async def review(_graph: Graph) -> dict[str, Any]:
+            async def review(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 rows = await candidate_rows(keys, action)
                 if action == "move":
                     outcome = await move_candidates(store, rows, to_state="approved")
@@ -644,7 +644,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
                     )
                 return outcome.model_dump(mode="json")
 
-            return await verified_write(preview, revision, review)
+            return await confirmed_job(
+                "review_candidates", "reviewing candidates", preview, revision, review
+            )
 
         return await run_destructive(
             ctx,
@@ -686,8 +688,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Delete candidate groups that match a prune criterion after the "
-            "client confirms the dry run."
+            "Delete candidate groups that match a prune criterion, as a "
+            "background job after the client confirms the dry run."
         ),
     )
     async def prune_candidates(  # noqa: PLR0917
@@ -706,7 +708,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             )
 
         async def apply(revision: str) -> Any:
-            async def prune(_graph: Graph) -> dict[str, Any]:
+            async def prune(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 report = await prune_candidate_groups(
                     store,
                     rejected=rejected,
@@ -716,7 +718,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
                 )
                 return report.model_dump(mode="json")
 
-            return await verified_write(preview, revision, prune)
+            return await confirmed_job(
+                "prune_candidates", "pruning candidates", preview, revision, prune
+            )
 
         return await run_destructive(
             ctx,
