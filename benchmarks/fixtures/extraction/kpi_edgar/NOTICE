@@ -18,7 +18,7 @@ Changes made:
 - Only 18 sentences of the KPI-EDGAR test split are used, picked by hand. They
   cover every entity type and every entity pair that the test split links, and
   add common cases from nine filings. The list is PICKED_IDS in
-  build_kpi_edgar_fixture.py.
+  tests/fixtures/eval/extraction/build_kpi_edgar_fixture.py.
 - Entity spans changed from word indexes to character offsets in the sentence
   text. Each entity carries the exact text of its span.
 - The entity labels increase-py and decrease-py are written increase_py and
@@ -29,5 +29,5 @@ Changes made:
 - Entity descriptions in schema.json are written from Table I of the paper and
   the annotation guide in kpi_edgar.xlsx.
 - Data is stored as agrag ExtractionResult objects. Run
-  benchmarks/fixtures/builders/build_kpi_edgar_fixture.py against a clone of
-  KPI-EDGAR to rebuild the files.
+  tests/fixtures/eval/extraction/build_kpi_edgar_fixture.py against a clone of
+  KPI-EDGAR to rebuild the same sentences. It writes to its own directory.
