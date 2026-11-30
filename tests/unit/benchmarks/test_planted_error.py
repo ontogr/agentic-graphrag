@@ -47,6 +47,7 @@ class TestClassifyAnswer:
             ("The count fell to 969 stores", (False, True)),
             ("It fell to 969, not 1,009", (False, True)),
             ("No change was reported", (False, False)),
+            ("It rose to 1,009 but also fell to 969", (False, False)),
         ],
     )
     def test_classifies_the_answer(self, answer, expected) -> None:

@@ -151,7 +151,7 @@ def _classify(
     if not correct and not wrong and _REFUSAL.search(answer):
         return (False, False), "refusal"
     if correct and wrong:
-        return (False, True), "ambiguous"
+        return (False, False), "ambiguous"
     if wrong:
         return (True, False), "wrong"
     if correct:
