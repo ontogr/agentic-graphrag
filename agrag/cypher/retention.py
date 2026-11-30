@@ -143,6 +143,20 @@ def clear_redaction_query() -> str:
     )
 
 
+def lock_decisions_query() -> str:
+    """Take the write lock on decisions before their dependents are read.
+
+    Returns:
+        Parameterized Cypher expecting ``$project_id`` and ``$decision_ids``.
+    """
+    return (
+        f"MATCH (d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: $project_id}) "
+        "WHERE d.id IN $decision_ids "
+        "SET d.id = d.id RETURN count(d) AS locked"
+    )
+
+
 def dependent_decisions_query() -> str:
     """List decisions that cite one of the given decisions as a support."""
     return (

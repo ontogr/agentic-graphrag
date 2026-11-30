@@ -509,8 +509,9 @@ def claim_request_query() -> str:
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$request_id``, ``$id``,
         ``$operation`` and ``$payload_sha256``. Returns the stored digest,
-        ``result_json`` (null when this call created the claim), and whether the
-        linked event or decision has been redacted.
+        ``result_json`` (null when this call created the claim), the linked
+        event's ``redacted_at`` (null when it is not redacted), and whether the
+        linked decision has been redacted.
     """
     return (
         f"MERGE (r:{_REQUEST} "
@@ -524,7 +525,7 @@ def claim_request_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: r.decision_id}}) "
         "RETURN r.payload_sha256 AS payload_sha256, r.result_json AS result_json, "
         "r.task_id AS task_id, "
-        "e.redacted_at IS NOT NULL AS event_redacted, "
+        "e.redacted_at AS event_redacted_at, "
         "d.redacted_at IS NOT NULL AS decision_redacted"
     )
 
