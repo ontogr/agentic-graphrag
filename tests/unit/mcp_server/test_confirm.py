@@ -168,3 +168,44 @@ class TestConfirmationStateLifetime:
 
         assert len(session.consumed_states) <= confirm_module._MAX_CONSUMED_STATES
         assert all(expiry > clock.now for expiry in session.consumed_states.values())
+
+
+class TestElicitationBinding:
+    """Approvals apply only to the request and arguments originally shown."""
+
+    @pytest.mark.parametrize("same_request", [True, False])
+    async def test_rejects_approval_for_another_prompt(
+        self, same_request: bool
+    ) -> None:
+        """Refuse an answer for a different request or call arguments."""
+        session = _session()
+        first = _context(session)
+        second = _context(session)
+        if not same_request:
+            second.request_id = "another-request"
+
+        async def preview() -> tuple[str, str]:
+            return await _preview("same-revision")
+
+        await gate_confirmation(
+            first,
+            operation=_OPERATION,
+            arguments={"task_name": "one"},
+            scope=_SCOPE,
+            preview=preview,
+            confirmation_token=None,
+        )
+        arguments = {"task_name": "two"} if same_request else {"task_name": "one"}
+        with pytest.raises(ToolError, match="confirmation is invalid"):
+            await run_destructive(
+                second,
+                _accepted(),
+                operation=_OPERATION,
+                arguments=arguments,
+                scope=_SCOPE,
+                preview=preview,
+                confirmation_token=None,
+                deadline=5.0,
+                response_limit=4000,
+                apply=_apply,
+            )
