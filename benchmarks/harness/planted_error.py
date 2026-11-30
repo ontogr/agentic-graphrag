@@ -7,6 +7,7 @@ serve the same corpus, so the only difference is the decision.
 
 import asyncio
 import re
+import shutil
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +47,7 @@ from benchmarks.harness.runner import (
     RunRefusedError,
     ingest_corpus,
 )
-from benchmarks.harness.usage import start_tracing
+from benchmarks.harness.usage import start_tracing, summarize
 from benchmarks.models import BenchmarkQuestion, CorpusManifest, Mode, canonical_sha256
 from benchmarks.systems.base import AgentFailureError, SystemAdapter
 
@@ -496,8 +497,7 @@ async def run_planted_error(  # noqa: PLR0917
 
     now = datetime.now(UTC)
     run_id = f"{now:%Y%m%dT%H%M%SZ}-{name}-{mode}-{env.system_name}-{uuid4().hex[:6]}"
-    base = env.results_dir if not env.code.git_dirty else env.reports_dir
-    work_dir = base / mode / run_id
+    work_dir = env.reports_dir / mode / run_id
     tracing = start_tracing(work_dir / TRACE_NAME)
     ctx = RunContext(options, env, tracing)
     corpus = manifest.corpora[0]
@@ -550,6 +550,13 @@ async def run_planted_error(  # noqa: PLR0917
         await serving.release()
         env.services.stop(corpus.service)
         tracing.close()
+
+    summary = summarize(tracing.memory.get_finished_spans())
+    if not env.code.git_dirty and summary.usage_complete:
+        destination = env.results_dir / mode / run_id
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(work_dir), str(destination))
+        work_dir = destination
 
     upstream = dict(full.upstream)
     if fixture is not None:

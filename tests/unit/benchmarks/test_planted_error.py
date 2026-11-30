@@ -28,6 +28,7 @@ from tests.unit.benchmarks.fakes import (
     DOMAIN,
     Behaviour,
     FakeSystem,
+    llm_span,
     make_environment,
 )
 
@@ -237,3 +238,42 @@ class TestPlantedRunner:
         assert written.cap.llm_calls == 1000
         assert len(set(planted)) == 1
         assert record.dataset.n_questions == 1
+
+    async def test_incomplete_usage_writes_to_reports(self, tmp_path, monkeypatch):
+        """A run with missing token counts stays in reports."""
+        behaviour = Behaviour()
+        env, _ = make_environment(tmp_path, behaviour)
+        original = env.make_system
+
+        def system_with_missing_usage(context):
+            llm_span(context.tracer, prompt=None)
+            return original(context)
+
+        env.make_system = system_with_missing_usage
+
+        async def fake_plant(store, *, project_id, case, query):
+            return uuid4()
+
+        async def fake_seed(store, *, project_id, case, query):
+            return 1
+
+        monkeypatch.setattr(planted_error, "plant_wrong_decision", fake_plant)
+        monkeypatch.setattr(planted_error, "seed_project", fake_seed)
+        case = PlantedCase(
+            question_id="q11",
+            correct_value="969",
+            wrong_value="1009",
+            conclusion="1009",
+            rationale="wrong",
+        )
+        _, path = await run_planted_error(
+            "planted",
+            DOMAIN,
+            "lite",
+            [case],
+            RunOptions(max_llm_calls=1000, max_tokens=100_000),
+            env,
+            repeats=1,
+        )
+        assert path.is_relative_to(tmp_path / "reports")
+        assert not (tmp_path / "results").exists()
