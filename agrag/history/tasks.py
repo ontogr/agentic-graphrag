@@ -576,10 +576,13 @@ class ConversationHistory:
         if task is None:
             return TaskLookup(found=False)
         params = {"project_id": self._project_id, "task_id": str(task.id)}
-        count_rows = await self._store.execute_read(step_state_counts_query(), params)
+        count_rows = await self._store.execute_read(
+            step_state_counts_query(), {**params, **scope_parameters(self._scope)}
+        )
         counts = {StepState(row["state"]): int(row["count"]) for row in count_rows}
         page_rows = await self._store.execute_read(
-            step_page_query(), {**params, "limit": STEP_VIEW_LIMIT}
+            step_page_query(),
+            {**params, "limit": STEP_VIEW_LIMIT, **scope_parameters(self._scope)},
         )
         steps = [
             StepSummary.model_validate(
@@ -667,6 +670,7 @@ class ConversationHistory:
                 "state": state.value,
                 "after_name": after_name,
                 "limit": size + 1,
+                **scope_parameters(self._scope),
             },
         )
         steps = [
