@@ -1208,6 +1208,7 @@ class TestClientWorkTools:
         assert result.is_error is True
         text = " ".join(str(block.text) for block in result.content if block)
         assert "20" in text
+
     async def test_delete_task_token_does_not_delete_a_recreated_task(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
