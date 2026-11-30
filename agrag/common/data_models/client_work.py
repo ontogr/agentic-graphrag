@@ -121,12 +121,14 @@ class WorkResultError(BaseModel):
 class SubmitOutcome(BaseModel):
     """The outcome of one submission.
 
+    Check ``accepted`` and ``errors`` and resubmit refused items. Both can be
+    non-empty when an item becomes stale after earlier items were applied.
+
     Attributes:
         job_id: The write job that applies accepted results, or ``None`` when
             nothing was accepted or the graph applied the work directly.
         accepted: How many results passed validation and changed the graph.
-        errors: One entry per refused result. A non-empty list means no result
-            in the submission was applied.
+        errors: One entry per refused result.
     """
 
     job_id: str | None = None
