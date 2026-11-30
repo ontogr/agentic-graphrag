@@ -33,7 +33,7 @@ from agrag.common.data_models.task import (
     TaskLookup,
 )
 from agrag.common.data_models.write_result import WriteErrorCode
-from agrag.decisions import DecisionTraces
+from agrag.decisions import DecisionTraces, decision_revision
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history.retention import HistoryRetention, event_revision
@@ -320,11 +320,10 @@ def register_write_tools(  # noqa: PLR0915
         """Describe the decision to reject and bind approval to its state."""
         lookup = await decisions.get_decision(decision_id)
         state = lookup.model_dump(mode="json")
-        revision = json.dumps(state, sort_keys=True, separators=(",", ":"), default=str)
         status = (state.get("decision") or {}).get("status") or "not found"
         return (
             f"Reject decision {decision_id}: {reason}. Current status: {status}.",
-            revision,
+            decision_revision(lookup),
         )
 
     async def reject_decision_gate(
@@ -364,9 +363,12 @@ def register_write_tools(  # noqa: PLR0915
         """Reject a decision after the client confirms the change."""
         _require_writable(settings)
 
-        async def apply(_revision: str) -> RejectDecisionResult:
+        async def apply(revision: str) -> RejectDecisionResult:
             return await decisions.reject_decision(
-                decision_id, reason, request_id=request_id
+                decision_id,
+                reason,
+                request_id=request_id,
+                expected_revision=revision,
             )
 
         return await run_destructive(
