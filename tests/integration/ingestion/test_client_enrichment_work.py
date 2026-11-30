@@ -50,7 +50,8 @@ from agrag.ingestion.resolve.resolver import (
 from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.vector_sync import VectorSync
-from tests.integration._backend import build_test_store
+from agrag.schema.errors import StaleSchemaError
+from tests.integration._backend import build_test_store, isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.ingestion.test_schema_change_update import (
     _document,
@@ -1309,6 +1310,56 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
+
+    async def test_stale_graph_refuses_client_match_verdict(self) -> None:
+        """A replaced schema prevents a client verdict from writing a match."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            schema = _schema(label)
+            ada = Entity(id=uuid4(), label=label, name="Ada")
+            grace = Entity(id=uuid4(), label=label, name="Grace")
+            graph = await Graph.open(
+                schema=schema,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extractor=_KeywordExtractor({}),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            )
+            await store.upsert_nodes(
+                label, [ada.to_node_record(), grace.to_node_record()]
+            )
+            await store_unverified_matches(
+                store, [UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9)]
+            )
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=5
+            )
+            item = batch.items[0]
+            await Graph.open(
+                schema=_schema(label + "_changed"),
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extractor=_KeywordExtractor({}),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+                replace_schema=True,
+            )
+            with pytest.raises(StaleSchemaError):
+                await graph.submit_work_results(
+                    PendingWorkKind.MATCH_VERIFICATION,
+                    [
+                        WorkResult(
+                            item_id=item.item_id,
+                            content_version=item.content_version,
+                            output={"verdict": "match", "reasoning": "same person"},
+                        )
+                    ],
+                )
+            rows = await store.execute_read(
+                "MATCH (a)-[m:MATCHES]->(b) WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN count(m) AS matches",
+                {"ids": [str(ada.id), str(grace.id)]},
+            )
+            assert rows[0]["matches"] == 0
 
     async def test_graph_applies_a_client_match_verdict(self) -> None:
         """A submitted verdict is applied through the graph and counted once."""

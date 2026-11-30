@@ -1810,6 +1810,7 @@ class Graph:
                 )
         if errors:
             return SubmitOutcome(errors=errors)
+        await self._require_current_schema()
         accepted = 0
         for result in results:
             outcome = await apply_enrichment_item(
