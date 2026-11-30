@@ -1,13 +1,14 @@
 """Integration tests for client match, description and report work."""
 
+import asyncio
 import importlib.util
 from collections.abc import Sequence
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.client_enrichment import UnverifiedPair
+from agrag.common.data_models.client_enrichment import ItemOutcome, UnverifiedPair
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -19,6 +20,7 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion import extract as extract_module
+from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
     list_pending_communities,
@@ -395,6 +397,107 @@ class TestClientEnrichmentWork:
             assert len(await list_pending_matches(store, limit=10)) == 1
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
+            await store.close()
+
+    @pytest.mark.parametrize("first_answer", ["no_match", "match"])
+    async def test_concurrent_match_and_no_match_write_only_one_answer(  # noqa: PLR0915
+        self, first_answer: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Concurrent answers serialize their graph write and pair close."""
+        store = build_test_store()
+        await store.connect()
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        first = Entity(id=uuid4(), label=label, name="Ada")
+        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
+        schema = _schema(label)
+        entered_write = asyncio.Event()
+        release_write = asyncio.Event()
+        original_match_write = matches_module.write_matches_and_rebuild
+
+        async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
+            entered_write.set()
+            await release_write.wait()
+            return await original_match_write(*args, **kwargs)
+
+        try:
+            await store.upsert_nodes(
+                label, [first.to_node_record(), second.to_node_record()]
+            )
+            await store_unverified_matches(
+                store,
+                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+            )
+            items = await list_pending_matches(store, limit=10)
+            assert len(items) == 1
+            item = items[0]
+            if first_answer == "no_match":
+                monkeypatch.setattr(
+                    matches_module, "write_matches_and_rebuild", pause_match_write
+                )
+                delayed_verdict = "match"
+                early_verdict = "no_match"
+            else:
+                original_run_in_transaction = store.run_in_transaction
+
+                async def pause_no_match_transaction(work: Any) -> Any:
+                    if work.__name__ == "write_no_match":
+                        entered_write.set()
+                        await release_write.wait()
+                    return await original_run_in_transaction(work)
+
+                monkeypatch.setattr(
+                    store, "run_in_transaction", pause_no_match_transaction
+                )
+                delayed_verdict = "no_match"
+                early_verdict = "match"
+
+            async def apply(verdict: str) -> ItemOutcome:
+                return await apply_match_verdict(
+                    store,
+                    item_id=item["item_id"],
+                    content_version=item["content_version"],
+                    output={"verdict": verdict, "reasoning": verdict},
+                    schema=schema,
+                )
+
+            async with asyncio.timeout(20):
+                delayed = asyncio.create_task(apply(delayed_verdict))
+                await entered_write.wait()
+                early = await apply(early_verdict)
+                release_write.set()
+                late = await delayed
+
+            assert sorted([early["status"].value, late["status"].value]) == [
+                "applied",
+                "stale",
+            ]
+            assert (
+                sum(outcome["status"].value == "applied" for outcome in (early, late))
+                == 1
+            )
+            match_rows = await store.execute_read(
+                "MATCH (a)-[m:MATCHES]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN count(m) AS matches",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            block_rows = await store.execute_read(
+                "MATCH (a)-[block:KEEP_APART]->(b) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN count(block) AS blocks",
+                {"ids": [str(first.id), str(second.id)]},
+            )
+            assert match_rows[0]["matches"] + block_rows[0]["blocks"] == 1
+        finally:
+            release_write.set()
+            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
+            await store.execute_write(
+                "MATCH (n:ResolvedEntity) "
+                "WHERE any(member_id IN n.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE n",
+                {"ids": [str(first.id), str(second.id)]},
+            )
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
 

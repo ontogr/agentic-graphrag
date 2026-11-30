@@ -6,7 +6,7 @@ sidebar_label: write_matches_and_rebuild
 # `agrag.ingestion.resolved_entities.write_matches_and_rebuild` \{#agrag-ingestion-resolved_entities-write_matches_and_rebuild}
 
 ```python
-write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = (), llm_enabled:bool = True) -> RebuildResult
+write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], pending_job_id:str | None = None, deferred:DeferredWrites | None = None, tracer:Tracer | None = None, vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = (), llm_enabled:bool = True, pending_pair_id:str | None = None) -> RebuildResult
 ```
 
 Persist admitted matches and rebuild each component they change.
@@ -37,6 +37,8 @@ the job's lock.
   the admission check runs.
 - **llm_enabled** (<code>bool</code>) – Whether a model may summarize the derived entity's
   description. False keeps this operation LLM-free.
+- **pending_pair_id** (<code>str | None</code>) – Client-verification pair to check and close in the
+  match write transaction.
 
 **Returns:**
 

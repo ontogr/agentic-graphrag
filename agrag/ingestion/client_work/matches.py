@@ -14,6 +14,7 @@ from agrag.common.data_models.client_enrichment import (
     UnverifiedPair,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.common.fingerprint import fingerprint_of
 from agrag.common.graph_rows import node_properties
 from agrag.cypher.client_enrichment import (
@@ -23,12 +24,19 @@ from agrag.cypher.client_enrichment import (
     write_unverified_matches_query,
 )
 from agrag.cypher.entities import load_chunks_by_id_query
-from agrag.graphdb.base import GraphStore
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
-from agrag.ingestion.match_blocks import write_model_blocks
+from agrag.ingestion.match_blocks import (
+    acquire_match_write_lock,
+    write_keep_apart_blocks,
+)
 from agrag.ingestion.resolve.candidate_source import fetch_persisted_neighbors
 from agrag.ingestion.resolve.resolution import SYSTEM_RELATION_TYPES
-from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
+from agrag.ingestion.resolved_entities import (
+    MatchDecision,
+    _PendingPairNoLongerPendingError,
+    write_matches_and_rebuild,
+)
 
 
 class MatchResult(BaseModel):
@@ -211,7 +219,7 @@ async def list_pending_matches(
     return items
 
 
-async def apply_match_verdict(  # noqa: PLR0911
+async def apply_match_verdict(  # noqa: PLR0911, PLR0912
     graph_store: GraphStore,
     *,
     item_id: str,
@@ -281,30 +289,70 @@ async def apply_match_verdict(  # noqa: PLR0911
         ]
         if len(member_list) != 2:
             return _outcome(item_id, ItemStatus.STALE, "an endpoint no longer exists")
-        written = await write_matches_and_rebuild(
-            [
-                MatchDecision(
-                    entity_a_id=a_id,
-                    entity_b_id=b_id,
-                    comparator="client",
-                    reasoning=result.reasoning,
-                    similarity=similarity,
-                    decided_at=datetime.now(UTC),
-                )
-            ],
-            graph_store=graph_store,
-            schema=schema,
-            members=member_list,
-            llm_enabled=False,
-        )
+        try:
+            written = await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=a_id,
+                        entity_b_id=b_id,
+                        comparator="client",
+                        reasoning=result.reasoning,
+                        similarity=similarity,
+                        decided_at=datetime.now(UTC),
+                    )
+                ],
+                graph_store=graph_store,
+                schema=schema,
+                members=member_list,
+                llm_enabled=False,
+                pending_pair_id=str(pair_id),
+            )
+        except _PendingPairNoLongerPendingError:
+            return _outcome(
+                item_id, ItemStatus.STALE, "the pair was checked concurrently"
+            )
         if written.refused_decisions:
             return _outcome(
                 item_id,
                 ItemStatus.FAILED,
                 "the match would join entities kept apart",
             )
-    elif result.verdict == "no_match":
-        await write_model_blocks(graph_store, [(a_id, b_id)])
+        return _outcome(item_id, ItemStatus.APPLIED)
+    if result.verdict == "no_match":
+
+        async def write_no_match(transaction: GraphStoreTransaction) -> bool:
+            await acquire_match_write_lock(transaction)
+            pending_rows = await transaction.execute_read(
+                unverified_match_by_id_query(), {"pair_id": str(pair_id)}
+            )
+            if not pending_rows or pending_rows[0]["state"] != "pending":
+                raise _PendingPairNoLongerPendingError
+            await write_keep_apart_blocks(
+                transaction,
+                [(a_id, b_id)],
+                source=BlockSource.MODEL,
+                pending_job_id=None,
+            )
+            updated = await transaction.execute_write(
+                set_unverified_match_state_query(),
+                {
+                    "pair_id": str(pair_id),
+                    "verdict": result.verdict,
+                    "reasoning": result.reasoning,
+                    "checked_at": datetime.now(UTC).isoformat(),
+                },
+            )
+            if not updated or not updated[0].get("updated"):
+                raise _PendingPairNoLongerPendingError
+            return True
+
+        try:
+            await graph_store.run_in_transaction(write_no_match)
+        except _PendingPairNoLongerPendingError:
+            return _outcome(
+                item_id, ItemStatus.STALE, "the pair was checked concurrently"
+            )
+        return _outcome(item_id, ItemStatus.APPLIED)
 
     updated = await graph_store.execute_write(
         set_unverified_match_state_query(),

@@ -25,6 +25,10 @@ from agrag.common.data_models.resolved_entity import (
     ResolvedEntity,
 )
 from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.client_enrichment import (
+    set_unverified_match_state_query,
+    unverified_match_by_id_query,
+)
 from agrag.cypher.match_blocks import list_keep_apart_query
 from agrag.cypher.resolution_read import (
     fetch_active_match_neighbors_query,
@@ -150,6 +154,10 @@ class MatchDecision(BaseModel):
     decided_at: datetime
     similarity: float | None = None
     batch_id: UUID | None = None
+
+
+class _PendingPairNoLongerPendingError(Exception):
+    """The client pair was closed before its match write acquired the lock."""
 
 
 MatchComponent = tuple[list[MatchDecision], list[Entity]]
@@ -319,6 +327,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
     llm_enabled: bool = True,
+    pending_pair_id: str | None = None,
 ) -> RebuildResult:
     """Persist admitted matches and rebuild each component they change.
 
@@ -347,6 +356,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             the admission check runs.
         llm_enabled: Whether a model may summarize the derived entity's
             description. False keeps this operation LLM-free.
+        pending_pair_id: Client-verification pair to check and close in the
+            match write transaction.
 
     Returns:
         The rebuilt resolved entities, the derived ids replaced, and the
@@ -377,10 +388,16 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
 
     decided_at = max(decision.decided_at for decision in decisions)
 
-    async def prepare(
+    async def prepare(  # noqa: PLR0912
         transaction: GraphStoreTransaction, staged: DeferredWrites | None
     ) -> tuple[list[list[Entity]], list[MatchDecision]]:
         await acquire_match_write_lock(transaction)
+        if pending_pair_id is not None:
+            pending_rows = await transaction.execute_read(
+                unverified_match_by_id_query(), {"pair_id": pending_pair_id}
+            )
+            if not pending_rows or pending_rows[0]["state"] != "pending":
+                raise _PendingPairNoLongerPendingError
         if model_blocks:
             await write_keep_apart_blocks(
                 transaction,
@@ -423,6 +440,19 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             blocked_partners=blocked_partners,
             digit_tokens=digit_tokens,
         )
+        if pending_pair_id is not None and admitted:
+            decision = admitted[0]
+            close_rows = await transaction.execute_write(
+                set_unverified_match_state_query(),
+                {
+                    "pair_id": pending_pair_id,
+                    "verdict": "match",
+                    "reasoning": decision.reasoning,
+                    "checked_at": decision.decided_at.isoformat(),
+                },
+            )
+            if not close_rows or not close_rows[0].get("updated"):
+                raise _PendingPairNoLongerPendingError
         for decision in admitted:
             first_id, second_id = sorted(
                 (decision.entity_a_id, decision.entity_b_id), key=str
