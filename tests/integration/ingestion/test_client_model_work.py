@@ -397,6 +397,15 @@ class TestClientModelWork:
         result = await graph.update(key, text=text, force=True)
         assert result.no_op is False
         assert "Ada" in await _names(env)
+        states = await _states(env)
+        assert len(states) == 1
+        assert states[0]["state"] == "applied"
+        assert states[0]["client_result"] is not None
+        await graph.update(key, text=text, force=True)
+        states = await _states(env)
+        assert len(states) == 1
+        assert states[0]["state"] == "applied"
+        assert "Ada" in await _names(env)
 
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""

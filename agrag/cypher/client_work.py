@@ -92,7 +92,10 @@ def chunk_client_results_query() -> str:
         f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         f"WHERE p.invalid_at IS NULL AND {pending_filter_clause('p')} "
         f"AND {pending_filter_clause('c')} AND c.client_result IS NOT NULL "
-        "RETURN c.id AS chunk_id, c.client_result AS client_result"
+        "RETURN c.id AS chunk_id, c.content_hash AS content_hash, "
+        "c.client_result AS client_result, c.client_model AS client_model, "
+        "c.client_prompt AS client_prompt, c.llm_rank_group AS rank_group, "
+        "c.llm_rank_score AS rank_score, c.local_result AS local_result"
     )
 
 

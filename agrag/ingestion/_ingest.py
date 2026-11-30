@@ -21,6 +21,7 @@ from agrag.chunking import Chunker
 from agrag.chunking.chunker import ChunkedDocument, ChunkPlacement
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.client_work import ChunkLlmWork
 from agrag.common.data_models.document import (
     Document,
     SourceFormat,
@@ -1140,6 +1141,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         chunks = [chunk for cd in chunked for chunk in cd.chunks]
         placements = _placements_of(chunked)
         client_results: dict[UUID, ExtractionResult] = {}
+        client_work: dict[UUID, ChunkLlmWork] = {}
         if in_place and found is not None and extraction_settings.client_work:
             rows = await graph_store.execute_read(
                 chunk_client_results_query(),
@@ -1148,11 +1150,21 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             for row in rows:
                 chunk_id = UUID(str(row["chunk_id"]))
                 chunk = next((item for item in chunks if item.id == chunk_id), None)
-                if chunk is not None:
+                if chunk is not None and row["content_hash"] == chunk.content_hash:
                     reply = ExtractionReply.model_validate(
                         json.loads(row["client_result"])
                     )
                     client_results[chunk_id] = convert_reply(reply, chunk, schema)
+                    client_work[chunk_id] = ChunkLlmWork(
+                        chunk_id=chunk_id,
+                        state="applied",
+                        rank_group=row["rank_group"],
+                        rank_score=row["rank_score"],
+                        local_result=row["local_result"],
+                        client_result=row["client_result"],
+                        client_model=row["client_model"],
+                        client_prompt=row["client_prompt"],
+                    )
         extracted = await extract_chunks(
             chunks,
             start_index=0,
@@ -1162,6 +1174,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             settings=extraction_settings,
             llm_extractor=llm_extractor,
             client_results=client_results,
+            client_work=client_work,
             tracer=tracer,
         )
         entities = extracted.entities
