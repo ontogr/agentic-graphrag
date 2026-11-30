@@ -2,8 +2,10 @@
 
 Each tool asks the client to confirm before it changes anything. The preview
 returns the state it would change, with a revision that names that state. The
-approved change runs as a background job. The job reads the revision again
-after it holds the write lease, and it refuses to act if the state changed.
+approved change runs as a background job. The job rechecks the revision after
+it holds the write lease, and it refuses to act if the state changed. The
+recheck does not stop writers that bypass the lease, such as another process
+that opens the graph, so those writers must be paused while a job runs.
 """
 
 import hashlib
@@ -369,6 +371,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Remove a document from the graph, as a background job. purge also "
             "deletes every stored version and its evidence."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def delete_document(  # noqa: PLR0917
@@ -495,6 +499,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Deactivate one committed match and keep its pair apart, as a "
             "background job after the client confirms the preview."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def deactivate_match(  # noqa: PLR0917
@@ -555,6 +561,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Lift the keep apart block on a pair of entities, as a background "
             "job after the client confirms the preview."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def allow_match(  # noqa: PLR0917
@@ -619,6 +627,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             "Requires the server "
             "scope '*', because a group can rest on documents outside a narrower "
             "scope."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def review_candidates(  # noqa: PLR0917
@@ -690,6 +700,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Delete candidate groups that match a prune criterion, as a "
             "background job after the client confirms the dry run."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def prune_candidates(  # noqa: PLR0917
@@ -760,6 +772,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Convert approved candidates under an applied patch, as a "
             "background job. Pass the patch returned by get_candidate_patch."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def convert_candidates(  # noqa: PLR0917
@@ -819,6 +833,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Recompute and write entity communities from the current schema, "
             "as a background job. Prior communities are replaced."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def apply_communities(  # noqa: PLR0917
@@ -873,6 +889,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Consolidate matching entities into resolved groups, as a "
             "background job. The preview runs the same check without writing."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def consolidate_entities(  # noqa: PLR0917
@@ -929,6 +947,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Reevaluate matches among the given entities, as a background "
             "job. Only that set of entities is compared or changed."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def reevaluate_matches(  # noqa: PLR0917
@@ -987,6 +1007,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Delete stored vectors whose graph nodes no longer exist, as a "
             "background job. The graph must use an external vector store."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def prune_vectors(  # noqa: PLR0917
@@ -1043,6 +1065,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         description=(
             "Publish an approved schema patch and convert its candidates, as "
             "a background job. Pass the patch returned by get_candidate_patch."
+            " Pause other graph writers until the job finishes; a change they "
+            "make after the preview is not caught by the approval check."
         ),
     )
     async def apply_schema_patch(  # noqa: PLR0917

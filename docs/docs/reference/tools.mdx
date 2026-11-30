@@ -116,11 +116,11 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
 | `replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |
 | `apply_schema_patch` | Graph destructive | No, MCP only | Publishes an approved schema patch and converts its candidates. Asks for confirmation. Runs as a job. |
-| `review_candidates` | Graph destructive | No, MCP only | Moves candidate groups to approved, or rejects them. Asks for confirmation. |
+| `review_candidates` | Graph destructive | No, MCP only | Moves candidate groups to approved, or rejects them. Asks for confirmation. Runs as a job. Requires scope `*`. |
 | `convert_candidates` | Graph destructive | No, MCP only | Converts approved candidates under a patch. Asks for confirmation. Runs as a job. |
-| `prune_candidates` | Graph destructive | No, MCP only | Deletes candidate groups that match a criterion. The first call is a dry run. Asks for confirmation. |
-| `deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. |
-| `allow_match` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. |
+| `prune_candidates` | Graph destructive | No, MCP only | Deletes candidate groups that match a criterion. The first call is a dry run. Asks for confirmation. Runs as a job. |
+| `deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. Runs as a job. |
+| `allow_match` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. Runs as a job. |
 | `consolidate_entities` | Graph destructive | No, MCP only | Merges matching entities into resolved groups. The first call is a dry run. Asks for confirmation. Runs as a job. |
 | `reevaluate_matches` | Graph destructive | No, MCP only | Reevaluates matches among the given entities. Asks for confirmation. Runs as a job. |
 | `apply_communities` | Graph destructive | No, MCP only | Recomputes and writes communities, replacing the stored ones. Asks for confirmation. Runs as a job. |

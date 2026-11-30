@@ -98,6 +98,8 @@ Document scope applies to evidence reads, and to history and decision reads. A t
 
 `reject_decision`, `redact_event`, `delete_task`, and every graph destructive tool preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
 
+The approval check covers writes that go through the server. A process that writes to the graph directly, outside the server, is not stopped and can change the graph after the preview. Pause those writers until the job finishes.
+
 ## Follow a job
 
 Some operations return a job ID while work runs in the background. Call `get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Use `cancel_job` to request cancellation at the next safe point.
