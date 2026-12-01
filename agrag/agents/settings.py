@@ -99,8 +99,8 @@ class AgentSettings(BaseSettings):
             Env: ``AGENT_MAX_TOOL_CALLS``.
         max_result_characters: Maximum text returned by one evidence fetch.
             Env: ``AGENT_MAX_RESULT_CHARACTERS``.
-        request_deadline_seconds: Timeout in seconds for one evidence tool
-            call. Env: ``AGENT_REQUEST_DEADLINE_SECONDS``.
+        request_deadline_seconds: Timeout in seconds for each store read an evidence
+            tool makes. Env: ``AGENT_REQUEST_DEADLINE_SECONDS``.
 
     Env prefix: ``AGENT_``.
     """

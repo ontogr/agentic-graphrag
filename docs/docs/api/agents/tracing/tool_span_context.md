@@ -27,6 +27,4 @@ raising tool records its exception once.
 
 **Returns:**
 
-- <code>AbstractContextManager\[Any\]</code> – A context making the tool's `TOOL` span current, or a no-op context
-- <code>AbstractContextManager\[Any\]</code> – when there is no OpenInference handler, which is the case whenever
-- <code>AbstractContextManager\[Any\]</code> – `build_agent` was given no tracer.
+- <code>AbstractContextManager\[Any\]</code> – A context for the tool's span, or a no-op context if no span is available.

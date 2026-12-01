@@ -286,8 +286,8 @@ async def reject_candidates(
 ) -> ReviewOutcome:
     """Reject selected candidate groups and retain them as suppression records.
 
-    Pass exactly one of ``keys`` or ``query``. Query selection deduplicates
-    keys before attempting the pending-to-rejected transition.
+    Pass exactly one of ``keys`` or ``query``. Both can select pending and approved
+    groups. Use ``CandidateQuery(state="approved")`` to select approved groups.
 
     Args:
         graph_store: Store containing candidate groups.

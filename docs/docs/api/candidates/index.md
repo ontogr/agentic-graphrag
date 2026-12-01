@@ -17,12 +17,12 @@ Review extraction candidates and prepare schema patches.
 
 **Classes:**
 
-- [**ApprovalResult**](ApprovalResult.md) – Report approvals and the patch built from them.
-- [**CandidateQuery**](CandidateQuery.md) – Filter candidate groups by kind, label, state, and total sightings.
+- [**ApprovalResult**](../common/data_models/candidate_review/ApprovalResult.md) – Report approvals and the patch built from them.
+- [**CandidateQuery**](../common/data_models/candidate_review/CandidateQuery.md) – Filter candidate groups by kind, label, state, and total sightings.
 - [**PatchNotAppliedError**](errors/PatchNotAppliedError.md) – The active schema does not contain every change in a patch.
-- [**PruneReport**](PruneReport.md) – Report groups matched and deleted by a prune operation.
-- [**ReviewOutcome**](ReviewOutcome.md) – Report candidate groups moved and groups that could not be moved.
-- [**SchemaPatch**](SchemaPatch.md) – A deterministic schema change set and its approved candidate ids.
+- [**PruneReport**](../common/data_models/candidate_review/PruneReport.md) – Report groups matched and deleted by a prune operation.
+- [**ReviewOutcome**](../common/data_models/candidate_review/ReviewOutcome.md) – Report candidate groups moved and groups that could not be moved.
+- [**SchemaPatch**](../common/data_models/candidate_review/SchemaPatch.md) – A deterministic schema change set and its approved candidate ids.
 
 **Functions:**
 
@@ -33,5 +33,5 @@ Review extraction candidates and prepare schema patches.
 - [**read_patch**](patch/read_patch.md) – Read a JSON file and validate it as a schema patch.
 - [**reject_candidates**](review/reject_candidates.md) – Reject selected candidate groups and retain them as suppression records.
 - [**relabel_candidates**](review/relabel_candidates.md) – Rename pending candidate groups and matching unresolved entity endpoints.
-- [**search_candidates**](search/search_candidates.md) – Find candidates whose label or text holds any word of the query.
+- [**search_candidates**](search/search_candidates.md) – Find candidates that match any word in the query.
 - [**write_patch**](patch/write_patch.md) – Write the patch as indented JSON, refusing replacement by default.

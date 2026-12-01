@@ -89,9 +89,7 @@ def tool_span_context(callbacks: Any) -> AbstractContextManager[Any]:
             when the caller passed none.
 
     Returns:
-        A context making the tool's ``TOOL`` span current, or a no-op context
-        when there is no OpenInference handler, which is the case whenever
-        ``build_agent`` was given no tracer.
+        A context for the tool's span, or a no-op context if no span is available.
     """
     run_id = getattr(callbacks, "parent_run_id", None)
     if run_id is not None:

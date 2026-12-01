@@ -24,6 +24,13 @@ def anchor_id(name: str) -> str:
 
 SECTION = re.compile(r"^(#{2,6}) `(agrag[\w.]*)`")
 SUBMODULE = re.compile(r"^- \[\*\*\w+\*\*\]\(#([\w.-]+)\)")
+MODULE_ALIASES = {
+    "agrag.ingestion.stats.dropped": "agrag.common.data_models.dropped",
+}
+CROSS_PACKAGE_EXPORTS = {
+    "agrag.candidates": "agrag.common.data_models.candidate_review",
+    "agrag.ingestion.stats": "agrag.common.data_models.dropped",
+}
 
 
 class _Node:
@@ -139,7 +146,8 @@ def dedupe(pages: dict[str, str]) -> dict[str, str]:
     once the dotted names are cut to their last segment. The page with the
     longest, defining name stays. A copy goes only if its module is a parent
     package of the defining module, so same-named objects in unrelated modules
-    both stay. Links to the dropped name move to the kept one.
+    both stay unless an explicit cross-package export names their defining
+    module. Links to the dropped name move to the kept one.
 
     Args:
         pages: Page text keyed by path without extension.
@@ -148,6 +156,16 @@ def dedupe(pages: dict[str, str]) -> dict[str, str]:
         The pages without the re-export copies.
     """
     groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    names = {
+        match[1]: key
+        for key, text in pages.items()
+        if (match := re.search(r"^title: (agrag[\w.]*)$", text, re.MULTILINE))
+    }
+    dropped = {
+        alias: target
+        for alias, target in MODULE_ALIASES.items()
+        if alias in names and target in names
+    }
     for key, text in pages.items():
         title = re.search(r"^title: (agrag[\w.]*)$", text, re.MULTILINE)
         if key.endswith("/index") or title is None:
@@ -157,15 +175,22 @@ def dedupe(pages: dict[str, str]) -> dict[str, str]:
         groups.setdefault((title[1].rsplit(".", 1)[-1], shape), []).append(
             (key, title[1])
         )
-    dropped: dict[str, str] = {}
-    kept = dict(pages)
     for copies in groups.values():
+        titles = {title for _, title in copies}
         defining = max(copies, key=lambda copy: len(copy[1]))[1]
-        for key, title in copies:
-            package = title.rsplit(".", 1)[0]
+        for _, title in copies:
+            package, short = title.rsplit(".", 1)
+            canonical_module = MODULE_ALIASES.get(package) or CROSS_PACKAGE_EXPORTS.get(
+                package
+            )
+            canonical = f"{canonical_module}.{short}"
+            if canonical in titles:
+                dropped[title] = canonical
+                continue
             if title != defining and defining.startswith(f"{package}."):
-                del kept[key]
                 dropped[title] = defining
+
+    removed = {names[alias] for alias in dropped}
 
     def retarget(match: re.Match[str]) -> str:
         target = match[1]
@@ -176,7 +201,8 @@ def dedupe(pages: dict[str, str]) -> dict[str, str]:
 
     return {
         key: re.sub(r"\(#(agrag[\w.-]*)\)", retarget, text)
-        for key, text in kept.items()
+        for key, text in pages.items()
+        if key not in removed
     }
 
 

@@ -17,7 +17,7 @@ Extraction-stage results.
   gives that skipped count.
 - [**entities_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-entities_extracted) (<code>int</code>) – Entities the extractor returned.
 - [**relations_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-relations_extracted) (<code>int</code>) – Relations the extractor returned.
-- [**dropped**](#agrag-ingestion-stats-extraction-ExtractionStats-dropped) (<code>list\[[DroppedCount](../dropped/DroppedCount.md)\]</code>) – Extractor discards counted by kind, label and reason. Always
+- [**dropped**](#agrag-ingestion-stats-extraction-ExtractionStats-dropped) (<code>list\[[DroppedCount](../../../common/data_models/dropped/DroppedCount.md)\]</code>) – Extractor discards counted by kind, label and reason. Always
   filled, whether candidates are on or off.
 - [**candidates_written**](#agrag-ingestion-stats-extraction-ExtractionStats-candidates_written) (<code>int</code>) – Candidates this run wrote to the graph.
 - [**candidates_skipped**](#agrag-ingestion-stats-extraction-ExtractionStats-candidates_skipped) (<code>int</code>) – Discarded items not written because a reviewer

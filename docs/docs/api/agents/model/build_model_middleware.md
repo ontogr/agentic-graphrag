@@ -26,8 +26,7 @@ every client per model call.
 
 **Returns:**
 
-- <code>list\[Any\]</code> – Middleware for create_deep_agent/create_agent; empty when there
-- <code>list\[Any\]</code> – is nothing to compose.
+- <code>list\[Any\]</code> – Middleware for the agent, or an empty list when no clients need composing.
 
 **Raises:**
 
