@@ -16,11 +16,10 @@ async def search_candidates(
     limit: int = 10,
     scope_ids: frozenset[str] | None = None,
 ) -> list[CandidateRecord]:
-    """Find candidates whose label or text holds any word of the query.
+    """Find candidates that match any word in the query.
 
-    Search is lexical because candidates have no embedding. Rejected
-    candidates are excluded, and words shorter than three characters are
-    ignored.
+    Search matches ``label``, ``text``, ``source_text``, and ``target_text`` lexically.
+    It excludes rejected candidates and ignores words shorter than three characters.
 
     Args:
         graph_store: The store that holds the candidates.

@@ -111,8 +111,7 @@ def build_model_middleware(
         max_retries: Passed to ``build_chat_model`` for every client.
 
     Returns:
-        Middleware for create_deep_agent/create_agent; empty when there
-        is nothing to compose.
+        Middleware for the agent, or an empty list when no clients need composing.
 
     Raises:
         UnsupportedAgentProviderError: a client's provider has no

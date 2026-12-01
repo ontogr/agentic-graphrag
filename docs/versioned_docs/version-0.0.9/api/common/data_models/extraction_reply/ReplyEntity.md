@@ -1,0 +1,34 @@
+---
+title: agrag.common.data_models.extraction_reply.ReplyEntity
+sidebar_label: ReplyEntity
+---
+
+# `agrag.common.data_models.extraction_reply.ReplyEntity` \{#agrag-common-data_models-extraction_reply-ReplyEntity}
+
+Bases: <code>BaseModel</code>
+
+One entity a model reported, with the text it found.
+
+**Attributes:**
+
+- [**label**](#agrag-common-data_models-extraction_reply-ReplyEntity-label) (<code>str</code>) – The entity type the model chose.
+- [**text**](#agrag-common-data_models-extraction_reply-ReplyEntity-text) (<code>str</code>) – The surface form the model reported.
+- [**properties**](#agrag-common-data_models-extraction_reply-ReplyEntity-properties) (<code>dict\[str, object\]</code>) – Property values keyed by name, when the model supplies them.
+
+## `label` \{#agrag-common-data_models-extraction_reply-ReplyEntity-label}
+
+```python
+label: str
+```
+
+## `properties` \{#agrag-common-data_models-extraction_reply-ReplyEntity-properties}
+
+```python
+properties: dict[str, object] = Field(default_factory=dict)
+```
+
+## `text` \{#agrag-common-data_models-extraction_reply-ReplyEntity-text}
+
+```python
+text: str
+```
