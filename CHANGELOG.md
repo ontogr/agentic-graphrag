@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-01
+
+### Added
+
+- Store graph schemas and ground evidence reads ([#195](https://github.com/ontogr/agentic-graphrag/pull/195))
+- Ground model prompts in declared schema types ([#196](https://github.com/ontogr/agentic-graphrag/pull/196))
+- Save proposed entity and relation types as candidates ([#197](https://github.com/ontogr/agentic-graphrag/pull/197))
+- Review, rename and approve proposed types ([#198](https://github.com/ontogr/agentic-graphrag/pull/198))
+- Keep rejected matches apart and check the embedding model ([#199](https://github.com/ontogr/agentic-graphrag/pull/199))
+- Search and cite passages with their section headings ([#200](https://github.com/ontogr/agentic-graphrag/pull/200))
+- Share decision and step rules and redact event sources ([#201](https://github.com/ontogr/agentic-graphrag/pull/201))
+- Apply document scope to task history and decisions ([#202](https://github.com/ontogr/agentic-graphrag/pull/202))
+- Confirm destructive MCP calls and register tools by default ([#203](https://github.com/ontogr/agentic-graphrag/pull/203))
+- Record benchmark revisions and per-type extraction scores ([#204](https://github.com/ontogr/agentic-graphrag/pull/204))
+- Record the decisions each run reads ([#205](https://github.com/ontogr/agentic-graphrag/pull/205))
+- Add MCP workflow guides and a guide tool ([#206](https://github.com/ontogr/agentic-graphrag/pull/206))
+- Set the schema and ingest documents through MCP ([#207](https://github.com/ontogr/agentic-graphrag/pull/207))
+- Let MCP clients complete pending extraction work ([#209](https://github.com/ontogr/agentic-graphrag/pull/209))
+- Let MCP clients verify matches, merge descriptions and write reports ([#208](https://github.com/ontogr/agentic-graphrag/pull/208))
+
+### Fixed
+
+- Flag decisions when a fetched but uncited source changes ([#191](https://github.com/ontogr/agentic-graphrag/pull/191))
+- Honor configured LLM settings and match community reports by number ([#193](https://github.com/ontogr/agentic-graphrag/pull/193))
+
 ## [0.0.8] - 2026-11-19
 
 ### Changed
@@ -206,7 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.1] - 2026-08-25
 
-[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.8..HEAD
+[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.9..HEAD
+[0.0.9]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.8..v0.0.9
 [0.0.8]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.7..v0.0.8
 [0.0.7]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.6..v0.0.7
 [0.0.6]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.5..v0.0.6
