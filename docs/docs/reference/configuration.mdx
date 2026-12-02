@@ -310,7 +310,7 @@ The server reads `NEO4J_*` or `FALKORDB_*` when the corresponding backend is sel
 
 ### File ingestion roots
 
-The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server opens a file beneath a matching root one component at a time and refuses symbolic links, parent paths, glob patterns, and paths that leave every root. The resolved path becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
+The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server resolves each path to its real location, following symbolic links and junctions, and reads the file only when that location lies under a root. A link inside a root that points to a file inside a root is read. Glob patterns and paths whose real location is outside every root are refused. The real location becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
 
 ## Weaviate
 

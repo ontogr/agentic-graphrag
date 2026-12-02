@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agrag": {
+      "command": "uvx",
+      "args": ["--from", "agentic-graphrag==0.0.9", "agrag-mcp"]
+    }
+  }
+}
