@@ -48,6 +48,7 @@ rollback, so callers keep every statement of such a group safe to repeat.
 
 **Attributes:**
 
+- [**fulltext_uses_plain_terms**](#agrag-graphdb-falkordb-FalkorDBGraphStore-fulltext_uses_plain_terms) (<code>bool</code>) –
 - [**rolls_back_failed_transactions**](#agrag-graphdb-falkordb-FalkorDBGraphStore-rolls_back_failed_transactions) (<code>bool</code>) –
 
 **Parameters:**
@@ -196,6 +197,12 @@ returns up to `k` matching rows.
 
 - <code>ValueError</code> – `properties` is empty, or a name is not a safe
   identifier.
+
+## `fulltext_uses_plain_terms` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-fulltext_uses_plain_terms}
+
+```python
+fulltext_uses_plain_terms: bool = False
+```
 
 ## `list_indexes` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-list_indexes}
 

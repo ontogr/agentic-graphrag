@@ -78,6 +78,7 @@ from agrag.cypher.stored_schema import (
 from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 from agrag.embedding.base import Embedder
 from agrag.evidence.source_status import source_status as read_source_status
+from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._candidate_conversion import (
     check_patch_applied,
@@ -580,7 +581,7 @@ class Graph:
         cls,
         *,
         schema: SchemaSource,
-        graph_store: GraphStore,
+        graph_store: GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE,
         embedder: Embedder,
         vector_store: VectorStore | None = None,
         extractor: Extractor | None = None,
@@ -621,8 +622,9 @@ class Graph:
                 ``"legal"``), a file path, a dict, a list of strings, a Pydantic
                 class, or JSON text. Raises ``SchemaLoadError`` when the
                 value is not a valid schema.
-            graph_store: Where entities, relations, chunks, and MENTIONED_IN
-                edges are written.
+            graph_store: Store instance or backend name. The default opens a
+                Relate graph in the project graph directory. Call ``close()``
+                to release the store when the graph is no longer needed.
             embedder: Populates entity embeddings for native vector search.
             vector_store: Exclusive external vector index. None uses graph indexes.
             extractor: The local extraction slot, used in ``gliner`` and
@@ -652,7 +654,8 @@ class Graph:
                 this one. None uses the schema the open observes.
             close_stores_on_error: Close the graph store, and the vector store
                 when present, if provisioning fails. Set False when the caller
-                shares those stores with active readers.
+                shares those stores with active readers. A store built by
+                this call is always closed on error.
 
         Returns:
             A graph connected to graph_store and ready to accept add() calls.
@@ -677,6 +680,9 @@ class Graph:
             raise ValueError("llm_concurrency must be at least 1")
         schema = schema if isinstance(schema, GraphSchema) else load_schema(schema)
         resolved_tracer = get_tracer(tracer)
+        builds_store = isinstance(graph_store, str)
+        if isinstance(graph_store, str):
+            graph_store = build_graph_store(graph_store, tracer=tracer)
         with resolved_tracer.start_as_current_span("agrag.ingestion.open"):
             try:
                 await graph_store.connect()
@@ -831,14 +837,18 @@ class Graph:
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
                     )
-            except Exception:
-                if close_stores_on_error:
-                    if vector_store is not None:
-                        with contextlib.suppress(Exception):
-                            await vector_store.close()
+            except (asyncio.CancelledError, Exception):
+                if close_stores_on_error and vector_store is not None:
+                    with contextlib.suppress(Exception):
+                        await vector_store.close()
+                if builds_store or close_stores_on_error:
                     await graph_store.close()
                 raise
         return graph
+
+    async def close(self) -> None:
+        """Release the graph store. Close any external vector store separately."""
+        await self._graph_store.close()
 
     @property
     def chunker(self) -> Chunker:

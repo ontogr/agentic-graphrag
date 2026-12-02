@@ -5,10 +5,15 @@ from typing import Callable, Literal
 from opentelemetry.trace import Tracer
 
 from agrag.graphdb.base import GraphStore
-from agrag.graphdb.errors import GraphStoreError, GraphStoreMissingExtraError
+from agrag.graphdb.errors import (
+    GraphStoreBusyError,
+    GraphStoreError,
+    GraphStoreMissingExtraError,
+)
 from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.graphdb.neo4j import Neo4jGraphStore
-from agrag.graphdb.settings import FalkorDBSettings, Neo4jSettings
+from agrag.graphdb.relate import RelateGraphStore
+from agrag.graphdb.settings import FalkorDBSettings, Neo4jSettings, RelateSettings
 
 
 def _build_neo4j(tracer: Tracer | None = None) -> GraphStore:
@@ -21,12 +26,19 @@ def _build_falkordb(tracer: Tracer | None = None) -> GraphStore:
     return FalkorDBGraphStore(settings=FalkorDBSettings(), tracer=tracer)
 
 
+def _build_relate(tracer: Tracer | None = None) -> GraphStore:
+    """Build an embedded graph store with default settings."""
+    return RelateGraphStore(settings=RelateSettings(), tracer=tracer)
+
+
 _GRAPH_STORE_FACTORIES: dict[str, Callable[..., GraphStore]] = {
     "neo4j": _build_neo4j,
     "falkordb": _build_falkordb,
+    "relate": _build_relate,
 }
 
-GraphStoreName = Literal["neo4j", "falkordb"]
+GraphStoreName = Literal["neo4j", "falkordb", "relate"]
+DEFAULT_GRAPH_STORE: GraphStoreName = "relate"
 
 
 def build_graph_store(
@@ -35,7 +47,7 @@ def build_graph_store(
     """Build a graph store from a backend name, or return one unchanged.
 
     Args:
-        value: ``"neo4j"``, ``"falkordb"``, or an already-constructed ``GraphStore``.
+        value: ``"neo4j"``, ``"falkordb"``, ``"relate"``, or a ``GraphStore`` instance.
         tracer: Passed to the newly-built store. Not valid together with an
             already-constructed ``value`` -- that instance's tracer, if any,
             was already fixed at its own construction.
@@ -58,13 +70,17 @@ def build_graph_store(
 
 
 __all__ = [
+    "DEFAULT_GRAPH_STORE",
     "FalkorDBGraphStore",
     "FalkorDBSettings",
     "GraphStore",
+    "GraphStoreBusyError",
     "GraphStoreError",
     "GraphStoreMissingExtraError",
     "GraphStoreName",
     "Neo4jGraphStore",
     "Neo4jSettings",
+    "RelateGraphStore",
+    "RelateSettings",
     "build_graph_store",
 ]

@@ -249,7 +249,8 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_READ_ONLY` | `false` | Set to `true` to refuse writes while keeping all tools listed. |
 | `MCP_PROJECT_ID` | `default` | The project that conversation history and decision tools read and write. |
 | `MCP_AGENT_ID` | `default` | The author recorded on writes. |
-| `MCP_GRAPH_STORE` | `neo4j` | The graph store the server reads: `neo4j` or `falkordb`. |
+| `MCP_GRAPH_STORE` | `relate` | The server's graph backend. Choose `neo4j`, `falkordb`, or `relate`. |
+| `AGRAG_GRAPH_DIR` | discovered | The graph directory for Relate. Python and MCP use the same setting. |
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_MAX_HITS` | `10` | The most hits one search returns. |
 | `MCP_MAX_SNIPPET_CHARS` | `240` | The most characters of one hit snippet. |
@@ -258,7 +259,9 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | The most characters of one result as sent. Search, fetch, and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count the UTF-8 bytes of that JSON. Their results are not cut, so a result over the cap returns an error. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
-The server reads `NEO4J_*` or `FALKORDB_*` according to `MCP_GRAPH_STORE`, along with `EMBEDDING_*`. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` selects the backend only for MCP. Python callers select it with `build_graph_store("neo4j")` or `build_graph_store("falkordb")`.
+Without `AGRAG_GRAPH_DIR`, Relate uses the nearest existing `.agrag` directory at or above the working directory. If none exists, it creates `.agrag` at the Git root, or in the working directory if there is no Git root. Automatic discovery requires a working directory outside the home directory itself and outside plugin directories.
+
+The server reads `NEO4J_*` or `FALKORDB_*` when the corresponding backend is selected. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` applies to MCP. Python callers can select a backend with `build_graph_store` or `Graph.open(graph_store=...)`.
 
 ### File ingestion roots
 

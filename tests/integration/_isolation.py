@@ -1,7 +1,7 @@
 """Give every integration test case its own isolated store state.
 
-Each graph-backed case starts its own Neo4j or FalkorDB container. External
-vector adapters register their collection names so teardown can delete them.
+Each graph-backed case gets a Relate directory or its own database container.
+External vector adapters register their collection names so teardown can delete them.
 Each endpoint is set before a store or server subprocess initializes, so a
 subprocess sees the same store as the test that started it. The container name
 carries the run token, which lets CI remove only the containers its job owns.
@@ -17,6 +17,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -26,7 +28,8 @@ from agrag.common.data_models.vector_record import VectorKind
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.graphdb.neo4j import Neo4jGraphStore
-from agrag.graphdb.settings import FalkorDBSettings, Neo4jSettings
+from agrag.graphdb.relate import RelateGraphStore
+from agrag.graphdb.settings import FalkorDBSettings, Neo4jSettings, RelateSettings
 from agrag.vectordb.base import VectorStore
 from agrag.vectordb.milvus import MilvusSettings, MilvusVectorStore
 from agrag.vectordb.qdrant import QdrantSettings, QdrantVectorStore
@@ -241,6 +244,7 @@ class TestIsolation:
         containers: Graph containers started by this case.
         neo4j: Connection settings for the case's Neo4j container, if opened.
         falkor: Connection settings for the case's FalkorDB container, if opened.
+        relate_dir: Temporary directory for the embedded graph, if opened.
         vector_names: External vector adapters and prefixes this case opened.
     """
 
@@ -251,6 +255,7 @@ class TestIsolation:
     containers: list[GraphContainer] = field(default_factory=list)
     neo4j: Neo4jSettings | None = None
     falkor: FalkorDBSettings | None = None
+    relate_dir: TemporaryDirectory[str] | None = None
     vector_names: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -336,6 +341,18 @@ class TestIsolation:
         """Build a graph store bound to this case's FalkorDB container."""
         return FalkorDBGraphStore(settings=self.falkor_settings(), tracer=tracer)
 
+    def relate_directory(self) -> str:
+        """Reserve a graph directory for this case and its subprocesses."""
+        if self.relate_dir is None:
+            self.relate_dir = TemporaryDirectory(prefix="agrag-relate-test-")
+            self.patch.setenv("AGRAG_GRAPH_DIR", self.relate_dir.name)
+        return self.relate_dir.name
+
+    def build_relate_store(self, tracer: Tracer | None = None) -> GraphStore:
+        """Build a store bound to this case's embedded graph directory."""
+        settings = RelateSettings(graph_dir=Path(self.relate_directory()))
+        return RelateGraphStore(settings=settings, tracer=tracer)
+
     def register_vector_store(self, name: str, prefix: str) -> None:
         """Record an external vector namespace for teardown."""
         if name in _VECTOR_STORE_NAMES:
@@ -343,8 +360,14 @@ class TestIsolation:
 
     def subprocess_environment(self) -> dict[str, str]:
         """Return the variables that point a subprocess at this case's stores."""
+        if self.backend not in ("neo4j", "falkordb", "relate"):
+            raise ValueError(f"unknown graph test backend: {self.backend}")
         environment = {"AGRAG_TEST_RUN_ID": self.run_id}
-        if self.backend != "falkordb":
+        if self.backend == "relate":
+            environment.update(
+                MCP_GRAPH_STORE="relate", AGRAG_GRAPH_DIR=self.relate_directory()
+            )
+        elif self.backend == "neo4j":
             neo4j = self.neo4j_settings()
             environment.update(
                 {
@@ -406,6 +429,11 @@ class TestIsolation:
                 container.stop()
             except Exception as error:
                 errors.append(f"container {container.name}: {error}")
+        if self.relate_dir is not None:
+            try:
+                self.relate_dir.cleanup()
+            except OSError as error:
+                errors.append(f"Relate directory cleanup: {error}")
         self.patch.undo()
         if errors:
             raise IsolationSetupError(

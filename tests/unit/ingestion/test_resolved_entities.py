@@ -82,7 +82,9 @@ def _store(
         return await work(transaction)
 
     return SimpleNamespace(
-        run_in_transaction=run_in_transaction, current_transaction=transaction
+        run_in_transaction=run_in_transaction,
+        current_transaction=transaction,
+        register_relation_types=AsyncMock(),
     )
 
 

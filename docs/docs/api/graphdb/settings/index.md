@@ -11,3 +11,4 @@ Settings for the graph-store backends.
 
 - [**FalkorDBSettings**](FalkorDBSettings.md) – FalkorDB connection configuration.
 - [**Neo4jSettings**](Neo4jSettings.md) – Neo4j connection configuration.
+- [**RelateSettings**](RelateSettings.md) – Settings for an embedded Relate database.

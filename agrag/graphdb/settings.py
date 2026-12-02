@@ -1,5 +1,7 @@
 """Settings for the graph-store backends."""
 
+from pathlib import Path
+
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -92,3 +94,18 @@ class FalkorDBSettings(BaseSettings):
             encrypted_schemes=frozenset({"rediss"}),
         )
         return self
+
+
+class RelateSettings(BaseSettings):
+    """Settings for an embedded Relate database.
+
+    Attributes:
+        graph_dir: Project graph directory. None discovers it from the current
+            directory. Env: ``AGRAG_GRAPH_DIR``.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="AGRAG_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
+
+    graph_dir: Path | None = None

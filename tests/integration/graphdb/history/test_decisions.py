@@ -182,7 +182,9 @@ async def test_supersede_reject_search_conflicts_and_task_view(
         "reason",
         supports=supports(second_event.event.seq, "second"),
     )
-    search = await history.search_decisions("north")
+    search = await history.search_decisions('"north"')
+    if not store.fulltext_uses_plain_terms:
+        assert await history.search_decisions('"north" AND "missing"') == []
     conflicts = await history.list_conflicts()
     view = await task.get_task("first")
     before = datetime.now(UTC)
