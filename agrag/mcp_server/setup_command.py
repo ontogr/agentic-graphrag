@@ -2,18 +2,21 @@
 
 ``setup codex`` and ``setup claude`` install the package with the ``mcp`` extra
 at the version of the running command. The client's own CLI then replaces the
-``agrag`` server entry. Other servers and settings in the client configuration
-are left to that CLI.
+``agrag`` server entry with the absolute path of the installed binary, so
+desktop clients can start it without the shell's ``PATH``. Other servers and
+settings in the client configuration are left to that CLI.
 """
 
 import argparse
 import importlib.metadata
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 
 PACKAGE_NAME = "agentic-graphrag"
@@ -58,7 +61,7 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
     client_cli = shutil.which(client)
     if client_cli is None:
         print(f"{client} is not on PATH; register the server by hand:", file=sys.stderr)
-        _print_portable_configuration()
+        _print_portable_configuration(SERVER_COMMAND)
         return 1
     if shutil.which("uv") is None:
         print(
@@ -77,9 +80,10 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
     print(f"installed {PACKAGE_NAME} {version} as a uv tool")
 
     _prepare_embedding_model()
+    command = _server_command(run)
 
     if client == "codex":
-        registered = run([client_cli, "mcp", "add", SERVER_NAME, "--", SERVER_COMMAND])
+        registered = run([client_cli, "mcp", "add", SERVER_NAME, "--", command])
     else:
         # The Claude CLI refuses to add a name that already exists, so the entry
         # is removed first. A missing entry makes remove fail, which is expected.
@@ -93,15 +97,37 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
                 "user",
                 SERVER_NAME,
                 "--",
-                SERVER_COMMAND,
+                command,
             ]
         )
     if registered.returncode != 0:
         _report_failure(f"{client} mcp add", registered)
         return 1
     print(f"registered {SERVER_NAME} with {client}")
-    _print_portable_configuration()
+    _print_portable_configuration(command)
     return 0
+
+
+def _server_command(run: CommandRunner) -> str:
+    """Return the absolute path of the installed server binary.
+
+    The path comes from ``uv tool dir --bin``. The bare name is returned when uv
+    does not report the directory or the binary is not in it. When the directory
+    is not on ``PATH``, the user is told how to add it.
+    """
+    listed = run(["uv", "tool", "dir", "--bin"])
+    bin_dir = listed.stdout.strip()
+    if listed.returncode != 0 or not bin_dir:
+        return SERVER_COMMAND
+    binary = shutil.which(SERVER_COMMAND, path=bin_dir)
+    if binary is None:
+        return SERVER_COMMAND
+    path_entries = {
+        Path(entry) for entry in os.environ.get("PATH", "").split(os.pathsep) if entry
+    }
+    if Path(bin_dir) not in path_entries:
+        print(f"{bin_dir} is not on PATH; run `uv tool update-shell` to add it")
+    return binary
 
 
 def _prepare_embedding_model() -> None:
@@ -115,9 +141,9 @@ def _prepare_embedding_model() -> None:
     readiness.prepare_embedding_model()
 
 
-def _print_portable_configuration() -> None:
+def _print_portable_configuration(command: str) -> None:
     """Print a stdio entry for clients that are configured by hand."""
-    entry = {"command": SERVER_COMMAND, "args": []}
+    entry = {"command": command, "args": []}
     print(json.dumps({"mcpServers": {SERVER_NAME: entry}}, indent=2))
 
 

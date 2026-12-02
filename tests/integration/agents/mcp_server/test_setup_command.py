@@ -1,91 +1,30 @@
 """Integration tests for ``setup codex`` and ``setup claude``.
 
 The PATH holds only fake executables for ``uv``, ``codex`` and ``claude``, so no
-real installer or client configuration is touched. Each fake keeps its state in
-a temporary directory and refuses duplicates the way the real client CLI does.
+real installer or client configuration is touched. The installed server binary
+is a stand-in file in a temporary tool bin directory.
 """
 
 import importlib.metadata
 import json
-import sys
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agrag.mcp_server.__main__ import main
+from tests.integration.agents.mcp_server._setup_fakes import (
+    run_setup,
+    write_executable,
+    write_fake_clis,
+)
 
 
-_FAKE_UV = """
-import json, os, sys
-log = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "uv-calls.jsonl")
-with open(log, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(sys.argv[1:]) + "\\n")
-"""
-
-_FAKE_CODEX = """
-import json, os, sys
-from pathlib import Path
-state = Path(os.environ["CODEX_HOME"]) / "mcp.json"
-servers = json.loads(state.read_text(encoding="utf-8"))
-args = sys.argv[1:]
-if args[:2] == ["mcp", "add"]:
-    command = args[args.index("--") + 1 :]
-    servers[args[2]] = {"command": command[0], "args": command[1:]}
-elif args[:2] == ["mcp", "remove"]:
-    servers.pop(args[2], None)
-else:
-    sys.exit(2)
-state.write_text(json.dumps(servers, indent=2, sort_keys=True), encoding="utf-8")
-"""
-
-_FAKE_CLAUDE = """
-import json, os, sys
-from pathlib import Path
-state = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
-config = json.loads(state.read_text(encoding="utf-8"))
-servers = config.setdefault("mcpServers", {})
-args = sys.argv[1:]
-if args[:2] == ["mcp", "add"]:
-    name = args[args.index("--") - 1]
-    if name in servers:
-        print(f"MCP server {name} already exists in user config")
-        sys.exit(1)
-    command = args[args.index("--") + 1 :]
-    servers[name] = {
-        "type": "stdio",
-        "command": command[0],
-        "args": command[1:],
-        "env": {},
-    }
-elif args[:2] == ["mcp", "remove"]:
-    if args[2] not in servers:
-        print(f'No MCP server named "{args[2]}" in user scope')
-        sys.exit(1)
-    del servers[args[2]]
-else:
-    sys.exit(2)
-state.write_text(json.dumps(config, indent=2), encoding="utf-8")
-"""
-
+_TOOL_DIR_ARGUMENTS = ["tool", "dir", "--bin"]
 _OTHER_CODEX_SERVER = {"other": {"command": "other-tool", "args": ["--serve"]}}
 _OTHER_CLAUDE_SERVER = {
     "other": {"type": "stdio", "command": "other-tool", "args": [], "env": {}}
 }
-
-
-def _write_executable(path: Path, body: str) -> None:
-    """Write a Python script that runs with the interpreter running the tests."""
-    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
-    path.chmod(0o755)
-
-
-def _run_setup(client: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run the command as ``agentic-graphrag setup <client>`` and expect success."""
-    monkeypatch.setattr(sys, "argv", ["agentic-graphrag", "setup", client])
-    with pytest.raises(SystemExit) as raised:
-        main()
-    assert raised.value.code == 0
 
 
 def _expected_install_arguments() -> list[str]:
@@ -95,14 +34,22 @@ def _expected_install_arguments() -> list[str]:
 
 
 @pytest.fixture
-def fake_bin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def tool_bin(tmp_path: Path) -> Path:
+    """Return a uv tool bin directory that holds the installed server binary."""
+    directory = tmp_path / "tool-bin"
+    directory.mkdir()
+    write_executable(directory / "agrag-mcp", "")
+    return directory
+
+
+@pytest.fixture
+def fake_bin(tmp_path: Path, tool_bin: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Put fake uv, codex and claude executables first on PATH and nothing else."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    _write_executable(bin_dir / "uv", _FAKE_UV)
-    _write_executable(bin_dir / "codex", _FAKE_CODEX)
-    _write_executable(bin_dir / "claude", _FAKE_CLAUDE)
+    write_fake_clis(bin_dir)
     monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_bin))
     return bin_dir
 
 
@@ -114,33 +61,70 @@ def _uv_calls(bin_dir: Path) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
+@pytest.fixture
+def codex_home(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a Codex home with one unrelated server and point CODEX_HOME at it."""
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "mcp.json").write_text(json.dumps(_OTHER_CODEX_SERVER), encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    return home
+
+
 class TestSetupCodex:
     """``setup codex`` registers the server and keeps other Codex servers."""
 
     def test_registers_the_server_and_keeps_other_entries_on_repeat(
         self,
         fake_bin: Path,
-        tmp_path: Path,
+        tool_bin: Path,
+        codex_home: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The first and second runs leave the same Codex configuration."""
-        codex_home = tmp_path / "codex-home"
-        codex_home.mkdir()
         state = codex_home / "mcp.json"
-        state.write_text(json.dumps(_OTHER_CODEX_SERVER), encoding="utf-8")
-        monkeypatch.setenv("CODEX_HOME", str(codex_home))
 
-        _run_setup("codex", monkeypatch)
+        run_setup("codex", monkeypatch)
         after_first = json.loads(state.read_text(encoding="utf-8"))
-        _run_setup("codex", monkeypatch)
+        run_setup("codex", monkeypatch)
         after_second = json.loads(state.read_text(encoding="utf-8"))
 
-        assert _uv_calls(fake_bin) == [_expected_install_arguments()] * 2
+        uv_calls_per_setup = [_expected_install_arguments(), _TOOL_DIR_ARGUMENTS]
+        assert _uv_calls(fake_bin) == uv_calls_per_setup * 2
         assert after_first == {
             **_OTHER_CODEX_SERVER,
-            "agrag": {"command": "agrag-mcp", "args": []},
+            "agrag": {"command": str(tool_bin / "agrag-mcp"), "args": []},
         }
         assert after_second == after_first
+
+    def test_registers_bare_name_when_uv_does_not_report_the_bin_directory(
+        self, codex_home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without a reported bin directory the entry falls back to the bare name."""
+        monkeypatch.delenv("UV_TOOL_BIN_DIR")
+        state = codex_home / "mcp.json"
+
+        run_setup("codex", monkeypatch)
+
+        registered = json.loads(state.read_text(encoding="utf-8"))["agrag"]
+        assert registered == {"command": "agrag-mcp", "args": []}
+
+    @pytest.mark.parametrize("on_path", [True, False])
+    def test_names_update_shell_only_when_bin_directory_is_off_path(
+        self,
+        codex_home: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        on_path: bool,
+    ) -> None:
+        """The update-shell hint appears only when uv's bin directory is not on PATH."""
+        if on_path:
+            tool_bin = os.environ["UV_TOOL_BIN_DIR"]
+            monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{tool_bin}")
+
+        run_setup("codex", monkeypatch)
+
+        assert ("uv tool update-shell" in capsys.readouterr().out) == (not on_path)
 
 
 class TestSetupClaude:
@@ -149,6 +133,7 @@ class TestSetupClaude:
     def test_registers_the_server_and_keeps_other_entries_on_repeat(
         self,
         fake_bin: Path,
+        tool_bin: Path,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -160,17 +145,18 @@ class TestSetupClaude:
         state.write_text(json.dumps(seed), encoding="utf-8")
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
 
-        _run_setup("claude", monkeypatch)
+        run_setup("claude", monkeypatch)
         after_first = json.loads(state.read_text(encoding="utf-8"))
-        _run_setup("claude", monkeypatch)
+        run_setup("claude", monkeypatch)
         after_second = json.loads(state.read_text(encoding="utf-8"))
 
-        assert _uv_calls(fake_bin) == [_expected_install_arguments()] * 2
+        uv_calls_per_setup = [_expected_install_arguments(), _TOOL_DIR_ARGUMENTS]
+        assert _uv_calls(fake_bin) == uv_calls_per_setup * 2
         assert after_first["numStartups"] == 3
         assert after_first["mcpServers"]["other"] == _OTHER_CLAUDE_SERVER["other"]
         assert after_first["mcpServers"]["agrag"] == {
             "type": "stdio",
-            "command": "agrag-mcp",
+            "command": str(tool_bin / "agrag-mcp"),
             "args": [],
             "env": {},
         }

@@ -86,7 +86,7 @@ uvx agentic-graphrag setup codex
 uvx agentic-graphrag setup claude
 ```
 
-Each command installs `agentic-graphrag` at the version that ran the command. It then adds an `agrag` server entry to the client configuration. For Claude Code the entry is user-wide. The command replaces only the `agrag` entry and leaves other servers alone, so running it again is safe. The client's command-line tool must be on your `PATH`. If it is not, the command prints the stdio entry to add by hand. The command also prints that entry for any other MCP client. The embedding model loads on the first semantic or hybrid search.
+Each command installs `agentic-graphrag` at the version that ran the command. It then adds an `agrag` server entry to the client configuration. The entry runs the absolute path of the installed `agrag-mcp` binary, which uv reports with `uv tool dir --bin`. Desktop clients start servers without your shell's `PATH`, so they need that path. If the directory is not on your `PATH`, the command prints `uv tool update-shell` as the next step. For Claude Code the entry is user-wide. The command replaces only the `agrag` entry and leaves other servers alone, so running it again is safe. The client's command-line tool must be on your `PATH`. If it is not, the command prints the stdio entry to add by hand. After a successful run, the command also prints the same entry, with the absolute path, for any other MCP client. The embedding model loads on the first semantic or hybrid search.
 
 ## Use the Codex or Claude Code plugin
 
