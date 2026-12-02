@@ -111,8 +111,8 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
 | `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `apply_schema_additions` | Graph write | No, MCP only | Publishes the first schema on an empty graph, or adds types and properties to a stored one. Never removes or tightens. Runs as a job. Needs scope `*`. |
-| `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. Runs as a job. |
-| `add_file` | Graph write | No, MCP only | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. Runs as a job. |
+| `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. On a graph with no schema, publishes the default schema first. Runs as a job. |
+| `add_file` | Graph write | No, MCP only | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. On a graph with no schema, publishes the default schema first. Runs as a job. |
 | `update_document` | Graph write | No, MCP only | Replaces the text of a stored document. Runs as a job. |
 | `repair_vectors` | Graph write | No, MCP only | Re-embeds missing committed vectors. Runs as a job. Needs scope `*` and an external vector store. |
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
@@ -130,9 +130,9 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 ## Graph writes
 
-`apply_schema_additions` is the only tool that publishes a schema. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing or patching a stored schema uses `replace_schema` or `apply_schema_patch`, which ask the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
+`apply_schema_additions` publishes a schema before the first add when you want a schema other than the default. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing or patching a stored schema uses `replace_schema` or `apply_schema_patch`, which ask the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
 
-`add_document`, `add_file`, and `update_document` take text under a document key and run as jobs. A graph write needs a writable server, a document key inside the configured scope, and a stored schema, except for `apply_schema_additions`. A write that finds another schema published first fails instead of replacing that schema.
+`add_document`, `add_file`, and `update_document` take text under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
 
 Graph writes run without a provider call. Extraction uses the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 

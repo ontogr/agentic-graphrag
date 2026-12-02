@@ -65,6 +65,7 @@ async def execute_graph_write(
         return {"schema": schema.name, "version": schema.version}
 
     document_key = operation.document_key
+    stored = await slot.ensure_schema(load_schema("default"))
     options = ReadOptions()
     normalized, normalization = normalize_inline_text(operation.text, options)
     document = build_prose_document(
@@ -84,7 +85,11 @@ async def execute_graph_write(
     )
     await handle.progress("adding document")
     await slot.write(lambda graph: graph.add(documents=[document]))
-    return {"document_key": document_key}
+    return {
+        "document_key": document_key,
+        "schema": stored.name,
+        "version": stored.version,
+    }
 
 
 def register_graph_write_tools(  # noqa: PLR0915
@@ -117,8 +122,6 @@ def register_graph_write_tools(  # noqa: PLR0915
         settings = sessions.state(ctx).settings
         scope = sorted(settings.scope)
         if isinstance(operation, McpAddSnapshot):
-            if not await slot.has_schema() and not await jobs.has_waiting_schema():
-                raise ToolError(NO_SCHEMA_MESSAGE)
             keys = [operation.document_key]
         else:
             keys = scope
@@ -141,7 +144,9 @@ def register_graph_write_tools(  # noqa: PLR0915
         annotations=_WRITE,
         description=(
             "Add one text document under a document key, as a background job. "
-            "Read the job with get_job. Unchanged text is skipped."
+            "Read the job with get_job. Unchanged text is skipped. On a graph "
+            "with no schema, the job publishes the default schema first, and its "
+            "result names the schema used."
         ),
     )
     async def add_document(
@@ -161,7 +166,9 @@ def register_graph_write_tools(  # noqa: PLR0915
         description=(
             "Add one UTF-8 text file from the working directory or from a directory "
             "in MCP_INGEST_ROOTS, as a background job. Read the job with get_job. "
-            "The document key is the file's resolved path."
+            "The document key is the file's resolved path. On a graph with no "
+            "schema, the job publishes the default schema first, and its result "
+            "names the schema used."
         ),
     )
     async def add_file(
@@ -216,7 +223,8 @@ def register_graph_write_tools(  # noqa: PLR0915
         description=(
             "Add schema types and properties without removing or tightening "
             "what is stored, as a background job. On an empty graph it publishes "
-            "the first schema. Pass a shipped preset name or an inline schema "
+            "the first schema. Call it before the first add to use a schema other "
+            "than the default. Pass a shipped preset name or an inline schema "
             "object. The server scope must be '*'."
         ),
     )

@@ -5,6 +5,7 @@ local extractor that finds no entities. Each test waits for its write jobs
 to finish.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -14,8 +15,10 @@ from mcp import Client
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.schema.loader import load_schema
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
+    finish_job,
     graph_server,
     run_job,
     text_of,
@@ -24,6 +27,14 @@ from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     NoEntityExtractor,
 )
+
+
+_EXPLICIT = {
+    "name": "mcp-operations",
+    "version": "1",
+    "entities": [],
+    "relations": [],
+}
 
 
 @pytest.fixture
@@ -219,18 +230,65 @@ class TestMcpGraphWrites:
             assert result.is_error is False
             assert len(result.structured_content["items"]) == pending
 
-    async def test_add_is_refused_until_the_graph_has_a_schema(
+    async def test_first_add_publishes_the_default_schema(
         self, empty_store: GraphStore
     ) -> None:
-        """A write on a graph with no stored schema fails with a correctable error."""
+        """An add on an empty graph publishes the default schema and names it."""
+        default_name = load_schema("default").name
         async with Client(graph_server(empty_store)) as client:
-            result = await client.call_tool(
+            added = await run_job(
+                client,
                 "add_document",
-                {"document_key": "notes/harbor.txt", "text": "Harbor log."},
+                {
+                    "document_key": "notes/harbor.txt",
+                    "text": "The lighthouse logged ferry signals.",
+                },
+            )
+            stored = await client.call_tool("get_schema", {})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
-        assert result.is_error is True
-        assert "apply_schema_additions" in text_of(result)
+        assert added["state"] == "done"
+        assert added["result"]["schema"] == default_name
+        assert stored.structured_content["schema"]["name"] == default_name
+        assert found.structured_content["hits"]
+
+    async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
+        self, empty_store: GraphStore
+    ) -> None:
+        """A schema setup racing a first add on an empty graph leaves one schema."""
+        default_name = load_schema("default").name
+        async with Client(graph_server(empty_store)) as client:
+            setup, added = await asyncio.gather(
+                client.call_tool("apply_schema_additions", {"schema": _EXPLICIT}),
+                client.call_tool(
+                    "add_document",
+                    {
+                        "document_key": "notes/harbor.txt",
+                        "text": "The lighthouse logged ferry signals.",
+                    },
+                ),
+            )
+            setup_job = (
+                None
+                if setup.is_error
+                else await finish_job(client, setup.structured_content["id"])
+            )
+            add_job = (
+                None
+                if added.is_error
+                else await finish_job(client, added.structured_content["id"])
+            )
+            stored = await client.call_tool("get_schema", {})
+
+        stored_name = stored.structured_content["schema"]["name"]
+        assert stored_name in {_EXPLICIT["name"], default_name}
+        assert setup_job is not None or add_job is not None
+        if setup_job is not None and setup_job["state"] == "done":
+            assert stored_name == _EXPLICIT["name"]
+        if add_job is not None and add_job["state"] == "done":
+            assert add_job["result"]["schema"] == stored_name
 
     async def test_schema_add_and_update_run_as_jobs_and_change_the_graph(
         self, empty_store: GraphStore

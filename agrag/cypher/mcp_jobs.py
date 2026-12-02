@@ -50,16 +50,6 @@ def mcp_job_first_waiting_query() -> str:
     )
 
 
-def mcp_job_waiting_schema_query() -> str:
-    """Build Cypher finding a queued schema before its installation finishes."""
-    return (
-        f"MATCH (job:{MCP_JOB_LABEL}) "
-        "WHERE job.kind = 'apply_schema_additions' AND job.waiting_work IS NOT NULL "
-        "AND job.state IN ['waiting', 'pending', 'running'] "
-        "RETURN job.id AS id LIMIT 1"
-    )
-
-
 def mcp_job_waiting_document_query() -> str:
     """Build Cypher finding a waiting job for a single document key."""
     return (

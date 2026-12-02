@@ -325,9 +325,6 @@ class TestWaitingJobs:
             environment, runtime, cwd=tmp_path, AGRAG_TEST_MODEL_DIR=str(tmp_path)
         )
         async with Client(parameters) as client:
-            missing = await client.call_tool("add_file", {"path": source.name})
-            assert missing.is_error
-            assert "apply_schema_additions" in text_of(missing)
             schema = await client.call_tool(
                 "apply_schema_additions", {"schema": "default"}
             )
@@ -362,6 +359,29 @@ class TestWaitingJobs:
                     await anyio.sleep(0.02)
 
         assert found.structured_content["hits"][0]["document_key"] == str(source)
+
+    async def test_waiting_first_add_publishes_the_default_schema_on_release(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """A cold owner queues a first add and publishes the default schema later."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_MODEL_DIR=str(tmp_path)
+        )
+        default_name = load_schema("default").name
+        async with Client(parameters) as client:
+            add = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            assert add.structured_content["state"] == "waiting"
+            (tmp_path / "release").touch()
+            with anyio.fail_after(20):
+                done = await finish_job(client, add.structured_content["id"])
+            stored = await client.call_tool("get_schema", {})
+
+        assert done["state"] == "done"
+        assert done["result"]["schema"] == default_name
+        assert stored.structured_content["schema"]["name"] == default_name
 
     async def test_waiting_add_survives_owner_death(
         self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path

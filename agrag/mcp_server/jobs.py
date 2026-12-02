@@ -40,7 +40,6 @@ from agrag.cypher.mcp_jobs import (
     mcp_job_steal_expired_lease_query,
     mcp_job_upsert_query,
     mcp_job_waiting_document_query,
-    mcp_job_waiting_schema_query,
     mcp_job_waiting_summary_query,
 )
 from agrag.graphdb.base import GraphStore
@@ -188,10 +187,6 @@ class JobManager:
         """Return whether the graph holds work that is waiting for the model."""
         rows = await self.store.execute_read(mcp_job_waiting_summary_query(), {})
         return bool(rows and rows[0]["count"])
-
-    async def has_waiting_schema(self) -> bool:
-        """Return whether a queued schema installation can precede an add."""
-        return bool(await self.store.execute_read(mcp_job_waiting_schema_query(), {}))
 
     async def reject_waiting_document(self, document_key: str) -> None:
         """Refuse another mutation when a waiting job already names the document."""
