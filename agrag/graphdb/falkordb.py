@@ -97,6 +97,14 @@ MAX_PATH_HOPS = 5
 
 _SCHEMA_POLL_SECONDS = 0.1
 _SCHEMA_TIMEOUT_SECONDS = 60.0
+
+# The longest the client waits for a reply on an open connection. Redis
+# defaults to 5 seconds, which aborts slow but healthy queries. FalkorDB has no
+# server query limit unless TIMEOUT_MAX is set, so this bound is what stops a
+# stalled server from hanging callers. A write that times out here may still
+# have committed.
+_SOCKET_TIMEOUT_SECONDS = 300.0
+_SOCKET_CONNECT_TIMEOUT_SECONDS = 10.0
 _DEFAULT_VECTOR_PROPERTIES = frozenset({"embedding"})
 
 _SIMILARITY: dict[Distance, str] = {
@@ -390,6 +398,8 @@ class FalkorDBGraphStore(CypherGraphStore):
                     self._settings.url,
                     max_connections=self._settings.max_connections,
                     timeout=None,
+                    socket_timeout=_SOCKET_TIMEOUT_SECONDS,
+                    socket_connect_timeout=_SOCKET_CONNECT_TIMEOUT_SECONDS,
                     decode_responses=True,
                     password=password.get_secret_value() if password else None,
                 )
