@@ -8,9 +8,8 @@ that died after committing is rolled forward: its cleanup phase runs
 against the snapshot the job recorded, and the job reaches its terminal
 state. Every outcome converges to as-if-never-happened or as-if-completed.
 
-A pending job whose lease is still live is skipped: its worker may be
-running normally in another process, and only a lapsed lease means the
-document was abandoned.
+A job can be recovered after its lease expires or when its holder has
+exited on this host.
 """
 
 import asyncio
@@ -36,7 +35,9 @@ from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.ingestion._cutover import (
     _renew_periodically,
     apply_commit_steps,
+    expire_dead_local_lease,
     lease_expiry_millis,
+    lease_holder_parameters,
     parse_commit_plan,
     release_abandoned_leases,
 )
@@ -98,6 +99,12 @@ async def resume_incomplete_jobs(
         handled: list[str] = []
         for row in job_rows:
             if not isinstance(row, dict) or row.get("id") is None:
+                continue
+            try:
+                if await expire_dead_local_lease(graph_store, row):
+                    row["lease_expired"] = True
+            except Exception as exc:  # noqa: BLE001
+                record_swallowed_exception(exc)
                 continue
             job_id = str(row["id"])
             status = str(row.get("status") or "")
@@ -241,6 +248,7 @@ async def _roll_back(
                 "job_id": job_id,
                 "expected_lease_token": expected_lease_token,
                 "lease_token": token,
+                **lease_holder_parameters(),
                 "lease_expires_at": lease_expiry_millis(
                     datetime.now(UTC) + timedelta(seconds=lease_ttl_seconds)
                 ),
@@ -324,6 +332,7 @@ async def _finish_commit(
                     "job_id": job_id,
                     "expected_lease_token": expected_lease_token,
                     "lease_token": token,
+                    **lease_holder_parameters(),
                     "lease_expires_at": lease_expiry_millis(
                         datetime.now(UTC) + timedelta(seconds=lease_ttl_seconds)
                     ),
@@ -408,6 +417,7 @@ async def _roll_forward(
                 "job_id": job_id,
                 "expected_lease_token": lease_token,
                 "lease_token": token,
+                **lease_holder_parameters(),
                 "lease_expires_at": lease_expiry_millis(expires_at),
             },
         )

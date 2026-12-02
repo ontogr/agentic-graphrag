@@ -132,6 +132,8 @@ class TestCutoverLeaseMillis:
                 {
                     "job_id": str(dead_job_id),
                     "expected_lease_token": str(dead_token),
+                    "lease_pid": 123,
+                    "lease_host": "test-host",
                     "lease_token": str(recovery_token),
                     "lease_expires_at": _expiry_millis(300),
                 },
@@ -320,6 +322,8 @@ async def _decide_leases(
         {
             "job_id": str(claim_job),
             "expected_lease_token": str(claim_token),
+            "lease_pid": 123,
+            "lease_host": "test-host",
             "lease_token": str(uuid4()),
             "lease_expires_at": expiry(300),
         },

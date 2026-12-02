@@ -93,8 +93,8 @@ class _FakeCutoverStore:
         """Map each job query to its in-memory implementation."""
         handlers: dict[str, Any] = {
             acquire_match_write_lock_query(): lambda p: [],
-            acquire_lease_query(): self._acquire,
-            steal_terminal_job_query(): self._steal,
+            acquire_lease_query(track_holder=True): self._acquire,
+            steal_terminal_job_query(track_holder=True): self._steal,
             begin_commit_query(): lambda p: self._transition(p, "pending", "pending"),
             commit_job_query(): lambda p: self._transition(p, "pending", "committed"),
             start_cleaning_query(): lambda p: self._transition(

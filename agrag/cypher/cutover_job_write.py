@@ -6,7 +6,7 @@ from agrag.cypher._job_fence import job_lock_clause
 from agrag.cypher.entities import validate_identifier, validate_identifier_syntax
 
 
-def acquire_lease_query() -> str:
+def acquire_lease_query(*, track_holder: bool = False) -> str:
     """Build Cypher tentatively creating a job node and returning its lease.
 
     Follows ``upsert_merge_alias_query``'s tentative-create shape: ``MERGE``
@@ -17,22 +17,37 @@ def acquire_lease_query() -> str:
     against its own: equality means it won the lease (created the node),
     anything else means a live job already holds it.
 
+    Args:
+        track_holder: Store and return the cutover holder's PID and hostname.
+
     Returns:
         Parameterized Cypher expecting $job_id, $document_key, $verb,
         $lease_token, $lease_expires_at (epoch milliseconds), $affected_entity_ids
         (list of string ids, snapshotted before any pending write), and
-        $created_at. Returns the job id, lease token, status, and whether
-        its lease has expired.
+        $created_at. With holder tracking, expects $lease_pid and $lease_host.
+        Returns the job id, lease token, status, whether its lease has expired,
+        and the holder identity when tracking is enabled.
     """
+    holder_set = (
+        "job.lease_pid = $lease_pid, job.lease_host = $lease_host, "
+        if track_holder
+        else ""
+    )
+    holder_return = (
+        ", job.lease_pid AS lease_pid, job.lease_host AS lease_host"
+        if track_holder
+        else ""
+    )
     return (
         f"MERGE (job:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
         "ON CREATE SET job.id = $job_id, job.status = 'pending', "
         "job.verb = $verb, job.lease_token = $lease_token, "
         "job.lease_expires_at = $lease_expires_at, "
+        f"{holder_set}"
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at "
         "RETURN job.id AS id, job.lease_token AS lease_token, job.status AS status, "
-        "job.lease_expires_at < timestamp() AS lease_expired"
+        f"job.lease_expires_at < timestamp() AS lease_expired{holder_return}"
     )
 
 
@@ -59,7 +74,19 @@ def release_abandoned_leases_query() -> str:
     )
 
 
-def steal_terminal_job_query() -> str:
+def expire_dead_lease_query() -> str:
+    """Expire an incomplete lease if it still has the observed fencing token."""
+    return (
+        f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
+        f"{job_lock_clause()}"
+        "WHERE job.lease_token = $lease_token "
+        "AND job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+        "SET job.lease_expires_at = 0 "
+        "RETURN job.id AS id"
+    )
+
+
+def steal_terminal_job_query(*, track_holder: bool = False) -> str:
     """Build Cypher taking over a job already in a terminal state.
 
     Matches a job for ``$document_key`` only when it is ``done`` or
@@ -77,14 +104,22 @@ def steal_terminal_job_query() -> str:
     job's id, so a node still carrying the previous run's id would fence
     the whole run out at its first transition.
 
+    Args:
+        track_holder: Store the new cutover holder's PID and hostname.
+
     Returns:
         Parameterized Cypher expecting $job_id, $document_key, $verb,
         $expected_lease_token, $lease_token, $affected_entity_ids (the new
         run's snapshot, empty until the caller needs it), $created_at, and
-        $lease_expires_at
-        (epoch milliseconds). Returns the node's lease_token when the steal
-        succeeded, no row otherwise.
+        $lease_expires_at (epoch milliseconds). With holder tracking, expects
+        $lease_pid and $lease_host. Returns the node's lease token when the
+        steal succeeded, no row otherwise.
     """
+    holder_set = (
+        "job.lease_pid = $lease_pid, job.lease_host = $lease_host, "
+        if track_holder
+        else "job.lease_pid = null, job.lease_host = null, "
+    )
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
         f"{job_lock_clause()}"
@@ -92,6 +127,7 @@ def steal_terminal_job_query() -> str:
         "AND job.status IN ['done', 'rolled_back'] "
         "SET job.id = $job_id, job.status = 'pending', job.verb = $verb, "
         "job.lease_token = $lease_token, "
+        f"{holder_set}"
         "job.lease_expires_at = $lease_expires_at, "
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at, job.commit_started = false, "
@@ -118,7 +154,8 @@ def claim_job_query() -> str:
 
     Returns:
         Parameterized Cypher expecting $job_id, $expected_lease_token,
-        $lease_token (the claimant's fresh token), and $lease_expires_at.
+        $lease_token (the claimant's fresh token), $lease_expires_at,
+        $lease_pid, and $lease_host.
         Returns the job's new status when the
         claim applied, no row when the job is pending or was claimed by
         another open first.
@@ -130,7 +167,8 @@ def claim_job_query() -> str:
         "AND job.lease_token = $expected_lease_token "
         "AND job.lease_expires_at < timestamp() "
         "SET job.status = 'cleaning', job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at "
+        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
         "RETURN job.status AS status"
     )
 
@@ -146,8 +184,9 @@ def claim_pending_job_query() -> str:
 
     Returns:
         Parameterized Cypher expecting $job_id, $expected_lease_token,
-        $lease_token, and $lease_expires_at. Returns the job id when the
-        claim applied, no row when another worker renewed or changed it.
+        $lease_token, $lease_expires_at, $lease_pid, and $lease_host. Returns the
+        job id when the claim applied, no row when another worker renewed or
+        changed it.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -157,7 +196,8 @@ def claim_pending_job_query() -> str:
         "AND job.lease_token = $expected_lease_token "
         "AND job.lease_expires_at < timestamp() "
         "SET job.status = 'rolling_back', job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at "
+        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
         "RETURN job.id AS id"
     )
 
@@ -310,9 +350,9 @@ def claim_commit_query() -> str:
 
     Returns:
         Parameterized Cypher expecting $job_id, $expected_lease_token,
-        $lease_token and $lease_expires_at (epoch milliseconds). Returns the
-        job id when the claim applied, no row when another worker renewed or
-        changed the job.
+        $lease_token, $lease_expires_at (epoch milliseconds), $lease_pid, and
+        $lease_host. Returns the job id when the claim applied, no row when
+        another worker renewed or changed the job.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -321,7 +361,8 @@ def claim_commit_query() -> str:
         "AND job.lease_token = $expected_lease_token "
         "AND job.lease_expires_at < timestamp() "
         "SET job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at "
+        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
         "RETURN job.id AS id"
     )
 
