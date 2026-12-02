@@ -220,6 +220,32 @@ class TestOwnerReadiness:
 
         assert result.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
 
+    async def test_idle_owner_exits_while_the_download_is_blocked(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """An in-progress download does not keep an owner with no sessions alive."""
+        environment, runtime = owned_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(model_dir),
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+        )
+        async with Client(parameters) as client:
+            await client.list_tools()
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(3):
+                while not (model_dir / "downloading").exists():
+                    await anyio.sleep(0.02)
+
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        assert not (model_dir / "release").exists()
+        assert list(_discovery_files(runtime)) == []
+
     @pytest.mark.parametrize(
         ("mode", "cause"),
         [("fail", "fixture transfer failed"), ("timeout", "fixture transfer timed out")],
