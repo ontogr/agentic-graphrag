@@ -386,10 +386,13 @@ class FalkorDBGraphStore(CypherGraphStore):
                 except ImportError as exc:
                     raise GraphStoreMissingExtraError("falkordb") from exc
                 password = self._settings.password
+                # Query duration is bounded by the server-side query timeout,
+                # not the client socket.
                 pool = BlockingConnectionPool.from_url(
                     self._settings.url,
                     max_connections=self._settings.max_connections,
                     timeout=None,
+                    socket_timeout=None,
                     decode_responses=True,
                     password=password.get_secret_value() if password else None,
                 )
