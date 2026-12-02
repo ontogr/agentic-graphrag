@@ -11,6 +11,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial as bind
 from typing import TypeVar
 from uuid import UUID
@@ -26,6 +27,7 @@ from agrag.common.data_models.document import (
     Document,
     SourceFormat,
 )
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -54,10 +56,27 @@ from agrag.cypher.relations import entities_in_documents_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreAliasConflictError
-from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
+from agrag.ingestion._cutover import (
+    CutoverJobLeaseError,
+    InPlaceRefresh,
+    run_cutover_job,
+)
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
     find_document,
+)
+from agrag.ingestion._document_runs import (
+    RunKind,
+    RunUnitState,
+    StoredRun,
+    committed_chunk_ids,
+    create_run,
+    delete_run,
+    read_run,
+    record_run_failure,
+    refuse_unfinished_run,
+    set_run_state,
+    write_unit,
 )
 from agrag.ingestion._ingest_pipeline import (
     ExtractionBatch,
@@ -590,6 +609,7 @@ async def _commit_batch(  # noqa: PLR0913
     write_candidates: bool,
     cleanup: CleanupStep,
     previous_hashes: Mapping[str, str | None],
+    first_unit: bool,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
@@ -620,6 +640,9 @@ async def _commit_batch(  # noqa: PLR0913
         previous_hashes: The content hash each key held before this call, for
             keys that have a stored Document node. Keys missing from the
             mapping are first adds.
+        first_unit: Whether this job starts the document's version. Only the
+            first job writes the version activation and replaces the document's
+            pending candidates. Later jobs add chunks to the same version.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
 
@@ -697,14 +720,18 @@ async def _commit_batch(  # noqa: PLR0913
             components=components,
             deferred=deferred,
             created_entity_ids=created_entity_ids,
-            candidate_document_node_id=document_node_id,
-            change=DocumentChange(
-                document_node_id=document_node_id,
-                document_key=document_key,
-                verb="add",
-                content_hash=added.content_hash,
-                previous_content_hash=previous_hashes.get(document_key),
-                version_id=version_id(added),
+            candidate_document_node_id=document_node_id if first_unit else None,
+            change=(
+                DocumentChange(
+                    document_node_id=document_node_id,
+                    document_key=document_key,
+                    verb="add",
+                    content_hash=added.content_hash,
+                    previous_content_hash=previous_hashes.get(document_key),
+                    version_id=version_id(added),
+                )
+                if first_unit
+                else None
             ),
             tracer=tracer,
             vector_sync=vector_sync,
@@ -767,6 +794,405 @@ async def _commit_batch(  # noqa: PLR0913
     return partials
 
 
+@dataclass(frozen=True)
+class SaveContext:
+    """The dependencies that save a document's chunks one unit at a time.
+
+    Attributes:
+        schema: The graph schema the extraction and writes use.
+        graph_store: The store that holds the run record and the graph.
+        embedder: The embedder for chunk and entity vectors.
+        extractor: The local extraction slot.
+        llm_extractor: The LLM extraction slot.
+        extraction_settings: The extraction settings of the graph.
+        cutover_settings: The settings of each Cutover Job.
+        error_policy: How a failed extraction or write is reported.
+        return_chunks: Whether each unit result carries its chunks.
+        embed_heading_path: Whether chunk vectors include the heading path.
+        max_llm_pairs: The cap on LLM-judged entity pairs per document.
+        llm_concurrency: Maximum concurrent LLM verification requests.
+        write_candidates: Whether candidates are written to the graph.
+        cleanup: The post-commit cleanup step of each Cutover Job.
+        tracer: The tracer for the write spans.
+        vector_store: External vector index for resolution candidates, or None.
+        vector_sync: Synchronizes external vectors through cutover and cleanup.
+        llm_enabled: Whether resolution and description merging may call a
+            server-side LLM.
+        on_progress: Receives resolver progress, or None.
+    """
+
+    schema: GraphSchema
+    graph_store: GraphStore
+    embedder: Embedder
+    extractor: Extractor | LLMExtractor | None
+    llm_extractor: LLMExtractor | None
+    extraction_settings: ExtractionSettings
+    cutover_settings: CutoverJobSettings
+    error_policy: ErrorPolicy
+    return_chunks: bool
+    embed_heading_path: bool
+    max_llm_pairs: int
+    llm_concurrency: int
+    write_candidates: bool
+    cleanup: CleanupStep
+    tracer: Tracer
+    vector_store: VectorStore | None
+    vector_sync: VectorSync | None
+    llm_enabled: bool
+    on_progress: Callable[[AddResult], None] | None
+
+
+def _is_unsaved(result: AddResult) -> bool:
+    """Return whether a unit's result reports its chunk as left unwritten."""
+    return any(
+        failure.error_type == GraphStoreAliasConflictError.__name__
+        for failure in result.storage.failures
+    )
+
+
+def _chunk_slice(
+    extracted: ExtractionBatch,
+    chunk_id: UUID,
+    *,
+    batch_chunk_ids: Sequence[UUID],
+) -> ExtractionBatch:
+    """Return the part of a walk batch's extraction that belongs to one chunk.
+
+    Failures and dropped counts that name no chunk of the batch go to the first
+    chunk of the batch, so each is reported once. The escalation report goes to
+    that chunk too. Relations are kept only when both mentions belong to the
+    chunk, and their indices are renumbered within the slice.
+
+    Args:
+        extracted: The extraction of the whole walk batch.
+        chunk_id: The chunk whose slice is built.
+        batch_chunk_ids: Every chunk of the walk batch, in extraction order.
+    """
+    carries_unassigned = chunk_id == batch_chunk_ids[0]
+    positions: dict[int, int] = {}
+    entities: list[ExtractedEntity] = []
+    for index, entity in enumerate(extracted.entities):
+        if entity.chunk_id == chunk_id:
+            positions[index] = len(entities)
+            entities.append(entity)
+    relations = [
+        relation.model_copy(
+            update={
+                "source_index": positions[relation.source_index],
+                "target_index": positions[relation.target_index],
+            }
+        )
+        for relation in extracted.relations
+        if relation.source_index in positions and relation.target_index in positions
+    ]
+    batch_ids = {str(batch_chunk) for batch_chunk in batch_chunk_ids}
+    return ExtractionBatch(
+        entities=entities,
+        relations=relations,
+        failures=[
+            failure
+            for failure in extracted.failures
+            if str(failure.item_id) == str(chunk_id)
+            or (carries_unassigned and str(failure.item_id) not in batch_ids)
+        ],
+        report=extracted.report
+        if carries_unassigned
+        else EscalationReport(mode=extracted.report.mode),
+        candidates=[
+            candidate
+            for candidate in extracted.candidates
+            if candidate.chunk_id == chunk_id
+        ],
+        dropped=[
+            item
+            for item in extracted.dropped
+            if item.chunk_id == chunk_id
+            or (carries_unassigned and item.chunk_id not in batch_chunk_ids)
+        ],
+        llm_work={
+            key: work for key, work in extracted.llm_work.items() if key == chunk_id
+        },
+    )
+
+
+async def publish_units(
+    record: StoredRun,
+    *,
+    chunked: ChunkedDocument,
+    extracted: ExtractionBatch,
+    batch_chunk_ids: Sequence[UUID],
+    previous_content_hash: str | None,
+    context: SaveContext,
+) -> list[AddResult]:
+    """Publish the pending chunks of an add run, one Cutover Job per chunk.
+
+    A unit whose chunk is already committed is marked done without another
+    write, so a unit interrupted after its commit is not published twice. The
+    run stops early when it is no longer running. A unit that raises keeps its
+    attempt and error on the run, and the exception propagates. When every
+    unit is done, the run becomes complete.
+
+    Args:
+        record: The stored add run. Its stamped document is the one chunked.
+        chunked: The chunks of the stored document, in reading order.
+        extracted: The extraction of the walk batch that holds the chunks. Each
+            unit takes its chunk's part of it.
+        batch_chunk_ids: Every chunk of that walk batch, in extraction order.
+        previous_content_hash: The content hash the key held before the run
+            started, or None when the key had no current version.
+        context: The dependencies of the publish.
+
+    Returns:
+        One AddResult per unit that was attempted.
+    """
+    key = record.document_key
+    document = record.document()
+    placements = placement_map(chunked)
+    chunks_by_id = {chunk.id: chunk for chunk in chunked.chunks}
+    committed = await committed_chunk_ids(context.graph_store, key)
+    results: list[AddResult] = []
+    if not record.units:
+        results.append(
+            await _publish_unit(
+                document,
+                [],
+                extracted,
+                first=True,
+                previous_content_hash=previous_content_hash,
+                placements=placements,
+                context=context,
+            )
+        )
+    for unit in record.pending_units():
+        if unit.chunk_id in committed:
+            await write_unit(
+                context.graph_store,
+                key,
+                replace(unit, state=RunUnitState.DONE, error=None),
+            )
+            continue
+        current = await read_run(context.graph_store, key)
+        if current is None or current.state is not DocumentRunState.RUNNING:
+            break
+        attempted = replace(unit, attempts=unit.attempts + 1)
+        await write_unit(context.graph_store, key, attempted)
+        chunk = chunks_by_id[attempted.chunk_id]
+        try:
+            result = await _publish_unit(
+                document,
+                [chunk],
+                _chunk_slice(
+                    extracted, attempted.chunk_id, batch_chunk_ids=batch_chunk_ids
+                ),
+                first=attempted.position == 0,
+                previous_content_hash=previous_content_hash,
+                placements=placements,
+                context=context,
+            )
+        except CutoverJobLeaseError:
+            # A live worker owns the document, so this attempt does not count.
+            await write_unit(context.graph_store, key, unit)
+            raise
+        except Exception as exc:
+            await write_unit(
+                context.graph_store,
+                key,
+                replace(attempted, error=str(exc)),
+            )
+            raise
+        results.append(result)
+        if _is_unsaved(result):
+            await write_unit(
+                context.graph_store,
+                key,
+                replace(attempted, error="chunk left unwritten on a name clash"),
+            )
+            continue
+        await write_unit(
+            context.graph_store,
+            key,
+            replace(attempted, state=RunUnitState.DONE, error=None),
+        )
+        if current.attempts:
+            await set_run_state(
+                context.graph_store,
+                current,
+                state=DocumentRunState.RUNNING,
+                cause=None,
+                attempts=0,
+            )
+    final = await read_run(context.graph_store, key)
+    if (
+        final is not None
+        and final.state is DocumentRunState.RUNNING
+        and not final.pending_units()
+    ):
+        await set_run_state(
+            context.graph_store, final, state=DocumentRunState.COMPLETE, cause=None
+        )
+    return results
+
+
+async def _publish_unit(
+    document: Document,
+    chunks: list[Chunk],
+    extracted: ExtractionBatch,
+    *,
+    first: bool,
+    previous_content_hash: str | None,
+    placements: Mapping[UUID, ChunkPlacement],
+    context: SaveContext,
+) -> AddResult:
+    """Commit a list of chunks, with their extraction, as one Cutover Job.
+
+    A unit commits one chunk. A document without chunks commits its Document
+    and Section nodes through an empty list.
+    """
+    unit_chunks = list(chunks)
+    if extracted.llm_work:
+        unit_chunks = attach_llm_work(unit_chunks, extracted.llm_work)
+    document_key = document.resolved_document_key
+    # Later units expect the content hash the first unit stored, so the
+    # alias-conflict retry sees the document as unchanged.
+    expected_hash = previous_content_hash if first else document.content_hash
+    partials = await _commit_batch(
+        unit_chunks,
+        [document],
+        extracted,
+        graph_store=context.graph_store,
+        embedder=context.embedder,
+        schema=context.schema,
+        cutover_settings=context.cutover_settings,
+        error_policy=context.error_policy,
+        return_chunks=context.return_chunks,
+        placements_by_id=dict(placements),
+        tracer=context.tracer,
+        embed_heading_path=context.embed_heading_path,
+        max_llm_pairs=context.max_llm_pairs,
+        llm_concurrency=context.llm_concurrency,
+        on_progress=context.on_progress,
+        write_candidates=context.write_candidates,
+        cleanup=context.cleanup,
+        previous_hashes={document_key: expected_hash},
+        first_unit=first,
+        vector_store=context.vector_store,
+        vector_sync=context.vector_sync,
+        llm_enabled=context.llm_enabled,
+    )
+    return partials[0]
+
+
+def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
+    """Join per-chunk extraction outputs into one batch, in chunk order.
+
+    Each batch's relation indices point into its own entity list, so they are
+    shifted by the number of entities that came before the batch.
+    """
+    entities: list[ExtractedEntity] = []
+    relations: list[ExtractedRelation] = []
+    failures: list[StageFailure] = []
+    reports: list[EscalationReport] = []
+    candidates: list[CandidateRecord] = []
+    dropped: list[DroppedCount] = []
+    llm_work: dict[UUID, ChunkLlmWork] = {}
+    for batch in batches:
+        offset = len(entities)
+        entities.extend(batch.entities)
+        relations.extend(
+            relation.model_copy(
+                update={
+                    "source_index": relation.source_index + offset,
+                    "target_index": relation.target_index + offset,
+                }
+            )
+            for relation in batch.relations
+        )
+        failures.extend(batch.failures)
+        reports.append(batch.report)
+        candidates.extend(batch.candidates)
+        dropped.extend(batch.dropped)
+        llm_work.update(batch.llm_work)
+    return ExtractionBatch(
+        entities=entities,
+        relations=relations,
+        failures=failures,
+        report=EscalationReport.merge(reports),
+        candidates=candidates,
+        dropped=dropped,
+        llm_work=llm_work,
+    )
+
+
+async def stage_update_extraction(
+    record: StoredRun,
+    chunks: Sequence[Chunk],
+    *,
+    extract: Callable[[], Awaitable[ExtractionBatch]],
+    context: SaveContext,
+) -> ExtractionBatch | None:
+    """Extract an update's document once, and stage each chunk's output on its unit.
+
+    When every unit already holds its staged output, that output is reused and
+    nothing is extracted again. Returns None when the run was paused before the
+    output was staged; nothing is written to the live version in that case.
+
+    Args:
+        record: The update run that stages the document.
+        chunks: The chunks of the document, in order.
+        extract: Extracts the whole document. Called only when the output is
+            not staged yet.
+        context: The dependencies of the staging.
+    """
+    key = record.document_key
+    chunk_ids = [chunk.id for chunk in chunks if chunk.id is not None]
+    units = {unit.chunk_id: unit for unit in record.units}
+    staged_jsons = [
+        units[chunk_id].staged_json
+        if chunk_id in units and units[chunk_id].state is RunUnitState.DONE
+        else None
+        for chunk_id in chunk_ids
+    ]
+    if all(staged_json is not None for staged_json in staged_jsons):
+        return combine_extractions(
+            [
+                ExtractionBatch.model_validate_json(staged_json)
+                for staged_json in staged_jsons
+                if staged_json is not None
+            ]
+        )
+    current = await read_run(context.graph_store, key)
+    if current is None or current.state is not DocumentRunState.RUNNING:
+        return None
+    attempted = {
+        chunk_id: replace(units[chunk_id], attempts=units[chunk_id].attempts + 1)
+        for chunk_id in chunk_ids
+    }
+    for unit in attempted.values():
+        await write_unit(context.graph_store, key, unit)
+    try:
+        extracted = await extract()
+    except Exception as exc:
+        for unit in attempted.values():
+            await write_unit(context.graph_store, key, replace(unit, error=str(exc)))
+        raise
+    slices = {
+        chunk_id: _chunk_slice(extracted, chunk_id, batch_chunk_ids=chunk_ids)
+        for chunk_id in chunk_ids
+    }
+    for chunk_id in chunk_ids:
+        await write_unit(
+            context.graph_store,
+            key,
+            replace(
+                attempted[chunk_id],
+                state=RunUnitState.DONE,
+                error=None,
+                staged_json=slices[chunk_id].model_dump_json(),
+            ),
+        )
+    return combine_extractions([slices[chunk_id] for chunk_id in chunk_ids])
+
+
 async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
     source: SourcesType | None,
     *,
@@ -813,7 +1239,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
 
         chunks: list[Chunk] = []
         documents_seen: list[Document] = []
-        placements_by_id: dict[UUID, ChunkPlacement] = {}
         document_keys_seen: set[str] = set()
         escalation_reports: list[EscalationReport] = []
         partials: list[AddResult] = []
@@ -834,6 +1259,28 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                         f"duplicate: {document_key!r}."
                     )
                 document_keys_seen.add(document_key)
+
+        save_context = SaveContext(
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            extractor=extractor,
+            llm_extractor=llm_extractor,
+            extraction_settings=extraction_settings,
+            cutover_settings=cutover_settings,
+            error_policy=error_policy,
+            return_chunks=return_chunks,
+            embed_heading_path=embed_heading_path,
+            max_llm_pairs=max_llm_pairs,
+            llm_concurrency=llm_concurrency,
+            write_candidates=write_candidates,
+            cleanup=cleanup,
+            tracer=tracer,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+            on_progress=on_progress,
+        )
 
         # For ingestion stats accumulation
         final_stats = LoadStats()
@@ -877,6 +1324,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             new_documents: list[Document] = []
             for document in loaded_batch:
                 document_key = document.resolved_document_key
+                await refuse_unfinished_run(graph_store, document_key)
                 found = await find_document(graph_store, document_key=document_key)
                 if found is None:
                     new_documents.append(document)
@@ -924,12 +1372,14 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             chunk_batch = await asyncio.to_thread(
                 chunk_documents, batch, chunker=chunker, tracer=tracer
             )
-            flat_batch = [chunk for cd in chunk_batch for chunk in cd.chunks]
-            placements_by_id.update(_placements_of(chunk_batch))
-            chunks.extend(flat_batch)
             documents_seen.extend(batch)
-            extracted = await extract_chunks(
-                flat_batch,
+            # Each new document is saved as a run, one chunk at a time. Every
+            # chunk is its own Cutover Job, so the chunks saved before an
+            # interruption stay in the graph.
+            flat_new = [chunk for chunked in chunk_batch for chunk in chunked.chunks]
+            chunks.extend(flat_new)
+            extracted_new = await extract_chunks(
+                flat_new,
                 start_index=0,
                 extractor=extractor,
                 schema=schema,
@@ -938,39 +1388,29 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 llm_extractor=llm_extractor,
                 tracer=tracer,
             )
-            escalation_reports.append(extracted.report)
-            if extracted.llm_work:
-                flat_batch[:] = attach_llm_work(flat_batch, extracted.llm_work)
-            # Each walk batch commits before the next one is extracted, so a
-            # failure late in a large call keeps the work already written. Each
-            # document's slice is its own Cutover Job with its own lease; a lease
-            # failure aborts the documents still queued while committed documents
-            # stay committed.
-            partials.extend(
-                await _commit_batch(
-                    flat_batch,
-                    batch,
-                    extracted,
-                    graph_store=graph_store,
-                    embedder=embedder,
-                    schema=schema,
-                    cutover_settings=cutover_settings,
-                    error_policy=error_policy,
-                    return_chunks=return_chunks,
-                    placements_by_id=placements_by_id,
-                    tracer=tracer,
-                    embed_heading_path=embed_heading_path,
-                    max_llm_pairs=max_llm_pairs,
-                    llm_concurrency=llm_concurrency,
-                    on_progress=on_progress,
-                    write_candidates=write_candidates,
-                    cleanup=cleanup,
-                    previous_hashes=previous_hashes,
-                    vector_store=vector_store,
-                    vector_sync=vector_sync,
-                    llm_enabled=llm_enabled,
+            escalation_reports.append(extracted_new.report)
+            for document, chunked in zip(batch, chunk_batch, strict=True):
+                saved = await create_run(
+                    graph_store,
+                    document=document,
+                    kind=RunKind.ADD,
+                    chunk_ids=[chunk.id for chunk in chunked.chunks if chunk.id],
                 )
-            )
+                partials.extend(
+                    await publish_units(
+                        saved,
+                        chunked=chunked,
+                        extracted=extracted_new,
+                        batch_chunk_ids=[
+                            chunk.id for chunk in flat_new if chunk.id is not None
+                        ],
+                        previous_content_hash=previous_hashes.get(
+                            document.resolved_document_key
+                        ),
+                        context=save_context,
+                    )
+                )
+
             if on_progress is not None:
                 with contextlib.suppress(Exception):
                     on_progress(_build_partial_add_result())
@@ -996,6 +1436,37 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 on_progress(result)
 
         return result
+
+
+async def _discard_run(graph_store: GraphStore, document_key: str) -> None:
+    """Delete the key's run when it exists, so a key without one writes nothing."""
+    if await read_run(graph_store, document_key) is not None:
+        await delete_run(graph_store, document_key)
+
+
+async def _open_update_run(
+    graph_store: GraphStore, document: Document, chunks: Sequence[Chunk]
+) -> StoredRun:
+    """Return the run that stages this version, reusing one that already started.
+
+    A running update run for the same version is reused, so its staged chunks
+    are not extracted again. Any other run of the key is replaced.
+    """
+    key = document.resolved_document_key
+    existing = await read_run(graph_store, key)
+    if (
+        existing is not None
+        and existing.kind is RunKind.UPDATE
+        and existing.state is DocumentRunState.RUNNING
+        and version_id(existing.document()) == version_id(document)
+    ):
+        return existing
+    return await create_run(
+        graph_store,
+        document=document,
+        kind=RunKind.UPDATE,
+        chunk_ids=[chunk.id for chunk in chunks if chunk.id],
+    )
 
 
 async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
@@ -1165,18 +1636,71 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                         client_model=row["client_model"],
                         client_prompt=row["client_prompt"],
                     )
-        extracted = await extract_chunks(
-            chunks,
-            start_index=0,
-            extractor=extractor,
+        save_context = SaveContext(
             schema=schema,
-            error_policy=error_policy,
-            settings=extraction_settings,
+            graph_store=graph_store,
+            embedder=embedder,
+            extractor=extractor,
             llm_extractor=llm_extractor,
-            client_results=client_results,
-            client_work=client_work,
+            extraction_settings=extraction_settings,
+            cutover_settings=cutover_settings,
+            error_policy=error_policy,
+            return_chunks=False,
+            embed_heading_path=embed_heading_path,
+            max_llm_pairs=max_llm_pairs,
+            llm_concurrency=llm_concurrency,
+            write_candidates=write_candidates,
+            cleanup=cleanup,
             tracer=tracer,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+            on_progress=None,
         )
+        staging: StoredRun | None = None
+        if found is not None and not in_place:
+            staging = await _open_update_run(graph_store, document, chunks)
+
+            async def _extract_document() -> ExtractionBatch:
+                return await extract_chunks(
+                    chunks,
+                    start_index=0,
+                    extractor=extractor,
+                    schema=schema,
+                    error_policy=error_policy,
+                    settings=extraction_settings,
+                    llm_extractor=llm_extractor,
+                    tracer=tracer,
+                )
+
+            staged = await stage_update_extraction(
+                staging,
+                chunks,
+                extract=_extract_document,
+                context=save_context,
+            )
+            if staged is None:
+                return UpdateResult(
+                    document_key=document_key,
+                    no_op=False,
+                    previous_content_hash=found.current_content_hash,
+                    new_content_hash=None,
+                    decision=decision,
+                )
+            extracted = staged
+        else:
+            extracted = await extract_chunks(
+                chunks,
+                start_index=0,
+                extractor=extractor,
+                schema=schema,
+                error_policy=error_policy,
+                settings=extraction_settings,
+                llm_extractor=llm_extractor,
+                client_results=client_results,
+                client_work=client_work,
+                tracer=tracer,
+            )
         entities = extracted.entities
         relations = extracted.relations
         extraction_failures = extracted.failures
@@ -1306,6 +1830,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 ),
             )
         except GraphStoreAliasConflictError as conflict:
+            if staging is not None:
+                await record_run_failure(graph_store, staging, str(conflict))
             if error_policy is ErrorPolicy.RAISE:
                 raise
             failure = _alias_conflict_failure(document_key, conflict)
@@ -1318,6 +1844,16 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 add_result=AddResult(
                     storage=StorageStats(failures=[failure], failures_total=1)
                 ),
+            )
+        except CutoverJobLeaseError:
+            raise
+        except Exception as exc:
+            if staging is not None:
+                await record_run_failure(graph_store, staging, str(exc))
+            raise
+        if staging is not None:
+            await set_run_state(
+                graph_store, staging, state=DocumentRunState.COMPLETE, cause=None
             )
         return UpdateResult(
             document_key=document_key,
@@ -1346,6 +1882,7 @@ async def delete_document(  # noqa: PLR0913
 ) -> UpdateResult:
     """Soft-delete one document. ``Graph.delete_document`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.delete_document"):
+        await _discard_run(graph_store, document_key)
         found = await find_document(graph_store, document_key=document_key)
         if found is None:
             return UpdateResult(document_key=document_key, no_op=True)
@@ -1399,6 +1936,7 @@ async def purge_document(  # noqa: PLR0913
 ) -> UpdateResult:
     """Hard-delete one document. ``Graph.purge_document`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.purge_document"):
+        await _discard_run(graph_store, document_key)
         found = await find_document(graph_store, document_key=document_key)
         if found is None:
             return UpdateResult(document_key=document_key, no_op=True)

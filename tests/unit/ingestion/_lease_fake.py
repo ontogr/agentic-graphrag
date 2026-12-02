@@ -3,7 +3,8 @@
 ``CutoverJobLeaseFake`` implements the lease protocol's query contracts on
 top of any existing fake GraphStore: acquire (first claimant wins),
 compare-and-swap status transitions fenced by the lease token, tag
-clearing, and rollback. Everything else is forwarded to the wrapped
+clearing, and rollback. It also keeps the document run records that the
+chunk-by-chunk save writes. Everything else is forwarded to the wrapped
 store's implementation unchanged, so assertions on recorded calls keep
 working.
 """
@@ -28,6 +29,17 @@ from agrag.cypher.cutover_job_write import (
     start_cleaning_query,
     steal_terminal_job_query,
 )
+from agrag.cypher.document_runs import (
+    create_run_query,
+    create_units_query,
+    delete_run_query,
+    delete_units_query,
+    read_run_query,
+    read_units_query,
+    runs_in_state_query,
+    set_run_state_query,
+    set_unit_query,
+)
 from agrag.cypher.entities import PENDING_TAGGED_NODE_LABELS
 from agrag.cypher.relations import close_has_part_query
 
@@ -44,12 +56,22 @@ class CutoverJobLeaseFake:
 
     closed_has_part_edges: int
     persisted_jobs: dict[str, dict[str, Any]]
+    persisted_runs: dict[str, dict[str, Any]]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Create the mixin's job table before the wrapped store's init."""
+        """Create the mixin's job and run tables before the wrapped store's init."""
         self.persisted_jobs = {}
+        self.persisted_runs = {}
         self.closed_has_part_edges = 0
         super().__init__(*args, **kwargs)
+
+    @property
+    def _cutover_runs(self) -> dict[str, dict[str, Any]]:
+        """The run table, created on first use for stores that skip __init__."""
+        runs = getattr(self, "persisted_runs", None)
+        if runs is None:
+            runs = self.persisted_runs = {}
+        return runs
 
     @property
     def _cutover_jobs(self) -> dict[str, dict[str, Any]]:
@@ -100,7 +122,125 @@ class CutoverJobLeaseFake:
         for label in PENDING_TAGGED_NODE_LABELS:
             handlers[clear_pending_node_tags_query(label)] = self._clear_tags
             handlers[delete_pending_nodes_query(label)] = self._delete_tagged_nodes
+        handlers.update(
+            {
+                create_run_query(): self._create_run,
+                create_units_query(): self._create_units,
+                delete_units_query(): self._delete_units,
+                delete_run_query(): self._delete_run,
+                read_run_query(): self._read_run,
+                read_units_query(): self._read_units,
+                set_run_state_query(): self._set_run_state,
+                set_unit_query(): self._set_unit,
+                runs_in_state_query(): self._runs_in_state,
+            }
+        )
         return handlers
+
+    def _run_for(self, key: object) -> dict[str, Any] | None:
+        """Return the run stored under a document key, if any."""
+        return self._cutover_runs.get(str(key))
+
+    def _create_run(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Store a new running run, replacing any run of the same key."""
+        key = str(params["document_key"])
+        self._cutover_runs[key] = {
+            "id": str(params["id"]),
+            "document_key": key,
+            "kind": params["kind"],
+            "state": "running",
+            "attempts": 0,
+            "cause": None,
+            "document_json": params["document_json"],
+            "units": {},
+        }
+        return []
+
+    def _create_units(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Add pending units to the run with the given id."""
+        for run in self._cutover_runs.values():
+            if run["id"] != str(params["id"]):
+                continue
+            for unit in params["units"]:
+                run["units"][str(unit["chunk_id"])] = {
+                    "chunk_id": str(unit["chunk_id"]),
+                    "position": unit["position"],
+                    "state": "pending",
+                    "attempts": 0,
+                    "error": None,
+                    "staged_json": None,
+                }
+        return []
+
+    def _delete_units(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Remove every unit of one key's run."""
+        run = self._run_for(params["document_key"])
+        if run is not None:
+            run["units"].clear()
+        return []
+
+    def _delete_run(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Remove one key's run."""
+        self._cutover_runs.pop(str(params["document_key"]), None)
+        return []
+
+    def _read_run(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the run row of one key, or no row."""
+        run = self._run_for(params["document_key"])
+        if run is None:
+            return []
+        return [
+            {
+                field: run[field]
+                for field in (
+                    "id",
+                    "kind",
+                    "state",
+                    "cause",
+                    "attempts",
+                    "document_json",
+                )
+            }
+        ]
+
+    def _read_units(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return one key's units in document order."""
+        run = self._run_for(params["document_key"])
+        if run is None:
+            return []
+        return sorted(run["units"].values(), key=lambda unit: unit["position"])
+
+    def _set_run_state(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Set one key's run state, cause and attempt count."""
+        run = self._run_for(params["document_key"])
+        if run is not None:
+            run.update(
+                state=params["state"],
+                cause=params["cause"],
+                attempts=params["attempts"],
+            )
+        return []
+
+    def _set_unit(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Set one unit's state, attempts, error and staged output."""
+        run = self._run_for(params["document_key"])
+        unit = run["units"].get(str(params["chunk_id"])) if run is not None else None
+        if unit is not None:
+            unit.update(
+                state=params["state"],
+                attempts=params["attempts"],
+                error=params["error"],
+                staged_json=params["staged_json"],
+            )
+        return []
+
+    def _runs_in_state(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the keys of the runs in one state, in key order."""
+        return [
+            {"document_key": key}
+            for key, run in sorted(self._cutover_runs.items())
+            if run["state"] == params["state"]
+        ]
 
     def _acquire(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         """MERGE on document_key: the first claimant creates the job node."""

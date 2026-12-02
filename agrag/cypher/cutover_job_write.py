@@ -36,6 +36,29 @@ def acquire_lease_query() -> str:
     )
 
 
+def release_abandoned_leases_query() -> str:
+    """Build Cypher expiring the leases of this process's abandoned pending jobs.
+
+    Matches only pending or rolling-back jobs whose commit has not started, so
+    a committed or cleaning job keeps its lease. The lease expiry is set to
+    zero, which makes the job's next recovery claim or acquire see it as
+    expired.
+
+    Returns:
+        Parameterized Cypher expecting $lease_tokens (a list of token strings).
+        Returns the lease token of each job it released.
+    """
+    return (
+        f"MATCH (job:{CUTOVER_JOB_LABEL}) "
+        f"{job_lock_clause()}"
+        "WHERE job.lease_token IN $lease_tokens "
+        "AND job.status IN ['pending', 'rolling_back'] "
+        "AND coalesce(job.commit_started, false) = false "
+        "SET job.lease_expires_at = 0 "
+        "RETURN job.lease_token AS lease_token"
+    )
+
+
 def steal_terminal_job_query() -> str:
     """Build Cypher taking over a job already in a terminal state.
 

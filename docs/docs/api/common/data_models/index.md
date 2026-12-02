@@ -21,6 +21,7 @@ Shared data models used by agrag components.
 - [**decision**](decision/index.md) – Models for decision records: choices, their evidence supports and reads.
 - [**default_schema**](default_schema/index.md) – The default schema: nine entity types and eight typed relations.
 - [**document**](document/index.md) – The Document model: one unit of source text, before chunking.
+- [**document_run**](document_run/index.md) – Names, states and status of the run that saves one document chunk by chunk.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
 - [**entity**](entity/index.md) – A permanent mention-level graph node, accumulated by exact-name matching.
 - [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.

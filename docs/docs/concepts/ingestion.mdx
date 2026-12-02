@@ -35,7 +35,7 @@ The extraction summary also counts the discarded items. See [Run statistics](../
 
 ### Crash safety
 
-Each document mutation runs under a Cutover Job. `Graph.add` uses one job per document; `update`, `delete_document` and `purge_document` each operate on one document per job. The job tags staged writes with its own id, and search skips tagged writes. Neo4j exposes committed changes atomically. On FalkorDB, readers can see intermediate changes during the multi-statement commit.
+Each document mutation runs under a Cutover Job. `Graph.add` saves a new document one chunk at a time, with one short job per chunk, so chunks saved before an interruption stay in the graph. `update`, `delete_document` and `purge_document` each operate on one document per job. The job tags staged writes with its own id, and search skips tagged writes. Neo4j exposes committed changes atomically. On FalkorDB, readers can see intermediate changes during the multi-statement commit.
 
 <Diagram folder="docs" name="cutover-job" alt="A job starts as pending, with its writes hidden from search. A commit makes the writes visible, then the job cleans up and is done. A job that stops before its commit rolls back, and its writes and the job are deleted." />
 
@@ -47,6 +47,10 @@ If a process stops during a call, a later `Graph.open` attempts to recover the u
 - A committed or cleaning job has its cleanup run again.
 
 A new job on a document first rolls back an expired pending or rolling-back job for that document. It takes over a previous job directly only when that job is done or rolled back.
+
+Each `add` and `update` also keeps a document run that records which chunks are saved. When the graph opens, an unfinished run continues from its last saved chunk. A run gets three attempts for a chunk. After the third failed attempt the run stops with `failed` and the cause of the failure. A run whose document is held by another live writer reports `waiting` until that writer finishes or its lease lapses.
+
+A partly saved new document is searchable. Search hits and `list_documents` report its run until the run completes, with the number of chunks done, left and failed.
 
 A worker that loses its lease stops writing. Every pending write checks that its job is still pending with a live lease, and raises `GraphStoreFenceError` when the job was claimed, rolled back, or replaced. This guarantee covers the rows that the job's writes tag with the job: a fenced write either changes nothing, or its rows carry the job's tag and the rollback deletes them. A change to a row that is not tagged with the job is not rolled back. A write to an external vector store checks the job just before it runs. If the job is taken over between that check and the write, an orphan vector can remain, and `graph.repair_vectors(prune=True)` removes it. A lease renewal that fails with an error is retried until the lease expires. A renewal that is refused because the job no longer holds the lease is not retried.
 

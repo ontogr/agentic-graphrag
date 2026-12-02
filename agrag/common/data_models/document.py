@@ -7,6 +7,7 @@ from uuid import NAMESPACE_OID, UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from agrag.common.data_models.data_point import DataPoint
+from agrag.common.data_models.document_run import DocumentRunStatus
 from agrag.common.data_models.graph_record import NodeRecord
 from agrag.common.data_models.normalization import Normalization
 from agrag.common.data_models.provenance import PageSpan, check_page_spans
@@ -16,13 +17,27 @@ DOCUMENT_LABEL = "Document"
 
 
 class DocumentSummary(BaseModel):
-    """Identity and current version of one stored document."""
+    """Identity and current version of one stored document.
+
+    Attributes:
+        document_key: The stable key of the document.
+        activation_seq: The number of versions activated for the key.
+        content_hash: The content hash of the current version, or None.
+        run: The unfinished run that saves the document, or None when the
+            document is complete. Its saved chunks are searchable.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     document_key: str
     activation_seq: int = 0
     content_hash: str | None = None
+    run: DocumentRunStatus | None = None
+
+    @property
+    def incomplete(self) -> bool:
+        """Return whether the document still has chunks to save or has stopped."""
+        return self.run is not None
 
 
 class DocumentFamily(StrEnum):

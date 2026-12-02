@@ -222,7 +222,11 @@ A re-extraction that keeps the chunks works the same way for entities and relati
 
 ## If a call stops halfway
 
-`Graph.update` and `Graph.delete_document` are safe to interrupt. Open the graph again and Agentic GraphRAG finishes or undoes the unfinished call. See [Ingestion pipeline](../concepts/ingestion.mdx#crash-safety).
+`Graph.delete_document` is safe to interrupt. Open the graph again and Agentic GraphRAG finishes or undoes the unfinished call.
+
+`Graph.update` keeps the current version searchable until the new version is complete. New chunks are saved as they are processed, but searches never mix two versions. When the graph opens, an interrupted update continues and then switches to the new version. If it fails three times, its run stops with the cause. Use `document_run_status` to read the run, and `resume_document_runs`, `cancel_document_run` or `delete_document` to act on it, as described in [Recover an interrupted add](./ingest-documents.mdx#recover-an-interrupted-add).
+
+See [Ingestion pipeline](../concepts/ingestion.mdx#crash-safety).
 
 ## Related
 

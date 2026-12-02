@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypeVar
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
+from weakref import WeakKeyDictionary
 
 from opentelemetry.trace import Tracer
 from pydantic import TypeAdapter
@@ -42,6 +43,7 @@ from agrag.cypher.cutover_job_write import (
     job_status_query,
     record_parts_closed_query,
     record_refused_matches_query,
+    release_abandoned_leases_query,
     renew_lease_query,
     resume_commit_fence_query,
     start_cleaning_query,
@@ -109,6 +111,29 @@ class CutoverJobLeaseError(Exception):
     """Another live Cutover Job holds the document's lease."""
 
 
+# Lease tokens of jobs that a failed task on each store left behind. No task holds
+# these leases any more, so the next acquire or recovery on that store may take
+# them over instead of waiting for the lease to expire.
+_ABANDONED_LEASE_TOKENS: WeakKeyDictionary[GraphStore, set[str]] = WeakKeyDictionary()
+
+
+async def release_abandoned_leases(graph_store: GraphStore) -> None:
+    """Expire the leases of this process's abandoned jobs so recovery can take them.
+
+    A lease that another process holds is left alone and lapses on its TTL.
+
+    Args:
+        graph_store: The store that holds the jobs.
+    """
+    abandoned = set(_ABANDONED_LEASE_TOKENS.get(graph_store, ()))
+    if not abandoned:
+        return
+    await graph_store.execute_write(
+        release_abandoned_leases_query(), {"lease_tokens": sorted(abandoned)}
+    )
+    _ABANDONED_LEASE_TOKENS[graph_store].difference_update(abandoned)
+
+
 @dataclass(frozen=True, slots=True)
 class InPlaceRefresh:
     """What the commit transaction changes for a re-extract that keeps its chunks.
@@ -171,6 +196,7 @@ async def _acquire_lease(
     Raises:
         CutoverJobLeaseError: Another live job holds this document's lease.
     """
+    await release_abandoned_leases(graph_store)
     job_id = uuid4()
     affected = [str(entity_id) for entity_id in affected_entity_ids]
     now = datetime.now(UTC)
@@ -1115,6 +1141,11 @@ async def run_cutover_job(
             await asyncio.gather(leased, return_exceptions=True)
             await renewal
             raise RuntimeError("Lease renewal stopped unexpectedly.")
+        except CutoverJobLeaseError:
+            raise
+        except BaseException:
+            _ABANDONED_LEASE_TOKENS.setdefault(graph_store, set()).add(str(token))
+            raise
         finally:
             if not leased.done():
                 leased.cancel()

@@ -131,6 +131,9 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
+        handled = self.handle_cutover_query(query, parameters)
+        if handled is not None:
+            return handled
         if query == read_stored_fingerprint_query():
             if self.stored_fingerprint is None:
                 return []
@@ -325,11 +328,22 @@ def _matching_chunk_row(graph: Graph, text: str) -> dict[str, str | None]:
 
 
 def _stored_version_reader(
-    node_row: dict[str, str], chunk_rows: list[dict[str, str | None]]
+    store: _MockGraphStore,
+    node_row: dict[str, str],
+    chunk_rows: list[dict[str, str | None]],
 ) -> AsyncMock:
-    """Return an execute_read fake that answers the two update lookups."""
+    """Return an execute_read fake that answers the two update lookups.
 
-    async def _read(query: str, *args: object, **kwargs: object) -> list[dict]:
+    Cutover Job and document run queries go to the store's in-memory tables, so
+    the update's run record works as it does against a real store.
+    """
+
+    async def _read(
+        query: str, parameters: Mapping[str, Any] | None = None, **_: object
+    ) -> list[dict]:
+        handled = store.handle_cutover_query(query, parameters)
+        if handled is not None:
+            return handled
         if "chunker_hash" in query:
             return chunk_rows
         if "current_content_hash" in query:
@@ -1078,7 +1092,7 @@ class TestGraphUpdate:
         monkeypatch.setattr(
             store,
             "execute_read",
-            _stored_version_reader(node_row, [_matching_chunk_row(graph, "Ｋ")]),
+            _stored_version_reader(store, node_row, [_matching_chunk_row(graph, "Ｋ")]),
         )
         writes = AsyncMock(return_value=[])
         monkeypatch.setattr(store, "execute_write", writes)
@@ -1161,7 +1175,6 @@ class TestGraphFailurePolicies:
         """A skipped rebuild failure appears in the result storage stats."""
         store = _MockGraphStore()
         graph = await _open_graph(store)
-        monkeypatch.setattr(store, "execute_read", AsyncMock(return_value=[]))
         member = Entity(
             id=uuid4(), label="Person", name="Alice", properties={}, source_chunk_ids=[]
         )
@@ -1253,7 +1266,7 @@ class TestGraphFailurePolicies:
         monkeypatch.setattr(
             store,
             "execute_read",
-            _stored_version_reader(stored_row, [chunk_row]),
+            _stored_version_reader(store, stored_row, [chunk_row]),
         )
 
         updated = await retry_graph.update(key, text=note)
@@ -1454,7 +1467,7 @@ class TestGraphChunking:
             "id": str(uuid4()),
             "current_content_hash": hashlib.sha256(self._TEXT.encode()).hexdigest(),
         }
-        reader = _stored_version_reader(node_row, chunk_rows)
+        reader = _stored_version_reader(store, node_row, chunk_rows)
         with mock.patch.object(store, "execute_read", new=reader):
             result = await graph.update("memory://doc", text=self._TEXT)
         return result.no_op

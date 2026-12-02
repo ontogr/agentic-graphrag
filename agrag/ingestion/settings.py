@@ -15,6 +15,9 @@ class CutoverJobSettings(BaseSettings):
     Attributes:
         lease_ttl_seconds: How long a worker lease stays valid before another
             worker can take it. Env: CUTOVER_JOB_LEASE_TTL_SECONDS.
+        document_run_backoff_seconds: The wait before the second attempt to
+            resume a document run in one call. Each later attempt waits twice
+            as long. Env: CUTOVER_JOB_DOCUMENT_RUN_BACKOFF_SECONDS.
 
     Env prefix: ``CUTOVER_JOB_``.
     """
@@ -27,6 +30,7 @@ class CutoverJobSettings(BaseSettings):
     )
 
     lease_ttl_seconds: int = Field(default=60, gt=0)
+    document_run_backoff_seconds: float = Field(default=2.0, ge=0)
 
 
 class ExtractionSettings(BaseSettings):

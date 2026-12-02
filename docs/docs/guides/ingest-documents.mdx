@@ -331,6 +331,24 @@ asyncio.run(main())
 
 An unknown format raises `UnsupportedFormatError`. A format that needs docling, without the extra installed, raises `MissingExtraError`. With `SKIP` or `QUARANTINE`, the policy handles those sources instead of stopping the run.
 
+## Recover an interrupted add
+
+An add that stops partway keeps the chunks it saved. Those chunks are searchable right away. Search hits and `list_documents` report the document's run until it completes, with the number of chunks done, left and failed:
+
+```python
+status = await graph.document_run_status("docs/guide.md")
+if status is not None and status.is_unfinished:
+    print(status.state, status.chunks_done, status.chunks_left, status.chunks_failed)
+```
+
+When the graph opens, the run continues from its last saved chunk. A chunk that fails three times stops the run with state `failed` and a `cause`. Then you choose one of these:
+
+- `await graph.resume_document_runs(document_key="docs/guide.md")` starts the attempts again.
+- `await graph.cancel_document_run("docs/guide.md")` pauses the run and keeps the saved chunks. An open does not resume a paused run.
+- `await graph.delete_document("docs/guide.md")` removes the saved chunks and discards the run.
+
+While a run is unfinished, `add` and `update` for the same key raise `agrag.ingestion.errors.DocumentRunInProgressError`. The error carries the run's status and the call that moves it on.
+
 ## Track progress
 
 Pass `on_progress` to receive an `AddResult` after each batch. Each result counts the writes the graph has made so far. Use it to log or stream status without blocking ingestion:

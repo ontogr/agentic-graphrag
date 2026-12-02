@@ -27,6 +27,8 @@ Each entry is an exact document key, a folder prefix that ends in `/`, or `*` fo
 
 The scope does not limit crash recovery. A write that opens the graph, which is the first write and the first write after the stored schema changes, finishes or rolls back every unfinished write job, including jobs for documents outside the scope. Recovery only completes work that was already started, returns nothing to the caller, and a recovery error does not fail the write.
 
+A document whose add stopped partway is searchable. Its `search_evidence` hits and its `list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete.
+
 The server refuses to start when the list holds no key. Blank entries and entries that hold only spaces do not count. The server writes this line to stderr and exits with status 2:
 
 ```text

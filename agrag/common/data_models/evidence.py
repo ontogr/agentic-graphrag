@@ -13,6 +13,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
+from agrag.common.data_models.document_run import DocumentRunStatus
+
 
 CONTENT_HASH_PREFIX_LENGTH = 16
 
@@ -225,6 +227,8 @@ class SourceStatus(BaseModel):
         job_age_seconds: Age of the latest incomplete job.
         job_error: Stored job error or expired-lease reason.
         indexes: Full-text and vector index states used by search.
+        run: The unfinished run that saves the document, or None when the
+            document is complete or has no run.
     """
 
     document_key: str
@@ -238,6 +242,7 @@ class SourceStatus(BaseModel):
     job_age_seconds: float | None = None
     job_error: str | None = None
     indexes: list[SourceIndexStatus] = Field(default_factory=list)
+    run: DocumentRunStatus | None = None
 
 
 class EvidenceSearchHit(BaseModel):
@@ -259,6 +264,9 @@ class EvidenceSearchHit(BaseModel):
             passage supports a claim. Its scale depends on the legs that found
             the passage.
         legs: The legs that found the passage.
+        run: The unfinished run that saves the document, or None when the
+            document is complete. The status gives the chunks done, left and
+            failed, so a reader can tell that the document is still being saved.
     """
 
     evidence_id: str
@@ -270,6 +278,7 @@ class EvidenceSearchHit(BaseModel):
     snippet: str
     score: float
     legs: list[EvidenceSearchLeg]
+    run: DocumentRunStatus | None = None
 
 
 class LegFailure(BaseModel):
