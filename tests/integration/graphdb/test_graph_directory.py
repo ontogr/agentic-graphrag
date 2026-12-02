@@ -1,10 +1,49 @@
 """Graph location selection from project and explicit settings."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from agrag.graphdb.location import resolve_graph_dir
+
+
+def _is_git_ignored(repo: Path, relative_path: str) -> bool:
+    """Return whether git leaves an untracked file out of the repository status.
+
+    ``git check-ignore`` reports a file matched by a negated pattern as matched,
+    so the check asks git for the untracked files that are not ignored instead.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    return relative_path not in listed
+
+
+@pytest.mark.parametrize(
+    ("file_name", "ignored"),
+    [
+        pytest.param("config.toml", False, id="project-settings-shared"),
+        pytest.param("graph.db", True, id="graph-data-local"),
+    ],
+)
+def test_new_graph_folder_ignores_data_but_shares_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, file_name: str, ignored: bool
+) -> None:
+    """A new graph folder ignores graph data but shares config.toml."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
+    graph_dir = resolve_graph_dir()
+    (graph_dir / file_name).write_text("", encoding="utf-8")
+
+    assert _is_git_ignored(repo, f"{graph_dir.name}/{file_name}") is ignored
 
 
 def test_graph_directory_resolution(
@@ -24,7 +63,6 @@ def test_graph_directory_resolution(
     explicit = tmp_path / "chosen"
     monkeypatch.setenv("AGRAG_GRAPH_DIR", str(explicit))
     assert resolve_graph_dir() == explicit
-    assert (explicit / ".gitignore").read_text() == "*\n"
 
 
 def test_graph_directory_rejects_home(

@@ -55,7 +55,7 @@ An environment variable or `.env` value counts as a session value. When it diffe
 
 `Graph.open` reads the file and checks every key against the session values. It applies the `[extraction]` table when the call does not pass an `extractor`. The `[embedding]` and `[retrieval]` tables are checked but not applied yet: the embedder and search still take their values from the environment or from the settings you pass in code.
 
-The `.agrag` folder contains a `.gitignore` that ignores everything in it, so `config.toml` is not committed unless you change that file.
+The `.agrag` folder contains a `.gitignore` that ignores everything in it except `config.toml`. Graph data stays local, and the settings file can be committed so the team shares it.
 
 ## Neo4j
 
@@ -121,7 +121,9 @@ Class: `EmbeddingSettings`. Prefix: `EMBEDDING_`.
 | `EMBEDDING_BATCH_SIZE` | `32` | Texts encoded per call. |
 | `EMBEDDING_CACHE_FOLDER` | none | Cache directory override. The default model uses `$XDG_CACHE_HOME/agrag/models`, or `~/.cache/agrag/models` when `XDG_CACHE_HOME` is unset. |
 
-The default model downloads once for each cache folder and pinned revision. Processes that need it at the same time share that one download. The files are published to the cache only after each one has its expected size and the JSON files parse. A download that fails three times raises an error, and the next call tries again. A warm cache starts without a network request.
+The default model downloads once for each cache folder and pinned revision. Processes that need it at the same time share that one download. The files are published to the cache only after each one has its expected size and the JSON files parse. A download makes up to 3 attempts in total. When all of them fail, it raises an error and records the cause, and the next call tries again. A warm cache starts without a network request.
+
+The model has three readiness states. `ready` means a verified copy is cached. `preparing` means a download is in progress, or the model has not been downloaded yet; the cause is `not downloaded yet` in the second case. `failed` means the last download failed on every attempt, and the cause names the last error. A later successful download makes the state `ready`.
 
 ## Local extraction
 

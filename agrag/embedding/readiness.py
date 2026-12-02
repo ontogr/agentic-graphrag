@@ -75,10 +75,12 @@ class ModelReadiness(BaseModel):
     """The state of the embedding model artifact.
 
     Attributes:
-        state: ``preparing`` while another process holds the download lock,
-            ``ready`` when a verified snapshot is cached, or ``failed``.
-        cause: Why the artifact is not ready. Set only when ``state`` is
-            ``failed``.
+        state: ``preparing`` while a download holds the lock or before the
+            first download, ``ready`` when a verified snapshot is cached, or
+            ``failed`` after a preparation whose attempts all failed.
+        cause: Why the artifact is not ready. Set when ``state`` is ``failed``,
+            and ``not downloaded yet`` when ``state`` is ``preparing`` before
+            the first download.
     """
 
     state: Literal["preparing", "ready", "failed"]
@@ -116,7 +118,7 @@ def prepare_embedding_model(
 
     Returns:
         ``ready`` once a verified snapshot is published, or ``failed`` with the
-        cause of the last attempt after three attempts.
+        cause of the last attempt after 3 attempts in total.
     """
     if settings.model != GRANITE_MODEL:
         return ModelReadiness(state="ready")
@@ -142,9 +144,10 @@ def embedding_model_state(
         artifact: The pinned files the cache must hold.
 
     Returns:
-        ``ready`` when the cached snapshot verifies, ``preparing`` while another
-        process holds the download lock, and ``failed`` with the cause of the
-        last failed preparation or a note that nothing has been downloaded yet.
+        ``ready`` when the cached snapshot verifies. ``preparing`` while a worker
+        holds the download lock, or with the cause ``not downloaded yet`` when
+        nothing is downloaded and no failure is recorded. ``failed`` with the
+        cause of the last failed preparation when a failure is recorded.
         Models without a managed artifact are always ``ready``.
     """
     if settings.model != GRANITE_MODEL:
@@ -156,10 +159,7 @@ def embedding_model_state(
     marker = _failure_marker(settings, artifact)
     if marker.is_file():
         return ModelReadiness(state="failed", cause=marker.read_text(encoding="utf-8"))
-    return ModelReadiness(
-        state="failed",
-        cause="the embedding model is not downloaded; call prepare_embedding_model",
-    )
+    return ModelReadiness(state="preparing", cause="not downloaded yet")
 
 
 def embedding_model_snapshot(settings: EmbeddingSettings) -> Path:
@@ -175,7 +175,7 @@ def embedding_model_snapshot(settings: EmbeddingSettings) -> Path:
         The directory holding the verified model files.
 
     Raises:
-        ModelPreparationError: The download failed three times, or the model has
+        ModelPreparationError: All 3 attempts in total failed, or the model has
             no managed artifact.
     """
     if settings.model != GRANITE_MODEL:

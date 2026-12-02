@@ -4,10 +4,13 @@ The tests use a local fake artifact and a fake downloader, so no model is fetche
 """
 
 import hashlib
+import multiprocessing
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing.queues import Queue
+from multiprocessing.synchronize import Barrier
 from pathlib import Path
 
 import pytest
@@ -72,6 +75,30 @@ def _refusing_downloader(artifact: ModelArtifact, destination: Path) -> None:
     raise RuntimeError(f"unexpected download of {artifact.repo_id}")
 
 
+def _prepare_in_child(
+    cache_folder: str, log_path: Path, start: Barrier, results: Queue
+) -> None:
+    """Prepare the fake artifact in a separate process and report its state.
+
+    Every download appends its revision to ``log_path``, so the parent can count
+    the downloads across processes.
+    """
+    fake_files = _fake_downloader([], delay=0.3)
+
+    def logging_downloader(artifact: ModelArtifact, destination: Path) -> None:
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write(f"{artifact.revision}\n")
+        fake_files(artifact, destination)
+
+    start.wait()
+    readiness = prepare_embedding_model(
+        EmbeddingSettings(cache_folder=cache_folder),
+        artifact=FAKE_ARTIFACT,
+        downloader=logging_downloader,
+    )
+    results.put(readiness.state)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep the working directory and environment free of project settings."""
@@ -108,6 +135,32 @@ class TestPrepareEmbeddingModel:
         assert len(downloads) == 1
         assert [result.state for result in results] == ["ready", "ready"]
 
+    def test_separate_processes_download_once(self, tmp_path: Path) -> None:
+        """Two processes share one download; each one reports ready."""
+        log_path = tmp_path / "downloads.log"
+        context = multiprocessing.get_context("spawn")
+        start = context.Barrier(2, timeout=120)
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_prepare_in_child,
+                args=(str(tmp_path / "models"), log_path, start, results),
+            )
+            for _ in range(2)
+        ]
+
+        for process in processes:
+            process.start()
+        states = [results.get(timeout=120) for _ in processes]
+        for process in processes:
+            process.join(timeout=120)
+
+        assert [process.exitcode for process in processes] == [0, 0]
+        assert log_path.read_text(encoding="utf-8").splitlines() == [
+            FAKE_ARTIFACT.revision
+        ]
+        assert states == ["ready", "ready"]
+
     @pytest.mark.parametrize(
         ("corrupt", "corrupt_name"),
         [
@@ -125,7 +178,7 @@ class TestPrepareEmbeddingModel:
         corrupt: tuple[str, bytes],
         corrupt_name: str,
     ) -> None:
-        """A bad file is retried three times, then reported failed with its name."""
+        """A bad file uses all 3 attempts in total, then is reported failed by name."""
         downloads: list[str] = []
         settings = _settings(tmp_path)
 
@@ -177,3 +230,45 @@ class TestPrepareEmbeddingModel:
 
         assert readiness == ModelReadiness(state="ready")
         assert embedding_model_state(settings) == ModelReadiness(state="ready")
+
+
+class TestEmbeddingModelState:
+    """The readiness state before, during and after a download."""
+
+    def test_undownloaded_model_reports_preparing(self, tmp_path: Path) -> None:
+        """Before the first download nothing has failed, so the state is preparing."""
+        readiness = embedding_model_state(_settings(tmp_path), artifact=FAKE_ARTIFACT)
+
+        assert readiness == ModelReadiness(
+            state="preparing", cause="not downloaded yet"
+        )
+
+    def test_download_in_progress_reports_preparing(self, tmp_path: Path) -> None:
+        """A worker holding the download lock is reported as preparing."""
+        settings = _settings(tmp_path)
+        download_started = threading.Event()
+        release_download = threading.Event()
+        fake_files = _fake_downloader([])
+
+        def paused_downloader(artifact: ModelArtifact, destination: Path) -> None:
+            download_started.set()
+            release_download.wait(timeout=60)
+            fake_files(artifact, destination)
+
+        worker = threading.Thread(
+            target=prepare_embedding_model,
+            args=(settings,),
+            kwargs={"artifact": FAKE_ARTIFACT, "downloader": paused_downloader},
+        )
+        worker.start()
+        try:
+            assert download_started.wait(timeout=60)
+            readiness = embedding_model_state(settings, artifact=FAKE_ARTIFACT)
+        finally:
+            release_download.set()
+            worker.join()
+
+        assert readiness == ModelReadiness(state="preparing")
+        assert embedding_model_state(settings, artifact=FAKE_ARTIFACT) == (
+            ModelReadiness(state="ready")
+        )
