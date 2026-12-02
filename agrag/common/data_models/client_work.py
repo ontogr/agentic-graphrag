@@ -122,7 +122,7 @@ class SubmitOutcome(BaseModel):
     """The outcome of one submission.
 
     Check ``accepted`` and ``errors`` and resubmit refused items. Both can be
-    non-empty when an item becomes stale after earlier items were applied.
+    non-empty: invalid results are reported beside the ones that were applied.
 
     Attributes:
         job_id: The write job that applies accepted results, or ``None`` when

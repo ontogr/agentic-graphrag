@@ -13,6 +13,7 @@ from agrag.common.data_models.client_work import (
     PendingWorkBatch,
     PendingWorkKind,
     WorkResult,
+    WorkResultError,
 )
 from agrag.common.data_models.mcp_job import McpJob
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
@@ -103,11 +104,12 @@ def register_client_work_tools(
     @server.tool(
         annotations=_WRITE,
         description=(
-            "Submit up to 20 results for one kind of pending work. The server "
-            "validates the whole batch before applying results separately. A "
-            "validation error prevents all writes, but an item can become stale "
-            "after earlier items are saved. Check accepted and errors in the job "
-            "outcome and resubmit refused items. Identical repeats change nothing."
+            "Submit up to 20 results for one kind of pending work. Each extraction "
+            "result is checked on its own: valid results are saved, and invalid "
+            "results are returned in errors with their reasons, so resubmit those. "
+            "Match, description and community results are checked as one batch, so "
+            "one invalid result refuses all of them. Identical repeats change "
+            "nothing, and conflicting results for one item refuse only that item."
         ),
     )
     async def submit_work_results(
@@ -123,10 +125,21 @@ def register_client_work_tools(
             raise ToolError("the server is read-only")
         if len(results) > _MAX_RESULTS:
             raise ToolError(f"at most {_MAX_RESULTS} results per submission")
-        try:
-            work_results = [WorkResult.model_validate(item) for item in results]
-        except ValidationError as error:
-            raise ToolError(str(error)) from None
+        work_results: list[WorkResult] = []
+        malformed: list[WorkResultError] = []
+        for item in results:
+            try:
+                work_results.append(WorkResult.model_validate(item))
+            except ValidationError as error:
+                if parsed is not PendingWorkKind.EXTRACTION:
+                    raise ToolError(str(error)) from None
+                malformed.append(
+                    WorkResultError(
+                        item_id=str(item.get("item_id", "")),
+                        path="result",
+                        message=str(error),
+                    )
+                )
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
 
@@ -134,6 +147,9 @@ def register_client_work_tools(
             await handle.progress("applying client work results")
             outcome = await slot.write(
                 lambda graph: graph.submit_work_results(parsed, work_results)
+            )
+            outcome = outcome.model_copy(
+                update={"errors": [*malformed, *outcome.errors]}
             )
             return outcome.model_dump(mode="json")
 

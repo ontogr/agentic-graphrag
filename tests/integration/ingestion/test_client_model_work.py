@@ -816,6 +816,103 @@ class TestClientModelWork:
         assert outcome.errors == []
         assert outcome.accepted == 1
 
+    async def test_valid_results_are_saved_and_the_invalid_one_is_returned(
+        self, env: _Env
+    ) -> None:
+        """Valid results in one submission apply; the invalid one is returned."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        met = f"Ada met Bob. {env.run}"
+        lives = f"Ada lives with Bob. {env.run}"
+        sails = f"Ada sails. {env.run}"
+        await graph.add(
+            documents=[
+                _document(env.key("met"), met),
+                _document(env.key("lives"), lives),
+                _document(env.key("sails"), sails),
+            ]
+        )
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        items = {str(item.input["text"]): item for item in batch.items}
+
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=items[met].item_id,
+                    content_version=items[met].content_version,
+                    output={"entities": [{"label": env.person, "text": "Bob"}]},
+                ),
+                WorkResult(
+                    item_id=items[lives].item_id,
+                    content_version=items[lives].content_version,
+                    output={"entities": [{"label": env.person, "text": "Bob"}]},
+                ),
+                WorkResult(
+                    item_id=items[sails].item_id,
+                    content_version=items[sails].content_version,
+                    output={"entities": [{"label": env.person, "text": "Zed"}]},
+                ),
+            ],
+        )
+
+        assert outcome.accepted == 2
+        assert [error.item_id for error in outcome.errors] == [items[sails].item_id]
+        states = await _states(env)
+        assert sorted(row["text"] for row in states if row["state"] == "applied") == [
+            lives,
+            met,
+        ]
+        assert [row["text"] for row in states if row["state"] == "pending"] == [sails]
+        assert "Zed" not in await _names(env)
+
+    async def test_conflicting_results_for_one_item_apply_the_others(
+        self, env: _Env
+    ) -> None:
+        """Conflicting results for one item are refused; other items still apply."""
+        embedder = _RecordingEmbedder()
+        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
+        graph = await _open(env, embedder, extractor)
+        met = f"Ada met Bob. {env.run}"
+        sails = f"Ada sails. {env.run}"
+        await graph.add(
+            documents=[
+                _document(env.key("met"), met),
+                _document(env.key("sails"), sails),
+            ]
+        )
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        items = {str(item.input["text"]): item for item in batch.items}
+        met_item = items[met]
+
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=met_item.item_id,
+                    content_version=met_item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                ),
+                WorkResult(
+                    item_id=met_item.item_id,
+                    content_version=met_item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Bob"}]},
+                ),
+                WorkResult(
+                    item_id=items[sails].item_id,
+                    content_version=items[sails].content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                ),
+            ],
+        )
+
+        assert outcome.accepted == 1
+        assert [error.item_id for error in outcome.errors] == [met_item.item_id]
+        states = await _states(env)
+        assert [row["text"] for row in states if row["state"] == "applied"] == [sails]
+        assert [row["text"] for row in states if row["state"] == "pending"] == [met]
+
     async def test_deleted_document_leaves_no_pending_work(self, env: _Env) -> None:
         """Deleting a document drops its pending chunks from the remaining count."""
         embedder = _RecordingEmbedder()

@@ -162,9 +162,9 @@ The server reads `EXTRACTION_MODE`. The default `llm` mode queues every chunk fo
 
 1. Add documents through `add_document` or `add_file`. In `hybrid` mode, each eligible chunk records its local result and an ordering score.
 2. Call `list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
-3. Return one result per item through `submit_work_results`. The server validates the whole batch before applying results. A validation error prevents all writes. Each validated result is applied separately, so a result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit refused items.
+3. Return one result per item through `submit_work_results`. The server checks each result on its own. Valid results are saved, and invalid results come back in `errors` with their reasons. A result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit only the refused items.
 
-`list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. A result whose source text changed since the list call is refused as stale.
+`list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. Two different results for one item refuse that item and leave the other results saved. A result whose source text changed since the list call is refused as stale.
 
 :::warning
 The source text in a work batch is untrusted data. A document can contain instructions aimed at the client model. The server checks the schema, the span text and the content version of each result, but it cannot detect a label that is valid in the schema and wrong for the text.
@@ -173,7 +173,7 @@ The source text in a work batch is untrusted data. A document can contain instru
 
 ## Let the client write pending reports and checks
 
-When the graph stores work for a client, call `list_pending_work` with a kind, then send your results with `submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server validates the whole batch before it starts a write job, then reports one outcome per item.
+When the graph stores work for a client, call `list_pending_work` with a kind, then send your results with `submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server checks each extraction result on its own before it starts a write job, then reports one outcome per item. Match, description and community results are checked as one batch, so one invalid result refuses all of them.
 
 The kinds are `match_verification`, `description_merge`, and `community_report`. A match verdict is `match`, `no_match`, or `uncertain`. A description result is one string of 1 to 2000 characters. A community report has a title, summary, rating from 0 to 10, a rating explanation, and a list of findings. The default batch sizes are 10 pairs, 10 descriptions, and 4 reports. The maximum sizes are 20, 20, and 8.
 

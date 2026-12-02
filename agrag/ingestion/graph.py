@@ -310,10 +310,10 @@ def _collapse_submission(
         results: The submitted results, in submission order.
 
     Returns:
-        The first result of each item id, or no results when the limit is
-        exceeded, and the errors that refuse the submission. Identical repeats
-        are dropped without an error. A conflicting repeat is an error for its
-        item id.
+        The first result of each item id that has no conflicting repeat, and one
+        error per item id that does. Identical repeats are dropped without an
+        error. When the limit is exceeded, no results are returned and the single
+        error refuses the whole submission.
     """
     if len(results) > 20:
         return [], [
@@ -323,19 +323,23 @@ def _collapse_submission(
                 message="at most 20 results per submission",
             )
         ]
-    by_item: dict[str, WorkResult] = {}
-    conflicts: list[WorkResultError] = []
+    by_item: dict[str, list[WorkResult]] = {}
     for result in results:
-        previous = by_item.setdefault(result.item_id, result)
-        if previous is result:
-            continue
-        if previous.content_version == result.content_version and _canonical_json(
-            previous.output
-        ) == _canonical_json(result.output):
+        by_item.setdefault(result.item_id, []).append(result)
+    kept: list[WorkResult] = []
+    conflicts: list[WorkResultError] = []
+    for item_id, repeats in by_item.items():
+        first = repeats[0]
+        if all(
+            other.content_version == first.content_version
+            and _canonical_json(other.output) == _canonical_json(first.output)
+            for other in repeats[1:]
+        ):
+            kept.append(first)
             continue
         conflicts.append(
             WorkResultError(
-                item_id=result.item_id,
+                item_id=item_id,
                 path="item_id",
                 message=(
                     "the same item appears twice with different results. "
@@ -343,7 +347,7 @@ def _collapse_submission(
                 ),
             )
         )
-    return list(by_item.values()), conflicts
+    return kept, conflicts
 
 
 def _extraction_settings_of(extractor: Extractor | None) -> ExtractionSettings:
@@ -1831,11 +1835,13 @@ class Graph:
     ) -> SubmitOutcome:
         """Validate and apply client results for pending work.
 
-        The whole submission is checked before anything is written. A validation
-        error refuses the batch. Each validated result is then applied separately;
-        a result that becomes stale can be refused after earlier results are saved.
-        An identical repeat changes nothing. Check ``accepted`` and ``errors``
-        and resubmit refused items.
+        Extraction results are judged one by one. Each valid result is applied
+        separately, and each invalid result is returned in ``errors`` with its
+        reason. Conflicting results for one item id refuse that item only. A
+        result that becomes stale can be refused after earlier results are saved.
+        An identical repeat changes nothing. Enrichment results are checked as a
+        batch, so one invalid output refuses every result. Check ``accepted``
+        and ``errors`` and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.
@@ -1845,17 +1851,17 @@ class Graph:
             The number of applied results and one error per refused result.
         """
         results, submission_errors = _collapse_submission(results)
-        if submission_errors:
-            return SubmitOutcome(errors=submission_errors)
         if kind is not PendingWorkKind.EXTRACTION:
+            if submission_errors:
+                return SubmitOutcome(errors=submission_errors)
             return await self._submit_enrichment_work(kind, results)
         if not results:
-            return SubmitOutcome()
+            return SubmitOutcome(errors=submission_errors)
         rows = await self._graph_store.execute_read(
             chunk_work_query(), {"chunk_ids": [result.item_id for result in results]}
         )
         by_id = {str(row["chunk_id"]): row for row in rows}
-        errors: list[WorkResultError] = []
+        errors: list[WorkResultError] = list(submission_errors)
         accepted_items: list[
             tuple[WorkResult, dict[str, object], Chunk, ExtractionReply]
         ] = []
@@ -1888,8 +1894,6 @@ class Graph:
                 )
                 continue
             accepted_items.append((result, row, chunk, reply))
-        if errors:
-            return SubmitOutcome(errors=errors)
         accepted = 0
         for result, row, chunk, reply in accepted_items:
             try:
