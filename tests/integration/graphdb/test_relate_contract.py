@@ -12,11 +12,11 @@ from typing import Any, TypeVar
 import pytest
 import relate
 
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.evidence import search_evidence
 from agrag.graphdb import RelateGraphStore, RelateSettings
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreBusyError, GraphStoreError
-from agrag.ingestion._cutover import CutoverJobLeaseError
 from tests.integration._backend import build_test_store, selected_backend
 from tests.integration.graphdb._relate_writer import FixedEmbedder, open_graph
 
@@ -146,7 +146,7 @@ async def _connect_once_the_killed_writer_releases_the_graph(
 
 
 async def test_writer_killed_mid_document_leaves_graph_usable(tmp_path: Path) -> None:
-    """A writer killed mid-write leaves no visible document, and a retry adds one."""
+    """A writer killed mid-write leaves no visible document, and resuming adds one."""
     if selected_backend() != "relate":
         pytest.skip("requires the Relate backend")
     graph_dir = tmp_path / ".agrag"
@@ -173,21 +173,19 @@ async def test_writer_killed_mid_document_leaves_graph_usable(tmp_path: Path) ->
 
     store = RelateGraphStore(settings=RelateSettings(graph_dir=graph_dir))
     await _connect_once_the_killed_writer_releases_the_graph(store)
+    assert await store.execute_read("MATCH (d:Document) RETURN count(d) AS n") == [
+        {"n": 0}
+    ]
     graph = await open_graph(store)
     try:
-        assert await graph.list_documents() == []
-
         deadline = asyncio.get_running_loop().time() + 30
         while True:
-            try:
-                result = await graph.add(text=_DOCUMENT_TEXT)
+            statuses = await graph.resume_document_runs()
+            if all(status.state is DocumentRunState.COMPLETE for status in statuses):
                 break
-            except CutoverJobLeaseError:
-                if asyncio.get_running_loop().time() >= deadline:
-                    raise
-                await asyncio.sleep(0.2)
-        assert result.ingestion.documents == 1
-        assert result.ingestion.unchanged == 0
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError(f"document run did not complete: {statuses}")
+            await asyncio.sleep(0.2)
 
         documents = await graph.list_documents()
         assert len(documents) == 1
