@@ -1,26 +1,25 @@
 """Dense embedder backed by FastEmbed and ONNX Runtime."""
 
 import asyncio
-import os
 import threading
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 from opentelemetry.trace import SpanKind, Tracer
 
 from agrag.embedding.base import Embedder, EmbeddingCache, NullEmbeddingCache
+from agrag.embedding.readiness import (
+    GRANITE_ARTIFACT,
+    GRANITE_MODEL,
+    embedding_model_snapshot,
+)
 from agrag.embedding.settings import EmbeddingSettings
 from agrag.observability import get_tracer
 
 
-GRANITE_MODEL = "ibm-granite/granite-embedding-small-english-r2"
-
-_GRANITE_ONNX_REPO = "onnx-community/granite-embedding-small-english-r2-ONNX"
 _GRANITE_DIMENSIONS = 384
 _GRANITE_FP16 = "agrag/granite-embedding-small-english-r2-fp16"
-_GRANITE_REVISION = "1dc7835ba0cb9c76a3618d0bf0c427c97671b3c8"
 _registration_lock = threading.Lock()
 
 
@@ -45,7 +44,7 @@ def _register_granite(text_embedding: Any) -> None:
             model=_GRANITE_FP16,
             pooling=PoolingType.CLS,
             normalization=False,
-            sources=ModelSource(hf=_GRANITE_ONNX_REPO),
+            sources=ModelSource(hf=GRANITE_ARTIFACT.repo_id),
             dim=_GRANITE_DIMENSIONS,
             model_file="onnx/model_fp16.onnx",
             additional_files=["onnx/model_fp16.onnx_data"],
@@ -118,23 +117,11 @@ class FastEmbedEmbedder(Embedder):
         from fastembed import TextEmbedding  # noqa: PLC0415
 
         if self._settings.model == GRANITE_MODEL:
-            from huggingface_hub import snapshot_download  # noqa: PLC0415
-
             _register_granite(TextEmbedding)
-            cache_root = Path(
-                self._settings.cache_folder
-                or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-                / "agrag"
-                / "models"
+            snapshot = embedding_model_snapshot(self._settings)
+            return TextEmbedding(
+                model_name=_GRANITE_FP16, specific_model_path=str(snapshot)
             )
-            snapshot = snapshot_download(
-                _GRANITE_ONNX_REPO,
-                revision=_GRANITE_REVISION,
-                cache_dir=str(cache_root / "granite-fp16" / _GRANITE_REVISION),
-                allow_patterns=["*.json", "*.txt", "onnx/model_fp16.onnx*"],
-                token=False,
-            )
-            return TextEmbedding(model_name=_GRANITE_FP16, specific_model_path=snapshot)
         return TextEmbedding(
             model_name=self._settings.model, cache_dir=self._settings.cache_folder
         )

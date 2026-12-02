@@ -16,6 +16,47 @@ Each settings class reads three sources. The first source that has a value wins.
 
 A class ignores variables it does not know. A list or object value is a JSON string.
 
+For the settings in [Project settings file](#project-settings-file), the file takes the place of the default, and a different environment value is an error.
+
+## Project settings file
+
+A graph folder can hold a `config.toml` file. It pins the settings that decide how the graph is built and searched, so every session that opens the graph uses the same values. The graph folder is the one `AGRAG_GRAPH_DIR` names, or the `.agrag` folder that Agentic GraphRAG resolves for the project.
+
+```toml
+[extraction]
+mode = "hybrid"
+
+[embedding]
+model = "ibm-granite/granite-embedding-small-english-r2"
+cache_folder = "/data/agrag-models"
+
+[retrieval]
+rerank_enabled = true
+cross_encoder_model = "awinml/ettin-reranker-17m-v1-ONNX"
+```
+
+Every key is optional. A key that the file leaves out uses its environment variable or its default.
+
+| Table and key | Environment variable | Meaning |
+| --- | --- | --- |
+| `[extraction] mode` | `EXTRACTION_MODE` | Extraction mode: `gliner`, `hybrid` or `llm`. |
+| `[embedding] model` | `EMBEDDING_MODEL` | The embedding model name. |
+| `[embedding] cache_folder` | `EMBEDDING_CACHE_FOLDER` | The model cache directory. |
+| `[retrieval] rerank_enabled` | `RETRIEVAL_RERANK_ENABLED` | Whether hybrid search reranks its top hits. |
+| `[retrieval] cross_encoder_model` | `RETRIEVAL_CROSS_ENCODER_MODEL` | The reranker model name. |
+
+For each key, the first value that applies wins:
+
+1. A value set on the settings object you pass in code.
+2. The file.
+3. The default.
+
+An environment variable or `.env` value counts as a session value. When it differs from the file, the open fails before it connects to the store. The error gives both values. Unset the variable or change the file. Unknown tables and keys in the file are rejected.
+
+`Graph.open` reads the file and checks every key against the session values. It applies the `[extraction]` table when the call does not pass an `extractor`. The `[embedding]` and `[retrieval]` tables are checked but not applied yet: the embedder and search still take their values from the environment or from the settings you pass in code.
+
+The `.agrag` folder contains a `.gitignore` that ignores everything in it, so `config.toml` is not committed unless you change that file.
+
 ## Neo4j
 
 Class: `Neo4jSettings`. Prefix: `NEO4J_`.
@@ -79,6 +120,8 @@ Class: `EmbeddingSettings`. Prefix: `EMBEDDING_`.
 | `EMBEDDING_NORMALIZE` | `true` | Whether to L2-normalize the vectors. |
 | `EMBEDDING_BATCH_SIZE` | `32` | Texts encoded per call. |
 | `EMBEDDING_CACHE_FOLDER` | none | Cache directory override. The default model uses `$XDG_CACHE_HOME/agrag/models`, or `~/.cache/agrag/models` when `XDG_CACHE_HOME` is unset. |
+
+The default model downloads once for each cache folder and pinned revision. Processes that need it at the same time share that one download. The files are published to the cache only after each one has its expected size and the JSON files parse. A download that fails three times raises an error, and the next call tries again. A warm cache starts without a network request.
 
 ## Local extraction
 

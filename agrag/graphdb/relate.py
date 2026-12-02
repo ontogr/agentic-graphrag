@@ -186,6 +186,13 @@ class RelateGraphStore(CypherGraphStore):
         self._in_transaction = False
         self._ready_schema: set[str] = set()
 
+    @property
+    def graph_dir(self) -> Path:
+        """The project graph folder this store uses, resolved from its settings."""
+        if self._directory is not None:
+            return self._directory
+        return resolve_graph_dir(self._settings.graph_dir)
+
     async def connect(self) -> None:
         """Open the local database with full durability.
 
