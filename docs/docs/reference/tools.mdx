@@ -102,12 +102,12 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `reject_decision` | Decision destructive | No, MCP only | Requires confirmation. The agent cannot reject a human decision. |
 | `redact_event` | Task destructive | No, MCP only | Removes event content and requires confirmation. |
 | `delete_task` | Task destructive | No, MCP only | Deletes task history and requires confirmation. |
-| `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. |
+| `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. Replies carry `embedding`. |
 | `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
 | `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
 | `get_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
 | `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
-| `get_job` | Job read | No, MCP only | Reports status and progress. `wait_seconds` holds the call open for up to 20 seconds. |
+| `get_job` | Job read | No, MCP only | Reports status, progress and document runs. `wait_seconds` holds the call open for up to 20 seconds. Larger values wait 20 seconds, and negative values wait for nothing. |
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
 | `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `apply_schema_additions` | Graph write | No, MCP only | Publishes the first schema on an empty graph, or adds types and properties to a stored one. Never removes or tightens. Runs as a job. Needs scope `*`. |

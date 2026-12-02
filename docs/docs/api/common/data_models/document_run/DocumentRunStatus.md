@@ -13,6 +13,7 @@ Progress of the run that saves one document, and the next call that moves it on.
 
 - [**document_key**](#agrag-common-data_models-document_run-DocumentRunStatus-document_key) (<code>str</code>) – The key of the document the run saves.
 - [**state**](#agrag-common-data_models-document_run-DocumentRunStatus-state) (<code>[DocumentRunState](DocumentRunState.md)</code>) – The lifecycle state of the run.
+- [**chunks_total**](#agrag-common-data_models-document_run-DocumentRunStatus-chunks_total) (<code>int</code>) – How many chunks the run saves in total.
 - [**chunks_done**](#agrag-common-data_models-document_run-DocumentRunStatus-chunks_done) (<code>int</code>) – How many chunks are saved.
 - [**chunks_left**](#agrag-common-data_models-document_run-DocumentRunStatus-chunks_left) (<code>int</code>) – How many chunks are not saved yet and have not failed.
 - [**chunks_failed**](#agrag-common-data_models-document_run-DocumentRunStatus-chunks_failed) (<code>int</code>) – How many chunks failed on every attempt.
@@ -42,6 +43,12 @@ chunks_failed: int
 
 ```python
 chunks_left: int
+```
+
+## `chunks_total` \{#agrag-common-data_models-document_run-DocumentRunStatus-chunks_total}
+
+```python
+chunks_total: int
 ```
 
 ## `document_key` \{#agrag-common-data_models-document_run-DocumentRunStatus-document_key}

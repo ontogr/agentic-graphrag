@@ -21,6 +21,7 @@ here are the values that the evidence operations exchange with callers.
 - [**EvidenceSearchHit**](EvidenceSearchHit.md) – One visible passage found by search.
 - [**EvidenceSearchLeg**](EvidenceSearchLeg.md) – One search leg that can find a passage.
 - [**EvidenceSearchMode**](EvidenceSearchMode.md) – Which search legs search runs.
+- [**EvidenceSearchReply**](EvidenceSearchReply.md) – A search result as a tool reply, with the owner's embedding readiness.
 - [**EvidenceSearchResult**](EvidenceSearchResult.md) – The result of one search call.
 - [**EvidenceSearchStatus**](EvidenceSearchStatus.md) – The overall outcome of a search call.
 - [**FetchOutcome**](FetchOutcome.md) – The result of fetching one evidence id.
