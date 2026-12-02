@@ -964,16 +964,20 @@ class TestOwnerElicitation:
             await both_prompted.wait()
             return ElicitResult(action="decline")
 
-        async def apply(
-            key: str, choice: Literal["accept", "decline"]
-        ) -> None:
+        async def apply(key: str, choice: Literal["accept", "decline"]) -> None:
             async with Client(
-                params, mode="legacy", elicitation_callback=accept if choice == "accept" else decline
+                params,
+                mode="legacy",
+                elicitation_callback=accept if choice == "accept" else decline,
             ) as client:
-                result = await client.call_tool("delete_document", {"document_key": key})
+                result = await client.call_tool(
+                    "delete_document", {"document_key": key}
+                )
                 assert result.is_error is False, text_of(result)
                 if choice == "accept":
-                    assert (await finish_job(client, result.structured_content["id"]))["state"] == "done"
+                    assert (await finish_job(client, result.structured_content["id"]))[
+                        "state"
+                    ] == "done"
                 else:
                     assert result.structured_content["declined"] is True
 
@@ -986,13 +990,18 @@ class TestOwnerElicitation:
         assert decline_key in received["decline"]
         async with Client(params) as client:
             assert await self._visible_documents(client) == {decline_key}
-            preview = await client.call_tool("delete_document", {"document_key": decline_key})
+            preview = await client.call_tool(
+                "delete_document", {"document_key": decline_key}
+            )
             token = preview.structured_content["confirmation_token"]
             assert await self._visible_documents(client) == {decline_key}
             deleted = await client.call_tool(
-                "delete_document", {"document_key": decline_key, "confirmation_token": token}
+                "delete_document",
+                {"document_key": decline_key, "confirmation_token": token},
             )
-            assert (await finish_job(client, deleted.structured_content["id"]))["state"] == "done"
+            assert (await finish_job(client, deleted.structured_content["id"]))[
+                "state"
+            ] == "done"
             assert await self._visible_documents(client) == set()
 
     async def test_cancelling_an_outer_call_cancels_its_form(
@@ -1012,16 +1021,21 @@ class TestOwnerElicitation:
                 await anyio.sleep_forever()
             finally:
                 cancelled.set()
+            return ElicitResult(action="cancel")
 
         async with Client(
-            _proxy_parameters(environment, runtime), mode="legacy", elicitation_callback=hold
+            _proxy_parameters(environment, runtime),
+            mode="legacy",
+            elicitation_callback=hold,
         ) as client:
             await self._seed_documents(client, _DOCUMENT_KEY)
             request = anyio.CancelScope()
 
             async def remove() -> None:
                 with request:
-                    await client.call_tool("delete_document", {"document_key": _DOCUMENT_KEY})
+                    await client.call_tool(
+                        "delete_document", {"document_key": _DOCUMENT_KEY}
+                    )
 
             with anyio.fail_after(5):
                 async with anyio.create_task_group() as group:
@@ -1054,7 +1068,9 @@ class TestOwnerElicitation:
                 "delete_document", {"document_key": _DOCUMENT_KEY}
             )
             assert applied.is_error is False, text_of(applied)
-            assert (await finish_job(client, applied.structured_content["id"]))["state"] == "done"
+            assert (await finish_job(client, applied.structured_content["id"]))[
+                "state"
+            ] == "done"
             assert await self._visible_documents(client) == set()
         assert len(prompts) == 1
         assert _DOCUMENT_KEY in prompts[0]

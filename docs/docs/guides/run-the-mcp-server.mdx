@@ -90,6 +90,8 @@ When a session starts with a newer owner protocol, it asks the current owner to 
 
 If your proxy reports that its protocol is older than the running owner's, upgrade the client install. The error also gives the process ID and discovery file if you need to stop the owner before reconnecting. An older owner that does not support draining also needs to be stopped before the session can start.
 
+If your MCP client supports form elicitation, it shows the owner's confirmation form for destructive tools. Approving the preview lets the call continue. Declining or cancelling leaves the graph unchanged. Clients without form elicitation receive a preview and a single-use confirmation token, which they can send with a second call to the same tool.
+
 The owner exits by itself after five minutes with no connected session and no running or waiting job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
 The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.

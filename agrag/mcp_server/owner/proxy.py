@@ -16,6 +16,7 @@ import anyio.abc
 import anyio.to_thread
 import httpx2
 from mcp import Client
+from mcp.client.session import ElicitationFnT
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
 from mcp.server.context import ServerRequestContext
@@ -23,12 +24,16 @@ from mcp.server.stdio import stdio_server
 from mcp.types import (
     CallToolRequestParams,
     CallToolResult,
+    InputRequiredResult,
     ListToolsResult,
     PaginatedRequestParams,
+    RequestParamsMeta,
     TextContent,
 )
 
 from agrag.graphdb.location import resolve_graph_dir
+from agrag.mcp_server.confirm import supports_form_elicitation
+from agrag.mcp_server.owner.elicitation import ElicitationRelay
 from agrag.mcp_server.owner.layout import (
     OWNER_PROTOCOL_VERSION,
     Discovery,
@@ -131,21 +136,34 @@ class OwnerLink:
         self._session_done: anyio.Event | None = None
         self._session_ended: anyio.Event | None = None
         self._child: subprocess.Popen[bytes] | None = None
+        self._elicitation: ElicitationFnT | None = None
 
     def bind(self, group: anyio.abc.TaskGroup) -> None:
         """Run the client sessions inside this task group."""
         self._group = group
 
-    async def client(self) -> Client:
+    async def client(self, *, elicitation: ElicitationFnT | None = None) -> Client:
         """Return the open client session, attaching to an owner when needed."""
         async with self._lock:
+            if elicitation is not None and self._elicitation is None:
+                self._elicitation = elicitation
+                self._client = None
+                self._discovery = None
+                if self._session_done is not None:
+                    self._session_done.set()
+                if self._session_ended is not None:
+                    with anyio.move_on_after(_HEALTH_TIMEOUT_SECONDS):
+                        await self._session_ended.wait()
             if self._client is None:
                 await self._attach()
             assert self._client is not None
             return self._client
 
     async def call(
-        self, operation: Callable[[Client], Awaitable[_ResultT]]
+        self,
+        operation: Callable[[Client], Awaitable[_ResultT]],
+        *,
+        elicitation: ElicitationFnT | None = None,
     ) -> _ResultT:
         """Run one request on the owner.
 
@@ -153,7 +171,7 @@ class OwnerLink:
         error, since the owner is fine and the caller decides what to report.
         A request whose owner stops answering raises ``_OwnerLostError``.
         """
-        client = await self.client()
+        client = await self.client(elicitation=elicitation)
         results: list[_ResultT] = []
         failures: list[Exception] = []
 
@@ -277,7 +295,12 @@ class OwnerLink:
                 )
                 transport = streamable_http_client(discovery.endpoint, http_client=http)
                 client = await stack.enter_async_context(
-                    Client(transport, mode="legacy", cache=None)
+                    Client(
+                        transport,
+                        mode="legacy",
+                        cache=None,
+                        elicitation_callback=self._elicitation,
+                    )
                 )
                 task_status.started(client)
                 started = True
@@ -438,11 +461,12 @@ async def run_proxy(
     async with anyio.create_task_group() as group:
         link.bind(group)
         client = await link.client()
+        relay = ElicitationRelay()
         server = Server(
             _SERVER_NAME,
             instructions=client.instructions,
-            on_list_tools=_list_tools_handler(link),
-            on_call_tool=_call_tool_handler(link),
+            on_list_tools=_list_tools_handler(link, relay),
+            on_call_tool=_call_tool_handler(link, relay),
         )
         group.start_soon(link.keep_alive)
         try:
@@ -458,7 +482,7 @@ async def run_proxy(
 
 
 def _list_tools_handler(
-    link: OwnerLink,
+    link: OwnerLink, relay: ElicitationRelay
 ) -> Callable[
     [ServerRequestContext[Any], PaginatedRequestParams | None],
     Awaitable[ListToolsResult],
@@ -466,29 +490,49 @@ def _list_tools_handler(
     """Return the handler that lists the owner's tools for the proxy's client."""
 
     async def list_tools(
-        _ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
+        ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
         cursor = params.cursor if params is not None else None
-        return await link.call(lambda client: client.list_tools(cursor=cursor))
+        callback = (
+            relay.request
+            if supports_form_elicitation(ctx.session.client_capabilities)
+            else None
+        )
+        return await link.call(
+            lambda client: client.list_tools(cursor=cursor), elicitation=callback
+        )
 
     return list_tools
 
 
 def _call_tool_handler(
-    link: OwnerLink,
+    link: OwnerLink, relay: ElicitationRelay
 ) -> Callable[
-    [ServerRequestContext[Any], CallToolRequestParams],
-    Awaitable[CallToolResult],
+    [ServerRequestContext[Any, Any], CallToolRequestParams],
+    Awaitable[CallToolResult | InputRequiredResult],
 ]:
     """Return the handler that forwards tool calls to the owner."""
 
     async def call_tool(
-        _ctx: ServerRequestContext[Any], params: CallToolRequestParams
-    ) -> CallToolResult:
-        try:
+        ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
+        callback = (
+            relay.request
+            if supports_form_elicitation(ctx.session.client_capabilities)
+            else None
+        )
+
+        async def send(meta: RequestParamsMeta) -> CallToolResult:
+            """Forward the tool call with the relay's correlation metadata."""
             return await link.call(
-                lambda client: client.call_tool(params.name, params.arguments)
+                lambda client: client.call_tool(
+                    params.name, params.arguments, meta=meta
+                ),
+                elicitation=callback,
             )
+
+        try:
+            return await relay.forward(ctx, params, send)
         except _OwnerLostError:
             return CallToolResult(
                 is_error=True, content=[TextContent(type="text", text=_RESULT_UNKNOWN)]
