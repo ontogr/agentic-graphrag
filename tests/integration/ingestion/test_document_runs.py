@@ -256,6 +256,7 @@ class TestInterruptedAdd:
                 document_key=key,
                 state=DocumentRunState.COMPLETE,
                 chunks_done=total,
+                chunks_total=total,
                 chunks_left=0,
                 chunks_failed=0,
                 next_call=None,
@@ -360,10 +361,13 @@ class TestIncompleteMark:
                 scope=frozenset({key}),
             )
             assert len(completed.hits) == total
-            assert all(hit.run is None for hit in completed.hits)
+            for hit in completed.hits:
+                assert hit.run is not None
+                assert hit.run.state is DocumentRunState.COMPLETE
+                assert hit.run.chunks_done == total
             listed = {item.document_key: item for item in await graph.list_documents()}
             assert listed[key].incomplete is False
-            assert listed[key].run is None
+            assert listed[key].run == completed.hits[0].run
         finally:
             await _cleanup(store, [key, control])
 
