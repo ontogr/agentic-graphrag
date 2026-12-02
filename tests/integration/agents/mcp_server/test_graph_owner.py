@@ -14,12 +14,14 @@ import sys
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import httpx
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.client.session import ClientRequestContext
+from mcp.types import ElicitRequestFormParams, ElicitRequestParams, ElicitResult
 
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -924,6 +926,172 @@ class TestOwnerHandover:
             assert b"upgrade" in completed.stderr
             assert (await client.list_tools()).tools
             assert _read_discovery(runtime)["generation"] == previous["generation"]
+
+
+class TestOwnerElicitation:
+    """The owner asks the outer client to confirm destructive calls."""
+
+    async def test_two_proxies_relay_their_own_approvals(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Overlapping request IDs cannot apply one proxy's answer to the other."""
+        environment, runtime = owned_graph
+        params = _proxy_parameters(environment, runtime)
+        decline_key = "notes/decline.txt"
+        async with Client(params) as setup:
+            await self._seed_documents(setup, _DOCUMENT_KEY, decline_key)
+
+        received: dict[str, str] = {}
+        both_prompted = anyio.Event()
+
+        async def accept(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            received["accept"] = prompt.message
+            if len(received) == 2:
+                both_prompted.set()
+            await both_prompted.wait()
+            return ElicitResult(action="accept", content={"confirm": True})
+
+        async def decline(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            received["decline"] = prompt.message
+            if len(received) == 2:
+                both_prompted.set()
+            await both_prompted.wait()
+            return ElicitResult(action="decline")
+
+        async def apply(key: str, choice: Literal["accept", "decline"]) -> None:
+            async with Client(
+                params,
+                mode="legacy",
+                elicitation_callback=accept if choice == "accept" else decline,
+            ) as client:
+                result = await client.call_tool(
+                    "delete_document", {"document_key": key}
+                )
+                assert result.is_error is False, text_of(result)
+                if choice == "accept":
+                    assert (await finish_job(client, result.structured_content["id"]))[
+                        "state"
+                    ] == "done"
+                else:
+                    assert result.structured_content["declined"] is True
+
+        with anyio.fail_after(15):
+            async with anyio.create_task_group() as group:
+                group.start_soon(apply, _DOCUMENT_KEY, "accept")
+                group.start_soon(apply, decline_key, "decline")
+
+        assert _DOCUMENT_KEY in received["accept"]
+        assert decline_key in received["decline"]
+        async with Client(params) as client:
+            assert await self._visible_documents(client) == {decline_key}
+            preview = await client.call_tool(
+                "delete_document", {"document_key": decline_key}
+            )
+            token = preview.structured_content["confirmation_token"]
+            assert await self._visible_documents(client) == {decline_key}
+            deleted = await client.call_tool(
+                "delete_document",
+                {"document_key": decline_key, "confirmation_token": token},
+            )
+            assert (await finish_job(client, deleted.structured_content["id"]))[
+                "state"
+            ] == "done"
+            assert await self._visible_documents(client) == set()
+
+    async def test_cancelling_an_outer_call_cancels_its_form(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Cancellation ends the form and leaves the same proxy usable."""
+        environment, runtime = owned_graph
+        prompted = anyio.Event()
+        cancelled = anyio.Event()
+
+        async def hold(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            prompted.set()
+            try:
+                await anyio.sleep_forever()
+            finally:
+                cancelled.set()
+            return ElicitResult(action="cancel")
+
+        async with Client(
+            _proxy_parameters(environment, runtime),
+            mode="legacy",
+            elicitation_callback=hold,
+        ) as client:
+            await self._seed_documents(client, _DOCUMENT_KEY)
+            request = anyio.CancelScope()
+
+            async def remove() -> None:
+                with request:
+                    await client.call_tool(
+                        "delete_document", {"document_key": _DOCUMENT_KEY}
+                    )
+
+            with anyio.fail_after(5):
+                async with anyio.create_task_group() as group:
+                    group.start_soon(remove)
+                    await prompted.wait()
+                    assert (await client.list_tools()).tools
+                    request.cancel()
+                    await cancelled.wait()
+                assert await self._visible_documents(client) == {_DOCUMENT_KEY}
+
+    async def test_modern_client_answers_the_forwarded_form(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """A client using input responses can approve the same destructive tool."""
+        environment, runtime = owned_graph
+        prompts: list[str] = []
+
+        async def accept(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            prompts.append(prompt.message)
+            return ElicitResult(action="accept", content={"confirm": True})
+
+        async with Client(
+            _proxy_parameters(environment, runtime), elicitation_callback=accept
+        ) as client:
+            await self._seed_documents(client, _DOCUMENT_KEY)
+            applied = await client.call_tool(
+                "delete_document", {"document_key": _DOCUMENT_KEY}
+            )
+            assert applied.is_error is False, text_of(applied)
+            assert (await finish_job(client, applied.structured_content["id"]))[
+                "state"
+            ] == "done"
+            assert await self._visible_documents(client) == set()
+        assert len(prompts) == 1
+        assert _DOCUMENT_KEY in prompts[0]
+
+    async def _seed_documents(self, client: Client, *keys: str) -> None:
+        """Add documents with deterministic contents through the owner."""
+        schema = await run_job(client, "apply_schema_additions", {"schema": "default"})
+        assert schema["state"] == "done"
+        for key in keys:
+            added = await run_job(
+                client, "add_document", {"document_key": key, "text": _DOCUMENT_TEXT}
+            )
+            assert added["state"] == "done"
+
+    async def _visible_documents(self, client: Client) -> set[str]:
+        """Return keys still searchable after confirmation."""
+        result = await client.call_tool(
+            "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+        )
+        assert result.is_error is False, text_of(result)
+        return {hit["document_key"] for hit in result.structured_content["hits"]}
 
 
 class TestStdioRefusal:

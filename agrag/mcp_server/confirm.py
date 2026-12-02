@@ -21,18 +21,27 @@ from mcp.server.elicitation import (
     AcceptedElicitation,
     CancelledElicitation,
     DeclinedElicitation,
+    render_elicitation_schema,
 )
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Elicit
-from mcp.types import CallToolResult
-from pydantic import BaseModel
+from mcp.shared.message import ServerMessageMetadata
+from mcp.types import (
+    CallToolResult,
+    ClientCapabilities,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ElicitResult,
+)
+from pydantic import BaseModel, ValidationError
 
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.sessions import SessionState
 
 
 CONFIRMATION_TTL_SECONDS = 600.0
+ELICITATION_RELAY_META = "agrag/elicitation-relay"
 _MAX_PENDING_CONFIRMATIONS = 256
 _MAX_CONSUMED_STATES = 256
 _INVALID_CONFIRMATION = "confirmation is invalid or has expired"
@@ -68,9 +77,8 @@ class _Approval:
     expires_at: float
 
 
-def supports_form_elicitation(ctx: Context[Any, Any]) -> bool:
+def supports_form_elicitation(capabilities: ClientCapabilities | None) -> bool:
     """Report whether the connected client declared form elicitation."""
-    capabilities = ctx.client_capabilities
     elicitation = capabilities.elicitation if capabilities is not None else None
     return elicitation is not None and (
         elicitation.form is not None or elicitation.url is None
@@ -150,14 +158,33 @@ async def gate_confirmation(
         revision=revision,
         expires_at=time.monotonic() + CONFIRMATION_TTL_SECONDS,
     )
-    if supports_form_elicitation(ctx):
+    relay = (ctx.request_context.meta or {}).get(ELICITATION_RELAY_META)
+    if relay is not False and supports_form_elicitation(ctx.client_capabilities):
         _remember(state, approval.digest, approval)
         _remember(state, _elicitation_key(ctx), approval)
-        return Elicit(
+        message = (
             f"{operation}\n\n{text}\n\nPreview revision: {approval.digest}\n\n"
-            "Confirm this change?",
-            ConfirmAction,
+            "Confirm this change?"
         )
+        if isinstance(relay, str):
+            answer = await ctx.session.send_request(
+                ElicitRequest(
+                    params=ElicitRequestFormParams(
+                        message=message,
+                        requested_schema=render_elicitation_schema(ConfirmAction),
+                        _meta={ELICITATION_RELAY_META: relay},
+                    )
+                ),
+                ElicitResult,
+                metadata=ServerMessageMetadata(related_request_id=ctx.request_id),
+            )
+            if answer.action != "accept":
+                return ConfirmAction()
+            try:
+                return ConfirmAction.model_validate(answer.content)
+            except ValidationError:
+                raise ToolError("the confirmation form response is invalid") from None
+        return Elicit(message, ConfirmAction)
     token = secrets.token_urlsafe(24)
     _remember(state, token, approval)
     _remember(state, approval.digest, approval)
