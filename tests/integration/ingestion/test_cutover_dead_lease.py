@@ -100,7 +100,7 @@ class TestCutoverDeadLease:
                 if worker.stdout is None:
                     raise RuntimeError("Writer stdout pipe was not created")
                 async with asyncio.timeout(30):
-                    assert await worker.stdout.readline() == b"lease held\n"
+                    assert (await worker.stdout.readline()).strip() == b"lease held"
                     if sys.platform == "win32":
                         worker.kill()
                         assert await worker.wait() != 0
