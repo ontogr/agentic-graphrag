@@ -45,6 +45,8 @@ jobs:
           fi
           echo "integration=$(python .github/scripts/test_suites.py --matrix "$matrix")" >> "$GITHUB_OUTPUT"
           echo "e2e=$(python .github/scripts/test_suites.py --matrix e2e)" >> "$GITHUB_OUTPUT"
+      - name: Check that every integration test file is in a suite
+        run: python .github/scripts/check_test_suites.py
 
   integration:
     name: Integration (${{ matrix.backend }} ${{ matrix.id }})
@@ -289,9 +291,9 @@ jobs:
             docker rm -fv "$name" || true
           done
 
-  # Runs the Relate suite and the quickstart example on each supported OS.
-  # The neo4j extra only lets the shared lifecycle tests import the driver;
-  # no Neo4j server runs in this job.
+  # Runs the Relate suite, the quickstart example, and a check of the built wheel
+  # on each supported OS. The neo4j extra only lets the shared lifecycle tests
+  # import the driver; no Neo4j server runs in this job.
   relate:
     name: Relate (${{ matrix.os }})
     needs: [changes]
@@ -330,6 +332,33 @@ jobs:
 
       - name: Run quickstart example
         run: uv run --no-sync python examples/quickstart/quickstart.py
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Install the wheel with no extras into a fresh environment
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-check"
+          uv pip install --python "$RUNNER_TEMP/wheel-check" dist/*.whl
+          if [ "$RUNNER_OS" = Windows ]; then
+            cygpath -w "$RUNNER_TEMP/wheel-check/Scripts" >> "$GITHUB_PATH"
+          else
+            echo "$RUNNER_TEMP/wheel-check/bin" >> "$GITHUB_PATH"
+          fi
+
+      # Runs outside the checkout so the import resolves to the installed wheel.
+      - name: Import the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import pathlib, agrag, agrag.mcp_server; assert 'site-packages' in pathlib.Path(agrag.__file__).parts, agrag.__file__; print(agrag.__version__)"
+
+      - name: Run agrag-mcp from the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: agrag-mcp install-skills --help
+
+      - name: Run quickstart example against the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: python "$GITHUB_WORKSPACE/examples/quickstart/quickstart.py"
 
   # Summarize integration test results. Skips are valid only when the selector
   # excluded them or the pull request is still a draft.
