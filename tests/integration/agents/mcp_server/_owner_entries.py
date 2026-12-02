@@ -111,18 +111,62 @@ async def _leave_unfinished_run() -> None:
 
 def main() -> None:
     """Run the requested role, and pass the test owner command to the proxy."""
-    if sys.argv[1:] == ["owner"]:
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["owner"]:
+        from agrag.mcp_server.owner.layout import OWNER_PROTOCOL_VERSION  # noqa: PLC0415
         from agrag.mcp_server.owner.serve import run_owner_process  # noqa: PLC0415
         from tests.integration.retrieval.evidence._corpus import (  # noqa: PLC0415
             BagOfWordsEmbedder,
         )
 
-        run_owner_process(BagOfWordsEmbedder(), prepare_model=_prepare_model)
+        class PausedEmbedder(BagOfWordsEmbedder):
+            """Pause once a schema write asks for its placement probe."""
+
+            probes = 0
+
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                pause = os.environ.get("AGRAG_TEST_PAUSE_WRITE")
+                if pause and texts == ["agrag embedding identity probe"]:
+                    self.probes += 1
+                    if self.probes == 2:
+                        folder = Path(pause)
+                        (folder / "writing").touch()
+                        with anyio.fail_after(10):
+                            while not (folder / "finish-write").exists():
+                                await anyio.sleep(0.02)
+                return await super().embed(texts)
+
+        async def on_idle(boundary: str) -> None:
+            """Hold one selected idle boundary until the test releases it."""
+            folder_name = os.environ.get("AGRAG_TEST_IDLE_DIR")
+            if folder_name is None or boundary != os.environ.get("AGRAG_TEST_IDLE_AT"):
+                return
+            folder = Path(folder_name)
+            (folder / "idle-boundary").touch()
+            with anyio.fail_after(8):
+                while not (folder / "finish-idle").exists():
+                    await anyio.sleep(0.02)
+
+        version = int(arguments[1]) if len(arguments) > 1 else OWNER_PROTOCOL_VERSION
+        run_owner_process(
+            PausedEmbedder(),
+            prepare_model=_prepare_model,
+            protocol_version=version,
+            on_idle=on_idle,
+        )
         return
     if sys.argv[1:] == ["interrupt-run"]:
         anyio.run(_leave_unfinished_run)
         return
-    anyio.run(run_proxy, [sys.executable, str(_THIS_FILE), "owner"])
+    proxy_version = os.environ.get("AGRAG_TEST_PROXY_PROTOCOL")
+    command = [sys.executable, str(_THIS_FILE), "owner"]
+    if proxy_version is None:
+        anyio.run(run_proxy, command)
+    else:
+        from functools import partial  # noqa: PLC0415
+
+        command.append(proxy_version)
+        anyio.run(partial(run_proxy, command, protocol_version=int(proxy_version)))
 
 
 if __name__ == "__main__":
