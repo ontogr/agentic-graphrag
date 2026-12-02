@@ -6,13 +6,14 @@ serves. It reads them once and never edits them.
 
 import json
 from collections.abc import Sequence
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from agrag.mcp_server.packaged_skills import PackagedSkill
+from agrag.mcp_server.sessions import SessionRegistry
 
 
 SERVER_INSTRUCTIONS = (
@@ -52,8 +53,7 @@ _GUIDE_DESCRIPTION = (
 def register_guide_tool(
     server: MCPServer,
     skills: Sequence[PackagedSkill],
-    *,
-    response_limit: int,
+    sessions: SessionRegistry,
 ) -> None:
     """Register the read-only guide tool on a server.
 
@@ -61,20 +61,22 @@ def register_guide_tool(
         server: The server that receives the tool.
         skills: Packaged skills keyed by their folder names. Skills outside
             the published topic set are ignored.
-        response_limit: The configured ``MCP_MAX_RESPONSE_CHARS`` cap. A guide
-            larger than the cap returns an error naming the smaller files.
+        sessions: Supplies each session's ``MCP_MAX_RESPONSE_CHARS`` cap. A
+            guide larger than the cap returns an error naming the smaller files.
     """
     by_topic = {skill.name: skill for skill in skills}
     allowed = set(get_args(GuideTopic))
 
     @server.tool(name="guide", annotations=_READ_ONLY, description=_GUIDE_DESCRIPTION)
     async def guide(
+        ctx: Context[Any, Any],
         topic: GuideTopic = "agrag-mcp",
         reference: str | None = None,
     ) -> str:
         """Return a workflow guide, or one of its files, as stored text.
 
         Args:
+            ctx: The request context. Its session supplies the response limit.
             topic: The skill folder to read. The default is the index.
             reference: A key from the topic's file manifest, never a path.
 
@@ -97,6 +99,7 @@ def register_guide_tool(
             choices = ", ".join(sorted(skill.files))
             raise ToolError(f"unknown reference: {reference}; use one of: {choices}")
         text = skill.files[key].decode("utf-8")
+        response_limit = sessions.state(ctx).settings.max_response_chars
         if _wire_size(text) > response_limit:
             references = sorted(name for name in skill.files if name != "SKILL.md")
             hint = (

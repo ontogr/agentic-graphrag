@@ -2,13 +2,13 @@
 
 import logging
 import os
-import select
 import subprocess
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import IO, Any, TypeVar
 
 import anyio
 import anyio.abc
@@ -36,6 +36,8 @@ from agrag.mcp_server.owner.layout import (
     owner_layout,
     read_discovery,
 )
+from agrag.mcp_server.sessions import SESSION_HEADER, encode_declaration
+from agrag.mcp_server.settings import McpServerSettings
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,11 +96,20 @@ class OwnerLink:
     whose owner stops answering is cancelled.
     """
 
-    def __init__(self, graph_dir: Path, owner_command: Sequence[str]) -> None:
-        """Bind the link to one canonical graph folder and an owner command."""
+    def __init__(
+        self, graph_dir: Path, owner_command: Sequence[str], declaration: str
+    ) -> None:
+        """Bind the link to one canonical graph folder and an owner command.
+
+        Args:
+            graph_dir: The canonical graph folder the owner serves.
+            owner_command: The command that starts the owner.
+            declaration: The session declaration sent with every owner request.
+        """
         self._graph_dir = graph_dir
         self._layout: OwnerLayout = owner_layout(graph_dir)
         self._command = tuple(owner_command)
+        self._declaration = declaration
         self._lock = anyio.Lock()
         self._group: anyio.abc.TaskGroup | None = None
         self._client: Client | None = None
@@ -231,7 +242,10 @@ class OwnerLink:
             async with AsyncExitStack() as stack:
                 http = await stack.enter_async_context(
                     httpx2.AsyncClient(
-                        headers={"Authorization": f"Bearer {discovery.bearer}"},
+                        headers={
+                            "Authorization": f"Bearer {discovery.bearer}",
+                            SESSION_HEADER: self._declaration,
+                        },
                         trust_env=False,
                         timeout=None,
                     )
@@ -252,7 +266,9 @@ class OwnerLink:
 
         Runs under the startup lock, so two proxies that start together cannot
         start two owners. A record is replaced only when the lifetime lock is
-        free, which proves that no owner process holds the graph.
+        free, which proves that no owner process holds the graph. When the lock
+        is held but the record does not admit this proxy, the owner is left
+        running and the error names the discovery file.
         """
         with file_lock(self._layout.startup_lock, blocking=True):
             discovery = read_discovery(self._layout)
@@ -260,12 +276,23 @@ class OwnerLink:
                 return discovery
             with file_lock(self._layout.owner_lock, blocking=False) as free:
                 if not free:
-                    raise OwnerUnavailableError(
-                        "a graph owner runs for this graph but does not accept "
-                        f"the discovery record in {self._layout.directory}"
-                    )
+                    return self._admitted_record_of_running_owner()
             self._layout.discovery.unlink(missing_ok=True)
             return self._spawn()
+
+    def _admitted_record_of_running_owner(self) -> Discovery:
+        """Return the discovery record a running owner admits, read once more.
+
+        The owner may have published a newer record after the first read, so the
+        record is read again before giving up.
+        """
+        discovery = read_discovery(self._layout)
+        if discovery is not None and _owner_answers(discovery):
+            return discovery
+        raise OwnerUnavailableError(
+            "a graph owner runs for this graph but does not accept the bearer in "
+            f"{self._layout.discovery}; stop that owner process, then retry"
+        )
 
     def _spawn(self) -> Discovery:
         """Start the owner process and wait for its READY line."""
@@ -279,19 +306,20 @@ class OwnerLink:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=log,
-                start_new_session=True,
+                start_new_session=sys.platform != "win32",
+                creationflags=_detached_creation_flags(),
             )
         self._child = child
         assert child.stdout is not None
-        ready, _, _ = select.select([child.stdout], [], [], _READY_TIMEOUT_SECONDS)
-        line = child.stdout.readline() if ready else b""
-        child.stdout.close()
+        line = _read_first_line(child.stdout, _READY_TIMEOUT_SECONDS)
         discovery = read_discovery(self._layout)
         if not line.startswith(_READY_PREFIX) or discovery is None:
             child.kill()
+            child.stdout.close()
             raise OwnerUnavailableError(
                 f"the graph owner did not start; see {self._layout.log}"
             )
+        child.stdout.close()
         if discovery.protocol_version != OWNER_PROTOCOL_VERSION:
             raise OwnerUnavailableError(
                 "the graph owner speaks another protocol version"
@@ -299,11 +327,35 @@ class OwnerLink:
         return discovery
 
 
+def _detached_creation_flags() -> int:
+    """Return the process flags that keep the owner out of this console."""
+    if sys.platform == "win32":
+        return subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    return 0
+
+
+def _read_first_line(stream: IO[bytes], timeout: float) -> bytes:
+    """Return the first line a pipe delivers, or b"" when none arrives in time.
+
+    ``select`` does not accept pipes on Windows, so the read runs on a thread.
+    A read that times out stays blocked until the caller ends the process.
+    """
+    lines: list[bytes] = []
+    reader = threading.Thread(
+        target=lambda: lines.append(stream.readline()), daemon=True
+    )
+    reader.start()
+    reader.join(timeout)
+    return lines[0] if lines else b""
+
+
 async def run_proxy(owner_command: Sequence[str] = DEFAULT_OWNER_COMMAND) -> None:
     """Serve one stdio client by forwarding its requests to the graph owner.
 
     The owner is started or attached before the client's first message is
-    read, so a failure to start it stops the proxy with a message.
+    read, so a failure to start it stops the proxy with a message. The client's
+    scope, identity, limits and working directory come from this process's
+    settings and working directory, and every request carries them.
 
     Args:
         owner_command: The command that runs the graph owner. It inherits this
@@ -312,7 +364,8 @@ async def run_proxy(owner_command: Sequence[str] = DEFAULT_OWNER_COMMAND) -> Non
     Raises:
         OwnerUnavailableError: The owner could not be started or attached.
     """
-    link = OwnerLink(resolve_graph_dir(), owner_command)
+    declaration = encode_declaration(McpServerSettings(), Path.cwd())
+    link = OwnerLink(resolve_graph_dir(), owner_command, declaration)
     async with anyio.create_task_group() as group:
         link.bind(group)
         client = await link.client()

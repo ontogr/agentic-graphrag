@@ -32,6 +32,7 @@ from agrag.mcp_server.owner.layout import (
 )
 from agrag.mcp_server.owner.settings import OwnerSettings
 from agrag.mcp_server.server import build_server
+from agrag.mcp_server.sessions import SessionRegistry
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb import build_vector_store
@@ -152,7 +153,8 @@ async def _serve_graph(
         if settings.vector_store is not None
         else None
     )
-    jobs = JobManager(store, settings.scope)
+    jobs = JobManager(store)
+    sessions = SessionRegistry(store, settings)
     try:
         if vectors is not None:
             await vectors.initialize()
@@ -164,8 +166,11 @@ async def _serve_graph(
             retrieval_settings=retrieval_settings,
             reranker=reranker,
             jobs=jobs,
+            sessions=sessions,
         )
-        await _listen(server, owner_settings, layout, jobs, on_ready)
+        await _listen(
+            server, owner_settings, layout, jobs, sessions=sessions, on_ready=on_ready
+        )
     finally:
         if vectors is not None:
             await vectors.close()
@@ -177,6 +182,8 @@ async def _listen(
     owner_settings: OwnerSettings,
     layout: OwnerLayout,
     jobs: JobManager,
+    *,
+    sessions: SessionRegistry,
     on_ready: Callable[[Discovery], None],
 ) -> None:
     """Serve the MCP app on a loopback port until the owner goes idle."""
@@ -189,6 +196,7 @@ async def _listen(
         bearer=bearer,
         port=port,
         generation=generation,
+        on_session_closed=sessions.forget,
     )
     uvicorn_server = uvicorn.Server(
         uvicorn.Config(guard, log_config=None, lifespan="on")

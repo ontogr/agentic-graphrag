@@ -9,6 +9,7 @@ language model is called.
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -60,9 +61,20 @@ def _owner_log(runtime: Path) -> str:
 
 
 def _proxy_parameters(
-    environment: dict[str, str], runtime: Path, **extra: str
+    environment: dict[str, str],
+    runtime: Path,
+    *,
+    cwd: Path | None = None,
+    **extra: str,
 ) -> StdioServerParameters:
-    """Return the command that starts one stdio proxy for the test graph."""
+    """Return the command that starts one stdio proxy for the test graph.
+
+    Args:
+        environment: Settings that select the isolated test graph.
+        runtime: The runtime folder that holds the owner's discovery record.
+        cwd: The working directory of the proxy. Defaults to the test's.
+        **extra: Environment variables that replace the defaults.
+    """
     return StdioServerParameters(
         command=sys.executable,
         args=[str(_ENTRY), "proxy"],
@@ -74,7 +86,7 @@ def _proxy_parameters(
             "XDG_RUNTIME_DIR": str(runtime),
             **extra,
         },
-        cwd=os.getcwd(),
+        cwd=str(cwd) if cwd is not None else os.getcwd(),
     )
 
 
@@ -86,6 +98,8 @@ async def owned_graph(tmp_path: Path) -> AsyncIterator[tuple[dict[str, str], Pat
     """
     if selected_backend() != "relate":
         pytest.skip("requires the Relate backend")
+    if sys.platform == "win32":
+        pytest.skip("the owner tests signal processes with POSIX semantics")
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     async with isolated_test_store() as (_store, environment):
@@ -128,6 +142,112 @@ class TestSharedOwner:
             _DOCUMENT_KEY
         ]
         assert found.structured_content["hits"]
+
+
+class TestSessionIsolation:
+    """Proxies on one owner keep their own scope, working directory and jobs."""
+
+    async def test_sessions_with_different_scopes_see_only_their_own_documents(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """A proxy cannot list, read or cancel a job of a document it cannot see."""
+        environment, runtime = owned_graph
+        harbor = _proxy_parameters(
+            environment, runtime, MCP_SCOPE_DOCUMENT_KEYS="notes/harbor.txt"
+        )
+        keep = _proxy_parameters(
+            environment, runtime, MCP_SCOPE_DOCUMENT_KEYS="notes/keep.txt"
+        )
+        async with Client(
+            _proxy_parameters(environment, runtime), raise_exceptions=True
+        ) as setup:
+            await run_job(setup, "apply_schema_additions", {"schema": "default"})
+
+        async with (
+            Client(harbor, raise_exceptions=True) as harbor_client,
+            Client(keep, raise_exceptions=True) as keep_client,
+        ):
+            harbor_job = await run_job(
+                harbor_client,
+                "add_document",
+                {"document_key": "notes/harbor.txt", "text": _DOCUMENT_TEXT},
+            )
+            keep_job = await run_job(
+                keep_client,
+                "add_document",
+                {"document_key": "notes/keep.txt", "text": "A second ferry log."},
+            )
+            harbor_listing = await harbor_client.call_tool("list_documents", {})
+            keep_listing = await keep_client.call_tool("list_documents", {})
+            own_job = await harbor_client.call_tool(
+                "get_job", {"job_id": harbor_job["id"]}
+            )
+            foreign_job = await harbor_client.call_tool(
+                "get_job", {"job_id": keep_job["id"]}
+            )
+            foreign_cancel = await harbor_client.call_tool(
+                "cancel_job", {"job_id": keep_job["id"]}
+            )
+
+        assert [
+            row["document_key"] for row in harbor_listing.structured_content["result"]
+        ] == ["notes/harbor.txt"]
+        assert [
+            row["document_key"] for row in keep_listing.structured_content["result"]
+        ] == ["notes/keep.txt"]
+        assert own_job.is_error is False
+        assert foreign_job.is_error is True
+        assert foreign_cancel.structured_content["cancellation_requested"] is False
+        assert _owner_log(runtime).count("graph owner started") == 1
+
+    async def test_relative_paths_resolve_against_each_sessions_directory(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """Two proxies in different directories each add the file they name."""
+        environment, runtime = owned_graph
+        first_dir = tmp_path / "first"
+        second_dir = tmp_path / "second"
+        for directory, name in ((first_dir, "alpha.txt"), (second_dir, "beta.txt")):
+            directory.mkdir()
+            (directory / name).write_text(_DOCUMENT_TEXT, encoding="utf-8")
+        first = _proxy_parameters(
+            environment,
+            runtime,
+            cwd=first_dir,
+            MCP_SCOPE_DOCUMENT_KEYS=f"{first_dir.resolve()}{os.sep}",
+        )
+        second = _proxy_parameters(
+            environment,
+            runtime,
+            cwd=second_dir,
+            MCP_SCOPE_DOCUMENT_KEYS=f"{second_dir.resolve()}{os.sep}",
+        )
+        async with (
+            Client(
+                _proxy_parameters(environment, runtime), raise_exceptions=True
+            ) as setup,
+            Client(first, raise_exceptions=True) as first_client,
+            Client(second, raise_exceptions=True) as second_client,
+        ):
+            await run_job(setup, "apply_schema_additions", {"schema": "default"})
+            first_added = await run_job(first_client, "add_file", {"path": "alpha.txt"})
+            second_added = await run_job(
+                second_client, "add_file", {"path": "beta.txt"}
+            )
+            listed = await setup.call_tool("list_documents", {})
+
+        keys = sorted(
+            row["document_key"] for row in listed.structured_content["result"]
+        )
+        assert first_added["state"] == "done"
+        assert second_added["state"] == "done"
+        assert keys == sorted(
+            [
+                str(first_dir.resolve() / "alpha.txt"),
+                str(second_dir.resolve() / "beta.txt"),
+            ]
+        )
+        assert _owner_log(runtime).count("graph owner started") == 1
 
 
 class TestOwnerStartup:
@@ -211,6 +331,42 @@ class TestOwnerAuthentication:
 
         assert listing.tools
         assert fresh["generation"] != stale["generation"]
+
+    async def test_wrong_bearer_on_a_live_owner_names_the_discovery_file(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """A proxy the live owner refuses fails, and the owner keeps running."""
+        environment, runtime = owned_graph
+        async with Client(
+            _proxy_parameters(environment, runtime), raise_exceptions=True
+        ) as client:
+            await client.list_tools()
+        live = _read_discovery(runtime)
+        discovery_file = next(_discovery_files(runtime))
+        discovery_file.write_text(
+            json.dumps({**live, "bearer": "stale-bearer"}), encoding="utf-8"
+        )
+
+        parameters = _proxy_parameters(environment, runtime)
+        with anyio.fail_after(_DEADLINE_SECONDS):
+            completed = await anyio.run_process(
+                [sys.executable, str(_ENTRY), "proxy"],
+                env=parameters.env,
+                cwd=parameters.cwd,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+        with httpx.Client(trust_env=False) as plain:
+            health = plain.get(
+                live["endpoint"].removesuffix("/mcp") + "/healthz",
+                headers={"Authorization": f"Bearer {live['bearer']}"},
+            )
+
+        assert completed.returncode != 0
+        assert str(discovery_file).encode() in completed.stderr
+        assert _pid_is_alive(live["pid"])
+        assert health.status_code == 200
+        assert _owner_log(runtime).count("graph owner started") == 1
 
     async def test_call_in_flight_when_owner_dies_reports_unknown_result(
         self, owned_graph: tuple[dict[str, str], Path]

@@ -6,8 +6,11 @@ import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
+from agrag.mcp_server.sessions import MCP_SESSION_HEADER, SESSION_HEADER
 
-_SESSION_HEADER = b"mcp-session-id"
+
+_SESSION_HEADER = MCP_SESSION_HEADER.encode("ascii")
+_DECLARATION_HEADER = SESSION_HEADER.encode("ascii")
 _SESSION_TIMEOUT_SECONDS = 60.0
 
 Scope = MutableMapping[str, Any]
@@ -21,10 +24,28 @@ class OwnerGuard:
     The guard also records the MCP sessions that proxies hold open. A session
     ends when its proxy sends a DELETE, or when it has been silent for longer
     than the session timeout, so a crashed proxy does not keep the owner alive.
+    Every request other than the health check must carry the session
+    declaration that the proxy sends.
     """
 
-    def __init__(self, app: Any, *, bearer: str, port: int, generation: str) -> None:
-        """Bind the guard to one owner's token, loopback port and generation."""
+    def __init__(
+        self,
+        app: Any,
+        *,
+        bearer: str,
+        port: int,
+        generation: str,
+        on_session_closed: Callable[[str], None],
+    ) -> None:
+        """Bind the guard to one owner's token, loopback port and generation.
+
+        Args:
+            app: The MCP application that serves the admitted requests.
+            bearer: The token every request must present.
+            port: The loopback port the owner listens on.
+            generation: The owner generation the health check reports.
+            on_session_closed: Called with the MCP session id when a session ends.
+        """
         self._app = app
         self._bearer = f"Bearer {bearer}".encode("ascii")
         self._hosts = {
@@ -32,6 +53,7 @@ class OwnerGuard:
             f"localhost:{port}".encode("ascii"),
         }
         self._generation = generation
+        self._on_session_closed = on_session_closed
         self._sessions: dict[str, float] = {}
 
     def live_sessions(self) -> int:
@@ -44,6 +66,7 @@ class OwnerGuard:
         ]
         for session_id in expired:
             del self._sessions[session_id]
+            self._on_session_closed(session_id)
         return len(self._sessions)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -63,6 +86,9 @@ class OwnerGuard:
             body = json.dumps({"generation": self._generation}).encode("utf-8")
             await _respond(send, 200, body, content_type=b"application/json")
             return
+        if _DECLARATION_HEADER not in headers:
+            await _respond(send, 400, b"the session declaration is missing")
+            return
 
         now = time.monotonic()
         session_id = headers.get(_SESSION_HEADER)
@@ -70,6 +96,7 @@ class OwnerGuard:
             key = session_id.decode("ascii")
             if scope["method"] == "DELETE":
                 self._sessions.pop(key, None)
+                self._on_session_closed(key)
             else:
                 self._sessions[key] = now
 

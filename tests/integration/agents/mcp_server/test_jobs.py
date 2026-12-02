@@ -1,6 +1,7 @@
 """Integration tests for MCP job status, cancellation and lease handling."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -25,10 +26,31 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _INSERT_JOB = (
-    "CREATE (job:McpJob {id: $id, kind: 'add_document', owner_scope: $owner_scope, "
-    "state: $state, progress: 'working', cancellation_requested: false, "
-    "lease_expires_at: $lease_expires_at})"
+    "CREATE (job:McpJob {id: $id, kind: 'add_document', "
+    "document_keys: $document_keys, state: $state, progress: 'working', "
+    "cancellation_requested: false, lease_expires_at: $lease_expires_at})"
 )
+_FAR_FUTURE_MILLIS = 9_999_999_999_999
+
+
+def _settings(scope: str = "*") -> McpServerSettings:
+    """Return settings that see the given document scope and nothing else."""
+    return McpServerSettings(_env_file=None, scope_document_keys=scope)
+
+
+async def _insert_job(
+    evidence_env: EvidenceEnv, job_id: str, document_keys: list[str]
+) -> None:
+    """Store a running job that names the given documents."""
+    await evidence_env.store.execute_write(
+        _INSERT_JOB,
+        {
+            "id": job_id,
+            "document_keys": json.dumps(document_keys),
+            "state": "running",
+            "lease_expires_at": _FAR_FUTURE_MILLIS,
+        },
+    )
 
 
 class TestJobLeases:
@@ -57,7 +79,7 @@ class TestJobLeases:
                 "created": datetime.now(UTC).isoformat(),
             },
         )
-        jobs = JobManager(store, frozenset())
+        jobs = JobManager(store)
         entered = asyncio.Event()
 
         async def operation(handle: object) -> dict[str, bool]:
@@ -66,7 +88,7 @@ class TestJobLeases:
 
         async with anyio.create_task_group() as group:
             jobs.task_group = group
-            started = await jobs.start("probe", operation)
+            started = await jobs.start("probe", operation, document_keys=["*"])
             await asyncio.wait_for(entered.wait(), timeout=10)
 
         lock = await store.execute_read(
@@ -105,7 +127,7 @@ class TestJobLeases:
             {
                 "id": job_id,
                 "kind": "probe",
-                "owner_scope": "*",
+                "document_keys": json.dumps(["*"]),
                 "state": McpJobState.RUNNING.value,
                 "lease_expires_at": initial,
                 "created_at": datetime.now(UTC).isoformat(),
@@ -120,9 +142,7 @@ class TestJobLeases:
                 "lease_expires_at": renewed,
             },
         )
-        rows = await store.execute_read(
-            mcp_job_get_query(), {"id": job_id, "owner_scope": "*"}
-        )
+        rows = await store.execute_read(mcp_job_get_query(), {"id": job_id})
         assert rows[0]["lease_expires_at"] == renewed
 
     async def test_lost_lease_stops_the_running_write_and_fails_the_job(
@@ -131,8 +151,9 @@ class TestJobLeases:
         """A renewal that finds the lease taken cancels the write and fails the job."""
         monkeypatch.setattr("agrag.mcp_server.jobs._RENEW_INTERVAL_SECONDS", 0.05)
         store = evidence_env.store
-        jobs = JobManager(store, frozenset())
+        jobs = JobManager(store)
         writing = asyncio.Event()
+        settings = _settings()
 
         async def operation(handle: object) -> dict[str, bool]:
             writing.set()
@@ -142,7 +163,7 @@ class TestJobLeases:
 
         async def wait_for_outcome(job_id: str) -> McpJob:
             while True:
-                job = await jobs.get(job_id)
+                job = await jobs.get(job_id, settings)
                 if job is not None and job.state not in {
                     McpJobState.PENDING,
                     McpJobState.RUNNING,
@@ -152,7 +173,7 @@ class TestJobLeases:
 
         async with anyio.create_task_group() as group:
             jobs.task_group = group
-            started = await jobs.start("probe", operation)
+            started = await jobs.start("probe", operation, document_keys=["*"])
             await asyncio.wait_for(writing.wait(), timeout=10)
             await store.execute_write(
                 "MATCH (lock:CutoverJob {document_key: $scope_key}) "
@@ -166,6 +187,36 @@ class TestJobLeases:
         assert "lease" in outcome.error
 
 
+class TestJobScope:
+    """A session reads only the jobs whose documents are inside its scope."""
+
+    async def test_job_outside_the_session_scope_is_reported_missing(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A job that names another session's document is not found."""
+        job_id = str(uuid4())
+        await _insert_job(evidence_env, job_id, ["doc-b"])
+        jobs = JobManager(evidence_env.store)
+
+        visible = await jobs.get(job_id, _settings("doc-b"))
+        hidden = await jobs.get(job_id, _settings("doc-a"))
+
+        assert visible is not None
+        assert visible.document_keys == ["doc-b"]
+        assert hidden is None
+
+    async def test_graph_wide_job_needs_a_graph_wide_session(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A job that names every document is hidden from a narrower session."""
+        job_id = str(uuid4())
+        await _insert_job(evidence_env, job_id, ["*"])
+        jobs = JobManager(evidence_env.store)
+
+        assert await jobs.get(job_id, _settings("doc-a")) is None
+        assert await jobs.get(job_id, _settings("*")) is not None
+
+
 class TestMcpJobTools:
     """Job tools expose durable state and ask a running job to stop."""
 
@@ -174,17 +225,8 @@ class TestMcpJobTools:
     ) -> None:
         """Read progress and state of a job owned by this server."""
         job_id = str(uuid4())
-        await evidence_env.store.execute_write(
-            _INSERT_JOB,
-            {
-                "id": job_id,
-                "owner_scope": "*",
-                "state": "running",
-                "lease_expires_at": 9_999_999_999_999,
-            },
-        )
-        settings = McpServerSettings()
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        await _insert_job(evidence_env, job_id, ["*"])
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), _settings())
         async with Client(server) as client:
             found = await client.call_tool("get_job", {"job_id": job_id})
             missing = await client.call_tool("get_job", {"job_id": str(uuid4())})
@@ -199,42 +241,29 @@ class TestMcpJobTools:
         """Cancellation is visible on the job and refused outside its scope."""
         job_id = str(uuid4())
         other_id = str(uuid4())
-        for identifier in (job_id, other_id):
-            await evidence_env.store.execute_write(
-                _INSERT_JOB,
-                {
-                    "id": identifier,
-                    "owner_scope": "*" if identifier == job_id else "other",
-                    "state": "running",
-                    "lease_expires_at": 9_999_999_999_999,
-                },
-            )
-        settings = McpServerSettings()
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        await _insert_job(evidence_env, job_id, ["doc-a"])
+        await _insert_job(evidence_env, other_id, ["doc-b"])
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), _settings("doc-a")
+        )
         async with Client(server) as client:
             cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
             refused = await client.call_tool("cancel_job", {"job_id": other_id})
             found = await client.call_tool("get_job", {"job_id": job_id})
+            hidden = await client.call_tool("get_job", {"job_id": other_id})
 
         assert cancelled.structured_content["cancellation_requested"] is True
         assert refused.structured_content["cancellation_requested"] is False
         assert found.structured_content["cancellation_requested"] is True
+        assert hidden.is_error is True
 
     async def test_read_only_server_refuses_cancellation(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """A read-only server keeps the tool listed but refuses the call."""
         job_id = str(uuid4())
-        await evidence_env.store.execute_write(
-            _INSERT_JOB,
-            {
-                "id": job_id,
-                "owner_scope": "*",
-                "state": "running",
-                "lease_expires_at": 9_999_999_999_999,
-            },
-        )
-        settings = McpServerSettings(read_only=True)
+        await _insert_job(evidence_env, job_id, ["*"])
+        settings = McpServerSettings(_env_file=None, read_only=True)
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             listing = await client.list_tools()
@@ -251,16 +280,16 @@ class TestJobResults:
         self, evidence_env: EvidenceEnv
     ) -> None:
         """A dict result is stored with the job and read back unchanged."""
-        jobs = JobManager(evidence_env.store, frozenset())
+        jobs = JobManager(evidence_env.store)
 
         async def operation(handle: object) -> dict[str, object]:
             return {"document_key": "doc-1", "no_op": False}
 
         async with anyio.create_task_group() as group:
             jobs.task_group = group
-            started = await jobs.start("probe", operation)
+            started = await jobs.start("probe", operation, document_keys=["*"])
 
-        finished = await jobs.get(started.id)
+        finished = await jobs.get(started.id, _settings())
 
         assert finished is not None
         assert finished.state is McpJobState.DONE

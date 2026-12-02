@@ -19,7 +19,7 @@ from agrag.common.data_models.mcp_job import McpJob
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.sessions import SessionRegistry
 
 
 _READ = ToolAnnotations(
@@ -46,7 +46,7 @@ _LIMITS: dict[PendingWorkKind, tuple[int, int]] = {
 
 def register_client_work_tools(
     server: MCPServer,
-    settings: McpServerSettings,
+    sessions: SessionRegistry,
     slot: GraphSlot,
     jobs: JobManager,
 ) -> None:
@@ -54,7 +54,7 @@ def register_client_work_tools(
 
     Args:
         server: MCP server that receives the tools.
-        settings: Trusted read-only gate and document scope.
+        sessions: Per-session read-only gate and document scope.
         slot: The graph that writes go through.
         jobs: The manager that runs the apply job.
     """
@@ -67,7 +67,9 @@ def register_client_work_tools(
                 f"unknown work kind {kind!r}; use one of: {_KINDS}"
             ) from None
 
-    def check_scope() -> None:
+    def check_scope(ctx: Context[Any, Any]) -> None:
+        state = sessions.state(ctx)
+        settings = state.settings
         if "*" not in settings.scope:
             raise ToolError("client work requires the '*' document scope")
 
@@ -85,9 +87,10 @@ def register_client_work_tools(
         limit: Annotated[int | None, Field(ge=1)] = None,
     ) -> Annotated[CallToolResult, PendingWorkBatch]:
         """Return one page of pending work of the requested kind."""
-        del ctx
+        state = sessions.state(ctx)
+        settings = state.settings
         parsed = parse_kind(kind)
-        check_scope()
+        check_scope(ctx)
         try:
             async with asyncio.timeout(settings.request_deadline_seconds):
                 if not await slot.has_schema():
@@ -118,9 +121,10 @@ def register_client_work_tools(
         results: list[dict[str, Any]],
     ) -> Annotated[CallToolResult, McpJob]:
         """Validate a batch of results and start a job to apply them."""
-        del ctx
+        state = sessions.state(ctx)
+        settings = state.settings
         parsed = parse_kind(kind)
-        check_scope()
+        check_scope(ctx)
         if settings.read_only:
             raise ToolError("the server is read-only")
         if len(results) > _MAX_RESULTS:
@@ -153,5 +157,7 @@ def register_client_work_tools(
             )
             return outcome.model_dump(mode="json")
 
-        job = await jobs.start("submit_work_results", apply)
+        job = await jobs.start(
+            "submit_work_results", apply, document_keys=sorted(settings.scope)
+        )
         return bounded_value(settings.max_response_chars, job)

@@ -1,20 +1,23 @@
 """Private runtime files shared by one graph owner and its stdio proxies."""
 
-import fcntl
 import hashlib
 import os
 import stat
+import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from pydantic import BaseModel
 
 
 OWNER_PROTOCOL_VERSION = 1
+_WINDOWS_LOCK_RETRY_SECONDS = 0.05
 
 
 class Discovery(BaseModel):
@@ -72,8 +75,7 @@ def owner_layout(graph_dir: Path) -> OwnerLayout:
         OSError: A folder on the path exists but is not private to this user.
     """
     key = hashlib.sha256(str(graph_dir).encode("utf-8")).hexdigest()[:32]
-    root = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
-    root = root / f"agrag-{os.getuid()}"
+    root = _runtime_root()
     directory = root / key
     for folder in (root, directory):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -81,8 +83,27 @@ def owner_layout(graph_dir: Path) -> OwnerLayout:
     return OwnerLayout(directory)
 
 
+def _runtime_root() -> Path:
+    """Return the folder that holds the owner folders of this user.
+
+    On Windows the folder sits under the local application data folder, whose
+    default permissions already keep other users out.
+    """
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return base / "agrag"
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    return base / f"agrag-{os.getuid()}"
+
+
 def _require_private(folder: Path) -> None:
-    """Refuse a folder that another user owns or that others can open."""
+    """Refuse a folder that another user owns or that others can open.
+
+    Windows folders take their access control from the user profile, so the
+    check applies to POSIX folders only.
+    """
+    if sys.platform == "win32":
+        return
     info = folder.stat()
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise OSError(f"{folder} must be a folder private to this user")
@@ -126,14 +147,55 @@ def file_lock(path: Path, *, blocking: bool) -> Iterator[bool]:
     crash. Yields False instead of waiting when ``blocking`` is false and
     another process holds the lock.
     """
-    flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
     with path.open("a+b") as handle:
-        try:
-            fcntl.flock(handle.fileno(), flags)
-        except BlockingIOError:
+        if not _lock_handle(handle, blocking=blocking):
             yield False
-        else:
+            return
+        try:
+            yield True
+        finally:
+            _unlock_handle(handle)
+
+
+def _lock_handle(handle: IO[bytes], *, blocking: bool) -> bool:
+    """Take the exclusive lock on an open file, or report that it is held.
+
+    Windows locks a byte range rather than the file, and its non-blocking lock
+    raises OSError instead of BlockingIOError, so the blocking form polls.
+    """
+    if sys.platform == "win32":
+        import msvcrt  # noqa: PLC0415
+
+        handle.seek(0)
+        while True:
             try:
-                yield True
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                if not blocking:
+                    return False
+                time.sleep(_WINDOWS_LOCK_RETRY_SECONDS)
+            else:
+                return True
+
+    import fcntl  # noqa: PLC0415
+
+    flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+    try:
+        fcntl.flock(handle.fileno(), flags)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _unlock_handle(handle: IO[bytes]) -> None:
+    """Release a lock taken by ``_lock_handle``."""
+    if sys.platform == "win32":
+        import msvcrt  # noqa: PLC0415
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+
+    import fcntl  # noqa: PLC0415
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)

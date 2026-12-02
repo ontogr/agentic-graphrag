@@ -7,6 +7,7 @@ component must be a plain name, so a symbolic link cannot lead out of a root.
 
 import os
 import stat
+from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -18,7 +19,9 @@ _CONFINEMENT_SUPPORTED = hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW"
 _NOT_READABLE = "the path is not a readable file under a configured root"
 
 
-def read_ingest_file(settings: McpServerSettings, path: str) -> tuple[str, str]:
+def read_ingest_file(
+    settings: McpServerSettings, path: str, *, cwd: Path
+) -> tuple[str, str]:
     """Return the document key and UTF-8 text of a file under a configured root.
 
     The key is the resolved path of the file, and the scope check runs before
@@ -26,7 +29,8 @@ def read_ingest_file(settings: McpServerSettings, path: str) -> tuple[str, str]:
 
     Args:
         settings: Trusted roots, scope and limits.
-        path: An absolute path, or a path relative to the working directory.
+        path: An absolute path, or a path relative to ``cwd``.
+        cwd: The working directory of the session that asks for the file.
 
     Returns:
         The document key and the decoded text.
@@ -43,18 +47,20 @@ def read_ingest_file(settings: McpServerSettings, path: str) -> tuple[str, str]:
     if ".." in path.replace("\\", "/").split("/"):
         raise ToolError(_NOT_READABLE)
     requested = os.path.normpath(
-        path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+        path if os.path.isabs(path) else os.path.join(cwd, path)
     )
-    root, parts = _find_root(settings, requested)
+    root, parts = _find_root(settings, cwd, requested)
     key = os.path.join(root, *parts)
     if not settings.allows_document(key):
         raise ToolError("the document key is outside the configured scope")
     return key, _read_beneath(root, parts)
 
 
-def _find_root(settings: McpServerSettings, requested: str) -> tuple[str, list[str]]:
+def _find_root(
+    settings: McpServerSettings, cwd: Path, requested: str
+) -> tuple[str, list[str]]:
     """Return the root that holds the requested path and the components below it."""
-    candidates = [os.path.realpath(os.getcwd()), *settings.roots]
+    candidates = [os.path.realpath(cwd), *settings.roots]
     for candidate in candidates:
         root = os.path.realpath(candidate)
         prefix = root.rstrip(os.sep) + os.sep

@@ -36,6 +36,7 @@ _QUERY = "keep upload activity database"
 _WITHOUT_POSIX_FLAGS = """
 import asyncio
 import os
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -52,7 +53,7 @@ server = build_server(MagicMock(), MagicMock(), settings)
 names = {tool.name for tool in asyncio.run(server.list_tools())}
 print("add_file listed", "add_file" in names)
 try:
-    read_ingest_file(settings, "notes.txt")
+    read_ingest_file(settings, "notes.txt", cwd=Path.cwd())
 except ToolError:
     print("refused")
 """
@@ -118,6 +119,9 @@ class TestStdioSession:
             env=_server_environment(f"{env.keep},{env.harbor}", env.server_environment),
             cwd=os.getcwd(),
         )
+        # Relate admits one open writer per graph folder, and the server process
+        # opens that folder itself, so the fixture's store is closed first.
+        await env.store.close()
 
         async with Client(parameters, raise_exceptions=True) as client:
             listing = await client.list_tools()
