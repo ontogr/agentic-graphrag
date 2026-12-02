@@ -753,11 +753,13 @@ submit_work_results(kind:PendingWorkKind, results:Sequence[WorkResult]) -> Submi
 
 Validate and apply client results for pending work.
 
-The whole submission is checked before anything is written. A validation
-error refuses the batch. Each validated result is then applied separately;
-a result that becomes stale can be refused after earlier results are saved.
-An identical repeat changes nothing. Check `accepted` and `errors`
-and resubmit refused items.
+Extraction results are judged one by one. Each valid result is applied
+separately, and each invalid result is returned in `errors` with its
+reason. Conflicting results for one item id refuse that item only. A
+result that becomes stale can be refused after earlier results are saved.
+An identical repeat changes nothing. Enrichment results are checked as a
+batch, so one invalid output refuses every result. Check `accepted`
+and `errors` and resubmit refused items.
 
 **Parameters:**
 

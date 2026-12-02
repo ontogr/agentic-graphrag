@@ -65,6 +65,130 @@ class TestMcpGraphWrites:
                 item["input"]["text"] for item in result.structured_content["items"]
             ] == ["Ada met Bob in Paris."]
 
+    async def test_valid_results_are_saved_and_the_invalid_one_is_returned(
+        self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A submission saves its valid results and returns only the invalid one."""
+        monkeypatch.setenv("EXTRACTION_MODE", "llm")
+        texts = {
+            "notes/ada.txt": "Ada met Bob in Paris.",
+            "notes/bob.txt": "Bob works in Paris.",
+            "notes/paris.txt": "Paris is a city.",
+        }
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            for key, text in texts.items():
+                added = await run_job(
+                    client, "add_document", {"document_key": key, "text": text}
+                )
+                assert added["state"] == "done"
+            listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            items = {
+                item["input"]["text"]: item
+                for item in listed.structured_content["items"]
+            }
+            invalid_id = items[texts["notes/paris.txt"]]["item_id"]
+
+            def result(text: str, output: dict[str, Any]) -> dict[str, Any]:
+                item = items[text]
+                return {
+                    "item_id": item["item_id"],
+                    "content_version": item["content_version"],
+                    "output": output,
+                }
+
+            submitted = await run_job(
+                client,
+                "submit_work_results",
+                {
+                    "kind": "extraction",
+                    "results": [
+                        result(
+                            texts["notes/ada.txt"],
+                            {"entities": [{"label": "Person", "text": "Ada"}]},
+                        ),
+                        result(
+                            texts["notes/bob.txt"],
+                            {"entities": [{"label": "Person", "text": "Bob"}]},
+                        ),
+                        result(
+                            texts["notes/paris.txt"],
+                            {"entities": [{"label": "Person", "text": "Atlantis"}]},
+                        ),
+                    ],
+                },
+            )
+            remaining = await client.call_tool(
+                "list_pending_work", {"kind": "extraction"}
+            )
+
+        assert submitted["state"] == "done"
+        assert submitted["result"]["accepted"] == 2
+        assert [error["item_id"] for error in submitted["result"]["errors"]] == [
+            invalid_id
+        ]
+        assert submitted["result"]["errors"][0]["message"]
+        assert [
+            item["input"]["text"] for item in remaining.structured_content["items"]
+        ] == [texts["notes/paris.txt"]]
+
+    async def test_malformed_result_is_returned_and_the_others_are_saved(
+        self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A result without a content version is returned; the other one saves."""
+        monkeypatch.setenv("EXTRACTION_MODE", "llm")
+        texts = ["Ada met Bob in Paris.", "Bob works in Paris."]
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            for index, text in enumerate(texts):
+                added = await run_job(
+                    client,
+                    "add_document",
+                    {"document_key": f"notes/{index}.txt", "text": text},
+                )
+                assert added["state"] == "done"
+            listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            items = {
+                item["input"]["text"]: item
+                for item in listed.structured_content["items"]
+            }
+            ada, bob = items[texts[0]], items[texts[1]]
+
+            submitted = await run_job(
+                client,
+                "submit_work_results",
+                {
+                    "kind": "extraction",
+                    "results": [
+                        {
+                            "item_id": ada["item_id"],
+                            "content_version": ada["content_version"],
+                            "output": {
+                                "entities": [{"label": "Person", "text": "Ada"}]
+                            },
+                        },
+                        {
+                            "item_id": bob["item_id"],
+                            "output": {
+                                "entities": [{"label": "Person", "text": "Bob"}]
+                            },
+                        },
+                    ],
+                },
+            )
+            remaining = await client.call_tool(
+                "list_pending_work", {"kind": "extraction"}
+            )
+
+        assert submitted["state"] == "done"
+        assert submitted["result"]["accepted"] == 1
+        assert [error["item_id"] for error in submitted["result"]["errors"]] == [
+            bob["item_id"]
+        ]
+        assert [
+            item["input"]["text"] for item in remaining.structured_content["items"]
+        ] == [texts[1]]
+
     @pytest.mark.parametrize(("mode", "pending"), [("hybrid", 1), ("gliner", 0)])
     async def test_selected_local_mode_controls_client_work(
         self,

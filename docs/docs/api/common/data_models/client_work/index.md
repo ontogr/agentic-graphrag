@@ -21,3 +21,7 @@ results and validation errors of that exchange.
 - [**SubmitOutcome**](SubmitOutcome.md) – The outcome of one submission.
 - [**WorkResult**](WorkResult.md) – A client's result for one pending item.
 - [**WorkResultError**](WorkResultError.md) – A correctable validation error for one submitted result.
+
+**Attributes:**
+
+- [**RESULT_ENVELOPE_INSTRUCTION**](RESULT_ENVELOPE_INSTRUCTION.md) –

@@ -90,6 +90,12 @@ class PendingWorkBatch(BaseModel):
     items: list[PendingWorkItem] = Field(default_factory=list)
 
 
+RESULT_ENVELOPE_INSTRUCTION = (
+    "Submit one result per item as {item_id, content_version, output}. Copy "
+    "item_id and content_version from the item, and put the answer in output."
+)
+
+
 class WorkResult(BaseModel):
     """A client's result for one pending item.
 
@@ -122,7 +128,7 @@ class SubmitOutcome(BaseModel):
     """The outcome of one submission.
 
     Check ``accepted`` and ``errors`` and resubmit refused items. Both can be
-    non-empty when an item becomes stale after earlier items were applied.
+    non-empty: invalid results are reported beside the ones that were applied.
 
     Attributes:
         job_id: The write job that applies accepted results, or ``None`` when
