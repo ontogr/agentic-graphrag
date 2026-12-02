@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -11,13 +12,19 @@ from typing import Any, TypeVar
 import pytest
 import relate
 
+from agrag.common.data_models.document_run import DocumentRunState
+from agrag.evidence import search_evidence
 from agrag.graphdb import RelateGraphStore, RelateSettings
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreBusyError, GraphStoreError
 from tests.integration._backend import build_test_store, selected_backend
+from tests.integration.graphdb._relate_writer import FixedEmbedder, open_graph
 
 
 _T = TypeVar("_T")
+_WRITER = Path(__file__).with_name("_relate_writer.py")
+_DOCUMENT_TEXT = "Aspirin relieves headache."
+_QUERY = "What relieves headache?"
 
 
 async def test_transaction_rollback_and_reopen() -> None:
@@ -109,9 +116,8 @@ asyncio.run(main())
     store = RelateGraphStore(settings=RelateSettings(graph_dir=tmp_path / ".agrag"))
     try:
         assert writer.stdout is not None
-        assert (
-            await asyncio.wait_for(writer.stdout.readline(), timeout=10) == b"saved\n"
-        )
+        line = await asyncio.wait_for(writer.stdout.readline(), timeout=10)
+        assert line.strip() == b"saved"
         with pytest.raises(GraphStoreBusyError, match="graph busy"):
             await store.connect()
     finally:
@@ -123,6 +129,75 @@ asyncio.run(main())
         assert await store.execute_read("MATCH (p:Probe) RETURN p.id AS id") == [
             {"id": "saved"}
         ]
+
+
+async def _connect_once_the_killed_writer_releases_the_graph(
+    store: RelateGraphStore,
+) -> None:
+    deadline = asyncio.get_running_loop().time() + 10
+    while True:
+        try:
+            await store.connect()
+            return
+        except GraphStoreBusyError:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise
+            await asyncio.sleep(0.1)
+
+
+async def test_writer_killed_mid_document_leaves_graph_usable(tmp_path: Path) -> None:
+    """A writer killed mid-write leaves no visible document, and resuming adds one."""
+    if selected_backend() != "relate":
+        pytest.skip("requires the Relate backend")
+    graph_dir = tmp_path / ".agrag"
+    log_path = tmp_path / "writer.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        writer = subprocess.Popen(
+            [sys.executable, str(_WRITER), str(graph_dir), _DOCUMENT_TEXT],
+            cwd=tmp_path,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            text=True,
+        )
+    try:
+        assert writer.stdout is not None
+        line = await asyncio.wait_for(
+            asyncio.to_thread(writer.stdout.readline), timeout=60
+        )
+        assert line.strip() == "document uncommitted", log_path.read_text(
+            encoding="utf-8"
+        )
+    finally:
+        writer.kill()
+        writer.wait(timeout=30)
+
+    store = RelateGraphStore(settings=RelateSettings(graph_dir=graph_dir))
+    await _connect_once_the_killed_writer_releases_the_graph(store)
+    assert await store.execute_read("MATCH (d:Document) RETURN count(d) AS n") == [
+        {"n": 0}
+    ]
+    graph = await open_graph(store)
+    try:
+        deadline = asyncio.get_running_loop().time() + 30
+        while True:
+            statuses = await graph.resume_document_runs()
+            if all(status.state is DocumentRunState.COMPLETE for status in statuses):
+                break
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError(f"document run did not complete: {statuses}")
+            await asyncio.sleep(0.2)
+
+        documents = await graph.list_documents()
+        assert len(documents) == 1
+        found = await search_evidence(
+            store,
+            FixedEmbedder(),
+            _QUERY,
+            scope=frozenset(document.document_key for document in documents),
+        )
+        assert len(found.hits) == 1
+    finally:
+        await graph.close()
 
 
 async def test_store_version_checks_and_backup(tmp_path: Path) -> None:

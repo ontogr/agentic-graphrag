@@ -45,6 +45,8 @@ jobs:
           fi
           echo "integration=$(python .github/scripts/test_suites.py --matrix "$matrix")" >> "$GITHUB_OUTPUT"
           echo "e2e=$(python .github/scripts/test_suites.py --matrix e2e)" >> "$GITHUB_OUTPUT"
+      - name: Check that every integration test file is in a suite
+        run: python .github/scripts/check_test_suites.py
 
   integration:
     name: Integration (${{ matrix.backend }} ${{ matrix.id }})
@@ -289,12 +291,81 @@ jobs:
             docker rm -fv "$name" || true
           done
 
+  # Runs the Relate suite, the quickstart example, and a check of the built wheel
+  # on each supported OS. The neo4j extra only lets the shared lifecycle tests
+  # import the driver; no Neo4j server runs in this job.
+  relate:
+    name: Relate (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --locked --extra neo4j
+
+      - name: Run Relate integration suite
+        run: uv run --no-sync python .github/scripts/test_suites.py relate-graphdb
+
+      - name: Run quickstart example
+        run: uv run --no-sync python examples/quickstart/quickstart.py
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Install the wheel with no extras into a fresh environment
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-check"
+          uv pip install --python "$RUNNER_TEMP/wheel-check" dist/*.whl
+          if [ "$RUNNER_OS" = Windows ]; then
+            cygpath -w "$RUNNER_TEMP/wheel-check/Scripts" >> "$GITHUB_PATH"
+          else
+            echo "$RUNNER_TEMP/wheel-check/bin" >> "$GITHUB_PATH"
+          fi
+
+      # Runs outside the checkout so the import resolves to the installed wheel.
+      - name: Import the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import pathlib, agrag, agrag.mcp_server; assert 'site-packages' in pathlib.Path(agrag.__file__).parts, agrag.__file__; print(agrag.__version__)"
+
+      - name: Run agrag-mcp from the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: agrag-mcp --help | grep -F "setup codex|claude"
+
+      - name: Run quickstart example against the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: python "$GITHUB_WORKSPACE/examples/quickstart/quickstart.py"
+
   # Summarize integration test results. Skips are valid only when the selector
   # excluded them or the pull request is still a draft.
   integration-gate:
     name: Integration gate
     if: always()
-    needs: [changes, inventory, integration, e2e]
+    needs: [changes, inventory, integration, e2e, relate]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -303,11 +374,12 @@ jobs:
           SELECTOR_RESULT: ${{ needs.changes.result }}
           INVENTORY_RESULT: ${{ needs.inventory.result }}
           SELECTED: ${{ needs.changes.outputs.backend_tests }}
-          RESULTS: ${{ needs.integration.result }} ${{ needs.e2e.result }}
+          RESULTS: ${{ needs.integration.result }} ${{ needs.e2e.result }} ${{ needs.relate.result }}
           DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           E2E_RESULT: ${{ needs.e2e.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
+          RELATE_RESULT: ${{ needs.relate.result }}
         run: |
           test "$SELECTOR_RESULT" = success
           test "$INVENTORY_RESULT" = success
@@ -324,6 +396,7 @@ jobs:
             done
           elif [ "$SELECTED" = true ]; then
             test "$INTEGRATION_RESULT" = success
+            test "$RELATE_RESULT" = success
             if [ "$FULL_CI" = false ]; then
               test "$E2E_RESULT" = skipped
             else
