@@ -86,6 +86,10 @@ While the model prepares, `apply_schema_additions`, `add_file`, and `add_documen
 
 Use `get_job` to check a waiting job and `cancel_job` to stop it before it runs. Update and delete refuse a document that has a waiting job. If the owner restarts while a job is waiting, the replacement uses the same job ID. If preparation fails, the waiting jobs fail with its cause.
 
+When a session starts with a newer owner protocol, it asks the current owner to drain. During the drain, the owner refuses new mutations with `the graph owner is restarting; retry` and gives running operations up to 15 seconds to finish. The new owner starts after the old one releases the graph, then processes waiting jobs. Reconnect a session that was attached to the old owner before starting more writes.
+
+If your proxy reports that its protocol is older than the running owner's, upgrade the client install. The error also gives the process ID and discovery file if you need to stop the owner before reconnecting. An older owner that does not support draining also needs to be stopped before the session can start.
+
 The owner exits by itself after five minutes with no connected session and no running or waiting job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
 The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.

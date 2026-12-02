@@ -23,6 +23,7 @@ from mcp import Client, StdioServerParameters
 
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
+from agrag.mcp_server.owner.layout import file_lock, owner_layout
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
 from agrag.schema.loader import load_schema
 from tests.integration._backend import (
@@ -777,6 +778,152 @@ class TestOwnerLifetime:
 
         assert _pid_is_alive(pid)
         assert still_listed.tools
+
+
+class TestOwnerHandover:
+    """A proxy can attach across idle exit or replace an older owner."""
+
+    @pytest.mark.parametrize("boundary", ["idle", "closing"])
+    async def test_first_call_succeeds_at_the_idle_boundary(
+        self,
+        owned_graph: tuple[dict[str, str], Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        boundary: str,
+    ) -> None:
+        """Attach before the idle recheck or after discovery has been removed."""
+        environment, runtime = owned_graph
+        first = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+            AGRAG_TEST_IDLE_DIR=str(tmp_path),
+            AGRAG_TEST_IDLE_AT=boundary,
+        )
+        async with Client(first) as client:
+            assert (await client.list_tools()).tools
+            previous = _read_discovery(runtime)
+        with anyio.fail_after(4):
+            while not (tmp_path / "idle-boundary").exists():
+                await anyio.sleep(0.02)
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+        layout = owner_layout(Path(environment["AGRAG_GRAPH_DIR"]))
+        second = _proxy_parameters(environment, runtime)
+
+        async def attach() -> None:
+            async with Client(second) as client:
+                result = await client.call_tool("list_documents", {})
+                assert result.is_error is False, text_of(result)
+                if boundary == "idle":
+                    (tmp_path / "finish-idle").touch()
+                    await anyio.sleep(0.15)
+                    assert (
+                        await client.call_tool("list_documents", {})
+                    ).is_error is False
+                    assert (
+                        _read_discovery(runtime)["generation"] == previous["generation"]
+                    )
+                else:
+                    assert (
+                        _read_discovery(runtime)["generation"] != previous["generation"]
+                    )
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(attach)
+            if boundary == "closing":
+                with anyio.fail_after(4):
+                    while True:
+                        with file_lock(
+                            layout.startup_lock, blocking=False
+                        ) as available:
+                            if not available:
+                                break
+                        await anyio.sleep(0.02)
+                (tmp_path / "finish-idle").touch()
+
+    async def test_upgrade_finishes_running_job_and_restarts_waiting_job(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """An upgrade finishes the running job and hands off the waiting one."""
+        environment, runtime = owned_graph
+        old = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_PROXY_PROTOCOL="1",
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+            AGRAG_TEST_PAUSE_WRITE=str(tmp_path),
+        )
+        upgrade = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_PROXY_PROTOCOL="2",
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+        )
+        async with Client(old) as client:
+            previous = _read_discovery(runtime)
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            queued = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            assert queued.structured_content["state"] == "waiting"
+            (tmp_path / "release").touch()
+            with anyio.fail_after(4):
+                while not (tmp_path / "writing").exists():
+                    await anyio.sleep(0.02)
+            schema_id = schema.structured_content["id"]
+            add_id = queued.structured_content["id"]
+            running = await client.call_tool("get_job", {"job_id": schema_id})
+            assert running.structured_content["state"] == "running"
+
+            async def replace() -> None:
+                async with Client(upgrade) as new:
+                    current = _read_discovery(runtime)
+                    assert current["generation"] != previous["generation"]
+                    assert current["protocol_version"] == 2
+                    assert (await finish_job(new, schema_id))["state"] == "done"
+                    assert (await finish_job(new, add_id))["state"] == "done"
+
+            with anyio.fail_after(15):
+                async with anyio.create_task_group() as group:
+                    group.start_soon(replace)
+                    while True:
+                        mutation = await client.call_tool(
+                            "cancel_job", {"job_id": "unknown"}
+                        )
+                        if mutation.is_error:
+                            break
+                        await anyio.sleep(0.02)
+                    assert "the graph owner is restarting; retry" in text_of(mutation)
+                    (tmp_path / "finish-write").touch()
+        with anyio.fail_after(3):
+            while _pid_is_alive(previous["pid"]):
+                await anyio.sleep(0.02)
+
+    async def test_older_proxy_refuses_to_replace_newer_owner(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """An older install reports how to reconnect and leaves the owner running."""
+        environment, runtime = owned_graph
+        newer = _proxy_parameters(environment, runtime, AGRAG_TEST_PROXY_PROTOCOL="2")
+        older = _proxy_parameters(environment, runtime, AGRAG_TEST_PROXY_PROTOCOL="1")
+        async with Client(newer) as client:
+            previous = _read_discovery(runtime)
+            with anyio.fail_after(8):
+                completed = await anyio.run_process(
+                    [older.command, *older.args],
+                    env=older.env,
+                    check=False,
+                    stdin=subprocess.DEVNULL,
+                )
+            assert completed.returncode != 0
+            assert b"older than the running owner" in completed.stderr
+            assert b"upgrade" in completed.stderr
+            assert (await client.list_tools()).tools
+            assert _read_discovery(runtime)["generation"] == previous["generation"]
 
 
 class TestStdioRefusal:

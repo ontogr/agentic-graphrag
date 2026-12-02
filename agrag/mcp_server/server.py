@@ -222,13 +222,39 @@ def build_server(  # noqa: PLR0915
     graph_slot = graph_slot or GraphSlot(
         store, cached_embedder, vector_store, extractor
     )
+    mutating_tools: set[str] | None = None
+
+    async def admit_mutations(
+        ctx: ServerRequestContext[_ServerState, Any], call_next: CallNext
+    ) -> HandlerResult:
+        """Track direct mutations, including history writes that have no job."""
+        nonlocal mutating_tools
+        if ctx.method != "tools/call" or ctx.params is None:
+            return await call_next(ctx)
+        if mutating_tools is None:
+            mutating_tools = {
+                tool.name
+                for tool in await server.list_tools()
+                if tool.annotations is not None
+                and tool.annotations.read_only_hint is False
+            }
+        name = ctx.params.get("name")
+        if not isinstance(name, str) or name not in mutating_tools:
+            return await call_next(ctx)
+        try:
+            with jobs.mutation():
+                return await call_next(ctx)
+        except ToolError as exc:
+            return CallToolResult(
+                is_error=True, content=[TextContent(type="text", text=str(exc))]
+            )
 
     skills = load_packaged_skills()
     server = MCPServer(
         name=_SERVER_NAME,
         instructions=SERVER_INSTRUCTIONS,
         extensions=[SkillsExtension(skills)],
-        middleware=[_report_busy_graph],
+        middleware=[_report_busy_graph, admit_mutations],
         lifespan=_store_lifespan(store, jobs),
     )
 
