@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
 
 _THIS_FILE = Path(__file__).resolve()
+_RESUME_KEY = "notes/recovery.txt"
 
 
 def _prepare_model() -> ModelReadiness:
@@ -51,6 +53,8 @@ def _prepare_model() -> ModelReadiness:
                 if monotonic() >= deadline:
                     raise TimeoutError("fixture transfer timed out")
                 threading.Event().wait(0.02)
+        if mode == "fail_on_release":
+            raise OSError("fixture transfer failed")
         (destination / "config.json").write_text("{}", encoding="utf-8")
 
     return prepare_embedding_model(
@@ -59,6 +63,50 @@ def _prepare_model() -> ModelReadiness:
         downloader=download,
         retry_delay_seconds=0,
     )
+
+
+async def _leave_unfinished_run() -> None:
+    """Exit after the first chunk commits through the Python API."""
+    from agrag.graphdb import build_graph_store  # noqa: PLC0415
+    from agrag.ingestion.graph import Graph  # noqa: PLC0415
+    from agrag.ingestion.settings import (  # noqa: PLC0415
+        CutoverJobSettings,
+        ExtractionSettings,
+    )
+    from agrag.schema.loader import load_schema  # noqa: PLC0415
+    from tests.integration.retrieval.evidence._corpus import (  # noqa: PLC0415
+        BagOfWordsEmbedder,
+        make_document,
+    )
+
+    graph: Graph | None = None
+
+    class InterruptingEmbedder(BagOfWordsEmbedder):
+        """Exit as soon as the next chunk needs embedding after a commit."""
+
+        async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+            if graph is not None:
+                status = await graph.document_run_status(_RESUME_KEY)
+                if status is not None and status.chunks_done:
+                    os._exit(23)
+            return await super().embed(texts)
+
+    store = build_graph_store("relate")
+    graph = await Graph.open(
+        schema=load_schema("default"),
+        graph_store=store,
+        embedder=InterruptingEmbedder(),
+        extraction_settings=ExtractionSettings(client_work=True),
+        cutover_settings=CutoverJobSettings(lease_ttl_seconds=1),
+    )
+    try:
+        text = "\n\n".join(
+            f"Entry {index}. The lighthouse logged ferry signals. " * 80
+            for index in range(8)
+        )
+        await graph.add(documents=[make_document(_RESUME_KEY, text)])
+    finally:
+        await graph.close()
 
 
 def main() -> None:
@@ -70,6 +118,9 @@ def main() -> None:
         )
 
         run_owner_process(BagOfWordsEmbedder(), prepare_model=_prepare_model)
+        return
+    if sys.argv[1:] == ["interrupt-run"]:
+        anyio.run(_leave_unfinished_run)
         return
     anyio.run(run_proxy, [sys.executable, str(_THIS_FILE), "owner"])
 
