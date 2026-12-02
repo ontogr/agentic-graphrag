@@ -23,6 +23,7 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, search_evidence
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
@@ -193,6 +194,7 @@ class TestRetrievalE2E:
                 drug_label=self.drug_label,
                 condition_label=self.condition_label,
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
     async def _own_entities(self) -> dict[str, str]:
@@ -421,6 +423,7 @@ class TestRetrievalE2E:
                 drug_label=self.drug_label,
                 condition_label=self.condition_label,
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         await graph.add(
             documents=[

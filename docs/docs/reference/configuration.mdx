@@ -78,7 +78,7 @@ Class: `EmbeddingSettings`. Prefix: `EMBEDDING_`.
 | `EMBEDDING_DEVICE` | none | The device, such as `cpu` or `cuda`. Only `SentenceTransformerEmbedder` uses it. None lets sentence-transformers choose. |
 | `EMBEDDING_NORMALIZE` | `true` | Whether to L2-normalize the vectors. |
 | `EMBEDDING_BATCH_SIZE` | `32` | Texts encoded per call. |
-| `EMBEDDING_CACHE_FOLDER` | none | Where the embedder caches downloaded model files. |
+| `EMBEDDING_CACHE_FOLDER` | none | Cache directory override. The default model uses `$XDG_CACHE_HOME/agrag/models`, or `~/.cache/agrag/models` when `XDG_CACHE_HOME` is unset. |
 
 ## Local extraction
 
@@ -86,7 +86,7 @@ Class: `ExtractionSettings`. Prefix: `EXTRACTION_`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EXTRACTION_MODE` | `hybrid` | Selects `gliner`, `hybrid`, or `llm`. The MCP server selects client work for its own graph without changing this setting. If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. `llm` mode sends chunks that meet the word minimum to the LLM. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx) for tradeoffs and [Control LLM cost during extraction](../guides/control-llm-cost-during-extraction.mdx) for budget details. |
+| `EXTRACTION_MODE` | `llm` | Selects `gliner`, `hybrid`, or `llm` for Python and MCP. Python `hybrid` and `llm` require a language model. MCP queues client work for every chunk in `llm` and eligible chunks in `hybrid`. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx) for tradeoffs and [Control LLM cost during extraction](../guides/control-llm-cost-during-extraction.mdx) for budget details. |
 | `EXTRACTION_MODEL_NAME` | `fastino/gliner2.5-base-v1` | GLiNER checkpoint loaded by `GlinerExtractor`. |
 | `EXTRACTION_DTYPE` | `fp32` | Model precision: `fp32`, `fp16`, or `bf16`. The model loads in `fp32` before the extractor casts it. |
 | `EXTRACTION_ENTITY_THRESHOLD` | `0.5` | Minimum score for a kept entity span. |
@@ -96,7 +96,7 @@ Class: `ExtractionSettings`. Prefix: `EXTRACTION_`.
 | `EXTRACTION_LABEL_THRESHOLDS` | `{}` | JSON object mapping entity or relation labels to their own thresholds. An entity label's threshold replaces `EXTRACTION_ENTITY_THRESHOLD` for that label. A relation label's threshold replaces `EXTRACTION_RELATION_THRESHOLD` as the cut for kept relations, and the model reads that relation at the lower of the threshold and `EXTRACTION_RELATION_FLOOR`. A label not in the schema has no effect. |
 | `EXTRACTION_ESCALATION_THRESHOLD` | `0.75` | A chunk is eligible for the LLM in `hybrid` mode when one of its entities scores below this value. |
 | `EXTRACTION_ESCALATION_BUDGET` | `0.2` | The share of the chunks in a batch that the LLM extractor can read, from `0` to `1`, or `all`. The count is the share of the batch rounded up, and at least one chunk goes to the LLM when the budget is above `0` and any chunk is eligible. `all` sets no limit, and `0` means no chunk goes to the LLM. |
-| `EXTRACTION_MIN_ESCALATION_WORDS` | `8` | Minimum words in a chunk with no entities for the LLM to read it. Used in `llm` mode and for the empty-result case in `hybrid` mode. |
+| `EXTRACTION_MIN_ESCALATION_WORDS` | `8` | Minimum words for a chunk with no entities to qualify for escalation in `hybrid` mode. |
 | `EXTRACTION_CANDIDATES_ENABLED` | `true` | Set to `false` to stop writing candidates. The dropped counts stay on. Disabling candidates also skips GLiNER's second model call for band entities. |
 
 All score values must be between `0` and `1`. `EXTRACTION_LABEL_THRESHOLDS` must be one JSON object. For example, the following `.env` values configure every field:
@@ -144,7 +144,7 @@ Each client also receives `request_timeout_ms` as its HTTP request timeout, and 
 
 `ExtractionLLMSettings.from_openai_compatible_env()` builds one `openai-generic` client from `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`. It raises `RuntimeError` when `LLM_BASE_URL` or `LLM_MODEL_ID` is missing.
 
-`Graph` falls back to the same shared variables when `EXTRACTION_LLM_CLIENTS` is not set. Because the default mode is `hybrid`, setting `LLM_BASE_URL` and `LLM_MODEL_ID` for the agent also lets extraction send low-confidence chunks to that model. Set `EXTRACTION_MODE=gliner` to keep extraction local.
+`Graph` falls back to the same shared variables when `EXTRACTION_LLM_CLIENTS` is not set. The default `llm` mode sends every chunk to the configured extraction model. Set `EXTRACTION_MODE=gliner` to keep extraction local.
 
 `ExtractionLLMSettings` also configures the LLM calls that summarize merged descriptions, verify entity matches, and write community reports. All of them read the same clients, strategy and retry values.
 
@@ -158,7 +158,7 @@ Class: `AgentLLMSettings`. Prefix: `AGENT_LLM_`.
 | `AGENT_LLM_STRATEGY` | `single` | `single`, `fallback`, or `round_robin`. See [Agent strategies](#agent-strategies). Read from the environment only when you build `AgentLLMSettings()` directly. |
 | `AGENT_LLM_BASE_URL` | `LLM_BASE_URL` | Read by `from_openai_compatible_env()`. |
 | `AGENT_LLM_API_KEY` | `LLM_API_KEY` | Read by `from_openai_compatible_env()`. |
-| `AGENT_LLM_MODEL_ID` | `LLM_MODEL_ID`, then `gpt-4o-mini` | Read by `from_openai_compatible_env()`. |
+| `AGENT_LLM_MODEL_ID` | `LLM_MODEL_ID` | Required if `LLM_MODEL_ID` is unset. Read by `from_openai_compatible_env()`. |
 | `AGENT_LLM_MAX_RETRIES` | unset, the provider library's default | Retries of one model call after a failed attempt, such as HTTP 429 or a connection error. Must be `0` or more. Read by `from_openai_compatible_env()` and when you build `AgentLLMSettings()` directly. |
 
 The agent builds its chat model from the first client in `AGENT_LLM_CLIENTS`. It supports the providers `anthropic`, `openai`, `openai-generic`, and `google-ai`. `AGENT_LLM_MAX_RETRIES` caps the retries of one agent model call. It applies to the first client and to every other client that the `fallback` or `round_robin` strategy uses. When it is unset, each provider library uses its own default. The `openai` and `openai-generic` providers use the OpenAI Python SDK, which waits between tries with exponential backoff. Before jitter, the first wait is 0.5 seconds, each later wait doubles, and no wait exceeds 8 seconds. Jitter reduces each backoff wait by a random amount of up to 25 percent. When the server sends a `Retry-After` or `retry-after-ms` header with a value above 0 and up to 120 seconds, the client waits for that value instead of the backoff. When the header asks for more than 120 seconds, the client does not retry the request. Other providers use their own backoff. The retry settings under [Extraction](#extraction) configure extraction, merge-description, resolution-verification, and community-report calls, not the agent.
@@ -224,10 +224,10 @@ Class: `RetrievalSettings`. Prefix: `RETRIEVAL_`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `RETRIEVAL_RRF_K` | `60` | The reciprocal-rank-fusion constant for the evidence tools. A rank position counts less as the value grows. |
-| `RETRIEVAL_RERANK_ENABLED` | `true` | Whether hybrid search reorders its top hits with the cross-encoder. Turning it on needs the `embed-local` extra; a missing extra turns rerank off with a warning. |
+| `RETRIEVAL_RERANK_ENABLED` | `false` | Whether hybrid search reorders its top hits with the cross-encoder. |
 | `RETRIEVAL_RERANK_CANDIDATES` | `30` | How many of the top fused hits the cross-encoder scores. |
 | `RETRIEVAL_RERANK_TIMEOUT_SECONDS` | `5.0` | The most seconds one rerank call may take. A timed-out or failed rerank keeps the fused order. |
-| `RETRIEVAL_CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | The cross-encoder for reranking. |
+| `RETRIEVAL_CROSS_ENCODER_MODEL` | `awinml/ettin-reranker-17m-v1-ONNX` | The cross-encoder for reranking. |
 | `RETRIEVAL_HYBRID_ALPHA` | `0.5` | Dense weight in hybrid search on an external vector store, from `0.0` (lexical only) to `1.0` (dense only). Graph-native search does not use it. |
 
 ## Ingestion

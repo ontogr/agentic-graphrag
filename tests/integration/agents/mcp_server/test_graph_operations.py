@@ -37,7 +37,6 @@ from tests.integration.agents.mcp_server._graph_client import (
 )
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
-    NoEntityExtractor,
 )
 
 
@@ -180,7 +179,6 @@ class TestMcpGraphOperations:
             BagOfWordsEmbedder(),
             settings,
             vector_store=vectors,
-            extractor=NoEntityExtractor(),
         )
         async with Client(server) as client:
             await run_job(client, "apply_schema_additions", {"schema": "default"})

@@ -55,7 +55,7 @@ The hybrid search for "How soon is customer data erased?" in [Passage search](..
 
 ### Rerank
 
-When a reranker is set up, hybrid mode sends the top 30 fused chunks (`RETRIEVAL_RERANK_CANDIDATES`) to a cross-encoder. The cross-encoder scores replace the fused scores of those chunks, and the chunks are sorted by those scores, with ties broken by evidence id. Chunks below the top 30 keep their fused order after them. A reranker is set up when `RETRIEVAL_RERANK_ENABLED` is true, which is the default, and the `embed-local` extra is installed. If the rerank call fails or runs past `RETRIEVAL_RERANK_TIMEOUT_SECONDS`, which defaults to 5, the fused order stands and the result lists a rerank failure. Lexical and semantic modes never rerank.
+When a reranker is set up, hybrid mode sends the top 30 fused chunks (`RETRIEVAL_RERANK_CANDIDATES`) to a cross-encoder. The cross-encoder scores replace the fused scores of those chunks, and the chunks are sorted by those scores, with ties broken by evidence id. Chunks below the top 30 keep their fused order after them. A reranker is set up when `RETRIEVAL_RERANK_ENABLED` is true, which is false by default. If the rerank call fails or runs past `RETRIEVAL_RERANK_TIMEOUT_SECONDS`, which defaults to 5, the fused order stands and the result lists a rerank failure. Lexical and semantic modes never rerank.
 
 <details>
 <summary>Design choices</summary>

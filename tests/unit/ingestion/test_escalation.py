@@ -513,19 +513,17 @@ class TestFormatEscalation:
             "time first extractor 41.2s | escalation 0.0s",
         ]
 
-    def test_llm_mode_shows_skipped_short_and_failures(self) -> None:
-        """Llm mode counts the short chunks and names the failed LLM calls."""
+    def test_llm_mode_shows_attempts_and_failures(self) -> None:
+        """LLM mode shows every attempted chunk and counts failures."""
         report = EscalationReport(
             mode="llm",
             total=1240,
-            skipped_short=200,
-            eligible=1040,
-            escalated=1040,
+            escalated=1240,
             failed=3,
         )
 
         assert format_escalation(report, ExtractionSettings(escalation_budget=0.2)) == [
-            "mode llm | chunks 1,240 | skipped short 200 | escalated 1,040",
+            "mode llm | chunks 1,240 | escalated 1,240",
             "llm failed on 3 chunks",
         ]
 

@@ -9,9 +9,9 @@ sidebar_label: CrossEncoderReranker
 CrossEncoderReranker(model:str) -> None
 ```
 
-A reranker backed by a sentence-transformers CrossEncoder.
+A reranker backed by a FastEmbed cross-encoder.
 
-Requires the `embed-local` extra. The model loads lazily on the first
+The model loads lazily on the first
 call, so constructing the reranker never downloads weights. Every
 blocking call into the model runs in a worker thread so the event loop
 stays free while a batch scores.
@@ -29,11 +29,7 @@ on the semaphore instead of stacking a second prediction.
 
 **Parameters:**
 
-- **model** (<code>str</code>) – The sentence-transformers CrossEncoder model name/path.
-
-**Raises:**
-
-- <code>[EmbeddingMissingExtraError](../../embedding/errors/EmbeddingMissingExtraError.md)</code> – The `embed-local` extra is not installed.
+- **model** (<code>str</code>) – The FastEmbed cross-encoder model name.
 
 ## `warm_up` \{#agrag-evidence-rerank-CrossEncoderReranker-warm_up}
 

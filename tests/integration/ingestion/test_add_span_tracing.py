@@ -30,6 +30,7 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -174,6 +175,7 @@ class TestAddSpanTracing:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MarkerExtractor(suffix),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             tracer=provider.get_tracer("agrag-test"),
         )
         try:
@@ -247,6 +249,7 @@ class TestAddSpanTracing:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MarkerExtractor(suffix),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             result = await graph.add(source=run, error_policy=ErrorPolicy.SKIP)

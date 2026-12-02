@@ -1405,7 +1405,12 @@ class TestClientEnrichmentWork:
                     UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
                 ],
             )
-            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            graph = Graph(
+                schema=schema,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            )
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=1
             )
@@ -1522,6 +1527,7 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 embedder=_FixedEmbedder(),
                 vector_store=vector_store,
+                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
             )
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=5
@@ -1584,7 +1590,12 @@ class TestClientEnrichmentWork:
                     UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
                 ],
             )
-            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            graph = Graph(
+                schema=schema,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            )
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=5
             )
@@ -1628,7 +1639,12 @@ class TestClientEnrichmentWork:
         )
         try:
             await store.upsert_nodes(label, [entity.to_node_record()])
-            graph = Graph(schema=schema, graph_store=store, embedder=_FixedEmbedder())
+            graph = Graph(
+                schema=schema,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            )
             batch = await graph.list_pending_work(
                 PendingWorkKind.DESCRIPTION_MERGE, limit=10
             )

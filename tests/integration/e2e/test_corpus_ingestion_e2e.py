@@ -38,6 +38,7 @@ from agrag.evidence import search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.errors import IngestionError, UnsupportedFormatError
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
@@ -260,6 +261,7 @@ async def env(tmp_path: Path) -> AsyncGenerator[_Env, None]:
         graph_store=store,
         embedder=embedder,
         extractor=_NameExtractor(person_label, org_label),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
     current = _Env(store, graph, embedder, person_label, org_label, tmp_path)
     try:

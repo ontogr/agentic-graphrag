@@ -156,9 +156,9 @@ Store-hybrid hits report `legs=["semantic"]` because Weaviate fuses dense and le
 
 ## Let the client's model do the LLM work
 
-The MCP server runs ingestion with its local model only. It stores the chunks that hybrid mode would send to an LLM as pending extraction work. The server makes no LLM call, even when an endpoint is configured.
+The server reads `EXTRACTION_MODE`. The default `llm` mode queues every chunk for the client model, including short chunks. `hybrid` runs GLiNER and queues eligible chunks; `gliner` runs only GLiNER. Install the `extract` extra and select `hybrid` or `gliner` to run GLiNER. The server makes no LLM call, even when an endpoint is configured. The client model provider receives the source text. Listing or submitting client work requires `MCP_SCOPE_DOCUMENT_KEYS=*`; submission also requires write access.
 
-1. Add documents through `add_document` or `add_file`. Each eligible chunk records the local result and an ordering score.
+1. Add documents through `add_document` or `add_file`. In `hybrid` mode, each eligible chunk records its local result and an ordering score.
 2. Call `list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
 3. Return one result per item through `submit_work_results`. The server validates the whole batch before applying results. A validation error prevents all writes. Each validated result is applied separately, so a result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit refused items.
 

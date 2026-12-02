@@ -168,6 +168,7 @@ class TestAgentBuildIntegration:
             graph_store=self.store,
             embedder=self.embedder,
             extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         self.document_one = f"agent-integration-one-{uuid4().hex[:8]}"
         self.document_two = f"agent-integration-two-{uuid4().hex[:8]}"

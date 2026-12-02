@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # Choose where vectors live
 
-Keep vectors in Neo4j or FalkorDB by default, or store them exclusively in Qdrant, Milvus, or Weaviate. The graph database always keeps documents, entities, relations, provenance, and full-text indexes. One vector placement covers chunks, entities, resolved entities, and communities for the lifetime of a graph.
+Keep vectors in the selected graph store, or store them exclusively in Qdrant, Milvus, or Weaviate. The graph database always keeps documents, entities, relations, provenance, and full-text indexes. One vector placement covers chunks, entities, resolved entities, and communities for the lifetime of a graph.
 
 ## Prepare a Qdrant server
 
@@ -61,18 +61,18 @@ Construct `WeaviateVectorStore(settings=WeaviateSettings())` from `agrag.vectord
 
 ## Open and search the graph
 
-Pass the Qdrant instance to both ingestion and retrieval. The example assumes `graph_store`, `embedder`, `extractor`, and `schema` are configured as in [Ingest documents](./ingest-documents.mdx), and that `scope` is the `frozenset` of document keys the search may read.
+Pass the Qdrant instance to both ingestion and retrieval. The example assumes `graph_store`, `embedder`, and `schema` are configured as in [Ingest documents](./ingest-documents.mdx), and that `scope` is the `frozenset` of document keys the search may read.
 
 ```python notest
 from agrag.evidence import search_evidence
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.vectordb import QdrantSettings, QdrantVectorStore
 
 vectors = QdrantVectorStore(settings=QdrantSettings())
 graph = await Graph.open(
     graph_store=graph_store,
     embedder=embedder,
-    extractor=extractor,
+    extraction_settings=ExtractionSettings(mode="gliner"),
     schema=schema,
     vector_store=vectors,
 )

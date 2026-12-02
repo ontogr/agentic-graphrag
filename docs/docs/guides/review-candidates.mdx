@@ -124,7 +124,7 @@ from pathlib import Path
 
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import GlinerExtractor, Graph
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
 from agrag.schema import load_schema
 
 
@@ -135,7 +135,7 @@ async def main() -> None:
         schema=load_schema("schema.yaml"),
         graph_store=store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         report = await graph.apply_patch(

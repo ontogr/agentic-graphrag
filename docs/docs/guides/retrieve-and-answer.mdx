@@ -17,7 +17,7 @@ uv pip install "agentic-graphrag[neo4j,extract]"
 uv pip install "agentic-graphrag[agents]"
 ```
 
-Each code block on this page is complete. It opens a graph with `DEFAULT_SCHEMA`, adds two sentences, and closes the graph at the end. The agent examples read `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL_ID`, and `AGENT_LLM_API_KEY`, and fall back to `LLM_BASE_URL`, `LLM_MODEL_ID`, and `LLM_API_KEY`, from the environment or from `.env`. The default model id is `gpt-4o-mini`.
+Each code block on this page is complete. It opens a graph with `DEFAULT_SCHEMA`, adds two sentences, and closes the graph at the end. The agent examples read `AGENT_LLM_BASE_URL`, `AGENT_LLM_MODEL_ID`, and `AGENT_LLM_API_KEY`, and fall back to `LLM_BASE_URL`, `LLM_MODEL_ID`, and `LLM_API_KEY`, from the environment or from `.env`. Set `AGENT_LLM_MODEL_ID` or `LLM_MODEL_ID` to select the agent model.
 
 ## Search directly
 
@@ -32,7 +32,7 @@ from agrag.common.data_models.document import Document, DocumentFamily, SourceFo
 from agrag.embedding import build_embedder
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 TEXT = "Aspirin treats headaches. Ibuprofen also treats headaches."
@@ -46,7 +46,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=embedder,
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         await graph.add(documents=[Document(
@@ -92,7 +92,7 @@ from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 TEXT = "Aspirin treats headaches. Ibuprofen also treats headaches."
@@ -106,7 +106,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=embedder,
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         await graph.add(documents=[Document(
@@ -164,7 +164,7 @@ from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 TEXT = "Aspirin treats headaches. Ibuprofen also treats headaches."
@@ -178,7 +178,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=embedder,
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         await graph.add(documents=[Document(
@@ -229,4 +229,4 @@ The result carries no community report text. Each passage is an evidence id that
 
 ## Configuration
 
-Hybrid search reorders its top hits with a cross-encoder when a reranker is configured. Rerank is on by default and needs the `embed-local` extra; a missing extra turns rerank off with a warning. The `RETRIEVAL_` variables, including `RETRIEVAL_RERANK_ENABLED` and the agent deadline `AGENT_REQUEST_DEADLINE_SECONDS`, are listed in the [configuration reference](../reference/configuration.mdx).
+Hybrid search reorders its top hits with a cross-encoder when a reranker is configured. Rerank is off by default; set `RETRIEVAL_RERANK_ENABLED=true` to enable it. The `RETRIEVAL_` variables, including `RETRIEVAL_RERANK_ENABLED` and the agent deadline `AGENT_REQUEST_DEADLINE_SECONDS`, are listed in the [configuration reference](../reference/configuration.mdx).

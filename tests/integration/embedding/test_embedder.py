@@ -12,11 +12,13 @@ import math
 
 import numpy as np
 import pytest
+from fastembed import TextEmbedding
 
 from agrag.embedding import build_embedder
 from agrag.embedding.fastembed_dense import FastEmbedEmbedder
 from agrag.embedding.sentence_transformers import SentenceTransformerEmbedder
 from agrag.embedding.settings import EmbeddingSettings
+from agrag.vectordb.placement import PROBE_TEXT
 
 
 embed_local_missing = importlib.util.find_spec("sentence_transformers") is None
@@ -91,3 +93,17 @@ class TestFastEmbedEmbedderIntegration:
         reference = np.array(asyncio.run(SentenceTransformerEmbedder().embed(texts)))
         cosine = (fast * reference).sum(axis=1)
         assert cosine.min() > 0.999
+
+    def test_default_probe_matches_fp32_granite(self) -> None:
+        """The fp16 default preserves the identity of an fp32-built graph."""
+        fp32 = TextEmbedding(
+            model_name="ibm-granite/granite-embedding-small-english-r2"
+        )
+        old_vector = np.asarray(list(fp32.embed([PROBE_TEXT]))[0])
+        embedder = FastEmbedEmbedder()
+        new_vector = np.asarray(asyncio.run(embedder.embed_one(PROBE_TEXT)))
+        cosine = np.dot(old_vector, new_vector) / (
+            np.linalg.norm(old_vector) * np.linalg.norm(new_vector)
+        )
+        assert embedder.model == "ibm-granite/granite-embedding-small-english-r2"
+        assert cosine >= 0.995

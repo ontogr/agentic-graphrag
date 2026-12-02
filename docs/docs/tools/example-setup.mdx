@@ -46,7 +46,7 @@ from pathlib import Path
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 
@@ -63,7 +63,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=store,
         embedder=embedder,
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         result = await graph.add(source="acme-notes.md")

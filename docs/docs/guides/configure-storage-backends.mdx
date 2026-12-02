@@ -250,7 +250,7 @@ For Neo4j, set `MCP_GRAPH_STORE=neo4j` and use `NEO4J_*` connection values. Keep
 
 ## Configure the embedder
 
-The default FastEmbed model, `ibm-granite/granite-embedding-small-english-r2`, runs on the CPU with ONNX Runtime and needs no embedding extra. `build_embedder` accepts other supported FastEmbed model names. Both backends require vector dimensions that match the embedder, and `Graph.open` rejects mismatched indexes before writing vectors.
+The default FastEmbed model, `ibm-granite/granite-embedding-small-english-r2`, runs the fp16 ONNX model on the CPU and needs no embedding extra. Its recorded model name remains the same as the fp32 model, and graph opening checks the embedding probe for compatibility. `build_embedder` accepts other supported FastEmbed model names. Both backends require vector dimensions that match the embedder, and `Graph.open` rejects mismatched indexes before writing vectors.
 
 For a Sentence Transformers model or a different device, install `agentic-graphrag[embed-local]` and construct the embedder explicitly.
 
@@ -316,7 +316,7 @@ Milvus stores external dense vectors and generates BM25 sparse vectors from text
    ```python notest
    from agrag.embedding import build_embedder
    from agrag.graphdb import build_graph_store
-   from agrag.ingestion import Graph
+   from agrag.ingestion import ExtractionSettings, Graph
    from agrag.vectordb.milvus import MilvusSettings, MilvusVectorStore
 
    vectors = MilvusVectorStore(MilvusSettings())
@@ -325,6 +325,7 @@ Milvus stores external dense vectors and generates BM25 sparse vectors from text
    graph = await Graph.open(
        schema="operations", graph_store=graph_store,
        embedder=embedder, vector_store=vectors,
+       extraction_settings=ExtractionSettings(mode="gliner"),
    )
    ```
 

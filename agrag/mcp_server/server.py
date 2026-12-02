@@ -269,8 +269,8 @@ def build_server(  # noqa: PLR0915
             searches. None uses the defaults.
         reranker: Optional cross-encoder for hybrid search. Its model loads
             when the server starts. None runs hybrid search without rerank.
-        extractor: The local extractor that graph writes use. None loads the
-            default GLiNER model when the first write runs.
+        extractor: Local extractor for ``gliner`` and ``hybrid``. None uses the
+            default GLiNER model in those modes.
 
     Returns:
         A server ready for ``run()`` or for an in-memory client.

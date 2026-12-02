@@ -24,6 +24,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -135,6 +136,7 @@ class TestChunkContentHash:
             graph_store=store,
             embedder=_ConstantEmbedder(),
             extractor=_NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         env = _Env(run=run, store=store, graph=graph)
         try:

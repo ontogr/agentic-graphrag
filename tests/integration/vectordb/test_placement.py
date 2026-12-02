@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastembed import TextEmbedding
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -15,9 +16,11 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import VECTOR_PLACEMENT_ID, read_placement_query
 from agrag.embedding.base import Embedder
+from agrag.embedding.fastembed_dense import FastEmbedEmbedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.vectordb.errors import VectorPlacementError
 from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
@@ -86,11 +89,44 @@ async def _open_graph(
         embedder=embedder,
         vector_store=vector_store,
         extractor=_NoopExtractor(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
 
 
 class TestVectorPlacement:
     """Placement is created on first open and mismatches are rejected."""
+
+    async def test_fp16_embedder_opens_fp32_placement(self) -> None:
+        """A graph recorded with fp32 accepts the default fp16 embedder."""
+        graph_store = build_test_store()
+        await _clear_placement(graph_store)
+        model_name = "ibm-granite/granite-embedding-small-english-r2"
+        fp32 = await asyncio.to_thread(TextEmbedding, model_name=model_name)
+        probe = list(fp32.embed([PROBE_TEXT]))[0].tolist()
+        embedder = FastEmbedEmbedder()
+        try:
+            await graph_store.connect()
+            await validate_placement(
+                graph_store,
+                vector_store=None,
+                dimensions=384,
+                distance=Distance.COSINE,
+                embedding_model=model_name,
+                probe_vector=probe,
+                write=True,
+            )
+            await validate_placement(
+                graph_store,
+                vector_store=None,
+                dimensions=await embedder.dimensions(),
+                distance=embedder.distance,
+                embedding_model=embedder.model,
+                probe_vector=await embedder.embed_one(PROBE_TEXT),
+                write=False,
+            )
+        finally:
+            await graph_store.close()
+            await _clear_placement(graph_store)
 
     async def test_external_open_creates_collections_and_records_placement(
         self,

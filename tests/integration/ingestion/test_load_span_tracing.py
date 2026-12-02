@@ -35,6 +35,7 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.base import Loader
 from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
@@ -169,6 +170,7 @@ class TestGraphAddLoopResponsiveness:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         ticker = asyncio.create_task(tick())
         try:
@@ -213,6 +215,7 @@ class TestLoadSpanTracing:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             tracer=provider.get_tracer("agrag-test"),
         )
         try:

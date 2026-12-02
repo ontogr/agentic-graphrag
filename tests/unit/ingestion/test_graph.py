@@ -79,7 +79,6 @@ from agrag.ingestion.extract import (
 from agrag.ingestion.settings import (
     EXTRACTION_PROMPT_ID,
     ExtractionSettings,
-    effective_mode,
 )
 from agrag.llm.client_config import LLMClientConfig
 from agrag.loaders.common import build_prose_document, text_sections
@@ -267,6 +266,7 @@ async def _schema_seen_by_extractor(source: SchemaSource) -> GraphSchema:
         graph_store=_MockGraphStore(),
         embedder=_MockEmbedder(),
         extractor=extractor,
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
     await graph.add(text="A short note.")
     return extractor.received_schemas[0]
@@ -279,6 +279,7 @@ async def _open_graph(store: _MockGraphStore | None = None) -> Graph:
         graph_store=store if store is not None else _MockGraphStore(),
         embedder=_MockEmbedder(),
         extractor=_MockExtractor(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
 
 
@@ -371,6 +372,7 @@ class TestGraphOpenRegistration:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         assert RESOLVED_ENTITY_LABEL in store.vector_index_labels
@@ -394,6 +396,12 @@ class _MockLLMExtractor(LLMExtractor):
         candidates: Sequence[ExtractedEntity] | None = None,
     ) -> ExtractionResult:
         return ExtractionResult(entities=[], relations=[], extractor_name="llm-fake")
+
+
+@pytest.fixture(autouse=True)
+def local_extraction_for_graph_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the local test extractor unless a test selects another mode."""
+    monkeypatch.setenv("EXTRACTION_MODE", "gliner")
 
 
 def _clear_llm_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -439,11 +447,11 @@ class TestGraphExtractionSettings:
 
         graph = await _open_graph()
 
-        assert graph.extraction_settings == ExtractionSettings()
+        assert graph.extraction_settings == ExtractionSettings(mode="gliner")
 
     async def test_explicit_settings_are_exposed(self) -> None:
         """Graph.open preserves the settings object passed by the caller."""
-        settings = ExtractionSettings(entity_threshold=0.6)
+        settings = ExtractionSettings(mode="gliner", entity_threshold=0.6)
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -457,7 +465,7 @@ class TestGraphExtractionSettings:
 
     async def test_uses_settings_from_gliner_extractor(self) -> None:
         """Graph uses the local GLiNER slot settings when none are passed."""
-        settings = ExtractionSettings(entity_threshold=0.6)
+        settings = ExtractionSettings(mode="gliner", entity_threshold=0.6)
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -471,7 +479,8 @@ class TestGraphExtractionSettings:
     async def test_rejects_settings_different_from_gliner_settings(self) -> None:
         """A graph cannot record settings that differ from its GLiNER slot."""
         extractor = GlinerExtractor(
-            settings=ExtractionSettings(entity_threshold=0.6), model=object()
+            settings=ExtractionSettings(mode="gliner", entity_threshold=0.6),
+            model=object(),
         )
 
         with pytest.raises(ValueError, match="same ExtractionSettings"):
@@ -480,33 +489,24 @@ class TestGraphExtractionSettings:
                 graph_store=_MockGraphStore(),
                 embedder=_MockEmbedder(),
                 extractor=extractor,
-                extraction_settings=ExtractionSettings(entity_threshold=0.9),
+                extraction_settings=ExtractionSettings(
+                    mode="gliner", entity_threshold=0.9
+                ),
             )
 
-    async def test_hybrid_without_llm_warns_and_degrades_to_gliner(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
+    async def test_hybrid_without_llm_raises(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """Hybrid mode warns once when no LLM slot is configured."""
+        """Hybrid extraction requires a configured language model."""
         _clear_llm_env(monkeypatch, tmp_path)
-        with caplog.at_level(logging.WARNING):
-            graph = await Graph.open(
+        with pytest.raises(ValueError, match="needs an LLM"):
+            await Graph.open(
                 schema=DEFAULT_SCHEMA,
                 graph_store=_MockGraphStore(),
                 embedder=_MockEmbedder(),
-                extractor=GlinerExtractor(model=object()),
+                extractor=_MockExtractor(),
+                extraction_settings=ExtractionSettings(mode="hybrid"),
             )
-
-        warnings = [
-            record for record in caplog.records if record.levelno == logging.WARNING
-        ]
-        assert graph.effective_mode == "gliner"
-        assert len(warnings) == 1
-        for name in ("EXTRACTION_LLM_CLIENTS", "LLM_BASE_URL", "LLM_MODEL_ID"):
-            assert name in warnings[0].getMessage()
-        assert 'mode="gliner"' in warnings[0].getMessage()
 
     async def test_warns_when_gliner_mode_leaves_declared_properties_empty(
         self, caplog: pytest.LogCaptureFixture
@@ -561,23 +561,6 @@ class TestGraphExtractionSettings:
         assert graph.effective_mode == "hybrid"
         assert _properties_records(caplog) == []
 
-    @pytest.mark.parametrize(
-        ("mode", "llm_available", "expected"),
-        [
-            ("gliner", False, "gliner"),
-            ("gliner", True, "gliner"),
-            ("hybrid", True, "hybrid"),
-            ("hybrid", False, "gliner"),
-            ("llm", True, "llm"),
-            ("llm", False, "llm"),
-        ],
-    )
-    def test_effective_mode_only_degrades_hybrid_without_llm(
-        self, mode: str, llm_available: bool, expected: str
-    ) -> None:
-        """Only hybrid mode changes when no LLM is available."""
-        assert effective_mode(ExtractionSettings(mode=mode), llm_available) == expected
-
     async def test_gliner_mode_without_extra_raises(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -626,6 +609,7 @@ class TestGraphExtractionSettings:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="hybrid"),
             llm_extractor=llm,
         )
 
@@ -731,6 +715,7 @@ class TestGraphExtractionSettings:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="hybrid"),
         )
 
         assert graph.effective_mode == "hybrid"
@@ -969,6 +954,7 @@ class TestGraphAddWritesEachBatch:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_RecordingExtractor(events),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         docs = _named_documents("alpha", "beta")
         real_ingest = ingest_module.ingest_chunks
@@ -999,6 +985,7 @@ class TestGraphAddWritesEachBatch:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_RecordingExtractor(events, fail_on="beta"),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         docs = _named_documents("alpha", "beta")
         real_ingest = ingest_module.ingest_chunks
@@ -1028,6 +1015,7 @@ class TestGraphAddWritesEachBatch:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_RecordingExtractor(events, fail_on="doc100"),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         docs = _named_documents(*(f"doc{index:03d}" for index in range(101)))
         real_ingest = ingest_module.ingest_chunks
@@ -1057,6 +1045,7 @@ class TestGraphAddWritesEachBatch:
             graph_store=_MockGraphStore(),
             embedder=_MockEmbedder(),
             extractor=_RecordingExtractor([]),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         docs = _named_documents("alpha", "beta")
         monkeypatch.setattr(
@@ -1226,6 +1215,7 @@ class TestGraphFailurePolicies:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_FailingExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         upserts = AsyncMock(wraps=store.upsert_nodes)
         monkeypatch.setattr(store, "upsert_nodes", upserts)
@@ -1250,6 +1240,7 @@ class TestGraphFailurePolicies:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=healthy,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         stored_row = {
             "id": str(uuid4()),
@@ -1293,6 +1284,7 @@ class TestGraphOpen:
                 graph_store=store,
                 embedder=_MockEmbedder(),
                 extractor=_MockExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
         assert store.close_calls == 1
 
@@ -1371,6 +1363,7 @@ class TestGraphSchemaSources:
                 graph_store=store,
                 embedder=_MockEmbedder(),
                 extractor=_MockExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
         assert store.connect_calls == 0
 
@@ -1383,6 +1376,7 @@ class TestGraphSchemaSources:
                 graph_store=_MockGraphStore(),
                 embedder=_MockEmbedder(),
                 extractor=_MockExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
 
@@ -1401,6 +1395,7 @@ class TestGraphChunking:
             graph_store=store,
             embedder=_MockEmbedder(),
             extractor=_MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             **kwargs,
         )
         return graph, store

@@ -34,7 +34,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.cypher.client_work import chunk_work_query
 from agrag.cypher.cutover_job_write import acquire_lease_query
-from agrag.ingestion.extract import Extractor, LLMExtractor
+from agrag.ingestion.extract import Extractor, ExtractorMissingExtraError, LLMExtractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import build_test_store
@@ -59,6 +59,28 @@ class _FakeLLMExtractor(LLMExtractor):
     async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
+
+
+class _FixedLLMExtractor(LLMExtractor):
+    """Return a fixed entity from a short chunk without a model service."""
+
+    async def extract(
+        self, chunk: Chunk, schema: GraphSchema, candidates: Any = None
+    ) -> ExtractionResult:
+        """Extract Ada from the supplied chunk."""
+        return ExtractionResult(
+            entities=[
+                ExtractedEntity(
+                    chunk_id=chunk.id,
+                    label=schema.entities[0].label,
+                    text="Ada",
+                    char_start=0,
+                    char_end=3,
+                )
+            ],
+            relations=[],
+            extractor_name="fixed",
+        )
 
 
 class _DescribedExtractor(Extractor):
@@ -171,7 +193,7 @@ async def _open(
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings
-        or ExtractionSettings(mode="gliner", client_work=True),
+        or ExtractionSettings(mode="hybrid", client_work=True),
         llm_extractor=llm_extractor,
         max_llm_pairs=max_llm_pairs,
     )
@@ -222,6 +244,118 @@ class TestClientModelWork:
         finally:
             await _cleanup(env)
             await store.close()
+
+    async def test_client_llm_queues_short_chunk(self, env: _Env) -> None:
+        """Client LLM mode queues short text without a local extractor."""
+        graph = await Graph.open(
+            schema=_schema(env),
+            graph_store=env.store,
+            embedder=_RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            max_llm_pairs=0,
+        )
+        text = f"Ada met Bob in Paris {env.run}"
+        await graph.add(documents=[_document(env.key("short"), text)])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        assert [item.input["text"] for item in batch.items] == [text]
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        assert not outcome.errors
+        assert await _names(env) == ["Ada"]
+        assert not (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        ).items
+
+    async def test_python_llm_extracts_short_chunk(self, env: _Env) -> None:
+        """The configured language model sees text below the escalation minimum."""
+        graph = await Graph.open(
+            schema=_schema(env),
+            graph_store=env.store,
+            embedder=_RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="llm"),
+            llm_extractor=_FixedLLMExtractor(),
+            max_llm_pairs=0,
+        )
+        await graph.add(documents=[_document(env.key("short"), f"Ada {env.run}")])
+        assert await _names(env) == ["Ada"]
+
+    async def test_client_gliner_leaves_no_extraction_work(self, env: _Env) -> None:
+        """GLiNER mode writes local results without requesting client extraction."""
+        graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor({"ada": (env.person, "Ada")}),
+            settings=ExtractionSettings(mode="gliner", client_work=True),
+        )
+        await graph.add(documents=[_document(env.key("local"), f"Ada {env.run}")])
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        assert not batch.items
+        assert await _names(env) == ["Ada"]
+
+    async def test_mode_change_reextracts_unchanged_document(self, env: _Env) -> None:
+        """Changing the mode refreshes extraction for unchanged source text."""
+        key = env.key("mode-change")
+        text = f"Ada {env.run}"
+        embedder = _RecordingEmbedder()
+        graph = await Graph.open(
+            schema=_schema(env),
+            graph_store=env.store,
+            embedder=embedder,
+            extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            max_llm_pairs=0,
+        )
+        await graph.add(documents=[_document(key, text)])
+        graph = await _open(
+            env,
+            embedder,
+            _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.9),
+            settings=ExtractionSettings(mode="hybrid", client_work=True),
+        )
+        await graph.update(key, text=text)
+        assert await _names(env) == ["Ada"]
+        assert not (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        ).items
+
+    @pytest.mark.parametrize("mode", ["gliner", "hybrid"])
+    async def test_local_mode_explains_missing_extra(
+        self, env: _Env, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing local model dependency names the installable extra."""
+        monkeypatch.setattr("agrag.ingestion.graph.find_spec", lambda name: None)
+        with pytest.raises(
+            ExtractorMissingExtraError, match=r"agentic-graphrag\[extract\]"
+        ):
+            Graph(
+                schema=_schema(env),
+                graph_store=env.store,
+                embedder=_RecordingEmbedder(),
+                extraction_settings=ExtractionSettings(mode=mode, client_work=True),
+            )
+
+    @pytest.mark.parametrize("mode", ["llm", "hybrid"])
+    async def test_python_mode_requires_language_model(
+        self, env: _Env, mode: str
+    ) -> None:
+        """A missing language model cannot silently produce a partial graph."""
+        with pytest.raises(ValueError, match="needs an LLM"):
+            Graph(
+                schema=_schema(env),
+                graph_store=env.store,
+                embedder=_RecordingEmbedder(),
+                extractor=_KeywordExtractor({}) if mode == "hybrid" else None,
+                extraction_settings=ExtractionSettings(mode=mode),
+            )
 
     async def test_weak_chunks_are_pending_weakest_first(self, env: _Env) -> None:
         """Two weak chunks are pending in score order; a strong one is not."""
@@ -411,7 +545,7 @@ class TestClientModelWork:
             graph_store=env.store,
             embedder=embedder,
             extractor=extractor,
-            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            extraction_settings=ExtractionSettings(mode="hybrid", client_work=True),
             max_llm_pairs=0,
         )
         outcome = await reopened.submit_work_results(

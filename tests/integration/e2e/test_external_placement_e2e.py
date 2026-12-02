@@ -33,6 +33,7 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import search_evidence
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.vectordb.qdrant import QdrantSettings, QdrantVectorStore
 from tests.integration._backend import build_test_store
@@ -221,6 +222,7 @@ class TestExternalPlacementE2E:
                 graph_store=store,
                 embedder=FastEmbedEmbedder(),
                 extractor=_Extractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
                 vector_store=vectors,
             )
             await graph.add(
@@ -307,6 +309,7 @@ class TestExternalPlacementE2E:
                 graph_store=store,
                 embedder=embedder,
                 extractor=_Extractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
                 vector_store=vectors,
             )
             await graph.add(

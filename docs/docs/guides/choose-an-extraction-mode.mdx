@@ -2,24 +2,19 @@
 sidebar_position: 3
 ---
 
-import Diagram from '@site/src/components/Diagram';
-
 # Choose an extraction mode
 
 Choose an extraction mode based on where you want models to run and how much text you want an LLM to read. Extraction finds entities and relations in your documents. The graph splits documents into chunks, and the mode controls how each chunk is read.
 
 ## Pick a mode for your workload
 
-<Diagram folder="docs" name="extraction-mode" alt="If you do not need property values or LLM review of the results, use gliner. Otherwise, if you want a local model too, use hybrid, the default. If you do not want to run a local model, use llm." />
-
 | Mode | Choose it when | Tradeoff |
 |---|---|---|
 | `gliner` | You want local entity and relation extraction without extraction LLM calls. | You run GLiNER on your machine. It does not fill entity property values, and no extraction LLM reviews its results. |
-| `hybrid` (default) | You want local extraction on all chunks and LLM review of selected chunks. | You run both models. The budget limits LLM calls, so some chunks keep only their local results. |
-| `llm` | You want an LLM to extract without running GLiNER. | Every chunk that meets the word minimum goes to the LLM. There is no local result to keep if that call fails. |
-| `client` | An MCP client's model should do the LLM review. | The local model reads every chunk. The client reviews pending chunks through MCP. The server calls no LLM. |
+| `hybrid` | You want local extraction on all chunks and LLM review of selected chunks. | You run both models. The budget limits LLM calls, so some chunks keep only their local results. |
+| `llm` (default) | You want an LLM to extract without running GLiNER. | Every chunk goes to the LLM. There is no local result to keep if that call fails. |
 
-When you use a hosted endpoint, the chunks that the LLM reads are sent to that provider. `client` mode needs no LLM settings. The MCP server selects it for its own graph; `EXTRACTION_MODE` keeps the three Python modes.
+When you use a hosted endpoint, the chunks that the LLM reads are sent to that provider. The MCP server reads `EXTRACTION_MODE`: in `llm` it queues every chunk for the client model, in `hybrid` it queues eligible chunks after local extraction, and in `gliner` it queues no extraction work. The server makes no LLM calls. Client work requires the `*` document scope.
 
 The modes do not establish an accuracy ranking. Check the extracted entities, relations, and properties on representative documents before choosing a mode for your workload. The setting controls extraction only, not LLM use elsewhere in the graph.
 
@@ -31,7 +26,7 @@ For the default extractors, install `extract` for `gliner`, `extract,llm` for `h
 uv pip install "agentic-graphrag[extract,llm]"
 ```
 
-For `hybrid` or `llm`, also [configure an extraction LLM](./extract-and-resolve.mdx#configure-the-llm-provider). Installing the extra does not configure a provider. Set `EXTRACTION_LLM_CLIENTS`, or use `LLM_BASE_URL` with `LLM_MODEL_ID` and any credentials your endpoint requires.
+For Python `hybrid` or `llm`, also [configure an extraction LLM](./extract-and-resolve.mdx#configure-the-llm-provider). Installing the extra does not configure a provider. Set `EXTRACTION_LLM_CLIENTS`, or use `LLM_BASE_URL` with `LLM_MODEL_ID` and any credentials your endpoint requires.
 
 Set the mode in your shell before starting the application:
 
@@ -51,9 +46,7 @@ Pass the settings to `Graph.open` or `Graph` as `extraction_settings`.
 
 The default local extractor is `GlinerExtractor`, and the default LLM extractor is `BAMLExtractor`. If you provide a custom `Extractor` as `extractor=`, install its dependencies instead of `extract`. If you provide a custom `LLMExtractor` as `llm_extractor=`, install its dependencies instead of `llm`. See [Configure extraction](./extract-and-resolve.mdx#configure-extraction) for constructor settings.
 
-If `hybrid` has no configured LLM, the graph runs local extraction only and logs a warning. Set `gliner` explicitly if that is your intended choice. If you intended hybrid review, configure an LLM before the next run. Read `graph.effective_mode` to confirm which mode the graph selected.
-
-In `llm` mode, chunks shorter than `min_escalation_words` are skipped. The default is 8 words. Lower the setting if short chunks in your documents contain facts you need to extract. `llm` mode does not need the `extract` extra.
+Python `hybrid` and `llm` require a configured language model. Missing configuration raises an error. Installing `extract` alone does not change the mode. `llm` reads every chunk and does not need `extract`. Changing the mode changes the extraction fingerprint, so `update()` extracts the document again.
 
 ## Decide how much hybrid review you need
 
@@ -67,7 +60,9 @@ A kept entity is one that passed the local extraction threshold. GLiNER's defaul
 
 The budget limits review to a share of all chunks in each batch, not a share of eligible chunks. The default `escalation_budget=0.2` allows up to 20 percent, rounded up to a whole chunk. For example, a batch of 12 chunks allows 3 reviews. Chunks with at least two kept entities and no relation go first. The other chunks follow, lowest entity score first, and chunks with no kept entities go last.
 
-Lower the budget to reduce LLM calls, accepting that more chunks will keep only their local results. Set it to `0` for no review, or `"all"` to review every eligible chunk. The threshold and budget apply only to `hybrid`; the word minimum also applies to `llm` mode.
+The MCP server queues all eligible hybrid chunks for the client, regardless of `escalation_budget`.
+
+Lower the budget to reduce LLM calls, accepting that more chunks will keep only their local results. Set it to `0` for no review, or `"all"` to review every eligible chunk. The threshold, budget, and word minimum apply only to `hybrid`.
 
 After a run, inspect `result.escalation`. Check `left_for_gliner` to see how many eligible chunks missed review because of the budget, and `failed` to see how many reviews were unusable. Use [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) to adjust the budget from the report rather than guessing.
 
@@ -75,7 +70,7 @@ After a run, inspect `result.escalation`. Check `left_for_gliner` to see how man
 
 Properties are values attached to an entity, such as a person's role or a product's price. GLiNER finds entity spans and types but does not fill property values. Use an extraction LLM when your schema needs those values.
 
-In `hybrid`, property extraction shares the review budget with low-confidence and empty local results. A chunk that misses review keeps its GLiNER result without property values. Set `escalation_budget="all"` if you want every eligible chunk reviewed, or choose `llm` to read every chunk that meets the word minimum. Neither choice guarantees that the LLM finds every property value.
+In `hybrid`, property extraction shares the review budget with low-confidence and empty local results. A chunk that misses review keeps its GLiNER result without property values. Set `escalation_budget="all"` if you want every eligible chunk reviewed, or choose `llm` to read every chunk. Neither choice guarantees that the LLM finds every property value.
 
 ## Understand what review changes
 

@@ -30,15 +30,15 @@ class TestEscalationReport:
         """Merging no batches gives the default report."""
         assert EscalationReport.merge([]) == EscalationReport()
 
-    def test_merge_keeps_the_run_mode_and_sums_skipped_short(self) -> None:
-        """The merged report has the batches' mode and the summed short count."""
-        first = EscalationReport(mode="llm", total=100, skipped_short=30, eligible=70)
-        second = EscalationReport(mode="llm", total=50, skipped_short=5, eligible=45)
+    def test_merge_keeps_the_run_mode(self) -> None:
+        """The merged report keeps the batches' mode."""
+        first = EscalationReport(mode="llm", total=100, escalated=100)
+        second = EscalationReport(mode="llm", total=50, escalated=50)
 
         merged = EscalationReport.merge([first, second])
 
         assert merged.mode == "llm"
-        assert merged.skipped_short == 35
+        assert merged.escalated == 150
 
     def test_merge_sums_counts(self) -> None:
         """Counts add up across batches."""

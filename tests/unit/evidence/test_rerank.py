@@ -1,68 +1,29 @@
-"""Cross-encoder loading is shared across loops and handles missing extras."""
+"""Cross-encoder loading is shared across event loops."""
 
 import asyncio
-import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from importlib.machinery import ModuleSpec
 from threading import Barrier, Event, Lock
-from types import ModuleType
 from uuid import uuid4
 
 import pytest
 
-from agrag.embedding.errors import EmbeddingMissingExtraError
 from agrag.evidence import rerank
-from agrag.retrieval.settings import RetrievalSettings
 
 
 def _install_cross_encoder(
     monkeypatch: pytest.MonkeyPatch, build: Callable[[str], object]
 ) -> None:
     """Provide a local CrossEncoder constructor for public reranker tests."""
-    module = ModuleType("sentence_transformers")
-    module.__dict__["CrossEncoder"] = build
+    from fastembed.rerank import cross_encoder  # noqa: PLC0415
+
     monkeypatch.setattr(
-        rerank.importlib.util,
-        "find_spec",
-        lambda name: ModuleSpec(name, loader=None),
+        cross_encoder, "TextCrossEncoder", lambda *, model_name: build(model_name)
     )
-    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
 
 
 class TestCrossEncoderReranker:
-    """Model loading is shared across loops and reports missing extras."""
-
-    def test_direct_construction_names_the_missing_extra(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Direct construction identifies the extra and its install command."""
-
-        def missing_module(_module_name: str) -> None:
-            return None
-
-        monkeypatch.setattr(rerank.importlib.util, "find_spec", missing_module)
-
-        with pytest.raises(
-            EmbeddingMissingExtraError,
-            match=r"agentic-graphrag\[embed-local\]",
-        ) as error:
-            rerank.CrossEncoderReranker("cross-encoder/model")
-
-        assert error.value.extra == "embed-local"
-
-    def test_settings_factory_keeps_rerank_optional(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Configured rerank falls back to no reranker when the extra is absent."""
-
-        def missing_module(_module_name: str) -> None:
-            return None
-
-        monkeypatch.setattr(rerank.importlib.util, "find_spec", missing_module)
-        settings = RetrievalSettings(rerank_enabled=True, _env_file=None)
-
-        assert rerank.reranker_from_settings(settings) is None
+    """Model loading is shared across loops."""
 
     def test_concurrent_loads_share_one_model_across_event_loops(
         self, monkeypatch: pytest.MonkeyPatch

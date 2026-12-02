@@ -29,7 +29,7 @@ import asyncio
 from agrag.common.data_models import EntityType, GraphSchema, RelationType
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import GlinerExtractor, Graph
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
 
 schema = GraphSchema(
     name="computing-history",
@@ -70,7 +70,7 @@ async def main() -> None:
         schema=schema,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         for text in DOCUMENTS:

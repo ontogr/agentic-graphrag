@@ -6,7 +6,7 @@ description: Where Agentic GraphRAG keeps the graph and the embeddings, and how 
 
 # Graph storage
 
-Agentic GraphRAG supports Neo4j and FalkorDB. By default, either backend holds the graph, embeddings, native vector indexes, and full-text indexes in one database. You can instead store vectors exclusively in one external vector store per graph: Qdrant, Milvus, or Weaviate. The graph database still holds all graph data, and the graph is the source of truth. A separate vector database is not required for graph-native placement.
+Relate is the default graph store for Python and MCP. It runs inside the application and stores data in the project graph directory. Neo4j and FalkorDB run as separate servers. Each backend can hold the graph, embeddings, native vector indexes, and full-text indexes in one database. You can instead store vectors exclusively in one external vector store per graph: Qdrant, Milvus, or Weaviate. The graph database still holds all graph data, and the graph is the source of truth. A separate vector database is not required for graph-native placement.
 
 ## Vector placement
 
@@ -16,20 +16,20 @@ Placement stays fixed for a graph. Changing stores means re-ingesting into a sep
 
 ## Choose a backend
 
-Both backends support document ingestion and updates, entity resolution, community summaries, lexical and semantic search, hybrid retrieval, evidence and citations, conversation history, and decision traces. The Python library, built-in agent, and MCP server use the same graph-store interface.
+All three backends support document ingestion and updates, entity resolution, community summaries, lexical and semantic search, hybrid retrieval, evidence and citations, conversation history, and decision traces. The Python library, built-in agent, and MCP server use the same graph-store interface.
 
-| Choice | Neo4j | FalkorDB |
-| --- | --- | --- |
-| Server | Neo4j 5.23 or later, self-hosted or Aura | FalkorDB 4.22.2 or later, with `RESULTSET_SIZE -1` |
-| Python extra | `neo4j` | `falkordb` |
-| Connection | Bolt protocol, `NEO4J_*` settings | Redis protocol, `FALKORDB_*` settings |
-| Multi-statement writes | `run_in_transaction` commits or rolls back the callback's writes together | Statements run in order, with no rollback of earlier statements |
-| Lexical ranking | Neo4j's native full-text index scores matches | Native TF-IDF score plus `1.0`, preserving the native ranking |
-| Vector metrics | Cosine and euclidean | Cosine and euclidean |
+| Choice | Relate | Neo4j | FalkorDB |
+| --- | --- | --- | --- |
+| Server | Embedded | Neo4j 5.23 or later, self-hosted or Aura | FalkorDB 4.22.2 or later, with `RESULTSET_SIZE -1` |
+| Python extra | None | `neo4j` | `falkordb` |
+| Connection | Graph directory, `AGRAG_GRAPH_DIR` | Bolt protocol, `NEO4J_*` settings | Redis protocol, `FALKORDB_*` settings |
+| Multi-statement writes | `run_in_transaction` commits or rolls back the callback's writes together | `run_in_transaction` commits or rolls back the callback's writes together | Statements run in order, with no rollback of earlier statements |
+| Lexical ranking | Native full-text index | Neo4j's native full-text index scores matches | Native TF-IDF score plus `1.0`, preserving the native ranking |
+| Vector metrics | Cosine and euclidean | Cosine and euclidean | Cosine and euclidean |
 
-Use Neo4j when you need rollback across a multi-statement write or already operate Neo4j or Aura. Use FalkorDB when you want a Redis-protocol graph server and can account for its partial-write behavior. Identical search requests can return different rankings because the native indexes differ.
+Use Relate for a local graph with one writable connection per directory. Use Neo4j when you already operate Neo4j or Aura, or need a server with transaction rollback. Use FalkorDB when you want a Redis-protocol graph server and can account for its partial-write behavior. Identical search requests can return different rankings because the native indexes differ.
 
-[Configure storage backends](../guides/configure-storage-backends.mdx) to install a driver, start a server, and connect from Python or MCP. Changing the selected backend connects to a different database. It does not move an existing graph or its indexes.
+[Configure storage backends](../guides/configure-storage-backends.mdx) for graph directories, server setup, and connection settings. Changing the selected backend connects to a different database. It does not move an existing graph or its indexes.
 
 ## Why it exists
 
@@ -59,7 +59,7 @@ An embedder turns text into a vector. The default embedder runs a FastEmbed mode
 
 ## Related
 
-- Guide: [Configure storage backends](../guides/configure-storage-backends.mdx) sets up Neo4j or FalkorDB, the external vector stores, and the embedder, and connects from Python or MCP.
+- Guide: [Configure storage backends](../guides/configure-storage-backends.mdx) configures graph stores, external vector stores, and embedders.
 - Guide: [Troubleshoot common errors](../guides/troubleshoot-common-errors.mdx) covers errors you can hit when you set up or run a store.
 - Concepts: [Knowledge graph](./knowledge-graph.mdx) describes what the store holds, and [Retrieval](./retrieval.mdx) compares the search strategies that use it.
 - Reference: [Graph store API](../api/graphdb/index.md) lists the store classes, [Embedding API](../api/embedding/index.md) lists the embedders, and [Configuration](../reference/configuration.mdx) lists the settings.

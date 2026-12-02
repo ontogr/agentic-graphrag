@@ -13,6 +13,7 @@ from agrag.chunking import Chunker
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, isolated_test_store
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
@@ -76,6 +77,7 @@ async def evidence_env() -> AsyncGenerator[EvidenceEnv, None]:
             graph_store=store,
             embedder=BagOfWordsEmbedder(),
             extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=_CHUNK_SIZE),
         )
         env = EvidenceEnv(

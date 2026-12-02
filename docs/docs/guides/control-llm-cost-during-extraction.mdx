@@ -17,7 +17,7 @@ uv pip install "agentic-graphrag[extract,llm]"
 
 ## Choose a mode
 
-Set the mode with `EXTRACTION_MODE`, or with `ExtractionSettings(mode=...)`. The default is `hybrid`.
+Set the mode with `EXTRACTION_MODE`, or with `ExtractionSettings(mode=...)`. The default is `llm`.
 
 | Mode | Local model | LLM | What the LLM reads |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Set the mode with `EXTRACTION_MODE`, or with `ExtractionSettings(mode=...)`. The
 | `hybrid` | Reads every chunk | Reads eligible chunks, up to the budget | Chunk text and the local entities |
 | `llm` | Not used | Reads every chunk with at least `EXTRACTION_MIN_ESCALATION_WORDS` words | The text only |
 
-The threshold and the budget apply only in `hybrid`. The `llm` mode uses only the word minimum.
+The threshold, budget, and word minimum apply only in `hybrid`. The `llm` mode reads every chunk.
 
 If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. The graph's `effective_mode` and the run report identify the selected mode. `llm` mode requires an LLM extractor; graph construction raises an error when none is available.
 
@@ -36,14 +36,14 @@ If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. 
 {/* pmd-metadata: notest */}
 
 ```python
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import BAMLExtractor, ExtractionLLMSettings, GlinerExtractor
 
 graph = await Graph.open(
     schema=schema,
     graph_store=graph_store,
     embedder=embedder,
-    extractor=GlinerExtractor(),
+    extractor=GlinerExtractor(settings=ExtractionSettings(mode="hybrid")),
     llm_extractor=BAMLExtractor(
         settings=ExtractionLLMSettings.from_openai_compatible_env()
     ),
@@ -108,7 +108,6 @@ The report has these fields:
 | --- | --- |
 | `mode` | The mode that the run used. |
 | `total` | The chunks that the run read. |
-| `skipped_short` | The chunks that `llm` mode did not send to the LLM because they were shorter than the word minimum. |
 | `eligible` | In `hybrid`, chunks with a low-confidence kept entity, no kept entities and enough words, or a kept entity whose type declares properties. |
 | `escalated` | The eligible chunks that the LLM read. |
 | `left_for_gliner` | The eligible chunks that kept the local result because the budget ran out. |

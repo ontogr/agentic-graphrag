@@ -1,18 +1,13 @@
 """Cross-encoder reranker for fused evidence hits."""
 
 import asyncio
-import importlib.util
-import logging
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import Future
 from threading import Lock
-from typing import Any, cast
+from typing import Any
 
-from agrag.embedding.errors import EmbeddingMissingExtraError
 from agrag.retrieval.settings import RetrievalSettings
 
-
-_LOGGER = logging.getLogger(__name__)
 
 Reranker = Callable[[str, Sequence[str]], Awaitable[Sequence[float]]]
 
@@ -27,12 +22,19 @@ _MODEL_LOADS_GUARD = Lock()
 
 def _build_cross_encoder(model: str) -> Any:
     """Construct a new CrossEncoder instance for the given model name."""
-    try:
-        from sentence_transformers import CrossEncoder  # noqa: PLC0415
-    except ImportError as exc:
-        raise EmbeddingMissingExtraError("embed-local") from exc
+    from fastembed.common.model_description import ModelSource  # noqa: PLC0415
+    from fastembed.rerank.cross_encoder import TextCrossEncoder  # noqa: PLC0415
 
-    return CrossEncoder(model)
+    if model == "awinml/ettin-reranker-17m-v1-ONNX":
+        with _MODEL_LOADS_GUARD:
+            supported = {m["model"] for m in TextCrossEncoder.list_supported_models()}
+            if model not in supported:
+                TextCrossEncoder.add_custom_model(
+                    model=model,
+                    sources=ModelSource(hf=model),
+                    model_file="onnx/model.onnx",
+                )
+    return TextCrossEncoder(model_name=model)
 
 
 def _finish_cross_encoder_load(model: str, load: Future[Any]) -> None:
@@ -60,7 +62,7 @@ async def _load_cross_encoder(model: str) -> Any:
     occupy executor threads. Instances are cached per name across event loops.
 
     Args:
-        model: The sentence-transformers CrossEncoder model name/path.
+        model: The FastEmbed cross-encoder model name.
 
     Returns:
         The cached CrossEncoder instance for the model name.
@@ -84,9 +86,9 @@ async def _load_cross_encoder(model: str) -> Any:
 
 
 class CrossEncoderReranker:
-    """A reranker backed by a sentence-transformers CrossEncoder.
+    """A reranker backed by a FastEmbed cross-encoder.
 
-    Requires the ``embed-local`` extra. The model loads lazily on the first
+    The model loads lazily on the first
     call, so constructing the reranker never downloads weights. Every
     blocking call into the model runs in a worker thread so the event loop
     stays free while a batch scores.
@@ -103,13 +105,8 @@ class CrossEncoderReranker:
         """Build the reranker.
 
         Args:
-            model: The sentence-transformers CrossEncoder model name/path.
-
-        Raises:
-            EmbeddingMissingExtraError: The ``embed-local`` extra is not installed.
+            model: The FastEmbed cross-encoder model name.
         """
-        if importlib.util.find_spec("sentence_transformers") is None:
-            raise EmbeddingMissingExtraError("embed-local")
         self._model_name = model
         self._predict_semaphore = asyncio.Semaphore(1)
 
@@ -127,13 +124,13 @@ class CrossEncoderReranker:
         Returns:
             One score per text, in the input order, higher is better.
         """
-        pairs = [(query, text[:MAX_PASSAGE_CHARS]) for text in texts]
+        passages = [text[:MAX_PASSAGE_CHARS] for text in texts]
 
         async def predict() -> list[float]:
             cross_encoder = await _load_cross_encoder(self._model_name)
             async with self._predict_semaphore:
                 scores = await asyncio.to_thread(
-                    cross_encoder.predict, cast(list[Any], pairs)
+                    lambda: list(cross_encoder.rerank(query, passages))
                 )
             return [float(score) for score in scores]
 
@@ -155,18 +152,8 @@ def reranker_from_settings(settings: RetrievalSettings) -> CrossEncoderReranker 
         settings: The retrieval settings to read.
 
     Returns:
-        A ``CrossEncoderReranker`` when rerank is enabled and
-        sentence-transformers is installed. ``None`` when rerank is
-        disabled, or when it is enabled but the ``embed-local`` extra is
-        missing (one warning is logged; hybrid search runs without rerank).
+        A ``CrossEncoderReranker`` when enabled, otherwise ``None``.
     """
     if not settings.rerank_enabled:
         return None
-    try:
-        return CrossEncoderReranker(settings.cross_encoder_model)
-    except EmbeddingMissingExtraError:
-        _LOGGER.warning(
-            "rerank is enabled but the embed-local extra is not installed; "
-            "hybrid search runs without rerank"
-        )
-        return None
+    return CrossEncoderReranker(settings.cross_encoder_model)

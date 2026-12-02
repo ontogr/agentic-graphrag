@@ -9,7 +9,7 @@ Cross-encoder reranker for fused evidence hits.
 
 **Classes:**
 
-- [**CrossEncoderReranker**](CrossEncoderReranker.md) – A reranker backed by a sentence-transformers CrossEncoder.
+- [**CrossEncoderReranker**](CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
 
 **Functions:**
 

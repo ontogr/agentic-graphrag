@@ -41,7 +41,6 @@ Each record in `failures` is a `StageFailure`.
 | --- | --- |
 | `mode` | The effective extraction mode. A run with no LLM extractor reports `gliner`. |
 | `total` | The chunks the run extracted from. |
-| `skipped_short` | In `llm` mode, the chunks under `EXTRACTION_MIN_ESCALATION_WORDS` words that went to no model. Zero in other modes. |
 | `eligible` | The chunks whose first result was weak enough to escalate. Zero in `llm` mode. |
 | `escalated` | The chunks the LLM extractor was called on. |
 | `left_for_gliner` | The eligible chunks that kept the first result because the budget ran out. |

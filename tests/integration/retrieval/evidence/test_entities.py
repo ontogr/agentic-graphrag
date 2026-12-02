@@ -47,6 +47,7 @@ from agrag.evidence import entity_search, explore_relationships, fetch_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.schema.errors import UnknownSchemaNameError
 from tests.integration._backend import await_indexes, build_test_store
@@ -276,6 +277,7 @@ async def entity_env() -> AsyncGenerator[EntityEnv, None]:
         graph_store=store,
         embedder=_KeywordEmbedder(),
         extractor=_KeywordExtractor(labels, treats),
+        extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=200),
     )
     env = EntityEnv(
@@ -842,6 +844,7 @@ async def grounding_env() -> AsyncGenerator[GroundingEnv, None]:
             graph_store=env.store,
             embedder=_KeywordEmbedder(),
             extractor=_KeywordExtractor(_grounding_labels(env), env.treats),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=200),
         )
         await await_indexes(env.store)
@@ -914,6 +917,7 @@ class TestSchemaGrounding:
                 _grounding_labels(grounding_env, with_child=False),
                 grounding_env.treats,
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=200),
             replace_schema=True,
         )
@@ -948,6 +952,7 @@ class TestSchemaGrounding:
             extractor=_KeywordExtractor(
                 _grounding_labels(grounding_env), grounding_env.treats
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=200),
             replace_schema=True,
         )

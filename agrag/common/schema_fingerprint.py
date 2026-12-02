@@ -139,6 +139,8 @@ def extraction_fingerprint(
         },
     }
     excluded = set(_UNTRACKED_SETTINGS)
+    if effective_mode == "client":
+        excluded.discard("mode")
     if effective_mode not in ("hybrid", "client"):
         excluded |= _HYBRID_ONLY_SETTINGS
     tracked = settings.model_dump(mode="json", exclude=excluded)

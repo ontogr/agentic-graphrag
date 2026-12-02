@@ -56,6 +56,7 @@ from agrag.ingestion._walk import resolve_paths
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports import AddResult
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.unit.ingestion._index_fake import NoIndexesMixin
 from tests.unit.ingestion._lease_fake import CutoverJobLeaseFake
@@ -517,6 +518,7 @@ class TestGraphOpenHierarchyLabels:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         registered = store.register_labels_calls[0]
         assert "Organization" in registered
@@ -572,6 +574,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with pytest.raises(ValueError):
             await graph.add(str(tmp_path), loader=TextLoader())
@@ -614,6 +617,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         result = await graph.add(text="hello world", error_policy=ErrorPolicy.SKIP)
@@ -662,6 +666,7 @@ class TestGraphAddPipeline:
             graph_store=NonUuidFailureStore(),
             embedder=MockEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         result = await graph.add(text="hello world", error_policy=ErrorPolicy.RAISE)
@@ -679,6 +684,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         result = await graph.add(text="one two three four five six", return_chunks=True)
         next_records = [
@@ -699,6 +705,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         seen: list[AddResult] = []
 
@@ -727,6 +734,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         result = await graph.add(text="hi", on_progress=bad_cb)
         assert result.ingestion.documents == 1
@@ -746,6 +754,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=FailExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         result = await graph.add(text="hi", error_policy=ErrorPolicy.SKIP)
         assert result.extraction.failures
@@ -767,6 +776,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=FailExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with pytest.raises(ValueError):
             await graph.add(text="hi", error_policy=ErrorPolicy.RAISE)
@@ -779,6 +789,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with mock.patch("agrag.ingestion._ingest.chunk_documents", return_value=[]):
             result = await graph.add(text="hi", on_progress=lambda _: None)
@@ -831,6 +842,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=AliceExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         result = await graph.add(text="alice")
         assert result.resolution.exact_match_hits == 1
@@ -871,6 +883,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embed,
             extractor=DupExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         await graph.add(text="Alice Alice")
         # One entity for one chunk yields a single MENTIONED_IN edge.
@@ -986,6 +999,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=RelExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         import agrag.ingestion._merge_stage as gmod  # noqa: PLC0415
@@ -1084,6 +1098,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=AliceExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         import agrag.ingestion._merge_stage as gmod  # noqa: PLC0415
@@ -1134,6 +1149,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=embedder,
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         embedder.fail = True
 
@@ -1183,6 +1199,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=_FailingEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         class BobExtractor(Extractor):
@@ -1264,6 +1281,7 @@ class TestGraphAddPipeline:
             graph_store=MockStore(),
             embedder=MockEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         import agrag.ingestion.resolve.candidate_source as source_module  # noqa: PLC0415
         from agrag.ingestion.resolve import ResolutionResult  # noqa: PLC0415
@@ -1323,6 +1341,7 @@ class TestGraphAddPipeline:
             graph_store=store,
             embedder=MockEmbedder(),
             extractor=MockExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         with mock.patch.object(

@@ -12,10 +12,7 @@ class ExtractionStats(BaseModel):
     """Extraction-stage results.
 
     Attributes:
-        chunks_processed: Chunks the stage read. In ``llm`` mode this counts
-            every chunk, including chunks skipped for having fewer than
-            ``min_escalation_words`` words. ``EscalationReport.skipped_short``
-            gives that skipped count.
+        chunks_processed: Chunks the stage processed.
         entities_extracted: Entities the extractor returned.
         relations_extracted: Relations the extractor returned.
         dropped: Extractor discards counted by kind, label and reason. Always

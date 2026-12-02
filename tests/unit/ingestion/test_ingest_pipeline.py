@@ -60,7 +60,7 @@ from agrag.observability import get_tracer
 from tests.unit.ingestion._lease_fake import CutoverJobLeaseFake
 
 
-_SETTINGS = ExtractionSettings()
+_SETTINGS = ExtractionSettings(mode="gliner")
 
 
 def _doc(*, key: str, text: str = "hello world") -> Document:
@@ -514,6 +514,7 @@ class TestIngestMatchesAdd:
             graph_store=add_store,
             embedder=_ZeroEmbedder(),
             extractor=_NoopExtractor(),
+            extraction_settings=_SETTINGS,
         )
         add_result = await graph.add(documents=docs)
 
@@ -858,7 +859,7 @@ class TestExtractChunksEscalation:
             texts,
             first=first,
             llm=llm,
-            settings=ExtractionSettings(escalation_budget=0.2),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget=0.2),
         )
 
         assert sorted(first.calls) == sorted(texts)
@@ -875,7 +876,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert [e.text for e in entities] == ["Grace", "Ada"]
@@ -886,7 +887,7 @@ class TestExtractChunksEscalation:
             ["0.6", "0.9", "0.65"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert [e.text for e in entities] == ["Grace", "Ada", "Ada", "Grace", "Ada"]
@@ -899,23 +900,23 @@ class TestExtractChunksEscalation:
             ["0.6", "0.65"],
             first=_ScoredExtractor(),
             llm=llm,
-            settings=ExtractionSettings(escalation_budget=0.0),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget=0.0),
         )
 
         assert llm.calls == []
         assert (report.eligible, report.escalated, report.left_for_gliner) == (2, 0, 2)
 
     async def test_no_llm_extractor_means_no_selection(self) -> None:
-        """Without an LLM extractor, hybrid degrades to gliner and counts chunks."""
+        """Without an LLM extractor, no review is selected."""
         _, _, report = await _run_two_phase(
             ["0.6", "0.65"],
             first=_ScoredExtractor(),
             llm=None,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert (report.mode, report.total, report.eligible, report.escalated) == (
-            "gliner",
+            "hybrid",
             2,
             0,
             0,
@@ -929,7 +930,7 @@ class TestExtractChunksEscalation:
             ["0.6"] * 9,
             first=first,
             llm=llm,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert first.peak == 1
@@ -952,7 +953,7 @@ class TestExtractChunksEscalation:
             ["bad", "0.6"],
             first=_FailsOnce(),
             llm=llm,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             error_policy=ErrorPolicy.SKIP,
         )
 
@@ -980,7 +981,7 @@ class TestExtractChunksEscalation:
                 ["0.6", "bad"],
                 first=_Boom(),
                 llm=llm,
-                settings=ExtractionSettings(escalation_budget="all"),
+                settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             )
 
         assert llm.calls == []
@@ -996,7 +997,7 @@ class TestExtractChunksEscalation:
             ["0.6", "0.65"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(raises={"0.6": RuntimeError("llm down")}),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             error_policy=ErrorPolicy.RAISE,
         )
 
@@ -1018,7 +1019,7 @@ class TestExtractChunksEscalation:
             ["0.6", "0.65"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(raises={"0.6": error, "0.65": error}),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             error_policy=policy,
         )
 
@@ -1032,7 +1033,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(raises={"0.6": _UnparsableAnswerError("not json")}),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert [e.text for e in entities] == ["Ada"]
@@ -1047,7 +1048,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(empty={"0.6"}),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert [e.text for e in entities] == ["Ada"]
@@ -1062,7 +1063,7 @@ class TestExtractChunksEscalation:
             [text],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(empty={text}),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert entities == []
@@ -1075,7 +1076,7 @@ class TestExtractChunksEscalation:
             ["0.6", "0.9"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert report.primary_seconds > 0
@@ -1090,7 +1091,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=llm,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert llm.seen == [["Ada"]]
@@ -1104,7 +1105,7 @@ class TestExtractChunksEscalation:
             [text],
             first=_ScoredExtractor(),
             llm=llm,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert llm.seen == [[]]
@@ -1115,7 +1116,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(echo=True, label="Organization"),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         (entity,) = entities
@@ -1129,7 +1130,7 @@ class TestExtractChunksEscalation:
             ["0.6"],
             first=_ScoredExtractor(),
             llm=_LlmExtractor(label="Spaceship"),
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
         assert [e.text for e in entities] == ["Ada"]
@@ -1150,7 +1151,7 @@ class TestExtractChunksEscalation:
             extractor=_ScoredExtractor(),
             schema=DEFAULT_SCHEMA,
             error_policy=ErrorPolicy.RAISE,
-            settings=ExtractionSettings(escalation_budget="all"),
+            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             llm_extractor=_LlmExtractor(),
             tracer=provider.get_tracer("test"),
         )
@@ -1238,10 +1239,10 @@ class TestExtractChunksModes:
 
         assert sorted(first.calls) == sorted(texts)
         assert llm.calls == []
-        assert (report.mode, report.escalated, report.skipped_short) == ("gliner", 0, 0)
+        assert (report.mode, report.escalated) == ("gliner", 0)
 
     async def test_llm_mode_never_calls_the_first_extractor(self) -> None:
-        """Llm mode skips GLiNER and sends each long chunk with no candidates."""
+        """Llm mode sends every chunk without local candidates."""
         first, llm = _ScoredExtractor(), _LlmExtractor()
 
         entities, failures, report = await _run_two_phase(
@@ -1252,12 +1253,12 @@ class TestExtractChunksModes:
         )
 
         assert first.calls == []
-        assert llm.calls == ["one two three"]
-        assert llm.seen == [[]]
-        assert [e.text for e in entities] == ["Grace"]
+        assert llm.calls == ["one two three", "short"]
+        assert llm.seen == [[], []]
+        assert [e.text for e in entities] == ["Grace", "Grace"]
         assert failures == []
-        assert (report.mode, report.total, report.skipped_short) == ("llm", 2, 1)
-        assert (report.eligible, report.escalated) == (0, 1)
+        assert (report.mode, report.total, report.escalated) == ("llm", 2, 2)
+        assert (report.eligible, report.escalated) == (0, 2)
 
     async def test_llm_mode_ignores_the_budget(self) -> None:
         """Llm mode sends every long chunk even when the budget is zero."""

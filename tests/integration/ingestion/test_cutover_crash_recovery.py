@@ -36,7 +36,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
-from agrag.ingestion.settings import CutoverJobSettings
+from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store, selected_backend
 
@@ -151,6 +151,7 @@ async def _open_graph(
         graph_store=store,
         embedder=_FixedEmbedder(),
         extractor=extractor,
+        extraction_settings=ExtractionSettings(mode="gliner"),
         cutover_settings=CutoverJobSettings(lease_ttl_seconds=lease_ttl_seconds),
     )
 
@@ -261,6 +262,7 @@ async def _reopen_until_settled(
                     graph_store=recovered_store,
                     embedder=_FixedEmbedder(),
                     extractor=extractor,
+                    extraction_settings=ExtractionSettings(mode="gliner"),
                 )
             finally:
                 await recovered_store.close()
@@ -555,6 +557,7 @@ class TestCrashBeforeCommit:
                     graph_store=recovered_store,
                     embedder=_FixedEmbedder(),
                     extractor=_NoopExtractor(),
+                    extraction_settings=ExtractionSettings(mode="gliner"),
                 )
 
                 assert await _job_status(store, key) == "pending"
@@ -681,6 +684,7 @@ class TestRecoveryIsIdempotent:
                     graph_store=second_store,
                     embedder=_FixedEmbedder(),
                     extractor=_NoopExtractor(),
+                    extraction_settings=ExtractionSettings(mode="gliner"),
                 )
                 assert await _graph_state(store, key) == after_first
                 assert await _job_status(store, key) is None

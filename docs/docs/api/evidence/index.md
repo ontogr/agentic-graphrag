@@ -27,7 +27,7 @@ their queries. Evidence ids name passage text of one version of a document.
 
 **Classes:**
 
-- [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a sentence-transformers CrossEncoder.
+- [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
 
 **Functions:**
 

@@ -42,7 +42,7 @@ from agrag.chunking import Chunker
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 
@@ -52,7 +52,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
         chunker=Chunker(size=400),
     )
     try:
@@ -76,7 +76,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 TEXT = "Ada wrote the first program.\n\nCharles built the engine.\n\n" * 3
@@ -88,7 +88,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         result = await graph.add(text=TEXT, return_chunks=True)

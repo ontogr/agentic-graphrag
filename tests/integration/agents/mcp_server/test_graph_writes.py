@@ -1,8 +1,8 @@
 """Exercise graph write tools through the in-memory MCP client.
 
-The store is an empty isolated graph, and the extractor finds no entities, so
-no model or LLM runs. Writes run as background jobs, and each test reads the
-job until it finishes.
+The store is an empty isolated graph. Tests use client work or inject a
+local extractor that finds no entities. Each test waits for its write jobs
+to finish.
 """
 
 from collections.abc import AsyncIterator
@@ -12,11 +12,17 @@ import pytest
 from mcp import Client
 
 from agrag.graphdb.base import GraphStore
+from agrag.mcp_server.server import build_server
+from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
     graph_server,
     run_job,
     text_of,
+)
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    NoEntityExtractor,
 )
 
 
@@ -29,6 +35,65 @@ async def empty_store() -> AsyncIterator[GraphStore]:
 
 class TestMcpGraphWrites:
     """Graph writes need a schema, a writable server and an in-scope key."""
+
+    async def test_default_mode_queues_short_text_for_client(
+        self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The default mode queues every chunk without a local extractor."""
+        monkeypatch.delenv("EXTRACTION_MODE", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+        monkeypatch.setenv("LLM_MODEL_ID", "unused-model")
+        server = build_server(
+            empty_store,
+            BagOfWordsEmbedder(),
+            McpServerSettings(read_only=False, scope_document_keys="*"),
+        )
+        async with Client(server) as client:
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema["state"] == "done"
+            added = await run_job(
+                client,
+                "add_document",
+                {"document_key": "notes/short.txt", "text": "Ada met Bob in Paris."},
+            )
+            assert added["state"] == "done"
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            assert result.is_error is False
+            assert [
+                item["input"]["text"] for item in result.structured_content["items"]
+            ] == ["Ada met Bob in Paris."]
+
+    @pytest.mark.parametrize(("mode", "pending"), [("hybrid", 1), ("gliner", 0)])
+    async def test_selected_local_mode_controls_client_work(
+        self,
+        empty_store: GraphStore,
+        monkeypatch: pytest.MonkeyPatch,
+        mode: str,
+        pending: int,
+    ) -> None:
+        """The selected local mode controls whether the client gets work."""
+        monkeypatch.setenv("EXTRACTION_MODE", mode)
+        async with Client(
+            graph_server(empty_store, extractor=NoEntityExtractor())
+        ) as client:
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema["state"] == "done"
+            added = await run_job(
+                client,
+                "add_document",
+                {
+                    "document_key": "notes/local.txt",
+                    "text": "One two three four five six seven eight nine.",
+                },
+            )
+            assert added["state"] == "done"
+            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            assert result.is_error is False
+            assert len(result.structured_content["items"]) == pending
 
     async def test_add_is_refused_until_the_graph_has_a_schema(
         self, empty_store: GraphStore
