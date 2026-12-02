@@ -116,9 +116,8 @@ asyncio.run(main())
     store = RelateGraphStore(settings=RelateSettings(graph_dir=tmp_path / ".agrag"))
     try:
         assert writer.stdout is not None
-        assert (
-            await asyncio.wait_for(writer.stdout.readline(), timeout=10) == b"saved\n"
-        )
+        line = await asyncio.wait_for(writer.stdout.readline(), timeout=10)
+        assert line.strip() == b"saved"
         with pytest.raises(GraphStoreBusyError, match="graph busy"):
             await store.connect()
     finally:
