@@ -70,6 +70,7 @@ def test_graph_directory_rejects_home(
 ) -> None:
     """A bare home directory does not silently become a graph project."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="home"):
