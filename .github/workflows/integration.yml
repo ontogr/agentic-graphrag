@@ -354,7 +354,7 @@ jobs:
 
       - name: Run agrag-mcp from the installed wheel
         working-directory: ${{ runner.temp }}
-        run: agrag-mcp --help
+        run: agrag-mcp --help | grep -F "setup codex|claude"
 
       - name: Run quickstart example against the installed wheel
         working-directory: ${{ runner.temp }}
