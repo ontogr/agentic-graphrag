@@ -41,8 +41,11 @@ from agrag.mcp_server.settings import McpServerSettings
 
 
 _LOGGER = logging.getLogger(__name__)
+# -P keeps the working directory off sys.path, so a project folder that holds
+# its own agrag or numpy module cannot replace the owner's imports.
 DEFAULT_OWNER_COMMAND: tuple[str, ...] = (
     sys.executable,
+    "-P",
     "-m",
     "agrag.mcp_server.owner",
 )

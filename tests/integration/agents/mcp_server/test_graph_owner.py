@@ -21,6 +21,7 @@ import httpx
 import pytest
 from mcp import Client, StdioServerParameters
 
+from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
 from tests.integration._backend import isolated_test_store, selected_backend
 from tests.integration.agents.mcp_server._graph_client import run_job, text_of
 
@@ -286,6 +287,25 @@ class TestOwnerStartup:
 
         assert found.structured_content["hits"]
         assert _owner_log(runtime).count("graph owner started") == 1
+
+    def test_default_owner_command_ignores_modules_in_the_project_folder(
+        self, tmp_path: Path
+    ) -> None:
+        """A project folder with its own agrag package does not hide the real one."""
+        (tmp_path / "agrag").mkdir()
+        (tmp_path / "agrag" / "__init__.py").write_text("", encoding="utf-8")
+        interpreter_flags = DEFAULT_OWNER_COMMAND[:-1]
+
+        result = subprocess.run(
+            [*interpreter_flags, "agrag.mcp_server.owner.layout"],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stderr
 
 
 class TestOwnerAuthentication:
