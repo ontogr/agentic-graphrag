@@ -3,8 +3,6 @@
 from uuid import UUID
 
 import numpy as np
-from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.spatial.distance import squareform
 
 
 def average_linkage_clusters(
@@ -28,6 +26,12 @@ def average_linkage_clusters(
     """
     if len(ids) <= 1:
         return [list(ids)] if ids else []
+
+    # SciPy is only needed once clustering runs. Importing it here avoids the
+    # SciPy import cost in processes that never resolve entities.
+    from scipy.cluster.hierarchy import fcluster, linkage  # noqa: PLC0415
+    from scipy.spatial.distance import squareform  # noqa: PLC0415
+
     matrix = linkage(squareform(distances), method="average")
     labels = fcluster(matrix, t=cut_distance, criterion="distance")
     grouped: dict[int, list[UUID]] = {}
