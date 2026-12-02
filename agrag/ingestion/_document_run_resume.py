@@ -200,7 +200,16 @@ async def _drive(  # noqa: PLR0913
                     context=context,
                 )
             else:
-                await resume_update(current.document())
+                result = await resume_update(current.document())
+                if result.no_op:
+                    # Recovery already committed this version, so the update has
+                    # nothing left to write and will not complete the run.
+                    return await set_run_state(
+                        graph_store,
+                        current,
+                        state=DocumentRunState.COMPLETE,
+                        cause=None,
+                    )
         except CutoverJobLeaseError:
             return await set_run_state(
                 graph_store,
