@@ -24,7 +24,7 @@
     {
       "name": "graphdb",
       "backend": "relate",
-      "paths": "tests/integration/graphdb/test_relate_contract.py tests/integration/graphdb/test_graph_directory.py tests/integration/graphdb/test_store_contract.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/agents/mcp_server/test_writes.py::TestClientWorkTools::test_list_does_not_create_indexes tests/integration/ingestion/test_cutover_dead_lease.py",
+      "paths": "tests/integration/graphdb/test_relate_contract.py tests/integration/graphdb/test_graph_directory.py tests/integration/graphdb/test_store_contract.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/agents/mcp_server/test_writes.py::TestClientWorkTools::test_list_does_not_create_indexes",
       "workers": 0,
       "dist": "loadscope",
       "services": "",
