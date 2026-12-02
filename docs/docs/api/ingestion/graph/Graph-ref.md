@@ -565,7 +565,11 @@ observed, so a writer that started from an obsolete schema is refused.
   add/update/delete_document run through. None uses
   CutoverJobSettings defaults.
 - **extraction_settings** (<code>[ExtractionSettings](../settings/ExtractionSettings.md) | None</code>) – Extraction settings for this graph; see
-  __init__.
+  __init__. Fields it sets win over the project settings file. When
+  it is None, the file's `[extraction]` values apply to the
+  default settings. The file applies only when no `extractor` is
+  passed. Raises `ProjectSettingsConflictError` when an
+  environment value differs from the file.
 - **llm_extractor** (<code>[LLMExtractor](../extract/LLMExtractor.md) | None</code>) – The LLM slot; see __init__.
 - **chunker** (<code>[Chunker](../../chunking/chunker/Chunker-ref.md) | None</code>) – The chunker that splits every document; see __init__.
 - **embed_heading_path** (<code>bool</code>) – Whether chunk embeddings include the heading path;
@@ -595,6 +599,8 @@ observed, so a writer that started from an obsolete schema is refused.
 **Raises:**
 
 - <code>ValueError</code> – `llm_concurrency` is less than one.
+- <code>ProjectSettingsConflictError</code> – An environment value disagrees with the
+  project settings file. Nothing is opened.
 - <code>[SchemaChangeError](../../schema/errors/SchemaChangeError.md)</code> – The change removes or tightens the stored schema
   and `replace_schema` is false.
 - <code>EmbeddingDimensionMismatchError</code> – A vector index in graph_store
