@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
+from agrag.common.data_models.owner_readiness import OwnerReadiness
 from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 
@@ -37,16 +37,5 @@ class OwnerEmbedder(Embedder):
 
     def _require_ready(self) -> None:
         """Raise the current readiness error before touching the model."""
-        match self._readiness.state:
-            case OwnerReadinessState.READY:
-                return
-            case OwnerReadinessState.PLACEMENT_MISMATCH:
-                raise EmbeddingUnavailableError(self._readiness.cause)
-            case OwnerReadinessState.FAILED:
-                raise EmbeddingUnavailableError(
-                    f"embedding model preparation failed: {self._readiness.cause}"
-                )
-            case _:
-                raise EmbeddingUnavailableError(
-                    "the embedding model is still preparing; retry when it is ready"
-                )
+        if (error := self._readiness.embedding_error) is not None:
+            raise EmbeddingUnavailableError(error)

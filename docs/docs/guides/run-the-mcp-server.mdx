@@ -77,12 +77,16 @@ The first session waits for the graph store to open. Once it opens, the client c
 | Owner state | What the client can do |
 | --- | --- |
 | `starting`, `opening_store` | Wait for the connection to open. |
-| `model_preparing` | Run lexical searches, list documents, fetch evidence, read job status, or list pending work. Operations that need embeddings report that the model is still preparing. |
+| `model_preparing` | Run lexical searches, list documents, fetch evidence, read job status, or list pending work. Schema additions and document adds return a waiting job. Other operations that need embeddings report that the model is still preparing. |
 | `placement_mismatch` | Keep reading without embeddings. Embedding operations report why the model or vector store differs from the graph's recorded placement. |
 | `failed` | Keep reading without embeddings. Embedding operations report the preparation failure. A new owner tries again. |
-| `ready` | Use both lexical and embedding operations. |
+| `ready` | Use both lexical and embedding operations. The owner has resumed unfinished document runs and processed the waiting jobs in order. |
 
-The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
+While the model prepares, `apply_schema_additions`, `add_file`, and `add_document` return a durable job in the `waiting` state. An add requires a stored schema or an earlier waiting schema job. `add_file` checks and reads the file when you call it. The waiting job uses that copy even if the file changes or disappears. Waiting document snapshots are limited to 1,000,000 UTF-8 bytes per document and 5,000,000 bytes total. If the queue is full, retry after the model is ready.
+
+Use `get_job` to check a waiting job and `cancel_job` to stop it before it runs. Update and delete refuse a document that has a waiting job. If the owner restarts while a job is waiting, the replacement uses the same job ID. If preparation fails, the waiting jobs fail with its cause.
+
+The owner exits by itself after five minutes with no connected session and no running or waiting job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
 The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.
 

@@ -21,9 +21,21 @@ import httpx
 import pytest
 from mcp import Client, StdioServerParameters
 
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
-from tests.integration._backend import isolated_test_store, selected_backend
-from tests.integration.agents.mcp_server._graph_client import run_job, text_of
+from agrag.schema.loader import load_schema
+from tests.integration._backend import (
+    build_test_store,
+    isolated_test_store,
+    selected_backend,
+)
+from tests.integration.agents.mcp_server._graph_client import (
+    finish_job,
+    run_job,
+    text_of,
+)
+from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -294,6 +306,173 @@ class TestOwnerReadiness:
             while _pid_is_alive(pid):
                 await anyio.sleep(0.05)
         assert list(_discovery_files(runtime)) == []
+
+
+class TestWaitingJobs:
+    """Cold owners save jobs that need embeddings and run them when ready."""
+
+    async def test_waiting_schema_and_file_run_in_order(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """The owner ingests the checked file snapshot after installing the schema."""
+        environment, runtime = owned_graph
+        source = tmp_path / "source.txt"
+        source.write_text(_DOCUMENT_TEXT, encoding="utf-8")
+        parameters = _proxy_parameters(
+            environment, runtime, cwd=tmp_path, AGRAG_TEST_MODEL_DIR=str(tmp_path)
+        )
+        async with Client(parameters) as client:
+            missing = await client.call_tool("add_file", {"path": source.name})
+            assert missing.is_error
+            assert "apply_schema_additions" in text_of(missing)
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            add = await client.call_tool("add_file", {"path": source.name})
+            job_id = add.structured_content["id"]
+            assert add.structured_content["state"] == "waiting"
+            for tool, args in [
+                ("update_document", {"text": "replacement"}),
+                ("delete_document", {}),
+                ("delete_document", {"purge": True}),
+            ]:
+                refused = await client.call_tool(
+                    tool, {"document_key": str(source.resolve()), **args}
+                )
+                assert refused.is_error
+                assert job_id in text_of(refused)
+            source.unlink()
+
+            (tmp_path / "release").touch()
+            with anyio.fail_after(6):
+                installed = await finish_job(client, schema.structured_content["id"])
+                assert installed["state"] == "done"
+                assert (await finish_job(client, job_id))["state"] == "done"
+            with anyio.fail_after(3):
+                while (
+                    found := await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                ).is_error:
+                    assert "still preparing" in text_of(found)
+                    await anyio.sleep(0.02)
+
+        assert found.structured_content["hits"][0]["document_key"] == str(source)
+
+    async def test_waiting_add_survives_owner_death(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """A replacement owner completes the original job ID."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_MODEL_DIR=str(tmp_path)
+        )
+        async with Client(parameters) as client:
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            add = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            assert add.structured_content["state"] == "waiting"
+            job_id = add.structured_content["id"]
+            owner = _read_discovery(runtime)
+            os.kill(owner["pid"], signal.SIGKILL)
+
+        async with Client(parameters) as client:
+            assert _read_discovery(runtime)["generation"] != owner["generation"]
+            waiting = await client.call_tool("get_job", {"job_id": job_id})
+            assert waiting.structured_content["state"] == "waiting"
+            (tmp_path / "release").touch()
+            with anyio.fail_after(6):
+                done = await finish_job(client, job_id)
+
+        assert done["state"] == "done"
+        assert done["id"] == job_id
+
+    async def test_cancel_and_failure_are_terminal_for_waiting_jobs(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """A cancelled job stays cancelled and a transfer failure fails other jobs."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+            AGRAG_TEST_MODEL_MODE="fail_on_release",
+        )
+        async with Client(parameters) as client:
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            oversized = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": "é" * 500_001}
+            )
+            assert oversized.is_error
+            assert "retry when the model is ready" in text_of(oversized)
+            add = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            job_id = add.structured_content["id"]
+            cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
+            assert cancelled.structured_content["cancellation_requested"] is True
+
+            (tmp_path / "release").touch()
+            with anyio.fail_after(5):
+                failed = await finish_job(client, schema.structured_content["id"])
+            add = await client.call_tool("get_job", {"job_id": job_id})
+
+        assert failed["state"] == "failed"
+        assert "failed after 3 attempts" in failed["error"]
+        assert "fixture transfer failed" in failed["error"]
+        assert add.structured_content["state"] == "cancelled"
+
+    async def test_owner_resumes_an_interrupted_run_without_an_mcp_call(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Starting the owner alone finishes an add interrupted after one chunk."""
+        environment, runtime = owned_graph
+        params = _proxy_parameters(environment, runtime, AGRAG_OWNER_IDLE_SECONDS="1")
+
+        async def read_status():
+            store = build_test_store()
+            try:
+                await store.connect()
+                graph = Graph(
+                    schema=load_schema("default"),
+                    graph_store=store,
+                    embedder=BagOfWordsEmbedder(),
+                    extraction_settings=ExtractionSettings(client_work=True),
+                )
+                return await graph.document_run_status("notes/recovery.txt")
+            finally:
+                await store.close()
+
+        with anyio.fail_after(15):
+            interrupted = await anyio.run_process(
+                [sys.executable, str(_ENTRY), "interrupt-run"],
+                env=params.env,
+                check=False,
+            )
+        assert interrupted.returncode == 23, interrupted.stderr
+        unfinished = await read_status()
+        assert unfinished is not None
+        assert unfinished.state == "running"
+        assert unfinished.chunks_done == 1
+        assert unfinished.chunks_left > 0
+
+        with anyio.fail_after(15):
+            await anyio.run_process(
+                [sys.executable, str(_ENTRY), "owner"],
+                env=params.env,
+            )
+        complete = await read_status()
+        assert complete is not None
+        assert complete.state == "complete"
+        assert complete.chunks_left == 0
 
 
 class TestSessionIsolation:

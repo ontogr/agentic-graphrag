@@ -17,6 +17,7 @@ The lifecycle state of an MCP job.
 - [**INTERRUPTED**](#agrag-common-data_models-mcp_job-McpJobState-INTERRUPTED) –
 - [**PENDING**](#agrag-common-data_models-mcp_job-McpJobState-PENDING) –
 - [**RUNNING**](#agrag-common-data_models-mcp_job-McpJobState-RUNNING) –
+- [**WAITING**](#agrag-common-data_models-mcp_job-McpJobState-WAITING) –
 
 ## `CANCELLED` \{#agrag-common-data_models-mcp_job-McpJobState-CANCELLED}
 
@@ -52,4 +53,10 @@ PENDING = 'pending'
 
 ```python
 RUNNING = 'running'
+```
+
+## `WAITING` \{#agrag-common-data_models-mcp_job-McpJobState-WAITING}
+
+```python
+WAITING = 'waiting'
 ```
