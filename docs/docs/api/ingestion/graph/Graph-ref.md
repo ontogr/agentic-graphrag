@@ -21,12 +21,14 @@ A write whose fingerprint check detects a replacement raises
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
 - [**allow_match**](#agrag-ingestion-graph-Graph-allow_match) – Lift the keep apart block on a pair.
 - [**apply_patch**](#agrag-ingestion-graph-Graph-apply_patch) – Publish an additive schema patch and convert its approved candidates.
+- [**cancel_document_run**](#agrag-ingestion-graph-Graph-cancel_document_run) – Pause the running run of one document and keep the chunks it saved.
 - [**close**](#agrag-ingestion-graph-Graph-close) – Release the graph store. Close any external vector store separately.
 - [**consolidate**](#agrag-ingestion-graph-Graph-consolidate) – Run non-destructive resolution against every persisted raw entity.
 - [**convert_candidates**](#agrag-ingestion-graph-Graph-convert_candidates) – Turn approved candidates into graph data after applying their patch.
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
+- [**document_run_status**](#agrag-ingestion-graph-Graph-document_run_status) – Return the status of the run that saves one document, or None.
 - [**list_documents**](#agrag-ingestion-graph-Graph-list_documents) – List one current-version summary per stored document.
 - [**list_match_blocks**](#agrag-ingestion-graph-Graph-list_match_blocks) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](#agrag-ingestion-graph-Graph-list_matches) – Return committed match records in decided-time order.
@@ -35,6 +37,7 @@ A write whose fingerprint check detects a replacement raises
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Reevaluate matches among the given entities.
 - [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent nodes.
+- [**resume_document_runs**](#agrag-ingestion-graph-Graph-resume_document_runs) – Continue the saved runs of unfinished documents.
 - [**source_status**](#agrag-ingestion-graph-Graph-source_status) – Read a source's version, job lease and search index state.
 - [**submit_work_results**](#agrag-ingestion-graph-Graph-submit_work_results) – Validate and apply client results for pending work.
 - [**update**](#agrag-ingestion-graph-Graph-update) – Replace one document version, or re-extract it in place.
@@ -227,6 +230,23 @@ export without advancing the version.
 - <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – The stored schema has changed since this graph opened.
 - <code>OSError</code> – The export destination is invalid or could not be written.
 
+## `cancel_document_run` \{#agrag-ingestion-graph-Graph-cancel_document_run}
+
+```python
+cancel_document_run(document_key:str) -> DocumentRunStatus | None
+```
+
+Pause the running run of one document and keep the chunks it saved.
+
+A paused run is not resumed when the graph opens. Call
+`resume_document_runs` with the key to continue it, or
+`delete_document` to discard it.
+
+**Returns:**
+
+- <code>[DocumentRunStatus](../../common/data_models/document_run/DocumentRunStatus.md) | None</code> – The run's status after the call, or None when the key has no run.
+- <code>[DocumentRunStatus](../../common/data_models/document_run/DocumentRunStatus.md) | None</code> – A run that is not running keeps its state.
+
 ## `chunker` \{#agrag-ingestion-graph-Graph-chunker}
 
 ```python
@@ -395,6 +415,17 @@ output with a previous one.
 - <code>[CommunityDetectionMissingExtraError](../community/CommunityDetectionMissingExtraError.md)</code> –
   graspologic-native is not installed.
 
+## `document_run_status` \{#agrag-ingestion-graph-Graph-document_run_status}
+
+```python
+document_run_status(document_key:str) -> DocumentRunStatus | None
+```
+
+Return the status of the run that saves one document, or None.
+
+A complete run is reported too. None means the key has never had a run,
+or its run was discarded by `delete_document` or `purge_document`.
+
 ## `effective_mode` \{#agrag-ingestion-graph-Graph-effective_mode}
 
 ```python
@@ -416,6 +447,8 @@ list_documents() -> list[DocumentSummary]
 ```
 
 List one current-version summary per stored document.
+
+A document whose run is unfinished carries that run's status in `run`.
 
 ## `list_match_blocks` \{#agrag-ingestion-graph-Graph-list_match_blocks}
 
@@ -682,6 +715,27 @@ Re-embed missing committed vectors and optionally prune absent nodes.
 **Raises:**
 
 - <code>ValueError</code> – The graph uses graph-native vector indexes.
+
+## `resume_document_runs` \{#agrag-ingestion-graph-Graph-resume_document_runs}
+
+```python
+resume_document_runs(*, document_key:str | None = None) -> list[DocumentRunStatus]
+```
+
+Continue the saved runs of unfinished documents.
+
+`Graph.open` calls this with no key, which resumes every running run.
+Pass a key to resume that document's run even when it is paused or
+failed. A resumed run starts its attempts again.
+
+**Parameters:**
+
+- **document_key** (<code>str | None</code>) – The key of one run to resume, or None for every
+  running run.
+
+**Returns:**
+
+- <code>list\[[DocumentRunStatus](../../common/data_models/document_run/DocumentRunStatus.md)\]</code> – The status of each run that was resumed.
 
 ## `source_status` \{#agrag-ingestion-graph-Graph-source_status}
 

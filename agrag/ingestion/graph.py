@@ -35,6 +35,7 @@ from agrag.common.data_models.client_work import (
 )
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
+from agrag.common.data_models.document_run import DocumentRunState, DocumentRunStatus
 from agrag.common.data_models.evidence import SourceStatus
 from agrag.common.data_models.extraction_reply import ExtractionReply
 from agrag.common.data_models.graph_record import DeferredWrites
@@ -77,6 +78,7 @@ from agrag.cypher.stored_schema import (
 )
 from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 from agrag.embedding.base import Embedder
+from agrag.evidence.run_status import attach_run_statuses
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
@@ -85,6 +87,13 @@ from agrag.ingestion._candidate_conversion import (
     convert_candidates,
 )
 from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
+from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
+from agrag.ingestion._document_runs import (
+    read_run,
+    refuse_unfinished_run,
+    set_run_state,
+    status_of,
+)
 from agrag.ingestion._escalation import (
     accept_escalated,
     combine_results,
@@ -93,6 +102,7 @@ from agrag.ingestion._escalation import (
 )
 from agrag.ingestion._ingest import (
     CleanupStep,
+    SaveContext,
     add_documents,
     delete_document,
     purge_document,
@@ -834,6 +844,7 @@ class Graph:
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
                     )
+                await graph.resume_document_runs()
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
                     with contextlib.suppress(Exception):
@@ -1108,6 +1119,7 @@ class Graph:
             for the same input.
         """
         await self._require_current_schema()
+        await refuse_unfinished_run(self._graph_store, document_key)
         result = await update_document(
             document_key,
             text=text,
@@ -1140,6 +1152,120 @@ class Graph:
         if result.add_result is not None:
             self._log_escalation(result.add_result.escalation)
         return result
+
+    async def document_run_status(self, document_key: str) -> DocumentRunStatus | None:
+        """Return the status of the run that saves one document, or None.
+
+        A complete run is reported too. None means the key has never had a run,
+        or its run was discarded by ``delete_document`` or ``purge_document``.
+        """
+        record = await read_run(self._graph_store, document_key)
+        return None if record is None else status_of(record)
+
+    async def cancel_document_run(self, document_key: str) -> DocumentRunStatus | None:
+        """Pause the running run of one document and keep the chunks it saved.
+
+        A paused run is not resumed when the graph opens. Call
+        ``resume_document_runs`` with the key to continue it, or
+        ``delete_document`` to discard it.
+
+        Returns:
+            The run's status after the call, or None when the key has no run.
+            A run that is not running keeps its state.
+        """
+        record = await read_run(self._graph_store, document_key)
+        if record is None:
+            return None
+        if record.state is DocumentRunState.RUNNING:
+            record = await set_run_state(
+                self._graph_store,
+                record,
+                state=DocumentRunState.PAUSED,
+                cause=record.cause,
+            )
+        return status_of(record)
+
+    async def resume_document_runs(
+        self, *, document_key: str | None = None
+    ) -> list[DocumentRunStatus]:
+        """Continue the saved runs of unfinished documents.
+
+        ``Graph.open`` calls this with no key, which resumes every running run.
+        Pass a key to resume that document's run even when it is paused or
+        failed. A resumed run starts its attempts again.
+
+        Args:
+            document_key: The key of one run to resume, or None for every
+                running run.
+
+        Returns:
+            The status of each run that was resumed.
+        """
+        return await resume_runs(
+            self._graph_store,
+            document_key=document_key,
+            context=self._save_context(),
+            resume_update=self._resume_update,
+            chunker=self._chunker,
+            backoff_seconds=self._cutover_settings.document_run_backoff_seconds,
+            tracer=self._tracer,
+        )
+
+    def _save_context(self) -> SaveContext:
+        """Bind the dependencies that publish a document's chunks to this graph."""
+        return SaveContext(
+            schema=self._schema,
+            graph_store=self._graph_store,
+            embedder=self._embedder,
+            extractor=self._extractor,
+            llm_extractor=self._llm_extractor,
+            extraction_settings=self.extraction_settings,
+            cutover_settings=self._cutover_settings,
+            error_policy=ErrorPolicy.RAISE,
+            return_chunks=False,
+            embed_heading_path=self._embed_heading_path,
+            max_llm_pairs=self._max_llm_pairs,
+            llm_concurrency=self._llm_concurrency,
+            write_candidates=self.extraction_settings.candidates_enabled,
+            cleanup=self._cleanup(),
+            tracer=self._tracer,
+            vector_store=self._vector_store,
+            vector_sync=self._vector_sync,
+            llm_enabled=self._llm_enabled,
+            on_progress=None,
+        )
+
+    async def _resume_update(self, document: Document) -> UpdateResult:
+        """Replace the current version with a stored update's document again."""
+        return await update_document(
+            document.resolved_document_key,
+            text=None,
+            source=None,
+            document=document,
+            loader=None,
+            error_policy=ErrorPolicy.RAISE,
+            read_options=None,
+            force=False,
+            schema=self._schema,
+            run=self._run_record(),
+            graph_store=self._graph_store,
+            embedder=self._embedder,
+            extractor=self._extractor,
+            llm_extractor=self._llm_extractor,
+            extraction_settings=self.extraction_settings,
+            cutover_settings=self._cutover_settings,
+            chunker=self._chunker,
+            registry=self._registry,
+            embed_heading_path=self._embed_heading_path,
+            max_llm_pairs=self._max_llm_pairs,
+            llm_concurrency=self._llm_concurrency,
+            write_candidates=self.extraction_settings.candidates_enabled,
+            vector_store=self._vector_store,
+            vector_sync=self._vector_sync,
+            cleanup=self._cleanup(),
+            tracer=self._tracer,
+            llm_enabled=self._llm_enabled,
+        )
 
     async def delete_document(self, document_key: str) -> UpdateResult:
         """Soft-delete a document by closing its current HAS_PART edges.
@@ -1186,9 +1312,13 @@ class Graph:
         )
 
     async def list_documents(self) -> list[DocumentSummary]:
-        """List one current-version summary per stored document."""
+        """List one current-version summary per stored document.
+
+        A document whose run is unfinished carries that run's status in ``run``.
+        """
         rows = await self._graph_store.execute_read(document_list_query(), {})
-        return [DocumentSummary.model_validate(row) for row in rows]
+        summaries = [DocumentSummary.model_validate(row) for row in rows]
+        return await attach_run_statuses(self._graph_store, summaries)
 
     async def purge_document(self, document_key: str) -> UpdateResult:
         """Hard-delete every stored version of a document and its evidence.

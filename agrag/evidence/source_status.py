@@ -12,6 +12,7 @@ from agrag.common.data_models.evidence import (
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.documents import source_status_query
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
+from agrag.evidence.run_status import unfinished_run_statuses
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
 
@@ -70,9 +71,11 @@ async def source_status(
     else:
         state = SourceState.FAILED
 
+    runs = await unfinished_run_statuses(store, [document_key])
     return SourceStatus(
         document_key=document_key,
         state=state,
+        run=runs.get(document_key),
         content_hash=(
             row.get("content_hash") if state is not SourceState.DELETED else None
         ),

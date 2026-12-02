@@ -11,7 +11,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from typing import Any
 from unittest import mock
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import DEFAULT, AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -177,6 +177,16 @@ def _store() -> tuple[AsyncMock, dict[str, list[Any]]]:
     store.upsert_relations.side_effect = _upsert_relations
     store.execute_read.return_value = []
     lease = CutoverJobLeaseFake()
+
+    async def _execute_read(
+        query: str, parameters: Mapping[str, Any] | None = None, **_: Any
+    ) -> Any:
+        handled = lease.handle_cutover_query(query, parameters)
+        if handled is not None:
+            return handled
+        return DEFAULT
+
+    store.execute_read.side_effect = _execute_read
 
     async def _execute_write(
         query: str, parameters: Mapping[str, Any] | None = None

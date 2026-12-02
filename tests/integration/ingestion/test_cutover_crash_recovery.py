@@ -45,6 +45,7 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 
 _INCOMPLETE_JOB_STATUSES = ["pending", "committed", "cleaning"]
 
+
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
@@ -254,19 +255,32 @@ async def _reopen_until_settled(
     async with asyncio.timeout(30):
         while await _job_status(store, key) not in (None, "done"):
             await _age_lease(store, key)
-            recovered_store = build_test_store()
-            await recovered_store.connect()
-            try:
-                await Graph.open(
-                    schema=DEFAULT_SCHEMA,
-                    graph_store=recovered_store,
-                    embedder=_FixedEmbedder(),
-                    extractor=extractor,
-                    extraction_settings=ExtractionSettings(mode="gliner"),
-                )
-            finally:
-                await recovered_store.close()
+            await Graph.open(
+                schema=DEFAULT_SCHEMA,
+                graph_store=store,
+                embedder=_FixedEmbedder(),
+                extractor=extractor,
+                extraction_settings=ExtractionSettings(mode="gliner"),
+                close_stores_on_error=False,
+            )
             await asyncio.sleep(0.5)
+
+
+async def _reopen(store: GraphStore, extractor: Extractor) -> None:
+    """Reopen the graph once on the same connected store.
+
+    The writer that died in this process has released its lease, so one open
+    settles its job and resumes the run without waiting for the lease TTL.
+    """
+    async with asyncio.timeout(10):
+        await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            close_stores_on_error=False,
+        )
 
 
 async def _job_status(store: GraphStore, key: str) -> str | None:
@@ -421,16 +435,17 @@ async def _grow_component(
 class TestCrashBeforeCommit:
     """A worker that dies before its commit leaves nothing behind."""
 
-    async def test_add_rolls_back_to_the_prior_graph(
+    async def test_interrupted_add_rolls_back_its_chunk_and_resumes(
         self,
         monkeypatch: pytest.MonkeyPatch,
         noop_graph: tuple[GraphStore, Graph],
     ) -> None:
-        """An interrupted add is deleted on the next open, leaving the graph intact.
+        """An interrupted add rolls back its open chunk, then the next open resumes it.
 
-        The abandoned add is purely additive — a new document, its chunks,
-        and its edges — so rolling it back has to restore the graph exactly
-        as it stood before the call.
+        Each chunk of a new document is its own Cutover Job, and the document
+        run records which chunks are still to save. The open chunk's writes
+        are rolled back, and the run saves the remaining chunks on open. The
+        prior document's graph state must not change at any point.
         """
         store, graph = noop_graph
         existing_key = f"crash://kept-{uuid4().hex}"
@@ -460,24 +475,27 @@ class TestCrashBeforeCommit:
             assert tagged_nodes > 0
             assert tagged_relations > 0
 
-            await _reopen_until_settled(store, crashed_key, _NoopExtractor())
+            monkeypatch.undo()
+            await _reopen(store, _NoopExtractor())
 
             assert await _tagged_rows(store, str(job_id[0]["id"])) == (0, 0)
-            assert await _job_status(store, crashed_key) is None
+            assert await _job_status(store, crashed_key) in (None, "done")
+            assert await _open_chunk_ids(store, crashed_key)
             assert await _graph_state(store, existing_key) == before
         finally:
             await _cleanup(store, existing_key, None)
             await _cleanup(store, crashed_key, None)
 
-    async def test_update_rolls_back_without_touching_the_superseded_version(
+    async def test_interrupted_update_keeps_the_superseded_version_until_resumed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An interrupted update leaves the current version and its entity.
+        """An interrupted update keeps the current version until the run resumes.
 
         The job wrote new chunks and a new HAS_PART version, and also wrote
-        over the existing Document node. Rollback may only delete what the
-        job created: the Document node and the entity the current version
-        mentions both predate the call and must survive it.
+        over the existing Document node. Until the next open, the current
+        version must still be the first one. The open rolls the job back and
+        resumes the update, which then switches to the new version once. The
+        entity the first version mentions predates the update and must survive.
         """
         store = build_test_store()
         await store.connect()
@@ -507,17 +525,20 @@ class TestCrashBeforeCommit:
             job_id = str(rows[0]["id"])
             assert sum(await _tagged_rows(store, job_id)) > 0
 
-            await _reopen_until_settled(store, key, _KeywordExtractor(probe_name))
+            monkeypatch.undo()
+            await _reopen(store, _KeywordExtractor(probe_name))
 
             assert await _tagged_rows(store, job_id) == (0, 0)
-            assert await _job_status(store, key) is None
+            assert await _job_status(store, key) in (None, "done")
             rows = await store.execute_read(
                 "MATCH (d:Document {document_key: $key}) "
                 "RETURN count(d) AS n, collect(d.current_content_hash) AS hashes",
                 {"key": key},
             )
             assert rows[0]["n"] == 1
-            assert await _open_chunk_ids(store, key) == current_ids
+            resumed_ids = await _open_chunk_ids(store, key)
+            assert resumed_ids
+            assert resumed_ids.isdisjoint(current_ids)
             assert await _probe_count(store, probe_name) == 1
         finally:
             await _cleanup(store, key, probe_name)
@@ -528,7 +549,7 @@ class TestCrashBeforeCommit:
         monkeypatch: pytest.MonkeyPatch,
         noop_graph: tuple[GraphStore, Graph],
     ) -> None:
-        """A running worker's job survives another process opening the graph.
+        """A running worker's job survives another open of the graph.
 
         A pending job whose lease has not lapsed may belong to a worker that
         is still running, so recovery leaves it alone rather than deleting
@@ -536,35 +557,38 @@ class TestCrashBeforeCommit:
         """
         store, graph = noop_graph
         key = f"crash://live-{uuid4().hex}"
-        try:
-            _kill_recovery(monkeypatch)
-            _die_after_pending_writes(monkeypatch)
-            with pytest.raises(RuntimeError, match="worker died before commit"):
-                await graph.add(documents=[_document(key, "crash live job. " * 60)])
+        release = asyncio.Event()
+        real_ingest = ingest_module.ingest_chunks
 
-            rows = await store.execute_read(
+        async def _hold_then_ingest(*args: object, **kwargs: object) -> object:
+            await release.wait()
+            return await real_ingest(*args, **kwargs)
+
+        monkeypatch.setattr(ingest_module, "ingest_chunks", _hold_then_ingest)
+        writer = asyncio.create_task(
+            graph.add(documents=[_document(key, "crash live job. " * 60)])
+        )
+        try:
+            async with asyncio.timeout(10):
+                while await _job_status(store, key) != "pending":
+                    await asyncio.sleep(0.05)
+            job_rows = await store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $key}) RETURN job.id AS id",
                 {"key": key},
             )
-            assert rows
-            job_id = str(rows[0]["id"])
+            job_id = str(job_rows[0]["id"])
 
-            recovered_store = build_test_store()
-            await recovered_store.connect()
-            try:
-                await Graph.open(
-                    schema=DEFAULT_SCHEMA,
-                    graph_store=recovered_store,
-                    embedder=_FixedEmbedder(),
-                    extractor=_NoopExtractor(),
-                    extraction_settings=ExtractionSettings(mode="gliner"),
-                )
+            await _reopen(store, _NoopExtractor())
 
-                assert await _job_status(store, key) == "pending"
-                assert sum(await _tagged_rows(store, job_id)) > 0
-            finally:
-                await recovered_store.close()
+            assert await _job_status(store, key) == "pending"
+            still_running = await store.execute_read(
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.id AS id",
+                {"key": key},
+            )
+            assert str(still_running[0]["id"]) == job_id
         finally:
+            release.set()
+            await writer
             await _cleanup(store, key, None)
 
 
@@ -740,8 +764,8 @@ class TestCrashDuringCommit:
             if job_id is not None:
                 assert await _tagged_rows(store, job_id) == (0, 0)
             if selected_backend() == "neo4j":
-                assert await _job_status(store, key) is None
-                assert await _open_chunk_ids(store, key) == set()
+                assert await _job_status(store, key) in (None, "done")
+                assert await _open_chunk_ids(store, key)
             else:
                 assert rows[0]["started"] is True
                 assert await _job_status(store, key) == "done"

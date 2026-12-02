@@ -43,7 +43,11 @@ _INDEXES = [
 
 def _store(rows: list[dict[str, object]]) -> AsyncMock:
     store = AsyncMock(spec=GraphStore)
-    store.execute_read.return_value = rows
+
+    async def _answer(query: str, params: object = None) -> list[dict[str, object]]:
+        return [] if "DocumentRun" in query else rows
+
+    store.execute_read.side_effect = _answer
     store.list_indexes.return_value = _INDEXES
     return store
 

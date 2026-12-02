@@ -38,6 +38,7 @@ from agrag.ingestion._cutover import (
     apply_commit_steps,
     lease_expiry_millis,
     parse_commit_plan,
+    release_abandoned_leases,
 )
 from agrag.ingestion._pending_rows import rollback_job_rows
 from agrag.ingestion.match_blocks import acquire_match_write_lock
@@ -87,6 +88,7 @@ async def resume_incomplete_jobs(
         "agrag.ingestion.resume_incomplete_jobs"
     ) as span:
         try:
+            await release_abandoned_leases(graph_store)
             job_rows = await graph_store.execute_read(find_incomplete_jobs_query())
         except Exception as exc:  # noqa: BLE001
             # A graph that predates this feature, or a store whose read

@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import agrag.ingestion._resolution_maintenance as maintenance_module
+from agrag.chunking.chunker import ChunkedDocument
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.chunk import Chunk as ChunkModel
@@ -35,6 +36,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
+from agrag.cypher.document_runs import committed_chunk_ids_query
 from agrag.cypher.stored_schema import (
     read_stored_fingerprint_query,
     read_stored_schema_query,
@@ -113,8 +115,12 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         """
         del timeout
         self.execute_read_calls.append((query, parameters))
+        handled = self.handle_cutover_query(query, parameters)
+        if handled is not None:
+            return handled
         if query in {
             find_incomplete_jobs_query(),
+            committed_chunk_ids_query(),
             has_graph_vectors_query(),
             read_placement_query(),
             read_stored_schema_query(),
@@ -791,7 +797,12 @@ class TestGraphAddPipeline:
             extractor=extractor,
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
-        with mock.patch("agrag.ingestion._ingest.chunk_documents", return_value=[]):
+        with mock.patch(
+            "agrag.ingestion._ingest.chunk_documents",
+            side_effect=lambda documents, **_: [
+                ChunkedDocument(chunks=[], placements=[]) for _ in documents
+            ],
+        ):
             result = await graph.add(text="hi", on_progress=lambda _: None)
             assert result.extraction.chunks_processed == 0
             assert result.storage.nodes_written == 2
@@ -908,6 +919,9 @@ class TestGraphAddPipeline:
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
+            handled = store.handle_cutover_query(query, params)
+            if handled is not None:
+                return handled
             if "merge_key" in query:
                 return []
             if "UNWIND $pairs" in query:
@@ -1070,6 +1084,9 @@ class TestGraphAddPipeline:
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
+            handled = store.handle_cutover_query(query, params)
+            if handled is not None:
+                return handled
             if "merge_key" in query:
                 return []
             if "UNWIND $pairs" in query:

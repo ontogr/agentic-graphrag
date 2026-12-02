@@ -83,6 +83,7 @@ from agrag.evidence.contract import (
     SupportLimit,
     ThemeLimit,
 )
+from agrag.evidence.run_status import attach_run_statuses
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
@@ -630,6 +631,7 @@ def register_resource_read_tools(  # noqa: PLR0915
             for row in rows
             if row.get("document_key") and settings.allows_document(row["document_key"])
         ]
+        summaries = await attach_run_statuses(store, summaries)
         return bounded_value(settings.max_response_chars, summaries)
 
     @server.tool(
