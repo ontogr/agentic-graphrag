@@ -16,7 +16,7 @@ Complete these steps before you list work.
 
 - Start the MCP server with `MCP_SCOPE_DOCUMENT_KEYS=*`. Listing and submitting refuse any other scope with `client work requires the '*' document scope`.
 - Leave `MCP_READ_ONLY` unset or false. Submitting results is refused when the server is read-only.
-- Apply a schema with `apply_schema_additions`. Listing and submitting refuse a graph with no schema.
+- Store a schema. The first `add_document` or `add_file` publishes the `default` schema. To choose another, call `apply_schema_additions` before the first add. Listing and submitting refuse a graph with no schema.
 - Set `EXTRACTION_MODE` to `llm` or `hybrid` in the server's environment. In `gliner` mode the server queues no extraction work, so the list returns no extraction items.
 
 For the server setup and the other environment variables, see [Run the MCP server](./run-the-mcp-server.mdx).

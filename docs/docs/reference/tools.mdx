@@ -134,7 +134,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 `add_document`, `add_file`, and `update_document` take text under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
 
-Graph writes run without a provider call. Extraction uses the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
+Graph writes run without a provider call. In the default `llm` extraction mode, the server queues extraction work for the client model. The `gliner` and `hybrid` modes run the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 
 ## File ingestion roots
 

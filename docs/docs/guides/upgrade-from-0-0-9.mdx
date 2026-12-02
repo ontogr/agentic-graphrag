@@ -1,0 +1,96 @@
+---
+sidebar_position: 92
+title: Upgrade from 0.0.9
+description: Change your install, settings and MCP client for the breaking changes since agentic-graphrag 0.0.9.
+---
+
+An upgrade from agentic-graphrag 0.0.9 changes the install extras, the default MCP graph store, the default extraction mode and the default reranker. The MCP server also changes how it handles a graph with no schema, how it reports jobs, and how it releases leases. The upgrade does not migrate stored data.
+
+| Setting or surface | 0.0.9 | Now |
+| --- | --- | --- |
+| `mcp` and `llm` extras | Optional extras | Removed. `mcp`, `baml-py` and `relate-db` are base dependencies. |
+| `MCP_GRAPH_STORE` | `neo4j` | `relate` |
+| `EXTRACTION_MODE` | `hybrid` | `llm` |
+| MCP server extraction | Local GLiNER model | Client work from `EXTRACTION_MODE` |
+| `RETRIEVAL_RERANK_ENABLED` | `true` | `false` |
+| `RETRIEVAL_CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2`, run by sentence-transformers | `awinml/ettin-reranker-17m-v1-ONNX`, run by FastEmbed |
+| MCP job states | `pending`, `running`, `cancelled`, `done`, `failed`, `interrupted` | Adds `waiting` |
+| `get_job` `wait_seconds` | Values outside 0 to 20 are rejected | Values are clamped to 0 to 20 |
+| First add on a graph with no schema | Refused | Publishes the `default` schema |
+
+## Remove the `mcp` and `llm` extras
+
+The `mcp` and `llm` extras no longer exist. Their packages are part of the base install.
+
+1. Remove `mcp` and `llm` from every install command and dependency list, for example change `agentic-graphrag[mcp,llm,neo4j]` to `agentic-graphrag[neo4j]`.
+2. Remove `--extra mcp` and `--extra llm` from MCP client entries that start the server with `uv run`.
+
+To write a fresh client entry, run `agrag-mcp setup claude` or `agrag-mcp setup codex`. The [MCP server guide](./run-the-mcp-server.mdx) describes both clients.
+
+## Keep a Neo4j or FalkorDB graph
+
+The MCP server's default graph store is now Relate, an embedded database that keeps the graph in the project's `.agrag/` folder. A server that used Neo4j without setting `MCP_GRAPH_STORE` opens a new, empty Relate graph after the upgrade. Your Neo4j data stays where it is, but the server does not read it.
+
+To keep using Neo4j, set `MCP_GRAPH_STORE=neo4j` in the server environment. Python code that passes a store to `Graph.open` keeps using that store. `Graph.open` now opens Relate only when `graph_store` is omitted.
+
+Install the `neo4j` extra and keep the `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD` settings. For FalkorDB, use `falkordb` in the same places, install the `falkordb` extra and keep the `FALKORDB_*` settings. [Configure storage backends](./configure-storage-backends.mdx) covers each server, and the [storage layout reference](../reference/storage-layout.mdx) lists the files Relate writes.
+
+## Choose an extraction mode
+
+The default `EXTRACTION_MODE` is now `llm`. In 0.0.9 it was `hybrid`, and `hybrid` ran GLiNER alone when no LLM was configured. Both `llm` and `hybrid` now need an LLM. `Graph.open` without one fails with:
+
+```text
+Extraction mode needs an LLM, and none is configured. Set EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_ID, or pass llm_extractor=.
+```
+
+Code that passes a GLiNER extractor with `extractor=` and relied on the `hybrid` default now fails with:
+
+```text
+extractor= cannot be used with extraction mode "llm", which does not run GLiNER. Pass llm_extractor= instead, or use mode="hybrid" or mode="gliner".
+```
+
+Pick one of these:
+
+- To extract with a model, set `EXTRACTION_LLM_CLIENTS`, `LLM_BASE_URL` and `LLM_MODEL_ID`, or pass `llm_extractor=` to `Graph.open`. The [LLM clients settings](../reference/configuration.mdx#llm-clients) list the variables.
+- To keep local extraction with no model calls, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
+- To keep GLiNER and add a model, set `EXTRACTION_MODE=hybrid` and configure the LLM variables.
+
+The MCP server in 0.0.9 always ran the local GLiNER model. It now reads `EXTRACTION_MODE`. On a Relate graph, `[extraction] mode` in `.agrag/config.toml` sets it too. With the default `llm` mode, the server makes no model call. It queues the extraction work for the connected agent, which reads it with `list_pending_work` and returns results with `submit_work_results`. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow. To keep the 0.0.9 behavior, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
+
+## Turn reranking back on
+
+Reranking is now off by default, and it runs on FastEmbed instead of sentence-transformers. The sentence-transformers model name from 0.0.9 does not load.
+
+To rerank again, set `RETRIEVAL_RERANK_ENABLED=true`. The default model is `awinml/ettin-reranker-17m-v1-ONNX`. To pick another model, set `RETRIEVAL_CROSS_ENCODER_MODEL` to a FastEmbed cross-encoder name. `Xenova/ms-marco-MiniLM-L-6-v2` is the FastEmbed build of the 0.0.9 default.
+
+## Update MCP clients
+
+These changes affect code or agents that call the MCP tools.
+
+### Expect the default schema on the first add
+
+`add_document` and `add_file` no longer refuse a graph with no stored schema. The first add publishes the `default` schema, then writes the document. The job result names the schema it used in `schema` and `version`.
+
+To use another schema, call `apply_schema_additions` and run `get_job` until the job reports `done`. Then make the first add. An add that runs before the schema job publishes `default`, and a later schema call that removes or tightens default types fails. `update_document`, the destructive tools and the client work tools still refuse a graph with no schema.
+
+### Handle the `waiting` job state
+
+While the owner prepares the embedding model, `apply_schema_additions`, `add_file` and `add_document` return a job in the new `waiting` state. The job moves to `pending` when the model is ready, to `cancelled` after `cancel_job`, or to `failed` if preparation fails. A client that matches job states needs a case for `waiting`. [Run the MCP server](./run-the-mcp-server.mdx) describes the owner states.
+
+### Start 0.0.9 jobs again
+
+Jobs saved by 0.0.9 do not record their document keys. `get_job` returns an error for a job ID that 0.0.9 returned. Check the document with `list_documents`, and run the write again if it did not finish.
+
+### Send `wait_seconds` from 0 to 20
+
+`get_job` now clamps `wait_seconds` to the range 0 to 20 instead of rejecting values outside it. A call with 60 waits at most 20 seconds, then returns the job in its current state. A client that relied on the rejection must check the range itself.
+
+### Wait out a lease from a 0.0.9 writer
+
+A document lease now records the process ID and host of its holder. When that process has exited on the same host, the next writer for the document releases the lease at once. A lease written by 0.0.9 has no holder record, so it is released only after `CUTOVER_JOB_LEASE_TTL_SECONDS`, 60 seconds by default. [Troubleshoot the local server](./troubleshoot-the-local-server.mdx#document-lease) covers lease errors.
+
+## Check the upgrade
+
+1. Start the MCP server with the store and extraction settings you chose.
+2. Call `list_documents`. The listing holds the documents from your 0.0.9 graph. An empty listing on a graph that had documents means the server opened a new Relate graph, so set `MCP_GRAPH_STORE` as described in [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
+3. Call `search_evidence` with a term from one of those documents. The results cite passages from your graph.
