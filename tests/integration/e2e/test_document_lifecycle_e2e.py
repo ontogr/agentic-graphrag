@@ -4,8 +4,9 @@ One user story runs against a real Neo4j: add two documents, add one again,
 update it, then delete the other. After each step the tests read the graph
 and search it with the evidence tools, and check that closed versions no longer
 appear in retrieval and that shared entities survive. Another group of tests
-interrupts an add with an extractor error or an embedder error, then runs the
-add again and checks that the graph ends complete with no duplicates.
+interrupts an add with an extractor error or an embedder error, then recovers it by
+rerunning the add or resuming its run, and checks that the graph ends complete
+with no duplicates.
 
 Every label, document key, and text carries a per-run id, so the tests can
 share a database with other tests. Cleanup removes only what one run created.
@@ -26,6 +27,7 @@ import pytest
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     EvidenceSearchStatus,
@@ -40,6 +42,7 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, fetch_evidence, search_evidence
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.errors import DocumentRunInProgressError
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -686,7 +689,7 @@ class TestDocumentLifecycleE2E:
     async def test_interrupted_adds_recover_on_rerun(  # noqa: PLR0915
         self, env: _Env
     ) -> None:
-        """Extractor and embedder failures leave no partial state and heal on rerun."""
+        """Extractor failures leave no partial state, and embedder failures resume."""
         artifact: dict[str, object] = {}
         good = env.text("Aspirin relieves headache.")
         bad = env.text("Ibuprofen relieves fever. Explode.")
@@ -751,8 +754,9 @@ class TestDocumentLifecycleE2E:
         await _cleanup(env)
 
         # Failure 3: the embedder fails while one document is being written.
-        # That document's job rolls back in full and the other document,
-        # already committed, stays; the rerun finishes the missing one.
+        # The other document, already committed, stays. The failed document
+        # keeps an unfinished run, so a second add for its key is refused
+        # until the run is resumed.
         env.embedder.fail_marker = "Explode"
         with pytest.raises(RuntimeError, match="embedder unavailable"):
             await env.graph.add(
@@ -764,17 +768,26 @@ class TestDocumentLifecycleE2E:
         assert after_failure["chunk_nodes"] == 1
         assert await env.chunk_hits("fever") == ["aspirin+headache"]
         assert after_failure["entities"] == ["Aspirin", "Headache"]
+        unfinished = await env.graph.document_run_status(env.key("d"))
+        assert unfinished is not None
+        assert unfinished.state is DocumentRunState.RUNNING
+        assert unfinished.chunks_done == 0
+        assert unfinished.chunks_left == 1
+        with pytest.raises(DocumentRunInProgressError):
+            await env.graph.add(documents=[_document(env.key("d"), bad)])
         env.embedder.fail_marker = None
-        await env.graph.add(
-            documents=[_document(env.key("c"), good), _document(env.key("d"), bad)]
-        )
+        resumed = await env.graph.resume_document_runs(document_key=env.key("d"))
+        assert [status.state for status in resumed] == [DocumentRunState.COMPLETE]
         final = await env.snapshot()
         assert final == complete
         assert (await env.chunk_hits("ibuprofen"))[0] == "fever+ibuprofen"
         artifact["3_embedder_failure"] = {
+            "run_state_after_failure": unfinished.state.value,
+            "chunks_done_after_failure": unfinished.chunks_done,
+            "chunks_left_after_failure": unfinished.chunks_left,
             "entities_after_failure": after_failure["entities"],
             "chunk_nodes_after_failure": after_failure["chunk_nodes"],
-            "rerun_equals_clean_run": final == complete,
+            "resume_equals_clean_run": final == complete,
         }
 
         written = write_artifact("document_lifecycle_interrupted", artifact)
