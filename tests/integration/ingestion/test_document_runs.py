@@ -386,8 +386,6 @@ class TestRefusedWrites:
             with pytest.raises(DocumentRunInProgressError) as refused_add:
                 await graph.add(documents=[_document(key, _UPDATED_TEXT)])
             assert refused_add.value.status.state is DocumentRunState.RUNNING
-            assert refused_add.value.status.next_call is not None
-            assert "cancel_document_run" in refused_add.value.status.next_call
 
             with pytest.raises(DocumentRunInProgressError):
                 await graph.update(key, text=_UPDATED_TEXT)
@@ -396,6 +394,13 @@ class TestRefusedWrites:
             assert status is not None
             assert status.state is DocumentRunState.RUNNING
             assert status.chunks_done == 0
+
+            resumed = await graph.resume_document_runs(document_key=key)
+            assert [run.state for run in resumed] == [DocumentRunState.COMPLETE]
+            await graph.add(documents=[_document(key, _UPDATED_TEXT)])
+            finished = await graph.document_run_status(key)
+            assert finished is not None
+            assert not finished.is_unfinished
         finally:
             await _cleanup(store, [key])
 

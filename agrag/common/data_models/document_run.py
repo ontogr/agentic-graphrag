@@ -85,7 +85,10 @@ def build_run_status(
     if state is DocumentRunState.COMPLETE:
         next_call = None
     elif state is DocumentRunState.RUNNING:
-        next_call = f"cancel_document_run({document_key!r})"
+        next_call = (
+            f"resume_document_runs(document_key={document_key!r}) or "
+            f"cancel_document_run({document_key!r})"
+        )
     else:
         next_call = (
             f"resume_document_runs(document_key={document_key!r}) or "
