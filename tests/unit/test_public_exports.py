@@ -29,7 +29,7 @@ PACKAGES = [
 ]
 
 OPTIONAL_MODULES = [
-    "baml_py",
+    # baml-py is a base dependency, so a base install always has it.
     "deepagents",
     "deepeval",
     "docling",

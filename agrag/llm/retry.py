@@ -15,6 +15,7 @@ from asyncio import sleep
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar
 
+from baml_py.errors import BamlClientHttpError, BamlInvalidArgumentError
 from opentelemetry.trace import Tracer
 
 from agrag.llm.client_config import RetryConfig
@@ -35,17 +36,8 @@ def _is_permanently_unretryable(exc: BaseException) -> bool:
     An invalid function argument or an HTTP 4xx other than 408 or 429 (rate
     limiting) reflects the request itself, not a transient provider hiccup —
     retrying it spends the whole retry budget on an error retrying cannot
-    fix. Returns False, never raising, when ``baml_py`` is not installed or
-    exc is not one of its typed errors, so a caller with no BAML dependency
-    keeps retrying every exception exactly as before.
+    fix.
     """
-    try:
-        from baml_py.errors import (  # noqa: PLC0415
-            BamlClientHttpError,
-            BamlInvalidArgumentError,
-        )
-    except ImportError:
-        return False
     if isinstance(exc, BamlInvalidArgumentError):
         return True
     if isinstance(exc, BamlClientHttpError):

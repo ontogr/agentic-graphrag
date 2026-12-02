@@ -10,6 +10,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from baml_py import Collector
 from openinference.semconv.trace import (
     OpenInferenceMimeTypeValues,
     OpenInferenceSpanKindValues,
@@ -77,12 +78,8 @@ def _token_attributes(usage: Any, *, succeeded: bool) -> dict[str, AttributeValu
     return attributes
 
 
-def new_collector() -> Any | None:
-    """Return a fresh BAML collector, or None when ``baml_py`` is not installed."""
-    try:
-        from baml_py import Collector  # noqa: PLC0415
-    except ImportError:
-        return None
+def new_collector() -> Collector:
+    """Return a fresh BAML collector."""
     return Collector()
 
 
