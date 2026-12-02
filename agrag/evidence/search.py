@@ -31,7 +31,7 @@ from agrag.cypher.evidence import (
     semantic_candidates_query,
 )
 from agrag.cypher.schema import vector_index_name
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     IndexSpec,
@@ -342,7 +342,7 @@ async def _gather_legs(
     leg_failures: list[LegFailure] = []
     truncated = False
     for leg, result in zip(legs, results, strict=True):
-        if isinstance(result, asyncio.CancelledError):
+        if isinstance(result, (asyncio.CancelledError, EmbeddingUnavailableError)):
             raise result
         if isinstance(result, BaseException):
             _LOGGER.error(
@@ -439,6 +439,8 @@ async def _semantic_guard_failure(
             kind=VectorKind.CHUNK,
             timeout=timeout,
         )
+    except EmbeddingUnavailableError:
+        raise
     except Exception:
         _LOGGER.exception("The query embedder could not report its dimensions")
         return LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_LEG_FAILED_MESSAGE)

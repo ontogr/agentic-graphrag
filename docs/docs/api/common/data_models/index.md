@@ -34,6 +34,7 @@ Shared data models used by agrag components.
 - [**mcp_job**](mcp_job/index.md) – Models for long-running MCP operations.
 - [**navigation**](navigation/index.md) – Models for bounded navigation around one evidence passage.
 - [**normalization**](normalization/index.md) – The Normalization model: how a loader turned source bytes into text.
+- [**owner_readiness**](owner_readiness/index.md) – Readiness of a shared graph owner.
 - [**presets**](presets/index.md) – Preset schema fragments that add entity types to a base schema.
 - [**provenance**](provenance/index.md) – Provenance types for a chunk.
 - [**relation**](relation/index.md) – The canonical, deduped graph relationship that merge mechanics produces.

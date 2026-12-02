@@ -318,15 +318,17 @@ def _is_valid_snapshot(snapshot: Path, artifact: ModelArtifact) -> bool:
 
 def _download_from_hub(artifact: ModelArtifact, destination: Path) -> None:
     """Fetch the artifact's files from the Hugging Face Hub into destination."""
-    from huggingface_hub import snapshot_download  # noqa: PLC0415
+    from huggingface_hub import hf_hub_download  # noqa: PLC0415
 
-    snapshot_download(
-        artifact.repo_id,
-        revision=artifact.revision,
-        local_dir=str(destination),
-        allow_patterns=list(artifact.file_sizes),
-        token=False,
-    )
+    # A snapshot download joins its thread pool during interpreter shutdown.
+    for filename in artifact.file_sizes:
+        hf_hub_download(
+            artifact.repo_id,
+            filename,
+            revision=artifact.revision,
+            local_dir=str(destination),
+            token=False,
+        )
 
 
 @contextmanager

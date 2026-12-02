@@ -28,7 +28,7 @@ from agrag.common.data_models.evidence import (
     FetchResult,
     FetchStatus,
 )
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations as verify_citations
 from agrag.evidence import fetch_evidence, search_evidence
@@ -65,7 +65,6 @@ from agrag.mcp_server.skills_extension import SkillsExtension
 from agrag.mcp_server.write_tools import register_write_tools
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
-from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,11 +106,8 @@ async def _report_busy_graph(
     return await call_next(ctx)
 
 
-def _store_lifespan(  # noqa: PLR0917
+def _store_lifespan(
     store: GraphStore,
-    embedder: Embedder,
-    vector_store: VectorStore | None,
-    reranker: CrossEncoderReranker | None,
     jobs: JobManager,
 ) -> Callable[[MCPServer], AbstractAsyncContextManager[_ServerState]]:
     """Return a lifespan that connects the store once per server process.
@@ -119,10 +115,6 @@ def _store_lifespan(  # noqa: PLR0917
     Args:
         store: The graph store the server reads. The lifespan connects it but
             does not close it.
-        embedder: Reports the configured query-vector dimensions and model.
-        vector_store: Optional external store whose placement is checked.
-        reranker: Optional cross-encoder whose model is loaded here, so the
-            first rerank call is not slow.
         jobs: Manager whose background tasks keep running until shutdown.
 
     Returns:
@@ -133,28 +125,9 @@ def _store_lifespan(  # noqa: PLR0917
     async def lifespan(_server: MCPServer) -> AsyncIterator[_ServerState]:
         try:
             await store.connect()
-            await validate_placement(
-                store,
-                vector_store=vector_store,
-                dimensions=await embedder.dimensions(),
-                distance=embedder.distance,
-                embedding_model=embedder.model,
-                probe_vector=await embedder.embed_one(PROBE_TEXT),
-                write=False,
-            )
         except GraphStoreBusyError as exc:
             yield _ServerState(graph_busy=str(exc))
             return
-        except Exception:
-            _LOGGER.exception("Could not validate the evidence store placement")
-            raise
-        if reranker is not None:
-            try:
-                await reranker.warm_up()
-            except Exception:
-                _LOGGER.exception(
-                    "The reranker model did not load; the first rerank call tries again"
-                )
         try:
             await jobs.mark_expired()
             async with anyio.create_task_group() as group:
@@ -214,9 +187,8 @@ def build_server(  # noqa: PLR0915
 ) -> MCPServer:
     """Return the evidence MCP server with its read tools and, when enabled, writes.
 
-    The lifespan connects the store once, when the server starts, and warms up
-    the reranker when one is given. It does not close the store, because the
-    caller owns the store and its connection pool.
+    The lifespan connects the store once. The caller owns the store and
+    closes it when the server exits.
 
     Args:
         store: The graph store to read. Each read uses the request deadline of
@@ -226,12 +198,11 @@ def build_server(  # noqa: PLR0915
             lexical mode does not call it.
         settings: The scope, identity and output limits of sessions that do not
             declare their own. Stdio and in-memory clients use these.
-        vector_store: Optional external vector store. Its graph placement is
-            checked when the server starts.
+        vector_store: Optional external vector store.
         retrieval_settings: Fusion and rerank configuration for the evidence
             searches. None uses the defaults.
-        reranker: Optional cross-encoder for hybrid search. Its model loads
-            when the server starts. None runs hybrid search without rerank.
+        reranker: Optional cross-encoder for hybrid search. None runs hybrid
+            search without reranking.
         extractor: Local extractor for ``gliner`` and ``hybrid``. None uses the
             default GLiNER model in those modes.
         jobs: The job manager the caller observes. None creates one for the
@@ -254,13 +225,7 @@ def build_server(  # noqa: PLR0915
         instructions=SERVER_INSTRUCTIONS,
         extensions=[SkillsExtension(skills)],
         middleware=[_report_busy_graph],
-        lifespan=_store_lifespan(
-            store,
-            cached_embedder,
-            vector_store,
-            reranker,
-            jobs,
-        ),
+        lifespan=_store_lifespan(store, jobs),
     )
 
     _register_history_tools(
@@ -328,6 +293,8 @@ def build_server(  # noqa: PLR0915
                 settings=retrieval,
                 timeout=settings.request_deadline_seconds,
             )
+        except EmbeddingUnavailableError as exc:
+            raise ToolError(str(exc)) from None
         except Exception:
             _LOGGER.exception("Evidence search failed")
             raise ToolError(_STORE_UNAVAILABLE) from None

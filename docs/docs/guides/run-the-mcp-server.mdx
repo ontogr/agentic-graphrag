@@ -67,11 +67,20 @@ Each `agrag-mcp` process forwards its client's session to a graph owner. The own
 
 What you see:
 
-- The first session takes longer to start while the owner opens the graph. Later sessions attach to the running owner.
 - Sessions share one graph and its stored state. Each session sees only the documents in its own scope, and only the jobs that name those documents. A job that names a document outside a session's scope is reported as not found there, and that session cannot cancel it.
 - Each session keeps its own document scope (`MCP_SCOPE_DOCUMENT_KEYS`), project and agent identity, read-only policy, output limits, and working directory. A relative file path resolves against the working directory of the session that asks for it.
 - The graph store, vector store, embedding model, reranker, and idle period come from the proxy that starts the owner. A session that attaches later cannot change them.
 - If the owner stops, the call that was running returns an error that starts with `result unknown`. The change may or may not have happened, so check the job or the document before you retry it. The next call starts a new owner.
+
+The first session waits for the graph store to open. Once it opens, the client can list tools while the owner prepares the embedding model in the background. The first download can take several minutes.
+
+| Owner state | What the client can do |
+| --- | --- |
+| `starting`, `opening_store` | Wait for the connection to open. |
+| `model_preparing` | Run lexical searches, list documents, fetch evidence, read job status, or list pending work. Operations that need embeddings report that the model is still preparing. |
+| `placement_mismatch` | Keep reading without embeddings. Embedding operations report why the model or vector store differs from the graph's recorded placement. |
+| `failed` | Keep reading without embeddings. Embedding operations report the preparation failure. A new owner tries again. |
+| `ready` | Use both lexical and embedding operations. |
 
 The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 

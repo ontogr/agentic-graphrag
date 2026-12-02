@@ -1,22 +1,21 @@
 """Run a stdio proxy or owner with deterministic embeddings and model preparation."""
 
+from __future__ import annotations
+
 import os
 import sys
 import threading
 from pathlib import Path
 from time import monotonic
+from typing import TYPE_CHECKING
 
 import anyio
 
-from agrag.embedding.readiness import (
-    ModelArtifact,
-    ModelReadiness,
-    prepare_embedding_model,
-)
-from agrag.embedding.settings import EmbeddingSettings
 from agrag.mcp_server.owner.proxy import run_proxy
-from agrag.mcp_server.owner.serve import run_owner_process
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
+
+
+if TYPE_CHECKING:
+    from agrag.embedding.readiness import ModelReadiness
 
 
 _THIS_FILE = Path(__file__).resolve()
@@ -24,6 +23,13 @@ _THIS_FILE = Path(__file__).resolve()
 
 def _prepare_model() -> ModelReadiness:
     """Prepare a tiny artifact with a controllable download."""
+    from agrag.embedding.readiness import (  # noqa: PLC0415
+        ModelArtifact,
+        ModelReadiness,
+        prepare_embedding_model,
+    )
+    from agrag.embedding.settings import EmbeddingSettings  # noqa: PLC0415
+
     folder_name = os.environ.get("AGRAG_TEST_MODEL_DIR")
     if folder_name is None:
         return ModelReadiness(state="ready")
@@ -58,6 +64,11 @@ def _prepare_model() -> ModelReadiness:
 def main() -> None:
     """Run the requested role, and pass the test owner command to the proxy."""
     if sys.argv[1:] == ["owner"]:
+        from agrag.mcp_server.owner.serve import run_owner_process  # noqa: PLC0415
+        from tests.integration.retrieval.evidence._corpus import (  # noqa: PLC0415
+            BagOfWordsEmbedder,
+        )
+
         run_owner_process(BagOfWordsEmbedder(), prepare_model=_prepare_model)
         return
     anyio.run(run_proxy, [sys.executable, str(_THIS_FILE), "owner"])

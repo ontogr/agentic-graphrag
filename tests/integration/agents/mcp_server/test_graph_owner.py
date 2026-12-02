@@ -209,12 +209,16 @@ class TestOwnerReadiness:
             assert fetched.structured_content["outcomes"][0]["status"] == "ok"
             job = await client.call_tool("get_job", {"job_id": job_id})
             assert job.structured_content["state"] == "done"
-            pending = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            pending = await client.call_tool(
+                "list_pending_work", {"kind": "extraction"}
+            )
             assert pending.is_error is False, text_of(pending)
 
             (model_dir / "release").touch()
             with anyio.fail_after(3):
-                while (result := await client.call_tool("search_evidence", query)).is_error:
+                while (
+                    result := await client.call_tool("search_evidence", query)
+                ).is_error:
                     assert "still preparing" in text_of(result)
                     await anyio.sleep(0.02)
 
@@ -248,7 +252,10 @@ class TestOwnerReadiness:
 
     @pytest.mark.parametrize(
         ("mode", "cause"),
-        [("fail", "fixture transfer failed"), ("timeout", "fixture transfer timed out")],
+        [
+            ("fail", "fixture transfer failed"),
+            ("timeout", "fixture transfer timed out"),
+        ],
     )
     async def test_model_failure_reports_the_last_cause_and_the_owner_exits(
         self,
