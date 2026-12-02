@@ -12,6 +12,7 @@ MCP_JOB_LABEL = "McpJob"
 class McpJobState(StrEnum):
     """The lifecycle state of an MCP job."""
 
+    WAITING = "waiting"
     PENDING = "pending"
     RUNNING = "running"
     CANCELLED = "cancelled"

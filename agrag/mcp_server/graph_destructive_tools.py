@@ -379,6 +379,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         await require_writable(ctx)
         if not settings.allows_document(document_key):
             raise ToolError("the document key is outside the configured scope")
+        await jobs.reject_waiting_document(document_key)
         return await gate_confirmation(
             ctx,
             state=state,
