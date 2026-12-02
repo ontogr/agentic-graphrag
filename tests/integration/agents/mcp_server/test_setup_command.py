@@ -8,6 +8,8 @@ is a stand-in file in a temporary tool bin directory.
 import importlib.metadata
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -161,3 +163,28 @@ class TestSetupClaude:
             "env": {},
         }
         assert after_second == after_first
+
+
+class TestHelp:
+    """The help flag prints the commands without starting a server."""
+
+    @pytest.mark.parametrize("flag", ["--help", "-h"])
+    def test_prints_usage_and_starts_no_owner(self, flag: str, tmp_path: Path) -> None:
+        """Help exits at once with the command list and leaves no runtime files."""
+        runtime = tmp_path / "runtime"
+        runtime.mkdir()
+
+        result = subprocess.run(
+            [sys.executable, "-m", "agrag.mcp_server", flag],
+            cwd=tmp_path,
+            env={**os.environ, "XDG_RUNTIME_DIR": str(runtime)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert "setup codex|claude" in result.stdout
+        assert list(runtime.iterdir()) == []
+        assert list(tmp_path.glob(".agrag")) == []

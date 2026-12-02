@@ -13,6 +13,16 @@ from agrag.mcp_server.setup_command import main as setup_main
 
 _EXIT_INVALID_SETTINGS = 2
 _EXIT_OWNER_UNAVAILABLE = 1
+_USAGE = """usage: agrag-mcp [command]
+
+With no command, serve the evidence tools over stdio for an MCP client.
+
+commands:
+  setup codex|claude   install the server and register it with a coding client
+  install-skills       write the workflow guides into the project folders
+
+The server reads its settings from the MCP_* and AGRAG_* environment variables.
+"""
 
 
 def main() -> None:
@@ -22,8 +32,11 @@ def main() -> None:
     forwards this client's session to it. The ``install-skills`` command writes
     the guides into the project folders and exits without importing the MCP
     server. The ``setup`` command installs the server as a uv tool and registers
-    it with a coding client.
+    it with a coding client. ``--help`` prints the commands and exits.
     """
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        sys.stdout.write(_USAGE)
+        raise SystemExit(0)
     if sys.argv[1:2] == ["install-skills"]:
         raise SystemExit(install_skills_main(sys.argv[1:]))
     if sys.argv[1:2] == ["setup"]:
