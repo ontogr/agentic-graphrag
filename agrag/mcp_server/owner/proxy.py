@@ -172,7 +172,7 @@ class OwnerLink:
                 continue
             try:
                 with anyio.fail_after(_HEALTH_TIMEOUT_SECONDS):
-                    await client.send_ping()
+                    await client.session.send_ping()
             except Exception:
                 await self._drop(client)
 
