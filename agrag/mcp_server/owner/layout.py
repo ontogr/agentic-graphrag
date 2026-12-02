@@ -16,7 +16,7 @@ from typing import IO
 from pydantic import BaseModel
 
 
-OWNER_PROTOCOL_VERSION = 1
+OWNER_PROTOCOL_VERSION = 3
 _WINDOWS_LOCK_RETRY_SECONDS = 0.05
 
 
@@ -26,6 +26,7 @@ class Discovery(BaseModel):
     Attributes:
         endpoint: The streamable HTTP endpoint on the loopback interface.
         protocol_version: The owner protocol the owner speaks.
+        package_version: The installed package version, for diagnostics.
         generation: Random id of one owner process, changed on every start.
         bearer: Token every request to the owner must present.
         pid: Operating-system id of the owner process.
@@ -33,6 +34,7 @@ class Discovery(BaseModel):
 
     endpoint: str
     protocol_version: int
+    package_version: str | None = None
     generation: str
     bearer: str
     pid: int

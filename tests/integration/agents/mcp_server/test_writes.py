@@ -21,7 +21,7 @@ from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABE
 from agrag.common.data_models.evidence import VersionStatus
 from agrag.common.data_models.task import EventKind
 from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
-from agrag.graphdb.neo4j import Neo4jGraphStore
+from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import await_indexes
@@ -1251,16 +1251,16 @@ class TestClientWorkTools:
         before = sorted(
             (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
         )
-        if isinstance(store, Neo4jGraphStore):
+        if isinstance(store, FalkorDBGraphStore):
+            await store.execute_write(
+                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
+                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
+            )
+        else:
             await store.execute_write(
                 "DROP INDEX "
                 f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
                 "IF EXISTS"
-            )
-        else:
-            await store.execute_write(
-                f"DROP FULLTEXT INDEX FOR (n:{CHUNK_LABEL}) "
-                f"ON (n.{FULLTEXT_COPY_PREFIX}heading_text)"
             )
         # FalkorDB lists the old and the rebuilt index until the drop finishes.
         await await_indexes(store)
