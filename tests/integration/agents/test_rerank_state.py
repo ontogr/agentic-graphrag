@@ -16,6 +16,7 @@ from agrag.decisions import DecisionTraces
 from agrag.evidence.rerank import Reranker
 from agrag.history import ConversationHistory
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.retrieval.settings import RetrievalSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import (
@@ -71,6 +72,7 @@ async def test_slow_reranker_does_not_flag_partial_retrieval() -> None:
         graph_store=store,
         embedder=BagOfWordsEmbedder(),
         extractor=NoEntityExtractor(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=60),
     )
     run = uuid4().hex

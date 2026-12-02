@@ -52,13 +52,16 @@ Loads `.env` first, then reads `AGENT_LLM_BASE_URL`,
 `AGENT_LLM_API_KEY`, and `AGENT_LLM_MODEL_ID`. When the
 agent-specific variables are unset, the shared `LLM_*`
 convenience variables used by the extraction role stand in, so
-one `.env` can configure every LLM-backed role. The model
-name defaults to `gpt-4o-mini` when neither variable names
-one.
+one `.env` can configure every LLM-backed role. A model name
+must be configured.
 
 **Returns:**
 
 - <code>AgentLLMSettings</code> – AgentLLMSettings with one openai-generic client.
+
+**Raises:**
+
+- <code>ValueError</code> – Neither model environment variable is set.
 
 ## `max_retries` \{#agrag-agents-settings-AgentLLMSettings-max_retries}
 

@@ -28,6 +28,7 @@ from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion import _cutover, _ingest, _merge_stage
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -225,6 +226,7 @@ class TestConcurrentAdds:
             extractor=_NameByKeywordExtractor(
                 {"firstdoc": first_name, "seconddoc": second_name}
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         barrier = asyncio.Barrier(2)
         commit: Callable[..., Awaitable[int]] = _cutover._commit_pending_writes
@@ -307,6 +309,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         _hold_commits_until_two_jobs_claim(monkeypatch)
         try:
@@ -343,6 +346,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             for key in keys:
@@ -393,6 +397,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         loser_finished = asyncio.Event()
         commit: Callable[..., Awaitable[int]] = _cutover._commit_pending_writes
@@ -468,6 +473,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         conflict_seen = asyncio.Event()
         owner_may_commit = asyncio.Event()
@@ -544,6 +550,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         release_owner = asyncio.Event()
         _hold_first_claimant_commit(monkeypatch, release_owner)
@@ -611,6 +618,7 @@ class TestConcurrentAdds:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         release_owner = asyncio.Event()
         owner: asyncio.Future[Any] | None = None

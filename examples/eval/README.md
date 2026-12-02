@@ -11,7 +11,7 @@ CC-BY-NC-4.0, not Apache-2.0.
 1. Install the extras:
 
    ```bash
-   uv sync --extra docling --extra llm --extra agents --extra eval --extra neo4j --extra embed-local
+   uv sync --extra docling --extra agents --extra eval --extra neo4j --extra embed-local
    ```
 
 2. Start Neo4j. Set the `NEO4J_*` variables in `.env` to match its password:

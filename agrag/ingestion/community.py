@@ -422,10 +422,9 @@ async def generate_community_reports(  # noqa: PLR0915
     evidence actually attests; a relation whose endpoint Entity was not
     loaded is omitted.
 
-    When the ``llm`` extra (baml-py) is not installed, or no LLM settings
-    are configured, qualifying communities fall back to the heuristic
-    report: with ErrorPolicy SKIP a warning is logged and the pipeline
-    completes, with RAISE the ImportError or a RuntimeError propagates.
+    When no LLM settings are configured, qualifying communities fall back to
+    the heuristic report: with ErrorPolicy SKIP a warning is logged and the
+    pipeline completes, with RAISE a RuntimeError propagates.
 
     A batch call failure does not block other batches: it is recorded as
     one StageFailure per community in that batch, each of which then falls
@@ -451,8 +450,8 @@ async def generate_community_reports(  # noqa: PLR0915
         max_relations_per_prompt: Attested-relation lines per community
             fed into the LLM prompt, most-attested first.
         max_concurrency: Max concurrent SummarizeCommunities calls.
-        error_policy: RAISE propagates a batch call failure, a missing
-            ``llm`` extra, or missing LLM settings; anything else records
+        error_policy: RAISE propagates a batch call failure or missing LLM
+            settings; anything else records
             it or falls back and continues.
         tracer: Opens one span per batch.
         schema: Declared entity types. Each batch describes the member types
@@ -487,22 +486,9 @@ async def generate_community_reports(  # noqa: PLR0915
     if not llm_candidates:
         return failures
 
-    try:
-        from agrag.llm.baml_client import b as baml_client  # noqa: PLC0415
-        from agrag.llm.baml_client.types import CommunityInput  # noqa: PLC0415
-    except ImportError:
-        if error_policy is ErrorPolicy.RAISE:
-            raise
-        logger.warning(
-            "The 'llm' extra is not installed; communities fall back to "
-            "heuristic reports. Install agentic-graphrag[llm] for "
-            "LLM-generated community reports."
-        )
-        for community in llm_candidates:
-            _apply_heuristic_report(community, entities_by_id)
-        return failures
-
     from agrag.ingestion.extract import load_extraction_llm_settings  # noqa: PLC0415
+    from agrag.llm.baml_client import b as baml_client  # noqa: PLC0415
+    from agrag.llm.baml_client.types import CommunityInput  # noqa: PLC0415
     from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
     from agrag.llm.retry import call_with_retry  # noqa: PLC0415
 

@@ -25,6 +25,7 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.embedding.base import Embedder
 from agrag.ingestion import Extractor, Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema import load_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -262,6 +263,7 @@ class TestCandidateReview:
             graph_store=store,
             embedder=_ReviewEmbedder(),
             extractor=_ReviewExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         ids = {
             name: uuid4()
@@ -465,6 +467,7 @@ class TestCandidateReview:
                 graph_store=store,
                 embedder=_ReviewEmbedder(),
                 extractor=_ReviewExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
             converted = await updated_graph.convert_candidates(patch_path)
             assert (converted.created_relations, converted.set_properties) == (1, 1)
@@ -643,6 +646,7 @@ class TestCandidateReview:
                 graph_store=store,
                 embedder=_ReviewEmbedder(),
                 extractor=_ReviewExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
             converted = await graph.convert_candidates(approval.patch)
@@ -726,6 +730,7 @@ class TestCandidateReview:
                 graph_store=store,
                 embedder=_ReviewEmbedder(),
                 extractor=_ReviewExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
             relation_only = approval.patch.model_copy(
                 update={"candidate_ids": [supplies.id]}
@@ -812,6 +817,7 @@ class TestCandidateReview:
                 graph_store=store,
                 embedder=_ReviewEmbedder(),
                 extractor=_ReviewExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
             converted = await graph.convert_candidates(approval.patch)

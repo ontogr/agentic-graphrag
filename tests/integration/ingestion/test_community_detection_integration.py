@@ -36,6 +36,7 @@ from agrag.ingestion.community import (
 from agrag.ingestion.extract import ExtractionResult, Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports import CommunityDetectionReport
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.integration._backend import build_test_store
 
@@ -261,6 +262,7 @@ class TestCommunityDetectionIntegration:
             graph_store=self.store,
             embedder=self.embedder,
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         yield
         # Cleanup: entities, communities, aliases.
@@ -345,6 +347,7 @@ class TestCommunityDetectionIntegration:
             graph_store=self.store,
             embedder=self.embedder,
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         # A low resolution keeps all four members in one community.
@@ -948,6 +951,7 @@ class TestCommunityDetectionIntegration:
             graph_store=store2,
             embedder=embedder,
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             indexes = await store2.list_indexes()

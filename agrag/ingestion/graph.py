@@ -184,13 +184,8 @@ from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 
 logger = logging.getLogger(__name__)
 
-_MSG_DEGRADE = (
-    'Extraction mode is "hybrid" but no LLM is configured, so this run uses '
-    '"gliner". Set EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_ID, or set '
-    'mode="gliner" to choose GLiNER only.'
-)
 _MSG_LLM_MISSING = (
-    'Extraction mode "llm" needs an LLM, and none is configured. Set '
+    "Extraction mode needs an LLM, and none is configured. Set "
     "EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_ID, or pass llm_extractor=."
 )
 _MSG_EXTRACTOR_IN_LLM_MODE = (
@@ -363,7 +358,11 @@ def _check_slots(
         raise ValueError(_MSG_EXTRACTOR_IN_LLM_MODE)
     if settings.mode == "gliner" and llm_extractor is not None:
         raise ValueError(_MSG_LLM_EXTRACTOR_IN_GLINER_MODE)
-    if settings.mode == "llm" and llm_extractor is None:
+    if (
+        settings.mode in ("llm", "hybrid")
+        and llm_extractor is None
+        and not settings.client_work
+    ):
         raise ValueError(_MSG_LLM_MISSING)
     if (
         isinstance(extractor, GlinerExtractor)
@@ -552,14 +551,12 @@ class Graph:
         llm_slot = llm_extractor
         if llm_slot is None and settings.mode != "gliner" and not settings.client_work:
             llm_slot = _default_llm_extractor(tracer)
-        _check_slots(settings, extractor, llm_slot, extraction_settings)
-        mode = effective_mode(settings, llm_available=llm_slot is not None)
-        if settings.mode == "hybrid" and mode == "gliner":
-            logger.warning(_MSG_DEGRADE)
         if extractor is None and settings.mode != "llm":
             extractor = _default_gliner_extractor(settings, tracer)
+        _check_slots(settings, extractor, llm_slot, extraction_settings)
+        mode = effective_mode(settings)
         pipeline_extractor = extractor if extractor is not None else llm_slot
-        if pipeline_extractor is None:
+        if pipeline_extractor is None and mode != "client":
             raise RuntimeError("Graph has no extractor for the selected mode")
         if mode == "gliner" and isinstance(pipeline_extractor, GlinerExtractor):
             _warn_properties_in_gliner_mode(self._schema)

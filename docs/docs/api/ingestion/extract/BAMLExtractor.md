@@ -21,8 +21,8 @@ extractor finds each name in the chunk text and drops a name that is not
 there. The response type comes from the graph schema, so the model can
 return only declared labels. When an entity type declares properties, the
 model also fills a `properties` value for each entity. A reply that holds
-no JSON answer raises `UnparsableExtractionError`. Needs the `llm`
-extra and a reachable LLM endpoint.
+no JSON answer raises `UnparsableExtractionError`. Needs a reachable LLM
+endpoint.
 
 **Parameters:**
 
@@ -72,8 +72,6 @@ Extract with an LLM call through the configured ClientRegistry.
 
 **Raises:**
 
-- <code>[ExtractorMissingExtraError](ExtractorMissingExtraError.md)</code> – The `llm` package extra is not
-  installed.
 - <code>RuntimeError</code> – No LLM endpoint is configured.
 - <code>[UnparsableExtractionError](UnparsableExtractionError.md)</code> – The reply holds no JSON answer, such as
   prose or a cut-off object.

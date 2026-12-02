@@ -36,6 +36,7 @@ from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
@@ -192,6 +193,7 @@ async def _open_graph(
         graph_store=store,
         embedder=BagOfWordsEmbedder(),
         extractor=_ProbeGraphExtractor(name, triggers, describe=describe),
+        extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=60),
     )
     await await_indexes(store)

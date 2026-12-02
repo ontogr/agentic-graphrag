@@ -10,28 +10,29 @@ from mcp import Client
 from mcp.types import CallToolResult
 
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
-    NoEntityExtractor,
 )
 
 
 TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
 
 
-def graph_server(store: GraphStore, **overrides: Any) -> Any:
-    """Build a writable server over the store, with the test embedder and extractor.
+def graph_server(
+    store: GraphStore, *, extractor: Extractor | None = None, **overrides: Any
+) -> Any:
+    """Build a writable server with the test embedder.
 
     Args:
         store: The store the server reads and writes.
+        extractor: Optional test extractor for local extraction modes.
         **overrides: Settings that replace the writable defaults.
     """
     settings = McpServerSettings(**{"read_only": False, **overrides})
-    return build_server(
-        store, BagOfWordsEmbedder(), settings, extractor=NoEntityExtractor()
-    )
+    return build_server(store, BagOfWordsEmbedder(), settings, extractor=extractor)
 
 
 def text_of(result: CallToolResult) -> str:

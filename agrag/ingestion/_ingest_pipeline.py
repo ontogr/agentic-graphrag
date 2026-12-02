@@ -281,23 +281,19 @@ async def _extract_llm_only(
     *,
     schema: GraphSchema,
     error_policy: ErrorPolicy,
-    settings: ExtractionSettings,
     llm_extractor: LLMExtractor,
     tracer: Tracer,
 ) -> tuple[list[ExtractionResult | StageFailure], list[StageFailure], EscalationReport]:
-    """Run the LLM extractor on every chunk long enough, with no candidates.
+    """Run the LLM extractor on every chunk, with no candidates.
 
-    Chunks under ``settings.min_escalation_words`` words are not sent. They get
-    an empty result and count in ``skipped_short``. A failed call follows
-    ``error_policy``: under ``RAISE`` the error propagates and the batch stops;
-    under ``SKIP`` and ``QUARANTINE`` it becomes a ``StageFailure`` and counts
-    in ``failed``. A parsed empty answer is a valid empty result.
+    A failed call follows ``error_policy``. Under ``RAISE`` the error stops the
+    batch. Under ``SKIP`` and ``QUARANTINE`` it becomes a ``StageFailure`` and
+    counts in ``failed``. A parsed empty answer is a valid empty result.
 
     Args:
         chunks: The chunks of the batch.
         schema: The schema to extract against.
         error_policy: The run's error policy.
-        settings: The minimum word count for a chunk to be sent.
         llm_extractor: The LLM extractor.
         tracer: The tracer for the per-chunk spans.
 
@@ -305,14 +301,9 @@ async def _extract_llm_only(
         One outcome per chunk in order, the failures of the LLM calls, and the
         batch report (``primary_seconds`` is left for the caller).
     """
-    selected = [
-        position
-        for position, chunk in enumerate(chunks)
-        if len(chunk.text.split()) >= settings.min_escalation_words
-    ]
     started = time.perf_counter()
     answers = await _run_extractor(
-        [chunks[position] for position in selected],
+        chunks,
         extractor=llm_extractor,
         schema=schema,
         raise_errors=error_policy is ErrorPolicy.RAISE,
@@ -320,25 +311,15 @@ async def _extract_llm_only(
         phase="escalation",
     )
     seconds = time.perf_counter() - started
-    outcomes: list[ExtractionResult | StageFailure] = [
-        ExtractionResult(entities=[], relations=[], extractor_name="llm")
-        for _ in chunks
-    ]
-    failures: list[StageFailure] = []
-    for position, answer in zip(selected, answers, strict=True):
-        if isinstance(answer, StageFailure):
-            failures.append(answer)
-        else:
-            outcomes[position] = answer
+    failures = [answer for answer in answers if isinstance(answer, StageFailure)]
     report = EscalationReport(
         mode="llm",
         total=len(chunks),
-        skipped_short=len(chunks) - len(selected),
-        escalated=len(selected),
+        escalated=len(chunks),
         failed=len(failures),
         escalation_seconds=seconds,
     )
-    return outcomes, failures, report
+    return answers, failures, report
 
 
 class ExtractionBatch(BaseModel):
@@ -371,7 +352,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     chunks: list[Chunk],
     *,
     start_index: int,
-    extractor: Extractor | LLMExtractor,
+    extractor: Extractor | LLMExtractor | None,
     schema: GraphSchema,
     error_policy: ErrorPolicy,
     settings: ExtractionSettings,
@@ -386,8 +367,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     reads every chunk and nothing else runs. In ``hybrid`` the weakest eligible
     chunks then go to ``llm_extractor``, up to ``settings.escalation_budget`` of
     the batch, with the first result as candidates. In ``llm`` the first
-    extractor is skipped, and every chunk with at least
-    ``settings.min_escalation_words`` words goes to ``llm_extractor`` with no
+    extractor is skipped, and every chunk goes to ``llm_extractor`` with no
     candidates. The budget and the threshold apply only in ``hybrid``.
 
     ``error_policy`` applies to the first extractor in ``gliner`` and
@@ -424,9 +404,10 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             ``None``.
     """
     resolved_tracer = get_tracer(tracer)
-    mode = effective_mode(settings, llm_available=llm_extractor is not None)
+    mode = effective_mode(settings)
     escalation_failures: list[StageFailure] = []
     llm_work: dict[UUID, ChunkLlmWork] = {}
+    outcomes: list[ExtractionResult | StageFailure]
     if mode == "llm":
         if llm_extractor is None:
             raise ValueError("extraction mode 'llm' needs an llm_extractor")
@@ -434,21 +415,28 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             chunks,
             schema=schema,
             error_policy=error_policy,
-            settings=settings,
             llm_extractor=llm_extractor,
             tracer=resolved_tracer,
         )
         primary_seconds = 0.0
     else:
         started = time.perf_counter()
-        outcomes = await _run_extractor(
-            chunks,
-            extractor=extractor,
-            schema=schema,
-            raise_errors=error_policy is ErrorPolicy.RAISE,
-            tracer=resolved_tracer,
-            phase="primary",
-        )
+        if mode == "client" and settings.mode == "llm":
+            outcomes = [
+                ExtractionResult(entities=[], relations=[], extractor_name="client")
+                for _ in chunks
+            ]
+        else:
+            if extractor is None:
+                raise ValueError("local extraction requires an extractor")
+            outcomes = await _run_extractor(
+                chunks,
+                extractor=extractor,
+                schema=schema,
+                raise_errors=error_policy is ErrorPolicy.RAISE,
+                tracer=resolved_tracer,
+                phase="primary",
+            )
         primary_seconds = time.perf_counter() - started
         report = EscalationReport(total=len(chunks))
         if llm_extractor is not None and mode == "hybrid":
@@ -462,21 +450,28 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             )
         elif mode == "client":
             client_settings = settings.model_copy(update={"escalation_budget": "all"})
-            plan = plan_escalation(
-                [o if isinstance(o, ExtractionResult) else None for o in outcomes],
-                client_settings,
-                chunks=chunks,
-                property_labels=labels_with_properties(schema),
-            )
-            report = plan.report(len(chunks))
-            for position in plan.ranked:
+            if settings.mode == "llm":
+                ranked = list(range(len(chunks)))
+                rank: dict[int, tuple[int, float]] = dict.fromkeys(ranked, (0, 0.0))
+                report = EscalationReport(total=len(chunks), eligible=len(chunks))
+            else:
+                plan = plan_escalation(
+                    [o if isinstance(o, ExtractionResult) else None for o in outcomes],
+                    client_settings,
+                    chunks=chunks,
+                    property_labels=labels_with_properties(schema),
+                )
+                report = plan.report(len(chunks))
+                ranked = plan.ranked
+                rank = plan.rank
+            for position in ranked:
                 chunk = chunks[position]
                 if chunk.id is None:
                     continue
                 outcome = outcomes[position]
                 if not isinstance(outcome, ExtractionResult):
                     continue
-                group, score = plan.rank[position]
+                group, score = rank[position]
                 llm_work[chunk.id] = ChunkLlmWork(
                     chunk_id=chunk.id,
                     state="pending",
@@ -513,7 +508,8 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     dropped: list[DroppedCount] = []
     for chunk, outcome in zip(chunks, outcomes, strict=True):
         if isinstance(outcome, StageFailure):
-            failures.append(outcome)
+            if mode != "llm":
+                failures.append(outcome)
             continue
         offset = start_index + len(entities)
         entities.extend(outcome.entities)
@@ -887,8 +883,6 @@ async def ingest_chunks(
     dropped_candidate_keys = {
         (item.kind, item.label, item.reason, item.chunk_id) for item in dropped
     }
-    # In llm mode this counts every chunk read, including chunks skipped for
-    # having fewer than min_escalation_words words (see EscalationReport.skipped_short).
     extraction = ExtractionStats(
         chunks_processed=len(chunks),
         entities_extracted=len(entities),

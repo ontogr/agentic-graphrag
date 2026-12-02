@@ -52,12 +52,14 @@ class AgentLLMSettings(BaseSettings):
         ``AGENT_LLM_API_KEY``, and ``AGENT_LLM_MODEL_ID``. When the
         agent-specific variables are unset, the shared ``LLM_*``
         convenience variables used by the extraction role stand in, so
-        one ``.env`` can configure every LLM-backed role. The model
-        name defaults to ``gpt-4o-mini`` when neither variable names
-        one.
+        one ``.env`` can configure every LLM-backed role. A model name
+        must be configured.
 
         Returns:
             AgentLLMSettings with one openai-generic client.
+
+        Raises:
+            ValueError: Neither model environment variable is set.
         """
         import os  # noqa: PLC0415
 
@@ -68,11 +70,9 @@ class AgentLLMSettings(BaseSettings):
         api_key = (
             os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("LLM_API_KEY") or ""
         )
-        model = (
-            os.environ.get("AGENT_LLM_MODEL_ID")
-            or os.environ.get("LLM_MODEL_ID")
-            or "gpt-4o-mini"
-        )
+        model = os.environ.get("AGENT_LLM_MODEL_ID") or os.environ.get("LLM_MODEL_ID")
+        if not model:
+            raise ValueError("Set AGENT_LLM_MODEL_ID or LLM_MODEL_ID for the agent")
 
         return cls(
             clients=[

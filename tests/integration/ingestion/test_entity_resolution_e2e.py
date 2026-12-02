@@ -28,6 +28,7 @@ from agrag.ingestion import _ingest_pipeline, _merge_stage, resolved_entities
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.resolved_entities import ResolvedEntityWriteError
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -161,6 +162,7 @@ class TestEntityResolutionEndToEnd:
             extractor=_ProbeExtractor(
                 {"batchone": [first, second], "batchtwo": [third]}
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         first_key, second_key = f"e2e://{suffix}-one", f"e2e://{suffix}-two"
         try:
@@ -265,6 +267,7 @@ class TestEntityResolutionEndToEnd:
             extractor=_ProbeExtractor(
                 {"one": [first], "two": [second], "three": [third]}
             ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         keys = [f"vostok://{suffix}-{index}" for index in ("one", "two", "three")]
         try:
@@ -356,6 +359,7 @@ class TestEntityResolutionEndToEnd:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_ProbeExtractor({"batchone": names}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             with pytest.raises(GraphStoreFenceError):
@@ -420,6 +424,7 @@ class TestEntityResolutionEndToEnd:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_ProbeExtractor({"batchone": names}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             with pytest.raises(ResolvedEntityWriteError):
@@ -493,6 +498,7 @@ class TestEntityResolutionEndToEnd:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_ProbeExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             await store.upsert_nodes(
@@ -548,6 +554,7 @@ class TestEntityResolutionEndToEnd:
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
             extractor=_ProbeExtractor({}),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
             await store.upsert_nodes(

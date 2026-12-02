@@ -1111,8 +1111,8 @@ class BAMLExtractor(LLMExtractor):
     there. The response type comes from the graph schema, so the model can
     return only declared labels. When an entity type declares properties, the
     model also fills a ``properties`` value for each entity. A reply that holds
-    no JSON answer raises ``UnparsableExtractionError``. Needs the ``llm``
-    extra and a reachable LLM endpoint.
+    no JSON answer raises ``UnparsableExtractionError``. Needs a reachable LLM
+    endpoint.
 
     Args:
         settings: LLM client configuration. Uses the extraction client list or
@@ -1168,8 +1168,6 @@ class BAMLExtractor(LLMExtractor):
             the model answered with no entities or relations.
 
         Raises:
-            ExtractorMissingExtraError: The ``llm`` package extra is not
-                installed.
             RuntimeError: No LLM endpoint is configured.
             UnparsableExtractionError: The reply holds no JSON answer, such as
                 prose or a cut-off object.
@@ -1207,10 +1205,7 @@ class BAMLExtractor(LLMExtractor):
                 retry = settings.retry
             section = chunk.section_label() if self._include_heading_path else None
             span.set_attribute("agrag.extraction.heading_context", section is not None)
-            type_builder = self._type_builder_for(schema)
-            call_options: dict = {**baml_options}
-            if type_builder is not None:
-                call_options["tb"] = type_builder
+            call_options: dict = {**baml_options, "tb": self._type_builder_for(schema)}
             candidate_specs = _candidate_specs(candidates)
             # The collector keeps the raw reply, which BAML does not return
             # when it parses the reply to an empty result. It is added even when
@@ -1264,13 +1259,11 @@ class BAMLExtractor(LLMExtractor):
 
     def _default_client(self) -> object:
         """Return the default generated BAML client."""
-        try:
-            from agrag.llm.baml_client import b  # noqa: PLC0415
-        except ImportError as exc:
-            raise ExtractorMissingExtraError("BAMLExtractor", "llm") from exc
+        from agrag.llm.baml_client import b  # noqa: PLC0415
+
         return b
 
-    def _type_builder_for(self, schema: GraphSchema) -> object | None:
+    def _type_builder_for(self, schema: GraphSchema) -> object:
         """Return a TypeBuilder populated with the schema's labels.
 
         The enums make the BAML parser drop any entity or relation whose label
@@ -1280,16 +1273,8 @@ class BAMLExtractor(LLMExtractor):
         extraction. The ``relations`` field is added only when the schema
         declares relation types, and the ``properties`` field only when an
         entity type declares properties.
-
-        Returns ``None`` when the ``llm`` extra is not installed and an
-        injected client is being used, so callers can skip the ``tb`` option.
         """
-        try:
-            from agrag.llm.baml_client.type_builder import TypeBuilder  # noqa: PLC0415
-        except ImportError:
-            if self._client is not None:
-                return None
-            raise
+        from agrag.llm.baml_client.type_builder import TypeBuilder  # noqa: PLC0415
 
         builder = TypeBuilder()
         for entity_type in schema.entities:

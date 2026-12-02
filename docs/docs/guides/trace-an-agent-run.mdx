@@ -35,7 +35,7 @@ from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 TEXT = "Aspirin treats headaches. Ibuprofen also treats headaches."
@@ -56,7 +56,9 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=embedder,
-        extractor=GlinerExtractor(tracer=tracer),
+        extractor=GlinerExtractor(
+            settings=ExtractionSettings(mode="gliner"), tracer=tracer
+        ),
         tracer=tracer,
     )
     try:

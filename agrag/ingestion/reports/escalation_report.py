@@ -11,22 +11,16 @@ from pydantic import BaseModel, Field
 class EscalationReport(BaseModel):
     """How many chunks the LLM extractor read, and how many it left alone.
 
-    The first extractor reads every chunk. A chunk is eligible for the LLM
-    extractor when that first result is weak. The escalation budget then caps
-    how many eligible chunks the LLM extractor reads, weakest first. All counts
-    cover the chunks of one run. A run with several batches merges the batch
-    reports.
+    In hybrid mode the local extractor reads every chunk, and the budget caps
+    how many eligible chunks the LLM reads. In llm mode the LLM reads every
+    chunk. All counts cover one run, merging reports from its batches.
 
     Attributes:
-        mode: The effective extraction mode of the run. A run with no LLM
-            extractor reports ``gliner``.
+        mode: The effective extraction mode of the run.
         total: The chunks that the run extracted from.
-        skipped_short: In ``llm`` mode, the chunks under ``min_escalation_words``
-            words that were not sent to the LLM extractor. Zero in other modes.
-        eligible: The chunks whose first result was weak enough to escalate.
-            Zero in ``llm`` mode, which has no first result to judge.
-        escalated: The chunks that the LLM extractor was called on. In ``llm``
-            mode these are the chunks that were not skipped short.
+        eligible: The chunks eligible for review. Zero in Python ``llm`` mode,
+            which has no local result to judge.
+        escalated: The chunks that the LLM extractor was called on.
         left_for_gliner: The eligible chunks that kept the first result because
             the budget ran out.
         lowest_score_left: The lowest span score among the chunks counted in
@@ -47,7 +41,6 @@ class EscalationReport(BaseModel):
 
     mode: Literal["gliner", "hybrid", "llm", "client"] = "gliner"
     total: int = Field(default=0, ge=0)
-    skipped_short: int = Field(default=0, ge=0)
     eligible: int = Field(default=0, ge=0)
     escalated: int = Field(default=0, ge=0)
     left_for_gliner: int = Field(default=0, ge=0)
@@ -75,7 +68,6 @@ class EscalationReport(BaseModel):
         return cls(
             mode=batches[0].mode if batches else "gliner",
             total=sum(r.total for r in batches),
-            skipped_short=sum(r.skipped_short for r in batches),
             eligible=sum(r.eligible for r in batches),
             escalated=sum(r.escalated for r in batches),
             left_for_gliner=sum(r.left_for_gliner for r in batches),

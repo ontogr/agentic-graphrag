@@ -20,8 +20,9 @@ class EmbeddingSettings(BaseSettings):
         normalize: Whether to L2-normalize output vectors. Env: ``EMBEDDING_NORMALIZE``.
         batch_size: The number of texts encoded per model call. Env:
             ``EMBEDDING_BATCH_SIZE``.
-        cache_folder: Where the model files are cached. ``None`` uses the library
-            default. Env: ``EMBEDDING_CACHE_FOLDER``.
+        cache_folder: Where the model files are cached. For the default model,
+            ``None`` uses ``$XDG_CACHE_HOME/agrag/models`` or
+            ``~/.cache/agrag/models``. Env: ``EMBEDDING_CACHE_FOLDER``.
     """
 
     model_config = SettingsConfigDict(

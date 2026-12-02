@@ -562,6 +562,7 @@ class TestSearchThemes:
             graph_store=themes_env.store,
             embedder=_TeamEmbedder(),
             extractor=_TeamExtractor(themes_env.person_label, themes_env.org_label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=60),
         )
         await _detect(themes_env, with_parent)
@@ -582,6 +583,7 @@ class TestSearchThemes:
             graph_store=themes_env.store,
             embedder=_TeamEmbedder(),
             extractor=_TeamExtractor(themes_env.person_label, themes_env.org_label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=60),
             replace_schema=True,
         )
@@ -623,6 +625,7 @@ class TestSearchThemes:
             graph_store=themes_env.store,
             embedder=_TeamEmbedder(),
             extractor=_ClashExtractor(themes_env.person_label, themes_env.org_label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=60),
         )
         await clash.add(documents=[make_document(orion_key, _ORION_TEXT)])

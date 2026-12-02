@@ -37,6 +37,7 @@ from agrag.cypher.schema import (
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -682,6 +683,7 @@ class TestLegacyChunkIndex:
             graph_store=store,
             embedder=BagOfWordsEmbedder(),
             extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=60),
         )
 

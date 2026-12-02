@@ -19,6 +19,7 @@ from agrag.common.data_models.graph_schema import (
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.embedding.base import Embedder
 from agrag.ingestion import Extractor, Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -167,6 +168,7 @@ class TestCandidateConversionIntegration:
                 graph_store=store,
                 embedder=_IntegrationEmbedder(),
                 extractor=_IntegrationExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
             )
             report = await graph.convert_candidates(patch)
             assert report.converted_entities == 1

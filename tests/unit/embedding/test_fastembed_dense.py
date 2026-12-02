@@ -5,9 +5,7 @@ received) is injected through the ``model`` parameter, and a
 _RecordingCache implements EmbeddingCache, so no model is downloaded and no network
 is used. Covers output normalization, that ``embed`` runs off the event-loop thread,
 lazy and shared model loading, cache reads and writes, and tracing spans through a
-real SDK ``TracerProvider`` with an in-memory exporter. The granite registration
-tests patch ``fastembed.TextEmbedding`` to check when the model is registered with
-FastEmbed.
+real SDK ``TracerProvider`` with an in-memory exporter.
 """
 
 import asyncio
@@ -17,7 +15,6 @@ from unittest import mock
 
 import numpy as np
 import pytest
-from fastembed.common.model_description import PoolingType
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -90,11 +87,6 @@ def _tracing_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     return provider, exporter
-
-
-def _supported(*names: str) -> list[dict[str, str]]:
-    """Return the shape of ``TextEmbedding.list_supported_models()``."""
-    return [{"model": name} for name in names]
 
 
 class TestFastEmbedEmbedderOutput:
@@ -186,30 +178,6 @@ class TestLazyModelLoad:
             FastEmbedEmbedder, "_build_model", return_value=MockFastEmbedModel()
         ):
             assert len(await embedder.embed(["a"])) == 1
-
-
-class TestGraniteRegistration:
-    """The granite model is registered only while FastEmbed lacks it."""
-
-    async def test_registers_granite_when_fastembed_lacks_it(self) -> None:
-        """A FastEmbed release without granite gets the model registered."""
-        with mock.patch("fastembed.TextEmbedding") as text_embedding:
-            text_embedding.list_supported_models.return_value = _supported(
-                "BAAI/bge-small-en-v1.5"
-            )
-            text_embedding.return_value = MockFastEmbedModel()
-            await FastEmbedEmbedder().dimensions()
-        text_embedding.add_custom_model.assert_called_once()
-        kwargs = text_embedding.add_custom_model.call_args.kwargs
-        assert kwargs["model"] == GRANITE
-        assert kwargs["pooling"] is PoolingType.CLS
-        assert kwargs["normalization"] is False
-        assert kwargs["dim"] == 384
-        assert kwargs["sources"].hf == (
-            "onnx-community/granite-embedding-small-english-r2-ONNX"
-        )
-        assert kwargs["model_file"] == "onnx/model.onnx"
-        assert kwargs["additional_files"] == ["onnx/model.onnx_data"]
 
 
 class TestEmbedCaching:

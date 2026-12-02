@@ -972,16 +972,6 @@ class TestValidateExtraction:
 class TestBAMLExtractor:
     """BAMLExtractor sends the section and finds the answered names in the chunk."""
 
-    async def test_raises_when_baml_client_not_importable(self) -> None:
-        """Extraction reports a missing LLM extra before checking settings."""
-        with (
-            patch.dict("sys.modules", {"agrag.llm.baml_client": None}),
-            pytest.raises(ExtractorMissingExtraError) as exc_info,
-        ):
-            await BAMLExtractor().extract(_chunk("Ada"), _KNOWS_SCHEMA)
-
-        assert exc_info.value.extra == "llm"
-
     @staticmethod
     async def test_labels_travel_in_the_enum_values_and_the_section_is_passed() -> None:
         """The section reaches the model and every declared label is offered."""

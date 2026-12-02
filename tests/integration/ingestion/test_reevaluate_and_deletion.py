@@ -34,6 +34,7 @@ from agrag.ingestion.resolved_entities import (
     matches_id,
     write_matches_and_rebuild,
 )
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -209,6 +210,7 @@ class TestReevaluateIntegration:
             graph_store=store,
             embedder=_FixedEmbedder(),
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         suffix = uuid4().hex[:8]
         first_name, second_name = f"Reeval Quasar {suffix}", f"Reeval Nebula {suffix}"
@@ -267,6 +269,7 @@ class TestReevaluateIntegration:
             graph_store=store,
             embedder=_BandEmbedder(),
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         suffix = uuid4().hex[:8]
         first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
@@ -323,6 +326,7 @@ class TestReevaluateIntegration:
             graph_store=store,
             embedder=_BandEmbedder(),
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             max_llm_pairs=500,
         )
         suffix = uuid4().hex[:8]
@@ -403,6 +407,7 @@ class TestReevaluateIntegration:
             graph_store=store,
             embedder=_BandEmbedder(),
             extractor=_NoopExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
             max_llm_pairs=max_pairs,
         )
         suffix = uuid4().hex[:8]
@@ -481,6 +486,7 @@ class TestDeletionPruningIntegration:
             graph_store=store,
             embedder=_KeywordEmbedder(),
             extractor=_ProbeExtractor(probe_names, survivor_name),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         doc_key = f"pruneprobe://{suffix}-doc"
         keep_key = f"pruneprobe://{suffix}-keep"

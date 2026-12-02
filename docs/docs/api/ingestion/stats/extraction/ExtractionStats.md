@@ -11,10 +11,7 @@ Extraction-stage results.
 
 **Attributes:**
 
-- [**chunks_processed**](#agrag-ingestion-stats-extraction-ExtractionStats-chunks_processed) (<code>int</code>) – Chunks the stage read. In `llm` mode this counts
-  every chunk, including chunks skipped for having fewer than
-  `min_escalation_words` words. `EscalationReport.skipped_short`
-  gives that skipped count.
+- [**chunks_processed**](#agrag-ingestion-stats-extraction-ExtractionStats-chunks_processed) (<code>int</code>) – Chunks the stage processed.
 - [**entities_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-entities_extracted) (<code>int</code>) – Entities the extractor returned.
 - [**relations_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-relations_extracted) (<code>int</code>) – Relations the extractor returned.
 - [**dropped**](#agrag-ingestion-stats-extraction-ExtractionStats-dropped) (<code>list\[[DroppedCount](../../../common/data_models/dropped/DroppedCount.md)\]</code>) – Extractor discards counted by kind, label and reason. Always

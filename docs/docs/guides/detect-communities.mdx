@@ -11,10 +11,10 @@ Group the connected entities that your schema declares into communities. Applyin
 ## Before you start
 
 - A running Neo4j and the `NEO4J_*` variables. The [Quickstart](../get-started/quickstart.mdx) shows how.
-- The extras for local extraction, LLM reports, and community detection:
+- The extras for local extraction and community detection:
 
 ```bash
-uv pip install "agentic-graphrag[neo4j,extract,llm,community]"
+uv pip install "agentic-graphrag[neo4j,extract,community]"
 ```
 
 - An LLM endpoint for the reports. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`, or set `EXTRACTION_LLM_CLIENTS`. When both are set, `EXTRACTION_LLM_CLIENTS` is read first. Without either, every report is a template report and no LLM call is made.
@@ -29,7 +29,7 @@ import asyncio
 from agrag.common.data_models import EntityType, GraphSchema, RelationType
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import GlinerExtractor, Graph
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
 
 schema = GraphSchema(
     name="computing-history",
@@ -70,7 +70,7 @@ async def main() -> None:
         schema=schema,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         for text in DOCUMENTS:
@@ -134,7 +134,7 @@ An LLM report can contain a mistake. Compare its `findings` with the relations t
 
 ## 3. Handle a missing LLM
 
-If the `llm` extra is missing, or no LLM settings are set, `detect_communities` writes the simple report for every community and logs a warning. If an LLM call fails, it writes the simple report for the communities in that batch, and `report.failures` holds one item for each of them. The call still ends with `applied` set to `True`.
+If no LLM settings are set, `detect_communities` writes the simple report for every community and logs a warning. If an LLM call fails, it writes the simple report for the communities in that batch, and `report.failures` holds one item for each of them. The call still ends with `applied` set to `True`.
 
 ## 4. Change the grouping
 

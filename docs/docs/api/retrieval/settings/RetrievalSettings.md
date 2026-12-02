@@ -13,7 +13,7 @@ Configuration for evidence search fusion and rerank.
 
 - [**rrf_k**](#agrag-retrieval-settings-RetrievalSettings-rrf_k) (<code>int</code>) – The RRF constant controlling how much rank position
   matters.
-- [**cross_encoder_model**](#agrag-retrieval-settings-RetrievalSettings-cross_encoder_model) (<code>str</code>) – The sentence-transformers CrossEncoder model
+- [**cross_encoder_model**](#agrag-retrieval-settings-RetrievalSettings-cross_encoder_model) (<code>str</code>) – The FastEmbed cross-encoder model
   used for hybrid rerank. Env:
   RETRIEVAL_CROSS_ENCODER_MODEL.
 - [**rerank_enabled**](#agrag-retrieval-settings-RetrievalSettings-rerank_enabled) (<code>bool</code>) – Whether hybrid search reorders its top hits with the
@@ -31,7 +31,7 @@ Env prefix: `RETRIEVAL_`.
 ## `cross_encoder_model` \{#agrag-retrieval-settings-RetrievalSettings-cross_encoder_model}
 
 ```python
-cross_encoder_model: str = 'cross-encoder/ms-marco-MiniLM-L-6-v2'
+cross_encoder_model: str = 'awinml/ettin-reranker-17m-v1-ONNX'
 ```
 
 ## `hybrid_alpha` \{#agrag-retrieval-settings-RetrievalSettings-hybrid_alpha}
@@ -55,7 +55,7 @@ rerank_candidates: int = Field(default=30, ge=1)
 ## `rerank_enabled` \{#agrag-retrieval-settings-RetrievalSettings-rerank_enabled}
 
 ```python
-rerank_enabled: bool = True
+rerank_enabled: bool = False
 ```
 
 ## `rerank_timeout_seconds` \{#agrag-retrieval-settings-RetrievalSettings-rerank_timeout_seconds}

@@ -70,11 +70,6 @@ Return the LLM's verdict for one pair, or UNCERTAIN when it gave none.
 Runs through compare_batch so the single-pair path shares the
 batch validation and fail-safe behavior.
 
-**Raises:**
-
-- <code>[ExtractorMissingExtraError](../../extract/ExtractorMissingExtraError.md)</code> – The `llm` package extra is not
-  installed.
-
 ## `compare_batch` \{#agrag-ingestion-resolve-resolver-LLMVerify-compare_batch}
 
 ```python

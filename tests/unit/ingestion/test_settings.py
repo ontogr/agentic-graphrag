@@ -41,7 +41,7 @@ class TestExtractionSettings:
         """Settings provide the agreed defaults for local extraction."""
         settings = ExtractionSettings()
 
-        assert settings.mode == "hybrid"
+        assert settings.mode == "llm"
         assert settings.model_name == "fastino/gliner2.5-base-v1"
         assert settings.dtype == "fp32"
         assert settings.entity_threshold == 0.5
@@ -202,21 +202,24 @@ class TestExtractionSettings:
 
 
 class TestEffectiveMode:
-    """Effective mode degrades only hybrid mode without an LLM."""
+    """Client extraction applies only to language model modes."""
 
     @pytest.mark.parametrize(
-        ("mode", "llm_available", "expected"),
+        ("mode", "client_work", "expected"),
         [
             ("gliner", False, "gliner"),
             ("gliner", True, "gliner"),
-            ("hybrid", True, "hybrid"),
-            ("hybrid", False, "gliner"),
-            ("llm", True, "llm"),
+            ("hybrid", True, "client"),
+            ("hybrid", False, "hybrid"),
+            ("llm", True, "client"),
             ("llm", False, "llm"),
         ],
     )
-    def test_only_hybrid_degrades_without_llm(
-        self, mode: str, llm_available: bool, expected: str
+    def test_selects_client_extraction_for_language_model_modes(
+        self, mode: str, client_work: bool, expected: str
     ) -> None:
-        """Only hybrid becomes gliner when no LLM is available."""
-        assert effective_mode(ExtractionSettings(mode=mode), llm_available) == expected
+        """The selected mode determines whether client extraction runs."""
+        assert (
+            effective_mode(ExtractionSettings(mode=mode, client_work=client_work))
+            == expected
+        )

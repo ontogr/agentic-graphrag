@@ -12,11 +12,7 @@ Extraction examples run on one chunk of text, and resolution examples run on a g
 
 ## Extract with the default schema
 
-`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` then finds each name in the chunk text and sets the offsets itself. It needs the `llm` extra:
-
-```bash
-uv pip install "agentic-graphrag[llm]"
-```
+`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` then finds each name in the chunk text and sets the offsets itself. The client ships with the base install, so no extra is needed.
 
 ```python notest
 import asyncio
@@ -112,7 +108,7 @@ extractor = GlinerExtractor(settings=settings)
 
 See the [configuration reference](../reference/configuration.mdx#local-extraction) for all extraction settings. Each entity and relation that `GlinerExtractor` keeps has a `confidence` score from the model. LLM-only entities and relations have none.
 
-`EXTRACTION_MODE` accepts `gliner`, `hybrid` (the default), and `llm`. `Graph.effective_mode` reports the mode selected for the graph, not the class of the extractor. When `hybrid` has no LLM configured, the mode becomes `gliner` and Graph logs a warning. An injected custom local extractor still runs unchanged in that mode; Graph does not replace it with GLiNER. In `hybrid`, Graph sends the weak chunks to the LLM extractor. See [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) for the modes, the budget and the run report.
+`EXTRACTION_MODE` accepts `gliner`, `hybrid`, and `llm` (the default). `Graph.effective_mode` reports the mode selected for the graph, not the class of the extractor. Python `hybrid` and `llm` require a language model. In `hybrid`, Graph sends eligible chunks to the LLM extractor. See [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) for the modes, the budget and the run report.
 
 For LLM-only ingestion, pass `extraction_settings=ExtractionSettings(mode="llm")` and `llm_extractor=BAMLExtractor(...)` to `Graph.open`. Do not pass `extractor=` in that mode. If you omit `llm_extractor=`, `Graph` reads `EXTRACTION_LLM_CLIENTS`, or `LLM_BASE_URL` with `LLM_MODEL_ID`, to build it. `Graph.llm_model_name` reports the configured client models, or the class name of a custom LLM extractor.
 
@@ -166,10 +162,10 @@ The default chunk size fits the model in one pass. See [Configure chunking](./co
 
 ## Run locally first, escalating to an LLM
 
-`GlinerExtractor` runs a local model on every chunk. Pass an LLM extractor as `llm_extractor` to `Graph.open`, and the graph sends the LLM only the chunks where the local result is weak, up to a budget. The LLM reads each of those chunks together with the entities that the local model found, and the two results combine. This needs both extras:
+`GlinerExtractor` runs a local model on every chunk. Pass an LLM extractor as `llm_extractor` to `Graph.open`, and the graph sends the LLM only the chunks where the local result is weak, up to a budget. The LLM reads each of those chunks together with the entities that the local model found, and the two results combine. This needs the `extract` extra:
 
 ```bash
-uv pip install "agentic-graphrag[extract,llm]"
+uv pip install "agentic-graphrag[extract]"
 ```
 
 {/* pmd-metadata: notest */}
@@ -180,7 +176,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import (
     BAMLExtractor,
     ExtractionLLMSettings,
@@ -194,7 +190,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="hybrid")),
         llm_extractor=BAMLExtractor(
             settings=ExtractionLLMSettings.from_openai_compatible_env()
         ),
@@ -234,7 +230,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 
@@ -244,7 +240,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         result = await graph.add(text="Ada Lovelace wrote the first algorithm.")
@@ -272,7 +268,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 
@@ -282,7 +278,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         await graph.add(text="Ada Lovelace wrote the first algorithm.")
@@ -313,7 +309,7 @@ from uuid import UUID
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import Graph
+from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import GlinerExtractor
 
 
@@ -323,7 +319,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         await graph.add(text="Ada Lovelace worked with Charles Babbage.")

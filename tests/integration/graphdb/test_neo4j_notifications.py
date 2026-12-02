@@ -22,6 +22,7 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion import Graph
 from agrag.ingestion.extract import Extractor
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
@@ -87,6 +88,7 @@ async def test_open_and_add_log_no_server_notifications(
             graph_store=store,
             embedder=_ConstantEmbedder(),
             extractor=_FirstWordExtractor(label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         await graph.add(text="Ada worked with Babbage in London.")
         await graph.add(text="Lovelace wrote notes on the Analytical Engine.")

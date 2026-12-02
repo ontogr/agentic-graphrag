@@ -35,10 +35,14 @@ dependencies = [
   "docling-slim[convert-core,format-markdown,format-html,format-docx,format-pptx,format-xlsx]>=2.135",
   "rapidfuzz>=3.0",
   "scipy>=1.14",
-  "fastembed>=0.8.0",
+  "fastembed>=0.9.0",
   "jsonschema>=4.0",
   "pyyaml>=6.0",
   "relate-db>=1.5.0",
+  "mcp>=2.3,<3",
+  # The generated client uses this runtime version. Update both together
+  # with make baml-gen when changing agrag/llm/baml_src/generators.baml.
+  "baml-py>=0.226.1,<0.227",
 ]
 
 [project.optional-dependencies]
@@ -49,17 +53,11 @@ falkordb = ["falkordb>=1.8,<2"]
 qdrant = ["qdrant-client>=1.17"]
 milvus = ["pymilvus>=3.0.2"]
 weaviate = ["weaviate-client>=4.24.0"]
-mcp = ["mcp>=2.3,<3"]
 observability = [
   "opentelemetry-sdk>=1.20",
   "opentelemetry-exporter-otlp>=1.20",
   "opentelemetry-instrumentation-asyncio",
   "openinference-instrumentation-langchain>=0.1.76,<0.2",
-]
-llm = [
-    # The generated client uses this runtime version. Update both together
-    # with make baml-gen when changing agrag/llm/baml_src/generators.baml.
-    "baml-py>=0.226.1,<0.227",
 ]
 extract = [
     "gliner2[local]",

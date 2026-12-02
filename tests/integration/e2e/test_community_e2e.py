@@ -25,6 +25,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.ingestion.community import required_member_ids
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
 from tests.integration._schema_fixtures import publish_fixture_schema
@@ -340,6 +341,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
             graph_store=store,
             embedder=embedder,
             extractor=_FakeWorksAtExtractor(person_label, org_label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with patch(
             "agrag.llm.baml_client.b.SummarizeCommunities",
@@ -454,7 +456,11 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
     extractor = _FakeWorksAtExtractor(person_label, org_label)
     store = build_test_store()
     graph = await Graph.open(
-        schema=schema, graph_store=store, embedder=embedder, extractor=extractor
+        schema=schema,
+        graph_store=store,
+        embedder=embedder,
+        extractor=extractor,
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
     try:
         # Unrelated residue: a connected star under other labels.

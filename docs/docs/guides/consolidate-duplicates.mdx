@@ -21,7 +21,7 @@ Run resolution over every entity in the graph, review the matches it finds, and 
 uv pip install "agentic-graphrag[neo4j,extract]"
 ```
 
-- Optional: an LLM for the last tier. Install the `llm` extra, and set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`. Without an LLM, that tier cannot decide any pair. Those pairs stay separate, the log shows one warning, and a later call can review them after you configure an LLM.
+- Optional: an LLM for the last tier. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`. Without an LLM, that tier cannot decide any pair. Those pairs stay separate, the log shows one warning, and a later call can review them after you configure an LLM.
 
 The resolution LLM tier runs whenever LLM settings exist. It does not depend on `EXTRACTION_MODE`. The mode only controls extraction, so `EXTRACTION_MODE=gliner` still sends ambiguous pairs to the LLM during resolution. Pass `max_llm_pairs=0` to `Graph(...)` to send no pairs to the LLM. Ambiguous pairs that would go to the LLM then stay undecided and count as `cap_truncated_pairs`. Automatic exact, fuzzy, embedding, and precluster merges still run at zero.
 
@@ -33,7 +33,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import GlinerExtractor, Graph
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
 
 DOCUMENTS = [
     "Charles Babbage designed the Analytical Engine in London.",
@@ -48,7 +48,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         for text in DOCUMENTS:
@@ -73,7 +73,7 @@ import asyncio
 from agrag.common.data_models import DEFAULT_SCHEMA
 from agrag.embedding import build_embedder
 from agrag.graphdb import build_graph_store
-from agrag.ingestion import GlinerExtractor, Graph
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
 
 
 async def main() -> None:
@@ -82,7 +82,7 @@ async def main() -> None:
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,
         embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
-        extractor=GlinerExtractor(),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
     )
     try:
         report = await graph.consolidate()

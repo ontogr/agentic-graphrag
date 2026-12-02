@@ -43,7 +43,8 @@ class GraphSlot:
             store: The connected store that the read tools share.
             embedder: Embeds chunks and entities during writes.
             vector_store: Optional external vector index.
-            extractor: The local extractor. None uses the default GLiNER model.
+            extractor: Local extractor for ``gliner`` and ``hybrid``. None uses
+                the default GLiNER model in those modes.
         """
         self._store = store
         self._embedder = embedder
@@ -148,7 +149,7 @@ class GraphSlot:
             embedder=self._embedder,
             vector_store=self._vector_store,
             extractor=self._extractor,
-            extraction_settings=ExtractionSettings(mode="gliner"),
+            extraction_settings=ExtractionSettings(client_work=True),
             max_llm_pairs=0,
         )
         with no_llm_descriptions():
@@ -173,7 +174,7 @@ class GraphSlot:
                 embedder=self._embedder,
                 vector_store=self._vector_store,
                 extractor=self._extractor,
-                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+                extraction_settings=ExtractionSettings(client_work=True),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
                 expect_fingerprint=expect_fingerprint,

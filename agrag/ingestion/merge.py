@@ -271,12 +271,10 @@ async def resolve_description(
                     request_timeout_ms=retry_obj.request_timeout_ms,
                 )
                 baml_options["client_registry"] = cast("ClientRegistry", registry)
-                try:
-                    from agrag.llm.baml_client import (  # noqa: PLC0415
-                        b as default_client,
-                    )
-                except ImportError as exc:
-                    raise ImportError("llm extra not installed") from exc
+                from agrag.llm.baml_client import (  # noqa: PLC0415
+                    b as default_client,
+                )
+
                 active_client = default_client
                 retry = retry_obj if retry_obj is not None else NO_RETRY
 

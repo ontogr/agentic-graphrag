@@ -10,7 +10,7 @@ class RetrievalSettings(BaseSettings):
     Attributes:
         rrf_k: The RRF constant controlling how much rank position
             matters.
-        cross_encoder_model: The sentence-transformers CrossEncoder model
+        cross_encoder_model: The FastEmbed cross-encoder model
             used for hybrid rerank. Env:
             RETRIEVAL_CROSS_ENCODER_MODEL.
         rerank_enabled: Whether hybrid search reorders its top hits with the
@@ -34,8 +34,8 @@ class RetrievalSettings(BaseSettings):
     )
 
     rrf_k: int = 60
-    cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    rerank_enabled: bool = True
+    cross_encoder_model: str = "awinml/ettin-reranker-17m-v1-ONNX"
+    rerank_enabled: bool = False
     rerank_candidates: int = Field(default=30, ge=1)
     rerank_timeout_seconds: float = Field(default=5.0, gt=0)
     hybrid_alpha: float = Field(default=0.5, ge=0, le=1)

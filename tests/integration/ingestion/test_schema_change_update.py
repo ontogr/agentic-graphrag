@@ -285,11 +285,13 @@ async def _open(
     extraction_settings: ExtractionSettings | None = None,
     replace_schema: bool = False,
     graph_store: GraphStore | None = None,
+    close_stores_on_error: bool = True,
 ) -> Graph:
     """Open a graph on this run's store with local-only extraction settings.
 
-    A failed open closes the store it was given, so a test that expects a
-    refusal passes its own store and keeps ``env.store`` usable.
+    A failed open closes the store it was given unless ``close_stores_on_error``
+    is false. A test that expects a refusal on the run's store passes false, so
+    ``env.store`` stays usable for cleanup.
     """
     settings = (
         extraction_settings
@@ -299,6 +301,7 @@ async def _open(
     return await Graph.open(
         schema=schema,
         graph_store=graph_store if graph_store is not None else env.store,
+        close_stores_on_error=close_stores_on_error,
         embedder=embedder,
         extractor=extractor,
         extraction_settings=settings,
@@ -476,7 +479,7 @@ class TestSchemaChangeUpdate:
                 _schema(env, with_place=False),
                 _KeywordExtractor(_people(env)),
                 _RecordingEmbedder(),
-                graph_store=build_test_store(),
+                close_stores_on_error=False,
             )
 
         assert any(env.place in change for change in caught.value.changes)
@@ -910,7 +913,7 @@ class TestSchemaChangeUpdate:
             schema,
             _KeywordExtractor(_people(env), confidence=0.5),
             _RecordingEmbedder(),
-            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            extraction_settings=ExtractionSettings(mode="hybrid", client_work=True),
         )
         await first.add(documents=[_document(key, text)])
         batch = await first.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
@@ -935,7 +938,7 @@ class TestSchemaChangeUpdate:
             _KeywordExtractor(_people(env), confidence=0.85),
             _RecordingEmbedder(),
             extraction_settings=ExtractionSettings(
-                mode="gliner", client_work=True, escalation_threshold=0.5
+                mode="hybrid", client_work=True, escalation_threshold=0.5
             ),
         )
         result = await second.update(key, text=text)

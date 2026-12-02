@@ -50,6 +50,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.retrieval import RetrievalSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -341,6 +342,7 @@ async def _seed_graph(*, one_add_call: bool) -> AsyncGenerator[dict, None]:
         graph_store=store,
         embedder=embedder,
         extractor=_TripleExtractor(labels),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
     all_labels = list(labels.values())
     project_id = f"e2e-{suffix}"

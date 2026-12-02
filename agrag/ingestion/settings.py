@@ -81,7 +81,7 @@ class ExtractionSettings(BaseSettings):
         protected_namespaces=(),
     )
 
-    mode: Literal["gliner", "hybrid", "llm"] = "hybrid"
+    mode: Literal["gliner", "hybrid", "llm"] = "llm"
     model_name: str = "fastino/gliner2.5-base-v1"
     dtype: Literal["fp32", "fp16", "bf16"] = "fp32"
     entity_threshold: _Score = 0.5
@@ -119,22 +119,18 @@ CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-1"
 
 
 def effective_mode(
-    settings: ExtractionSettings, llm_available: bool
+    settings: ExtractionSettings,
 ) -> Literal["gliner", "hybrid", "llm", "client"]:
     """Return the run mode for one extraction run.
 
-    Client work stays active whether or not a server LLM is configured, so the
-    graph never degrades it. Hybrid degrades to GLiNER when no LLM is available.
+    Client extraction is used for MCP language model modes.
 
     Args:
         settings: Settings for the run.
-        llm_available: Whether an LLM extractor can serve the run.
 
     Returns:
         The mode the run uses.
     """
-    if settings.client_work:
+    if settings.client_work and settings.mode != "gliner":
         return "client"
-    if settings.mode == "hybrid" and not llm_available:
-        return "gliner"
     return settings.mode

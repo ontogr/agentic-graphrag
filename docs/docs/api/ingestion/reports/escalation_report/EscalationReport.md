@@ -9,23 +9,17 @@ Bases: <code>BaseModel</code>
 
 How many chunks the LLM extractor read, and how many it left alone.
 
-The first extractor reads every chunk. A chunk is eligible for the LLM
-extractor when that first result is weak. The escalation budget then caps
-how many eligible chunks the LLM extractor reads, weakest first. All counts
-cover the chunks of one run. A run with several batches merges the batch
-reports.
+In hybrid mode the local extractor reads every chunk, and the budget caps
+how many eligible chunks the LLM reads. In llm mode the LLM reads every
+chunk. All counts cover one run, merging reports from its batches.
 
 **Attributes:**
 
-- [**mode**](#agrag-ingestion-reports-escalation_report-EscalationReport-mode) (<code>Literal['gliner', 'hybrid', 'llm', 'client']</code>) – The effective extraction mode of the run. A run with no LLM
-  extractor reports `gliner`.
+- [**mode**](#agrag-ingestion-reports-escalation_report-EscalationReport-mode) (<code>Literal['gliner', 'hybrid', 'llm', 'client']</code>) – The effective extraction mode of the run.
 - [**total**](#agrag-ingestion-reports-escalation_report-EscalationReport-total) (<code>int</code>) – The chunks that the run extracted from.
-- [**skipped_short**](#agrag-ingestion-reports-escalation_report-EscalationReport-skipped_short) (<code>int</code>) – In `llm` mode, the chunks under `min_escalation_words`
-  words that were not sent to the LLM extractor. Zero in other modes.
-- [**eligible**](#agrag-ingestion-reports-escalation_report-EscalationReport-eligible) (<code>int</code>) – The chunks whose first result was weak enough to escalate.
-  Zero in `llm` mode, which has no first result to judge.
-- [**escalated**](#agrag-ingestion-reports-escalation_report-EscalationReport-escalated) (<code>int</code>) – The chunks that the LLM extractor was called on. In `llm`
-  mode these are the chunks that were not skipped short.
+- [**eligible**](#agrag-ingestion-reports-escalation_report-EscalationReport-eligible) (<code>int</code>) – The chunks eligible for review. Zero in Python `llm` mode,
+  which has no local result to judge.
+- [**escalated**](#agrag-ingestion-reports-escalation_report-EscalationReport-escalated) (<code>int</code>) – The chunks that the LLM extractor was called on.
 - [**left_for_gliner**](#agrag-ingestion-reports-escalation_report-EscalationReport-left_for_gliner) (<code>int</code>) – The eligible chunks that kept the first result because
   the budget ran out.
 - [**lowest_score_left**](#agrag-ingestion-reports-escalation_report-EscalationReport-lowest_score_left) (<code>float | None</code>) – The lowest span score among the chunks counted in
@@ -118,12 +112,6 @@ mode: Literal['gliner', 'hybrid', 'llm', 'client'] = 'gliner'
 
 ```python
 primary_seconds: float = Field(default=0.0, ge=0.0)
-```
-
-## `skipped_short` \{#agrag-ingestion-reports-escalation_report-EscalationReport-skipped_short}
-
-```python
-skipped_short: int = Field(default=0, ge=0)
 ```
 
 ## `total` \{#agrag-ingestion-reports-escalation_report-EscalationReport-total}

@@ -271,7 +271,9 @@ class TestCandidatesE2E:
             graph_store=store,
             embedder=_ConstantEmbedder(),
             extractor=extractor,
-            extraction_settings=ExtractionSettings(candidates_enabled=True),
+            extraction_settings=ExtractionSettings(
+                mode="gliner", candidates_enabled=True
+            ),
         )
         env = _Env(run, store, graph, schema, extractor, person, organization, relation)
         try:
@@ -740,7 +742,9 @@ class TestCandidatesE2E:
             graph_store=env.store,
             embedder=_ConstantEmbedder(),
             extractor=env.extractor,
-            extraction_settings=ExtractionSettings(candidates_enabled=False),
+            extraction_settings=ExtractionSettings(
+                mode="gliner", candidates_enabled=False
+            ),
         )
         result = await graph.add(
             documents=[_document(env.key(), env.text("Alice works at Acme."))]
@@ -830,7 +834,9 @@ class TestCandidatesE2E:
             graph_store=env.store,
             embedder=_ConstantEmbedder(),
             extractor=env.extractor,
-            extraction_settings=ExtractionSettings(candidates_enabled=True),
+            extraction_settings=ExtractionSettings(
+                mode="gliner", candidates_enabled=True
+            ),
         )
         reopened = await read_stored_schema(env.store)
         assert reopened is not None
@@ -931,7 +937,9 @@ class TestCandidatesE2E:
             graph_store=env.store,
             embedder=_ConstantEmbedder(),
             extractor=env.extractor,
-            extraction_settings=ExtractionSettings(candidates_enabled=True),
+            extraction_settings=ExtractionSettings(
+                mode="gliner", candidates_enabled=True
+            ),
         )
         approval = await approve_candidates(
             env.store,

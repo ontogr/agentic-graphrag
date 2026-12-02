@@ -387,11 +387,7 @@ def format_escalation(
     if report.mode == "gliner":
         first = f"mode gliner | chunks {report.total:,}"
     elif report.mode == "llm":
-        first = (
-            f"mode llm | chunks {report.total:,} | "
-            f"skipped short {report.skipped_short:,} | "
-            f"escalated {report.escalated:,}"
-        )
+        first = f"mode llm | chunks {report.total:,} | escalated {report.escalated:,}"
     else:
         budget = (
             "all"

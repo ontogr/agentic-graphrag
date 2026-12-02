@@ -20,7 +20,4 @@ explicit `warm_up`.
 
 **Returns:**
 
-- <code>[CrossEncoderReranker](CrossEncoderReranker.md) | None</code> – A `CrossEncoderReranker` when rerank is enabled and
-- <code>[CrossEncoderReranker](CrossEncoderReranker.md) | None</code> – sentence-transformers is installed. `None` when rerank is
-- <code>[CrossEncoderReranker](CrossEncoderReranker.md) | None</code> – disabled, or when it is enabled but the `embed-local` extra is
-- <code>[CrossEncoderReranker](CrossEncoderReranker.md) | None</code> – missing (one warning is logged; hybrid search runs without rerank).
+- <code>[CrossEncoderReranker](CrossEncoderReranker.md) | None</code> – A `CrossEncoderReranker` when enabled, otherwise `None`.

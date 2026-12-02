@@ -21,7 +21,6 @@ from agrag.common.text import normalize_text as _normalize
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import (
     ExtractionLLMSettings,
-    ExtractorMissingExtraError,
     load_extraction_llm_settings,
 )
 from agrag.ingestion.resolve.candidate_source import CandidateSource
@@ -264,10 +263,6 @@ class LLMVerify(Comparator):
 
         Runs through compare_batch so the single-pair path shares the
         batch validation and fail-safe behavior.
-
-        Raises:
-            ExtractorMissingExtraError: The ``llm`` package extra is not
-                installed.
         """
         results, _ = await self.compare_batch_detailed([(0, 0, a, b)])
         return results[(0, 0)].verdict
@@ -407,8 +402,6 @@ class LLMVerify(Comparator):
                     tracer=self._tracer,
                     function="VerifyEntityMatches",
                 )
-            except ExtractorMissingExtraError:
-                raise
             except Exception as exc:  # noqa: BLE001
                 record_swallowed_exception(exc)
                 span.set_attribute("agrag.request_failed", True)
@@ -440,10 +433,8 @@ class LLMVerify(Comparator):
 
     def _default_client(self) -> object:
         """Return the default generated BAML client."""
-        try:
-            from agrag.llm.baml_client import b  # noqa: PLC0415
-        except ImportError as exc:
-            raise ExtractorMissingExtraError("LLMVerify", "llm") from exc
+        from agrag.llm.baml_client import b  # noqa: PLC0415
+
         return b
 
     def _load_settings(self) -> ExtractionLLMSettings | None:

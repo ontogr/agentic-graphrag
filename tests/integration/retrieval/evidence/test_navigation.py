@@ -40,6 +40,7 @@ from agrag.evidence import fetch_evidence, navigate_document_tree, search_eviden
 from agrag.evidence.ids import encode_evidence_id
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
@@ -214,6 +215,7 @@ async def nav_env() -> AsyncGenerator[NavEnv, None]:
         graph_store=store,
         embedder=BagOfWordsEmbedder(),
         extractor=NoEntityExtractor(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=_CHUNK_SIZE),
     )
     env = NavEnv(run=run, store=store, graph=graph)

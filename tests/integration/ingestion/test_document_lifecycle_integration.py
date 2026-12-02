@@ -307,6 +307,7 @@ class TestDocumentLifecycle:
             graph_store=store,
             embedder=_FixedEmbedder(),
             extractor=_KeywordExtractor(probe_name),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         key = f"lifecycle://{uuid4().hex}"
         text = "deleteprobe provenance stays after a soft delete. " * 60

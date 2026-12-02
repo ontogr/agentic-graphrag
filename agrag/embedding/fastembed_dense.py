@@ -1,8 +1,10 @@
 """Dense embedder backed by FastEmbed and ONNX Runtime."""
 
 import asyncio
+import os
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -17,18 +19,17 @@ GRANITE_MODEL = "ibm-granite/granite-embedding-small-english-r2"
 
 _GRANITE_ONNX_REPO = "onnx-community/granite-embedding-small-english-r2-ONNX"
 _GRANITE_DIMENSIONS = 384
+_GRANITE_FP16 = "agrag/granite-embedding-small-english-r2-fp16"
+_GRANITE_REVISION = "1dc7835ba0cb9c76a3618d0bf0c427c97671b3c8"
 _registration_lock = threading.Lock()
 
 
 def _register_granite(text_embedding: Any) -> None:
-    """Register the granite model with FastEmbed when the installed release lacks it.
+    """Register the fp16 granite model with FastEmbed.
 
     Args:
         text_embedding: The ``fastembed.TextEmbedding`` class.
     """
-    # FastEmbed added this model in qdrant/fastembed#702, after its 0.8.1 release.
-    # Until a release lists it, register the same ONNX export here. Delete this
-    # function and its call once the minimum fastembed version lists the model.
     from fastembed.common.model_description import (  # noqa: PLC0415
         ModelSource,
         PoolingType,
@@ -36,18 +37,18 @@ def _register_granite(text_embedding: Any) -> None:
 
     with _registration_lock:
         supported = {m["model"] for m in text_embedding.list_supported_models()}
-        if GRANITE_MODEL in supported:
+        if _GRANITE_FP16 in supported:
             return
         # The embedder applies ``EmbeddingSettings.normalize`` itself, so the model
         # returns raw CLS vectors, as FastEmbed's own entry does.
         text_embedding.add_custom_model(
-            model=GRANITE_MODEL,
+            model=_GRANITE_FP16,
             pooling=PoolingType.CLS,
             normalization=False,
             sources=ModelSource(hf=_GRANITE_ONNX_REPO),
             dim=_GRANITE_DIMENSIONS,
-            model_file="onnx/model.onnx",
-            additional_files=["onnx/model.onnx_data"],
+            model_file="onnx/model_fp16.onnx",
+            additional_files=["onnx/model_fp16.onnx_data"],
         )
 
 
@@ -117,7 +118,23 @@ class FastEmbedEmbedder(Embedder):
         from fastembed import TextEmbedding  # noqa: PLC0415
 
         if self._settings.model == GRANITE_MODEL:
+            from huggingface_hub import snapshot_download  # noqa: PLC0415
+
             _register_granite(TextEmbedding)
+            cache_root = Path(
+                self._settings.cache_folder
+                or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+                / "agrag"
+                / "models"
+            )
+            snapshot = snapshot_download(
+                _GRANITE_ONNX_REPO,
+                revision=_GRANITE_REVISION,
+                cache_dir=str(cache_root / "granite-fp16" / _GRANITE_REVISION),
+                allow_patterns=["*.json", "*.txt", "onnx/model_fp16.onnx*"],
+                token=False,
+            )
+            return TextEmbedding(model_name=_GRANITE_FP16, specific_model_path=snapshot)
         return TextEmbedding(
             model_name=self._settings.model, cache_dir=self._settings.cache_folder
         )

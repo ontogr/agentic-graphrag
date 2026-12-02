@@ -29,6 +29,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import Graph, _resolution_maintenance
 from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.canonical import dump_schema
 from tests.unit.ingestion._index_fake import NoIndexesMixin
 
@@ -227,6 +228,7 @@ def _graph(store: _ScriptedStore) -> Graph:
         graph_store=store,
         embedder=_OneHotEmbedder(),
         extractor=MagicMock(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
     )
 
 

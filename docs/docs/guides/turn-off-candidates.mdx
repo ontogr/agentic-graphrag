@@ -28,7 +28,7 @@ from agrag.ingestion import ExtractionSettings, Graph, GlinerExtractor
 
 async def main() -> None:
     graph_store = build_graph_store("neo4j")
-    settings = ExtractionSettings(candidates_enabled=False)
+    settings = ExtractionSettings(mode="gliner", candidates_enabled=False)
     graph = await Graph.open(
         schema=DEFAULT_SCHEMA,
         graph_store=graph_store,

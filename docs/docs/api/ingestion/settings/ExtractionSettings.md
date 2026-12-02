@@ -106,7 +106,7 @@ min_escalation_words: int = Field(default=8, ge=0)
 ## `mode` \{#agrag-ingestion-settings-ExtractionSettings-mode}
 
 ```python
-mode: Literal['gliner', 'hybrid', 'llm'] = 'hybrid'
+mode: Literal['gliner', 'hybrid', 'llm'] = 'llm'
 ```
 
 ## `model_config` \{#agrag-ingestion-settings-ExtractionSettings-model_config}

@@ -25,6 +25,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -131,6 +132,7 @@ class TestHasPartFiltering:
             graph_store=store,
             embedder=_FixedEmbedder(),
             extractor=_KeywordExtractor(probe_name),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         key = f"lifecycle://{uuid4().hex}"
         first_text = "filterprobe version one for loading checks. " * 60

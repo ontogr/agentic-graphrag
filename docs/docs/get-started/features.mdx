@@ -53,7 +53,7 @@ See [Ontologies](../concepts/ontologies.mdx), [Define a graph schema](../guides/
 
 <Diagram name="entity-extraction" ext="svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and results outside the schema become candidates that you review. Approval returns a schema patch." />
 
-- You choose the mode: `gliner` runs only the local model, `hybrid` (the default) adds LLM review, and `llm` sends chunks straight to the LLM.
+- You choose the mode: `gliner` runs only the local model, `hybrid` adds LLM review, and `llm` (the default) sends every chunk to the LLM.
 - A local model reads every chunk and finds entities and relations on your machine, so a graph can be built without an LLM key.
 - An LLM can read the passages that the local model is least sure about. You set how much of each batch it may read. Entity types with properties go to the LLM, which fills in the values.
 - The schema is part of the LLM prompt. BAML builds the allowed entity and relation labels from it, so the model can only return declared types, and validation removes anything else.
@@ -110,7 +110,7 @@ See [Ingestion](../concepts/ingestion.mdx) and [Update and delete documents](../
 
 ## Keep the graph and its indexes in one database
 
-- By default, the graph, its vector indexes, and its lexical indexes live in Neo4j or FalkorDB. You can instead keep vectors in one external store per graph: Qdrant, Milvus, or Weaviate. The graph database is always the source of truth. Both backends support ingestion, retrieval, conversation history, and decision traces. Compare their [search and transaction behavior](../concepts/graph-storage.mdx#choose-a-backend) and [configure either backend](../guides/configure-storage-backends.mdx).
+- Relate is the default graph store. It keeps the graph and its indexes in the project directory. Neo4j and FalkorDB are also supported. You can store vectors in Qdrant, Milvus, or Weaviate while keeping graph records and full-text indexes in the graph database. [Compare graph stores](../concepts/graph-storage.mdx#choose-a-backend).
 - Writes go out in batches, and each failed record is reported by its identifier.
 - Uniqueness constraints are created when a graph opens. Native vector indexes are created for graph-native placement, and lexical indexes are always created.
 - The embedder is checked against the existing vector indexes before anything is written, so a mismatch is caught early.

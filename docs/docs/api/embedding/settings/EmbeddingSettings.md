@@ -24,8 +24,9 @@ All fields accept overrides through environment variables with the
 - [**normalize**](#agrag-embedding-settings-EmbeddingSettings-normalize) (<code>bool</code>) – Whether to L2-normalize output vectors. Env: `EMBEDDING_NORMALIZE`.
 - [**batch_size**](#agrag-embedding-settings-EmbeddingSettings-batch_size) (<code>int</code>) – The number of texts encoded per model call. Env:
   `EMBEDDING_BATCH_SIZE`.
-- [**cache_folder**](#agrag-embedding-settings-EmbeddingSettings-cache_folder) (<code>str | None</code>) – Where the model files are cached. `None` uses the library
-  default. Env: `EMBEDDING_CACHE_FOLDER`.
+- [**cache_folder**](#agrag-embedding-settings-EmbeddingSettings-cache_folder) (<code>str | None</code>) – Where the model files are cached. For the default model,
+  `None` uses `$XDG_CACHE_HOME/agrag/models` or
+  `~/.cache/agrag/models`. Env: `EMBEDDING_CACHE_FOLDER`.
 
 ## `batch_size` \{#agrag-embedding-settings-EmbeddingSettings-batch_size}
 

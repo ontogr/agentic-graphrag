@@ -455,6 +455,5 @@ A class is public when its module name does not start with an underscore. `Cutov
 | `PatchNotAppliedError` | `ValueError` | The active schema does not contain every item of a candidate patch. Attribute: `missing`. |
 | `AgentMissingExtraError` | `Exception` | The agent extra is not installed, or agent tracing needs the observability extra. Attribute: `extra`. |
 | `UnsupportedAgentProviderError` | `Exception` | The configured model provider has no agent mapping. |
-| `McpServerMissingExtraError` | `Exception` | The MCP server is started without the `mcp` extra. Attribute: `extra`. |
 
 The `agrag` package defines no class whose name ends in `Exception`.
