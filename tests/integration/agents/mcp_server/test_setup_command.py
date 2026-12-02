@@ -30,7 +30,7 @@ _OTHER_CLAUDE_SERVER = {
 def _expected_install_arguments() -> list[str]:
     """Return the uv tool install arguments for the running package version."""
     version = importlib.metadata.version("agentic-graphrag")
-    return ["tool", "install", "--force", f"agentic-graphrag[mcp]=={version}"]
+    return ["tool", "install", "--force", f"agentic-graphrag=={version}"]
 
 
 @pytest.fixture

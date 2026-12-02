@@ -45,7 +45,7 @@ class TestPluginBundle:
         assert bundled == packaged
 
     def test_server_is_pinned_to_the_running_package_version(self) -> None:
-        """The plugin starts the MCP extra of this exact version with agrag-mcp."""
+        """The plugin starts this exact package version with agrag-mcp."""
         version = importlib.metadata.version("agentic-graphrag")
         servers = _load_json(_PLUGIN / ".mcp.json")["mcpServers"]
 
@@ -54,7 +54,7 @@ class TestPluginBundle:
                 "command": "uvx",
                 "args": [
                     "--from",
-                    f"agentic-graphrag[mcp]=={version}",
+                    f"agentic-graphrag=={version}",
                     "agrag-mcp",
                 ],
             }

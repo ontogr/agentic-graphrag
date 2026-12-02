@@ -1,7 +1,7 @@
 """Install the server as a uv tool and register it with a coding client.
 
-``setup codex`` and ``setup claude`` install the package with the ``mcp`` extra
-at the version of the running command. The client's own CLI then replaces the
+``setup codex`` and ``setup claude`` install the package at the version of the
+running command. The client's own CLI then replaces the
 ``agrag`` server entry with the absolute path of the installed binary, so
 desktop clients can start it without the shell's ``PATH``. Other servers and
 settings in the client configuration are left to that CLI.
@@ -9,7 +9,6 @@ settings in the client configuration are left to that CLI.
 
 import argparse
 import importlib.metadata
-import importlib.util
 import json
 import os
 import shutil
@@ -71,9 +70,7 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
         return 1
 
     version = importlib.metadata.version(PACKAGE_NAME)
-    installed = run(
-        ["uv", "tool", "install", "--force", f"{PACKAGE_NAME}[mcp]=={version}"]
-    )
+    installed = run(["uv", "tool", "install", "--force", f"{PACKAGE_NAME}=={version}"])
     if installed.returncode != 0:
         _report_failure("uv tool install", installed)
         return 1
@@ -131,14 +128,11 @@ def _server_command(run: CommandRunner) -> str:
 
 
 def _prepare_embedding_model() -> None:
-    """Prepare the embedding model when the readiness module is available.
+    """Download and verify the default embedding model before the first search."""
+    from agrag.embedding.readiness import prepare_embedding_model  # noqa: PLC0415
+    from agrag.embedding.settings import EmbeddingSettings  # noqa: PLC0415
 
-    The model loads on the first search when this step does nothing.
-    """
-    if importlib.util.find_spec("agrag.embedding.readiness") is None:
-        return
-    readiness = importlib.import_module("agrag.embedding.readiness")
-    readiness.prepare_embedding_model()
+    prepare_embedding_model(EmbeddingSettings())
 
 
 def _print_portable_configuration(command: str) -> None:
