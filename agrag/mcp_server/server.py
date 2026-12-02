@@ -8,7 +8,7 @@ gates.
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import anyio
@@ -25,7 +25,6 @@ from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     EvidenceSearchResult,
     EvidenceSearchStatus,
-    FetchOutcome,
     FetchResult,
     FetchStatus,
 )
@@ -33,7 +32,6 @@ from agrag.embedding.base import Embedder
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations as verify_citations
 from agrag.evidence import fetch_evidence, search_evidence
-from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
     CHECK_CITATIONS,
     DEFAULT_SEARCH_LIMIT,
@@ -47,7 +45,6 @@ from agrag.evidence.contract import (
 from agrag.evidence.rerank import CrossEncoderReranker
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreBusyError
-from agrag.history import ConversationHistory
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
 from agrag.mcp_server.client_work_tools import register_client_work_tools
@@ -62,6 +59,7 @@ from agrag.mcp_server.read_tools import (
     register_history_read_tools,
     register_resource_read_tools,
 )
+from agrag.mcp_server.sessions import SessionRegistry
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.mcp_server.skills_extension import SkillsExtension
 from agrag.mcp_server.write_tools import register_write_tools
@@ -83,40 +81,22 @@ _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 
 @dataclass
-class _Session:
-    """State that lives as long as the server process.
+class _ServerState:
+    """State that lives as long as the graph owner process.
 
     Attributes:
-        fetched_ids: Evidence ids that fetch returned in full. Citation checks
-            trace against this record. It is not persisted, so a restart clears
-            it.
-        fetched_evidence: Complete fetch outcomes used by history and decision
-            citation checks.
-        consulted_evidence: Text-bearing fetch outcomes used to track sources
-            read without making them citation-eligible.
-        confirmations: Unconsumed approvals for destructive calls, keyed by
-            token or call digest. They expire and do not survive a restart.
-        consumed_states: Digests of used approvals with their expiry times, so
-            they cannot be replayed before they expire.
         jobs: The manager for this server's long-running operations.
         task_group: The group that keeps jobs running after a client leaves.
         graph_busy: Startup error when another process has the graph open.
     """
 
-    fetched_ids: set[str] = field(default_factory=set)
-    fetched_evidence: dict[str, Any] = field(default_factory=dict)
-    consulted_evidence: dict[tuple[str, int | None], FetchOutcome] = field(
-        default_factory=dict
-    )
-    confirmations: dict[str, Any] = field(default_factory=dict)
-    consumed_states: dict[str, float] = field(default_factory=dict)
     jobs: JobManager | None = None
     task_group: Any = None
     graph_busy: str | None = None
 
 
 async def _report_busy_graph(
-    ctx: ServerRequestContext[_Session, Any], call_next: CallNext
+    ctx: ServerRequestContext[_ServerState, Any], call_next: CallNext
 ) -> HandlerResult:
     """Report a busy graph on tool calls while keeping discovery available."""
     busy = ctx.lifespan_context.graph_busy
@@ -132,10 +112,8 @@ def _store_lifespan(  # noqa: PLR0917
     embedder: Embedder,
     vector_store: VectorStore | None,
     reranker: CrossEncoderReranker | None,
-    scope: frozenset[str],
     jobs: JobManager,
-    writable: bool,
-) -> Callable[[MCPServer], AbstractAsyncContextManager[_Session]]:
+) -> Callable[[MCPServer], AbstractAsyncContextManager[_ServerState]]:
     """Return a lifespan that connects the store once per server process.
 
     Args:
@@ -145,17 +123,14 @@ def _store_lifespan(  # noqa: PLR0917
         vector_store: Optional external store whose placement is checked.
         reranker: Optional cross-encoder whose model is loaded here, so the
             first rerank call is not slow.
-        scope: Configured document scope. Unmatched entries are warned about
-            without stopping startup, because the store may still be empty.
         jobs: Manager whose background tasks keep running until shutdown.
-        writable: Whether startup may recover interrupted jobs.
 
     Returns:
         A lifespan factory for ``MCPServer``.
     """
 
     @asynccontextmanager
-    async def lifespan(_server: MCPServer) -> AsyncIterator[_Session]:
+    async def lifespan(_server: MCPServer) -> AsyncIterator[_ServerState]:
         try:
             await store.connect()
             await validate_placement(
@@ -168,22 +143,11 @@ def _store_lifespan(  # noqa: PLR0917
                 write=False,
             )
         except GraphStoreBusyError as exc:
-            yield _Session(graph_busy=str(exc))
+            yield _ServerState(graph_busy=str(exc))
             return
         except Exception:
             _LOGGER.exception("Could not validate the evidence store placement")
             raise
-        if scope:
-            try:
-                resolved = await resolve_document_scope(store, scope)
-            except Exception:
-                _LOGGER.exception("Could not resolve the document scope at startup")
-            else:
-                if resolved.unmatched:
-                    _LOGGER.warning(
-                        "Document scope matched no stored document: %s",
-                        ", ".join(resolved.unmatched),
-                    )
         if reranker is not None:
             try:
                 await reranker.warm_up()
@@ -192,12 +156,10 @@ def _store_lifespan(  # noqa: PLR0917
                     "The reranker model did not load; the first rerank call tries again"
                 )
         try:
-            if writable:
-                await jobs.mark_expired()
+            await jobs.mark_expired()
             async with anyio.create_task_group() as group:
                 jobs.task_group = group
-                session = _Session(jobs=jobs, task_group=group)
-                yield session
+                yield _ServerState(jobs=jobs, task_group=group)
         except Exception:
             _LOGGER.exception("Could not prepare MCP jobs")
             raise
@@ -209,34 +171,32 @@ def _register_history_tools(
     server: MCPServer,
     store: GraphStore,
     embedder: Embedder,
-    settings: McpServerSettings,
+    sessions: SessionRegistry,
     vector_store: VectorStore | None,
     *,
     retrieval_settings: RetrievalSettings,
-    timeout: float,
     jobs: JobManager,
-    attribution_history: ConversationHistory | None = None,
 ) -> None:
     """Register the read surface and the write surface for every client."""
     register_evidence_read_tools(
         server,
         store,
         embedder,
-        settings,
+        sessions,
         vector_store,
         retrieval_settings=retrieval_settings,
-        timeout=timeout,
-        attribution_history=attribution_history,
     )
-    register_history_read_tools(server, store, settings)
-    register_resource_read_tools(server, store, embedder, settings)
-    register_job_tools(server, jobs, settings)
+    register_history_read_tools(server, store, sessions)
+    register_resource_read_tools(server, store, embedder, sessions)
+    register_job_tools(server, jobs, sessions)
     register_write_tools(
         server,
         store,
-        settings,
-        fetched_evidence_for=lambda ctx: list(_session(ctx).fetched_evidence.values()),
-        consulted_for=lambda ctx: list(_session(ctx).consulted_evidence.values()),
+        sessions,
+        fetched_evidence_for=lambda ctx: list(
+            sessions.state(ctx).fetched_evidence.values()
+        ),
+        consulted_for=lambda ctx: list(sessions.state(ctx).consulted_evidence.values()),
     )
 
 
@@ -249,6 +209,8 @@ def build_server(  # noqa: PLR0915
     retrieval_settings: RetrievalSettings | None = None,
     reranker: CrossEncoderReranker | None = None,
     extractor: Extractor | None = None,
+    jobs: JobManager | None = None,
+    sessions: SessionRegistry | None = None,
 ) -> MCPServer:
     """Return the evidence MCP server with its read tools and, when enabled, writes.
 
@@ -257,12 +219,13 @@ def build_server(  # noqa: PLR0915
     caller owns the store and its connection pool.
 
     Args:
-        store: The graph store to read. Each read uses
-            ``settings.request_deadline_seconds`` as its timeout.
+        store: The graph store to read. Each read uses the request deadline of
+            the session that makes it as its timeout.
         embedder: Embeds queries for the semantic leg of a search. It is
             wrapped in a cache, so repeated queries embed once. A search in
             lexical mode does not call it.
-        settings: The trusted scope and the output limits.
+        settings: The scope, identity and output limits of sessions that do not
+            declare their own. Stdio and in-memory clients use these.
         vector_store: Optional external vector store. Its graph placement is
             checked when the server starts.
         retrieval_settings: Fusion and rerank configuration for the evidence
@@ -271,28 +234,19 @@ def build_server(  # noqa: PLR0915
             when the server starts. None runs hybrid search without rerank.
         extractor: Local extractor for ``gliner`` and ``hybrid``. None uses the
             default GLiNER model in those modes.
+        jobs: The job manager the caller observes. None creates one for the
+            server.
+        sessions: The registry of MCP sessions. None creates one that gives
+            every session ``settings``.
 
     Returns:
         A server ready for ``run()`` or for an in-memory client.
     """
-    scope = settings.scope
-    deadline = settings.request_deadline_seconds
     retrieval = retrieval_settings or RetrievalSettings()
     cached_embedder = CachedEmbedder(embedder)
-    jobs = JobManager(store, scope)
+    jobs = jobs or JobManager(store)
+    sessions = sessions or SessionRegistry(store, settings)
     graph_slot = GraphSlot(store, cached_embedder, vector_store, extractor)
-    attribution_history = (
-        ConversationHistory(
-            store,
-            project_id=settings.project_id,
-            agent_id=settings.agent_id,
-            scope=scope,
-        )
-        if settings.project_id.strip()
-        and settings.agent_id.strip()
-        and not settings.read_only
-        else None
-    )
 
     skills = load_packaged_skills()
     server = MCPServer(
@@ -305,9 +259,7 @@ def build_server(  # noqa: PLR0915
             cached_embedder,
             vector_store,
             reranker,
-            scope,
             jobs,
-            not settings.read_only,
         ),
     )
 
@@ -315,17 +267,15 @@ def build_server(  # noqa: PLR0915
         server,
         store,
         cached_embedder,
-        settings,
+        sessions,
         vector_store,
         retrieval_settings=retrieval,
-        timeout=deadline,
         jobs=jobs,
-        attribution_history=attribution_history,
     )
-    register_graph_write_tools(server, settings, graph_slot, jobs)
-    register_client_work_tools(server, settings, graph_slot, jobs)
-    register_graph_destructive_tools(server, store, settings, graph_slot, jobs)
-    register_guide_tool(server, skills, response_limit=settings.max_response_chars)
+    register_graph_write_tools(server, sessions, graph_slot, jobs)
+    register_client_work_tools(server, sessions, graph_slot, jobs)
+    register_graph_destructive_tools(server, store, sessions, graph_slot, jobs)
+    register_guide_tool(server, skills, sessions)
 
     @server.tool(
         name="search_evidence",
@@ -333,7 +283,7 @@ def build_server(  # noqa: PLR0915
         description=SEARCH_EVIDENCE,
     )
     async def search_evidence_tool(
-        ctx: Context[_Session, Any],
+        ctx: Context[Any, Any],
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
@@ -359,6 +309,8 @@ def build_server(  # noqa: PLR0915
                 query embedder does not match the stored vectors in semantic
                 mode.
         """
+        state = sessions.state(ctx)
+        settings = state.settings
         effective = min(limit, settings.max_hits)
         request_params = ctx.request_context.params or {}
         arguments = request_params.get("arguments") or {}
@@ -370,11 +322,11 @@ def build_server(  # noqa: PLR0915
                 query,
                 mode=mode,
                 limit=effective,
-                scope=scope,
+                scope=settings.scope,
                 vector_store=vector_store,
                 reranker=reranker,
                 settings=retrieval,
-                timeout=deadline,
+                timeout=settings.request_deadline_seconds,
             )
         except Exception:
             _LOGGER.exception("Evidence search failed")
@@ -411,7 +363,7 @@ def build_server(  # noqa: PLR0915
             }
         )
         await attribute_read(
-            attribution_history, task_name, delivered_document_keys(delivered)
+            state.attribution_history, task_name, delivered_document_keys(delivered)
         )
         return delivered
 
@@ -421,7 +373,7 @@ def build_server(  # noqa: PLR0915
         description=FETCH_EVIDENCE,
     )
     async def fetch_evidence_tool(
-        ctx: Context[_Session, Any],
+        ctx: Context[Any, Any],
         evidence_ids: EvidenceIds,
         max_chars: FetchMaxChars = None,
         task_name: str | None = None,
@@ -443,6 +395,8 @@ def build_server(  # noqa: PLR0915
         Raises:
             ToolError: More ids were passed than the configured maximum.
         """
+        state = sessions.state(ctx)
+        settings = state.settings
         _check_id_count(evidence_ids, settings.max_fetch_ids)
         cap = (
             min(max_chars, settings.max_fetch_chars)
@@ -452,9 +406,9 @@ def build_server(  # noqa: PLR0915
         result = await fetch_evidence(
             store,
             evidence_ids,
-            scope=scope,
+            scope=settings.scope,
             max_chars=cap,
-            timeout=deadline,
+            timeout=settings.request_deadline_seconds,
         )
         if result.outcomes and all(
             outcome.status is FetchStatus.FAILED for outcome in result.outcomes
@@ -465,29 +419,28 @@ def build_server(  # noqa: PLR0915
             lambda items: FetchResult(outcomes=items, truncated=True),
             settings.max_response_chars,
         )
-        session = _session(ctx)
-        session.fetched_evidence.update(
+        state.fetched_evidence.update(
             {
                 outcome.evidence_id: outcome
                 for outcome in kept
                 if outcome.status is FetchStatus.OK and not outcome.partial
             }
         )
-        session.consulted_evidence.update(
+        state.consulted_evidence.update(
             {
                 (outcome.evidence_id, outcome.observed_activation_seq): outcome
                 for outcome in kept
                 if outcome.text is not None
             }
         )
-        session.fetched_ids.update(
+        state.fetched_ids.update(
             outcome.evidence_id
             for outcome in kept
             if outcome.status is FetchStatus.OK and not outcome.partial
         )
         delivered = FetchResult(outcomes=kept, truncated=dropped)
         await attribute_read(
-            attribution_history, task_name, delivered_document_keys(delivered)
+            state.attribution_history, task_name, delivered_document_keys(delivered)
         )
         return delivered
 
@@ -496,7 +449,7 @@ def build_server(  # noqa: PLR0915
         description=CHECK_CITATIONS,
     )
     async def check_citations(
-        ctx: Context[_Session, Any],
+        ctx: Context[Any, Any],
         evidence_ids: EvidenceIds,
     ) -> CitationResult:
         """Return one verdict for each cited evidence id, in the order given.
@@ -512,10 +465,15 @@ def build_server(  # noqa: PLR0915
         Raises:
             ToolError: More ids were passed than the configured maximum.
         """
+        state = sessions.state(ctx)
+        settings = state.settings
         _check_id_count(evidence_ids, settings.max_fetch_ids)
-        session = _session(ctx)
         result = await verify_citations(
-            store, evidence_ids, session.fetched_ids, scope=scope, timeout=deadline
+            store,
+            evidence_ids,
+            state.fetched_ids,
+            scope=settings.scope,
+            timeout=settings.request_deadline_seconds,
         )
         kept, dropped = _drop_to_budget(
             result.checks,
@@ -525,11 +483,6 @@ def build_server(  # noqa: PLR0915
         return CitationResult(checks=kept, truncated=dropped)
 
     return server
-
-
-def _session(ctx: Context[_Session, Any]) -> _Session:
-    """Return the session state of the current server process."""
-    return ctx.request_context.lifespan_context
 
 
 def _check_id_count(evidence_ids: Sequence[str], maximum: int) -> None:

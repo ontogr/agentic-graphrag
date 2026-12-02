@@ -47,7 +47,7 @@ def _session() -> Any:
     return SimpleNamespace(confirmations={}, consumed_states={})
 
 
-def _context(session: Any) -> Any:
+def _context() -> Any:
     """Return a context whose client can answer form elicitation prompts."""
     capabilities = ClientCapabilities(
         elicitation=ElicitationCapability(form=FormElicitationCapability())
@@ -55,7 +55,6 @@ def _context(session: Any) -> Any:
     return SimpleNamespace(
         request_id="test-request",
         client_capabilities=capabilities,
-        request_context=SimpleNamespace(lifespan_context=session),
     )
 
 
@@ -86,7 +85,7 @@ class TestConfirmationStateLifetime:
         clock = _Clock()
         monkeypatch.setattr(confirm_module, "time", clock)
         session = _session()
-        ctx = _context(session)
+        ctx = _context()
         arguments = {"task_name": "one"}
 
         async def preview() -> tuple[str, str]:
@@ -95,6 +94,7 @@ class TestConfirmationStateLifetime:
         async def request_approval() -> None:
             await gate_confirmation(
                 ctx,
+                state=session,
                 operation=_OPERATION,
                 arguments=arguments,
                 scope=_SCOPE,
@@ -106,6 +106,7 @@ class TestConfirmationStateLifetime:
             return await run_destructive(
                 ctx,
                 _accepted(),
+                state=session,
                 operation=_OPERATION,
                 arguments=arguments,
                 scope=_SCOPE,
@@ -136,7 +137,7 @@ class TestConfirmationStateLifetime:
         clock = _Clock()
         monkeypatch.setattr(confirm_module, "time", clock)
         session = _session()
-        ctx = _context(session)
+        ctx = _context()
         count = confirm_module._MAX_CONSUMED_STATES + 5
 
         for index in range(count):
@@ -147,6 +148,7 @@ class TestConfirmationStateLifetime:
 
             await gate_confirmation(
                 ctx,
+                state=session,
                 operation=_OPERATION,
                 arguments=arguments,
                 scope=_SCOPE,
@@ -156,6 +158,7 @@ class TestConfirmationStateLifetime:
             await run_destructive(
                 ctx,
                 _accepted(),
+                state=session,
                 operation=_OPERATION,
                 arguments=arguments,
                 scope=_SCOPE,
@@ -179,8 +182,8 @@ class TestElicitationBinding:
     ) -> None:
         """Refuse an answer for a different request or call arguments."""
         session = _session()
-        first = _context(session)
-        second = _context(session)
+        first = _context()
+        second = _context()
         if not same_request:
             second.request_id = "another-request"
 
@@ -189,6 +192,7 @@ class TestElicitationBinding:
 
         await gate_confirmation(
             first,
+            state=session,
             operation=_OPERATION,
             arguments={"task_name": "one"},
             scope=_SCOPE,
@@ -200,6 +204,7 @@ class TestElicitationBinding:
             await run_destructive(
                 second,
                 _accepted(),
+                state=session,
                 operation=_OPERATION,
                 arguments=arguments,
                 scope=_SCOPE,

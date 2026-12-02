@@ -12,12 +12,12 @@ Durable state of one long-running MCP operation.
 **Attributes:**
 
 - [**cancellation_requested**](#agrag-common-data_models-mcp_job-McpJob-cancellation_requested) (<code>bool</code>) –
+- [**document_keys**](#agrag-common-data_models-mcp_job-McpJob-document_keys) (<code>list\[str\]</code>) –
 - [**error**](#agrag-common-data_models-mcp_job-McpJob-error) (<code>str | None</code>) –
 - [**id**](#agrag-common-data_models-mcp_job-McpJob-id) (<code>str</code>) –
 - [**kind**](#agrag-common-data_models-mcp_job-McpJob-kind) (<code>str</code>) –
 - [**lease_expires_at**](#agrag-common-data_models-mcp_job-McpJob-lease_expires_at) (<code>int</code>) –
 - [**model_config**](#agrag-common-data_models-mcp_job-McpJob-model_config) –
-- [**owner_scope**](#agrag-common-data_models-mcp_job-McpJob-owner_scope) (<code>str</code>) –
 - [**progress**](#agrag-common-data_models-mcp_job-McpJob-progress) (<code>str</code>) –
 - [**result**](#agrag-common-data_models-mcp_job-McpJob-result) (<code>dict\[str, Any\] | None</code>) –
 - [**state**](#agrag-common-data_models-mcp_job-McpJob-state) (<code>[McpJobState](McpJobState.md)</code>) –
@@ -26,6 +26,12 @@ Durable state of one long-running MCP operation.
 
 ```python
 cancellation_requested: bool = False
+```
+
+## `document_keys` \{#agrag-common-data_models-mcp_job-McpJob-document_keys}
+
+```python
+document_keys: list[str]
 ```
 
 ## `error` \{#agrag-common-data_models-mcp_job-McpJob-error}
@@ -56,12 +62,6 @@ lease_expires_at: int = Field(default=0, ge=0)
 
 ```python
 model_config = ConfigDict(frozen=True)
-```
-
-## `owner_scope` \{#agrag-common-data_models-mcp_job-McpJob-owner_scope}
-
-```python
-owner_scope: str
 ```
 
 ## `progress` \{#agrag-common-data_models-mcp_job-McpJob-progress}

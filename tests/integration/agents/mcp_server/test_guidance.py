@@ -16,6 +16,7 @@ import agrag.mcp_server
 from agrag.mcp_server.guidance import register_guide_tool
 from agrag.mcp_server.packaged_skills import load_packaged_skills
 from agrag.mcp_server.server import build_server
+from agrag.mcp_server.sessions import SessionRegistry
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -141,10 +142,14 @@ class TestGuideTool:
             == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_bytes()
         )
 
-    async def test_guide_does_not_advertise_an_unregistered_resource(self) -> None:
+    async def test_guide_does_not_advertise_an_unregistered_resource(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
         """Without served resources, an oversized guide names no resource URI."""
+        settings = McpServerSettings(_env_file=None, max_response_chars=100)
+        sessions = SessionRegistry(evidence_env.store, settings)
         server = MCPServer(name="guide-only")
-        register_guide_tool(server, load_packaged_skills(), response_limit=100)
+        register_guide_tool(server, load_packaged_skills(), sessions)
 
         async with Client(server) as client:
             result = await client.call_tool("guide", {"topic": "agrag-mcp"})

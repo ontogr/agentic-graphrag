@@ -61,6 +61,22 @@ For Milvus, install the `milvus` extra instead and set `MCP_VECTOR_STORE=milvus`
 
 The server loads the embedding model on the first semantic or hybrid search. Logs go to stderr, and stdout carries only protocol messages.
 
+## Share a graph between sessions
+
+Each `agrag-mcp` process forwards its client's session to a graph owner. The owner is a background process that holds the graph for one project. The first session for a graph starts the owner, and later sessions for the same graph attach to it. Two agent windows on one project can therefore search and write at the same time.
+
+What you see:
+
+- The first session takes longer to start while the owner opens the graph. Later sessions attach to the running owner.
+- Sessions share one graph and its stored state. Each session sees only the documents in its own scope, and only the jobs that name those documents. A job that names a document outside a session's scope is reported as not found there, and that session cannot cancel it.
+- Each session keeps its own document scope (`MCP_SCOPE_DOCUMENT_KEYS`), project and agent identity, read-only policy, output limits, and working directory. A relative file path resolves against the working directory of the session that asks for it.
+- The graph store, vector store, embedding model, reranker, and idle period come from the proxy that starts the owner. A session that attaches later cannot change them.
+- If the owner stops, the call that was running returns an error that starts with `result unknown`. The change may or may not have happened, so check the job or the document before you retry it. The next call starts a new owner.
+
+The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
+
+The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, `add_file` refuses every path, because Python does not expose the no-follow open flags that it needs. Use `add_document` with the text instead.
+
 ## Read evidence
 
 These tools work with only a document scope. Each tool reads the documents you listed in `MCP_SCOPE_DOCUMENT_KEYS`, and none of them can read more.

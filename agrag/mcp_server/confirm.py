@@ -29,6 +29,7 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel
 
 from agrag.mcp_server.results import bounded_result, bounded_value
+from agrag.mcp_server.sessions import SessionState
 
 
 CONFIRMATION_TTL_SECONDS = 600.0
@@ -67,11 +68,6 @@ class _Approval:
     expires_at: float
 
 
-def session_of(ctx: Context[Any, Any]) -> Any:
-    """Return the lifespan state of the current server process."""
-    return ctx.request_context.lifespan_context
-
-
 def supports_form_elicitation(ctx: Context[Any, Any]) -> bool:
     """Report whether the connected client declared form elicitation."""
     capabilities = ctx.client_capabilities
@@ -103,25 +99,25 @@ def digest_of(
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def _prune(session: Any) -> None:
+def _prune(state: SessionState) -> None:
     """Drop expired and excess approval records so memory stays bounded."""
     now = time.monotonic()
-    pending = session.confirmations
+    pending = state.confirmations
     for key in [key for key, value in pending.items() if value.expires_at <= now]:
         del pending[key]
     while len(pending) > _MAX_PENDING_CONFIRMATIONS:
         pending.pop(next(iter(pending)))
-    consumed = session.consumed_states
+    consumed = state.consumed_states
     for key in [key for key, expiry in consumed.items() if expiry <= now]:
         del consumed[key]
     while len(consumed) > _MAX_CONSUMED_STATES:
         consumed.pop(next(iter(consumed)))
 
 
-def _remember(session: Any, key: str, approval: _Approval) -> None:
+def _remember(state: SessionState, key: str, approval: _Approval) -> None:
     """Store an approval after pruning stale ones."""
-    _prune(session)
-    session.confirmations[key] = approval
+    _prune(state)
+    state.confirmations[key] = approval
 
 
 def _elicitation_key(ctx: Context[Any, Any]) -> str:
@@ -132,6 +128,7 @@ def _elicitation_key(ctx: Context[Any, Any]) -> str:
 async def gate_confirmation(
     ctx: Context[Any, Any],
     *,
+    state: SessionState,
     operation: str,
     arguments: Mapping[str, Any],
     scope: frozenset[str],
@@ -153,18 +150,17 @@ async def gate_confirmation(
         revision=revision,
         expires_at=time.monotonic() + CONFIRMATION_TTL_SECONDS,
     )
-    session = session_of(ctx)
     if supports_form_elicitation(ctx):
-        _remember(session, approval.digest, approval)
-        _remember(session, _elicitation_key(ctx), approval)
+        _remember(state, approval.digest, approval)
+        _remember(state, _elicitation_key(ctx), approval)
         return Elicit(
             f"{operation}\n\n{text}\n\nPreview revision: {approval.digest}\n\n"
             "Confirm this change?",
             ConfirmAction,
         )
     token = secrets.token_urlsafe(24)
-    _remember(session, token, approval)
-    _remember(session, approval.digest, approval)
+    _remember(state, token, approval)
+    _remember(state, approval.digest, approval)
     return PreviewOnly(token=token, preview=text)
 
 
@@ -172,6 +168,7 @@ async def run_destructive(
     ctx: Context[Any, Any],
     outcome: Any,
     *,
+    state: SessionState,
     operation: str,
     arguments: Mapping[str, Any],
     scope: frozenset[str],
@@ -190,21 +187,20 @@ async def run_destructive(
     """
     text, revision = await preview()
     digest = digest_of(operation, arguments, scope, revision)
-    session = session_of(ctx)
-    _prune(session)
+    _prune(state)
 
     if confirmation_token is not None:
-        approval = session.confirmations.get(confirmation_token)
+        approval = state.confirmations.get(confirmation_token)
         if (
             approval is None
             or approval.digest != digest
             or approval.expires_at <= time.monotonic()
         ):
             raise ToolError(_INVALID_CONFIRMATION)
-        del session.confirmations[confirmation_token]
-        session.confirmations.pop(approval.digest, None)
-        session.consumed_states[digest] = approval.expires_at
-        _prune(session)
+        del state.confirmations[confirmation_token]
+        state.confirmations.pop(approval.digest, None)
+        state.consumed_states[digest] = approval.expires_at
+        _prune(state)
         return await bounded_result(deadline, response_limit, apply(revision))
 
     if isinstance(outcome, (DeclinedElicitation, CancelledElicitation)):
@@ -225,22 +221,21 @@ async def run_destructive(
         and isinstance(outcome.data, ConfirmAction)
         and outcome.data.confirm
     ):
-        elicitation_key = _elicitation_key(ctx)
-        approval_key = elicitation_key
-        approval = session.confirmations.get(approval_key)
+        approval_key = _elicitation_key(ctx)
+        approval = state.confirmations.get(approval_key)
         if (
             approval is None
             or approval.digest != digest
             or approval.revision != revision
-            or digest in session.consumed_states
+            or digest in state.consumed_states
             or approval.expires_at <= time.monotonic()
         ):
             raise ToolError(_INVALID_CONFIRMATION)
-        del session.confirmations[approval_key]
-        if session.confirmations.get(digest) is approval:
-            del session.confirmations[digest]
-        session.consumed_states[digest] = approval.expires_at
-        _prune(session)
+        del state.confirmations[approval_key]
+        if state.confirmations.get(digest) is approval:
+            del state.confirmations[digest]
+        state.consumed_states[digest] = approval.expires_at
+        _prune(state)
         return await bounded_result(deadline, response_limit, apply(revision))
 
     return bounded_value(response_limit, {"operation": operation, "declined": True})

@@ -8,6 +8,7 @@ import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
@@ -22,7 +23,7 @@ from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.sessions import SessionRegistry
 from agrag.schema.errors import SchemaLoadError
 from agrag.schema.loader import load_schema
 
@@ -48,7 +49,7 @@ def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
 
 def register_graph_write_tools(  # noqa: PLR0915
     server: MCPServer,
-    settings: McpServerSettings,
+    sessions: SessionRegistry,
     slot: GraphSlot,
     jobs: JobManager,
 ) -> None:
@@ -56,12 +57,13 @@ def register_graph_write_tools(  # noqa: PLR0915
 
     Args:
         server: MCP server that receives the tools.
-        settings: Trusted read-only gate and scope.
+        sessions: Per-session read-only gate, scope and working directory.
         slot: The graph that writes go through.
         jobs: The manager that runs writes in the background.
     """
 
-    async def check_document_write(document_key: str) -> None:
+    async def check_document_write(ctx: Context[Any, Any], document_key: str) -> None:
+        settings = sessions.state(ctx).settings
         if settings.read_only:
             raise ToolError("the server is read-only")
         if not settings.allows_document(document_key):
@@ -69,7 +71,10 @@ def register_graph_write_tools(  # noqa: PLR0915
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
 
-    async def start_add(kind: str, document_key: str, text: str) -> CallToolResult:
+    async def start_add(
+        ctx: Context[Any, Any], kind: str, document_key: str, text: str
+    ) -> CallToolResult:
+        settings = sessions.state(ctx).settings
         options = ReadOptions()
         normalized, normalization = normalize_inline_text(text, options)
         document = build_prose_document(
@@ -93,7 +98,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             await slot.write(lambda graph: graph.add(documents=[document]))
             return {"document_key": document_key}
 
-        job = await jobs.start(kind, add)
+        job = await jobs.start(kind, add, document_keys=[document_key])
         return bounded_value(settings.max_response_chars, job)
 
     @server.tool(
@@ -104,12 +109,13 @@ def register_graph_write_tools(  # noqa: PLR0915
         ),
     )
     async def add_document(
+        ctx: Context[Any, Any],
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
     ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that adds or changes one text document."""
-        await check_document_write(document_key)
-        return await start_add("add_document", document_key, text)
+        await check_document_write(ctx, document_key)
+        return await start_add(ctx, "add_document", document_key, text)
 
     @server.tool(
         annotations=_WRITE,
@@ -120,15 +126,20 @@ def register_graph_write_tools(  # noqa: PLR0915
         ),
     )
     async def add_file(
+        ctx: Context[Any, Any],
         path: Annotated[str, Field(min_length=1, max_length=4096)],
     ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that adds the text of one file under a configured root."""
+        state = sessions.state(ctx)
+        settings = state.settings
         if settings.read_only:
             raise ToolError("the server is read-only")
-        document_key, text = await asyncio.to_thread(read_ingest_file, settings, path)
+        document_key, text = await asyncio.to_thread(
+            read_ingest_file, settings, path, cwd=state.cwd
+        )
         if not await slot.has_schema():
             raise ToolError(NO_SCHEMA_MESSAGE)
-        return await start_add("add_file", document_key, text)
+        return await start_add(ctx, "add_file", document_key, text)
 
     @server.tool(
         annotations=_WRITE,
@@ -138,12 +149,15 @@ def register_graph_write_tools(  # noqa: PLR0915
         ),
     )
     async def update_document(
+        ctx: Context[Any, Any],
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
         force: bool = False,
     ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that replaces the text of one stored document."""
-        await check_document_write(document_key)
+        state = sessions.state(ctx)
+        settings = state.settings
+        await check_document_write(ctx, document_key)
 
         async def update(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("updating document")
@@ -152,7 +166,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             )
             return {"document_key": document_key, "no_op": result.no_op}
 
-        job = await jobs.start("update_document", update)
+        job = await jobs.start("update_document", update, document_keys=[document_key])
         return bounded_value(settings.max_response_chars, job)
 
     @server.tool(
@@ -165,9 +179,12 @@ def register_graph_write_tools(  # noqa: PLR0915
         ),
     )
     async def apply_schema_additions(
+        ctx: Context[Any, Any],
         schema: _PRESETS | dict[str, Any],
     ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that installs a schema additively."""
+        state = sessions.state(ctx)
+        settings = state.settings
         if settings.read_only:
             raise ToolError("the server is read-only")
         if "*" not in settings.scope:
@@ -179,7 +196,9 @@ def register_graph_write_tools(  # noqa: PLR0915
             await slot.install(graph_schema)
             return {"schema": graph_schema.name, "version": graph_schema.version}
 
-        job = await jobs.start("apply_schema_additions", add_types)
+        job = await jobs.start(
+            "apply_schema_additions", add_types, document_keys=sorted(settings.scope)
+        )
         return bounded_value(settings.max_response_chars, job)
 
     @server.tool(
@@ -190,8 +209,12 @@ def register_graph_write_tools(  # noqa: PLR0915
             "vector store. Read the job with get_job."
         ),
     )
-    async def repair_vectors() -> Annotated[CallToolResult, McpJob]:
+    async def repair_vectors(
+        ctx: Context[Any, Any],
+    ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that restores missing vectors in every collection."""
+        state = sessions.state(ctx)
+        settings = state.settings
         if settings.read_only:
             raise ToolError("the server is read-only")
         if "*" not in settings.scope:
@@ -204,5 +227,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             result = await slot.write(lambda graph: graph.repair_vectors())
             return result.model_dump(mode="json")
 
-        job = await jobs.start("repair_vectors", repair)
+        job = await jobs.start(
+            "repair_vectors", repair, document_keys=sorted(settings.scope)
+        )
         return bounded_value(settings.max_response_chars, job)

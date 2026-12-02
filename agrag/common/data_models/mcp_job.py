@@ -27,7 +27,7 @@ class McpJob(BaseModel):
 
     id: str
     kind: str
-    owner_scope: str
+    document_keys: list[str]
     state: McpJobState
     progress: str = ""
     cancellation_requested: bool = False
