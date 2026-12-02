@@ -81,8 +81,6 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rapidfuzz" },
     { name = "relate-db" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "selectolax" },
 ]
 
@@ -109,6 +107,8 @@ eval = [
     { name = "openinference-instrumentation-langchain" },
     { name = "opentelemetry-sdk" },
     { name = "scikit-learn" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 extract = [
     { name = "gliner2", extra = ["local"] },
@@ -145,6 +145,8 @@ benchmarks = [
     { name = "huggingface-hub" },
     { name = "pyarrow" },
     { name = "rouge-score" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "tiktoken" },
 ]
 dev = [
@@ -214,7 +216,7 @@ requires-dist = [
     { name = "rdflib", marker = "extra == 'schema-formats'", specifier = ">=7.1" },
     { name = "relate-db", specifier = ">=1.5.0" },
     { name = "scikit-learn", marker = "extra == 'eval'", specifier = ">=1.5" },
-    { name = "scipy", specifier = ">=1.14" },
+    { name = "scipy", marker = "extra == 'eval'", specifier = ">=1.14" },
     { name = "selectolax", specifier = ">=0.3.21,<1" },
     { name = "sentence-transformers", marker = "extra == 'embed-local'", specifier = ">=5" },
     { name = "transformers", marker = "extra == 'extract'", specifier = "<4.56" },
@@ -227,6 +229,7 @@ benchmarks = [
     { name = "huggingface-hub", specifier = ">=0.30" },
     { name = "pyarrow", specifier = ">=15" },
     { name = "rouge-score", specifier = ">=0.1.2" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "tiktoken" },
 ]
 dev = [
