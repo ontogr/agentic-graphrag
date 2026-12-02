@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from agrag.mcp_server.install_skills import main as install_skills_main
 from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.setup_command import main as setup_main
 
 
 _EXIT_INVALID_SETTINGS = 2
@@ -20,10 +21,13 @@ def main() -> None:
     The command starts the project's graph owner when none runs, and then
     forwards this client's session to it. The ``install-skills`` command writes
     the guides into the project folders and exits without importing the MCP
-    server.
+    server. The ``setup`` command installs the server as a uv tool and registers
+    it with a coding client.
     """
     if sys.argv[1:2] == ["install-skills"]:
         raise SystemExit(install_skills_main(sys.argv[1:]))
+    if sys.argv[1:2] == ["setup"]:
+        raise SystemExit(setup_main(sys.argv[1:]))
 
     logging.basicConfig(
         stream=sys.stderr,

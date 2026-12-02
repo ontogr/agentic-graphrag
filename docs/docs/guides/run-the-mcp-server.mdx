@@ -75,7 +75,24 @@ What you see:
 
 The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
-The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, `add_file` refuses every path, because Python does not expose the no-follow open flags that it needs. Use `add_document` with the text instead.
+The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.
+
+## Set up Codex or Claude Code
+
+The setup command installs the server as a uv tool and registers it with the client's own command-line tool:
+
+```bash
+uvx agentic-graphrag setup codex
+uvx agentic-graphrag setup claude
+```
+
+Each command installs `agentic-graphrag` at the version that ran the command. It then adds an `agrag` server entry to the client configuration. For Claude Code the entry is user-wide. The command replaces only the `agrag` entry and leaves other servers alone, so running it again is safe. The client's command-line tool must be on your `PATH`. If it is not, the command prints the stdio entry to add by hand. The command also prints that entry for any other MCP client. The embedding model loads on the first semantic or hybrid search.
+
+## Use the Codex or Claude Code plugin
+
+The repository ships a plugin in `plugins/agentic-graphrag`. The plugin starts the server with `uvx`, pinned to the same package version, and it includes the workflow skills. In Claude Code, add the marketplace with `/plugin marketplace add ontogr/agentic-graphrag`, then install `agentic-graphrag`. Codex reads the marketplace in `.agents/plugins/marketplace.json` from the same repository.
+
+Use either the plugin or the setup command for a client, not both. The first start of the plugin downloads the package through `uvx`. If the client times out on that start, run the setup command once so the tool is already installed.
 
 ## Read evidence
 
@@ -162,7 +179,7 @@ The [Configuration reference](../reference/configuration.mdx#mcp-server) lists e
 
 A writable server can publish the first schema with `apply_schema_additions` and add or change documents with `add_document`, `update_document`, and `add_file`. Install the `extract` extra so the server can use the local GLiNER model. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
 
-`add_file` reads a UTF-8 file from the working directory or from a directory in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server opens each path beneath a matching root one component at a time. Parent paths, glob patterns, symbolic links, and files outside every root are refused.
+`add_file` reads a UTF-8 file from the working directory or from a directory in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server resolves each path to its real location, with symbolic links and junctions followed, and reads the file only when that location lies under a root. A symbolic link inside a root that points to a file inside a root is read. Glob patterns, paths that leave every root, and files outside every root are refused. The check runs when the call starts. On Windows, a link that is changed while the file is being read is not detected.
 
 The [tools reference](../reference/tools.mdx#graph-writes) lists the graph write tools.
 

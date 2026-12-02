@@ -36,15 +36,11 @@ _QUERY = "keep upload activity database"
 _WITHOUT_POSIX_FLAGS = """
 import asyncio
 import os
-from pathlib import Path
 from unittest.mock import MagicMock
-
-from mcp.server.mcpserver.exceptions import ToolError
 
 for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
     delattr(os, name)
 
-from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 
@@ -52,10 +48,29 @@ settings = McpServerSettings()
 server = build_server(MagicMock(), MagicMock(), settings)
 names = {tool.name for tool in asyncio.run(server.list_tools())}
 print("add_file listed", "add_file" in names)
+"""
+_WITHOUT_NO_FOLLOW_FLAGS = """
+import os
+
+for name in ("O_DIRECTORY", "O_NOFOLLOW"):
+    delattr(os, name)
+"""
+_REAL_PATH_RULE = """
+import sys
+from pathlib import Path
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from agrag.mcp_server.ingest_paths import read_ingest_file
+from agrag.mcp_server.settings import McpServerSettings
+
+settings = McpServerSettings()
+inside_link, outside_link = sys.argv[1], sys.argv[2]
+print("inside", read_ingest_file(settings, inside_link, cwd=Path.cwd())[1])
 try:
-    read_ingest_file(settings, "notes.txt", cwd=Path.cwd())
+    read_ingest_file(settings, outside_link, cwd=Path.cwd())
 except ToolError:
-    print("refused")
+    print("outside refused")
 """
 
 
@@ -227,13 +242,54 @@ class TestStdioRefusal:
         assert b"at least one document key" in completed.stderr
 
 
+class TestIngestRealPathRule:
+    """File ingestion follows symbolic links to their real location."""
+
+    @pytest.mark.parametrize(
+        "prelude",
+        [
+            pytest.param("", id="no-follow-open"),
+            pytest.param(_WITHOUT_NO_FOLLOW_FLAGS, id="real-path-only"),
+        ],
+    )
+    def test_link_inside_a_root_is_read_and_link_outside_is_refused(
+        self, tmp_path: Path, prelude: str
+    ) -> None:
+        """A link is read when its target is under a root, and refused otherwise."""
+        root = tmp_path / "roots"
+        root.mkdir()
+        target = root / "notes.txt"
+        target.write_text("Kept text.", encoding="utf-8")
+        (root / "alias.txt").symlink_to(target)
+        outside = tmp_path / "outside.txt"
+        outside.write_text("Outside text.", encoding="utf-8")
+        (root / "escape.txt").symlink_to(outside)
+
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                prelude + _REAL_PATH_RULE,
+                str(root / "alias.txt"),
+                str(root / "escape.txt"),
+            ],
+            env=_server_environment("*", {"MCP_INGEST_ROOTS": str(root)}),
+            cwd=os.getcwd(),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.splitlines() == ["inside Kept text.", "outside refused"]
+
+
 class TestPlatformWithoutPosixFlags:
     """The server starts where os.O_DIRECTORY and os.O_NOFOLLOW are missing."""
 
-    def test_server_imports_and_refuses_file_ingestion_without_the_flags(
-        self,
-    ) -> None:
-        """Import and list tools, and refuse file reads, without the POSIX flags."""
+    def test_server_imports_and_lists_tools_without_the_flags(self) -> None:
+        """Import the server and list its tools without the POSIX flags."""
         completed = subprocess.run(
             [sys.executable, "-c", _WITHOUT_POSIX_FLAGS],
             env=_server_environment("*", {}),
@@ -246,4 +302,3 @@ class TestPlatformWithoutPosixFlags:
 
         assert completed.returncode == 0, completed.stderr
         assert "add_file listed True" in completed.stdout
-        assert "refused" in completed.stdout

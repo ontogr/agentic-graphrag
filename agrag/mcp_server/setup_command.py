@@ -1,0 +1,134 @@
+"""Install the server as a uv tool and register it with a coding client.
+
+``setup codex`` and ``setup claude`` install the package with the ``mcp`` extra
+at the version of the running command. The client's own CLI then replaces the
+``agrag`` server entry. Other servers and settings in the client configuration
+are left to that CLI.
+"""
+
+import argparse
+import importlib.metadata
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+
+
+PACKAGE_NAME = "agentic-graphrag"
+SERVER_NAME = "agrag"
+SERVER_COMMAND = "agrag-mcp"
+CLIENTS: tuple[str, ...] = ("codex", "claude")
+
+CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+
+
+def main(argv: Sequence[str], *, run: CommandRunner | None = None) -> int:
+    """Parse ``setup <client>`` and run the setup for that client.
+
+    Args:
+        argv: Arguments starting with the ``setup`` command.
+        run: Runs one command and returns its result. Defaults to a subprocess
+            that captures output. Tests pass a runner that stays off the network.
+
+    Returns:
+        Zero after the tool is installed and the client registration succeeds.
+        One when a step fails or the client CLI is not on PATH.
+    """
+    parser = argparse.ArgumentParser(
+        description="Install the server and register it with a coding client."
+    )
+    parser.add_argument("command", choices=("setup",))
+    parser.add_argument("client", choices=CLIENTS)
+    arguments = parser.parse_args(argv)
+    return setup_client(arguments.client, run=run or _run_command)
+
+
+def setup_client(client: str, *, run: CommandRunner) -> int:
+    """Install the uv tool, prepare the model and register the server.
+
+    Args:
+        client: Name of the coding client, one of ``CLIENTS``.
+        run: Runs one command and returns its result.
+
+    Returns:
+        Zero on success, otherwise one.
+    """
+    client_cli = shutil.which(client)
+    if client_cli is None:
+        print(f"{client} is not on PATH; register the server by hand:", file=sys.stderr)
+        _print_portable_configuration()
+        return 1
+    if shutil.which("uv") is None:
+        print(
+            "uv is not on PATH; install uv first: https://docs.astral.sh/uv/",
+            file=sys.stderr,
+        )
+        return 1
+
+    version = importlib.metadata.version(PACKAGE_NAME)
+    installed = run(
+        ["uv", "tool", "install", "--force", f"{PACKAGE_NAME}[mcp]=={version}"]
+    )
+    if installed.returncode != 0:
+        _report_failure("uv tool install", installed)
+        return 1
+    print(f"installed {PACKAGE_NAME} {version} as a uv tool")
+
+    _prepare_embedding_model()
+
+    if client == "codex":
+        registered = run([client_cli, "mcp", "add", SERVER_NAME, "--", SERVER_COMMAND])
+    else:
+        # The Claude CLI refuses to add a name that already exists, so the entry
+        # is removed first. A missing entry makes remove fail, which is expected.
+        run([client_cli, "mcp", "remove", SERVER_NAME, "--scope", "user"])
+        registered = run(
+            [
+                client_cli,
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                SERVER_NAME,
+                "--",
+                SERVER_COMMAND,
+            ]
+        )
+    if registered.returncode != 0:
+        _report_failure(f"{client} mcp add", registered)
+        return 1
+    print(f"registered {SERVER_NAME} with {client}")
+    _print_portable_configuration()
+    return 0
+
+
+def _prepare_embedding_model() -> None:
+    """Prepare the embedding model when the readiness module is available.
+
+    The model loads on the first search when this step does nothing.
+    """
+    if importlib.util.find_spec("agrag.embedding.readiness") is None:
+        return
+    readiness = importlib.import_module("agrag.embedding.readiness")
+    readiness.prepare_embedding_model()
+
+
+def _print_portable_configuration() -> None:
+    """Print a stdio entry for clients that are configured by hand."""
+    entry = {"command": SERVER_COMMAND, "args": []}
+    print(json.dumps({"mcpServers": {SERVER_NAME: entry}}, indent=2))
+
+
+def _report_failure(step: str, result: subprocess.CompletedProcess[str]) -> None:
+    """Print the output of a failed step to stderr."""
+    output = (result.stderr or result.stdout).strip()
+    print(
+        f"{step} failed with exit code {result.returncode}: {output}", file=sys.stderr
+    )
+
+
+def _run_command(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run one command with its output captured."""
+    return subprocess.run(argv, capture_output=True, text=True, check=False)

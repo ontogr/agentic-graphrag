@@ -1,0 +1,14 @@
+{
+  "name": "agentic-graphrag",
+  "owner": {
+    "name": "Ontogr"
+  },
+  "plugins": [
+    {
+      "name": "agentic-graphrag",
+      "source": "./plugins/agentic-graphrag",
+      "description": "Add documents to a local graph, search cited evidence and record decisions. No database server is needed."
+    }
+  ],
+  "description": "Local graph retrieval for coding agents: cited evidence, decisions and documents."
+}

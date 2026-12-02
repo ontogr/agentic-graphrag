@@ -85,6 +85,7 @@ schema-formats = ["rdflib>=7.1"]
 
 [project.scripts]
 agrag-mcp = "agrag.mcp_server.__main__:main"
+agentic-graphrag = "agrag.mcp_server.__main__:main"
 
 [project.urls]
 Documentation = "https://ontogr.github.io/agentic-graphrag/"
