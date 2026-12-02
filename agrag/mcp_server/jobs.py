@@ -4,13 +4,16 @@ import asyncio
 import json
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Annotated, Any
 from uuid import uuid4
 
+import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
@@ -139,11 +142,43 @@ class JobManager:
         self._running = 0
         self._readiness = readiness
         self._queue_lock = asyncio.Lock()
+        self._draining = False
+        self._mutations = 0
+        self._in_job = ContextVar("agrag_running_job", default=False)
 
     @property
     def running_jobs(self) -> int:
         """Return the number of jobs whose operation is still running."""
         return self._running
+
+    @property
+    def draining(self) -> bool:
+        """Report whether an upgrade has closed write admission."""
+        return self._draining
+
+    @property
+    def active_writes(self) -> int:
+        """Return the number of admitted write requests and jobs still active."""
+        return self._mutations + self._running
+
+    def begin_drain(self) -> None:
+        """Refuse new writes and keep already admitted operations running."""
+        self._draining = True
+
+    def require_writes(self, *, allow_job: bool = False) -> None:
+        """Refuse a new mutation once the owner starts draining."""
+        if self._draining and not (allow_job and self._in_job.get()):
+            raise ToolError("the graph owner is restarting; retry")
+
+    @contextmanager
+    def mutation(self) -> Iterator[None]:
+        """Count a mutating request until its handler returns."""
+        self.require_writes()
+        self._mutations += 1
+        try:
+            yield
+        finally:
+            self._mutations -= 1
 
     async def mark_expired(self) -> None:
         """Mark jobs whose lease expired before they finished as interrupted."""
@@ -170,6 +205,8 @@ class JobManager:
     async def fail_waiting(self, error: str) -> None:
         """Fail waiting jobs when embeddings will stay unavailable on this owner."""
         async with self._queue_lock:
+            if self.draining:
+                return
             await self.store.execute_write(
                 mcp_job_fail_waiting_query(), {"error": error}
             )
@@ -187,7 +224,7 @@ class JobManager:
             job = await self._start("resume_document_runs", resume, ["*"], wait=True)
             if job.state is not McpJobState.DONE:
                 raise RuntimeError(job.error or f"document recovery {job.state}")
-        while True:
+        while not self.draining:
             async with self._queue_lock:
                 rows = await self.store.execute_read(mcp_job_first_waiting_query(), {})
                 if not rows:
@@ -238,6 +275,7 @@ class JobManager:
 
         A job the session may not see is left unchanged.
         """
+        self.require_writes()
         if await self.get(job_id, settings) is None:
             return False
         rows = await self.store.execute_write(mcp_job_cancel_query(), {"id": job_id})
@@ -260,8 +298,10 @@ class JobManager:
                 job names the scope entries of the session that started it.
             waiting: The durable inputs to save if the model is still preparing.
         """
+        self.require_writes()
         if self._readiness is not None:
             async with self._queue_lock:
+                self.require_writes()
                 if (error := self._readiness.embedding_error) is not None:
                     if waiting is not None and self._readiness.state in {
                         OwnerReadinessState.OPENING_STORE,
@@ -323,9 +363,15 @@ class JobManager:
         wait: bool = False,
     ) -> McpJob:
         """Claim a lease and run a new or waiting job."""
+        self.require_writes()
         if self.task_group is None:
             raise ToolError("the server cannot run jobs outside its lifespan")
-        lease = await self._claim(waiting_job_id)
+        self._running += 1
+        try:
+            lease = await self._claim(waiting_job_id)
+        except BaseException:
+            self._running -= 1
+            raise
         now = datetime.now(UTC)
         expires_at = lease_expiry_millis(now + timedelta(seconds=_LEASE_TTL_SECONDS))
         keys = sorted(set(document_keys))
@@ -350,15 +396,22 @@ class JobManager:
                         {"id": waiting_job_id, "lease_expires_at": expires_at},
                     )
                 )
-        except Exception:
-            await self._release(lease)
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                try:
+                    await self._release(lease)
+                finally:
+                    self._running -= 1
             raise
         handle = JobHandle(self, lease.job_id, lease)
         if wait:
             if promoted:
                 await self._run(handle, operation, lease)
             else:
-                await self._release(lease)
+                try:
+                    await self._release(lease)
+                finally:
+                    self._running -= 1
             job = await self.read(lease.job_id)
             if job is None:
                 raise RuntimeError(f"job {lease.job_id} is missing after dispatch")
@@ -418,8 +471,11 @@ class JobManager:
         the database. Such a write can still commit after the job is marked
         failed.
         """
-        self._running += 1
-        operation_task = asyncio.ensure_future(operation(handle))
+        token = self._in_job.set(True)
+        try:
+            operation_task = asyncio.ensure_future(operation(handle))
+        finally:
+            self._in_job.reset(token)
         renewal = asyncio.create_task(self._renew(lease))
         try:
             await asyncio.wait(
@@ -439,7 +495,9 @@ class JobManager:
             await self._finish(handle, McpJobState.CANCELLED, None)
         except asyncio.CancelledError:
             operation_task.cancel()
-            await self._finish(handle, McpJobState.INTERRUPTED, None)
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({operation_task})
+                await self._finish(handle, McpJobState.INTERRUPTED, None)
             raise
         except Exception as error:
             _LOGGER.exception("MCP job %s failed", handle.job_id)
@@ -449,7 +507,9 @@ class JobManager:
         finally:
             renewal.cancel()
             try:
-                await self._release(lease)
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait({renewal})
+                    await self._release(lease)
             finally:
                 self._running -= 1
 

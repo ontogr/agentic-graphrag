@@ -36,6 +36,8 @@ class GraphSlot:
         embedder: Embedder,
         vector_store: VectorStore | None,
         extractor: Extractor | None,
+        *,
+        before_write: Callable[[], None] | None = None,
     ) -> None:
         """Bind the slot to the store and the components a graph needs.
 
@@ -45,11 +47,13 @@ class GraphSlot:
             vector_store: Optional external vector index.
             extractor: Local extractor for ``gliner`` and ``hybrid``. None uses
                 the default GLiNER model in those modes.
+            before_write: Check whether a mutation may start on this owner.
         """
         self._store = store
         self._embedder = embedder
         self._vector_store = vector_store
         self._extractor = extractor
+        self._before_write = before_write
         self._graph: Graph | None = None
         self._fingerprint: str | None = None
         self._lock = asyncio.Lock()
@@ -80,6 +84,8 @@ class GraphSlot:
                 and replace_schema is false.
             StaleSchemaError: The stored schema is not the expected one.
         """
+        if self._before_write is not None:
+            self._before_write()
         async with self._lock:
             self._graph = await self._open(
                 schema,
@@ -106,6 +112,8 @@ class GraphSlot:
             StaleSchemaError: The stored schema changed under the cached graph.
                 The next write opens the stored schema again.
         """
+        if self._before_write is not None:
+            self._before_write()
         graph = await self.open()
         try:
             with no_llm_descriptions():

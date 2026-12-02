@@ -818,17 +818,25 @@ class TestOwnerHandover:
                 if boundary == "idle":
                     (tmp_path / "finish-idle").touch()
                     await anyio.sleep(0.15)
-                    assert (await client.call_tool("list_documents", {})).is_error is False
-                    assert _read_discovery(runtime)["generation"] == previous["generation"]
+                    assert (
+                        await client.call_tool("list_documents", {})
+                    ).is_error is False
+                    assert (
+                        _read_discovery(runtime)["generation"] == previous["generation"]
+                    )
                 else:
-                    assert _read_discovery(runtime)["generation"] != previous["generation"]
+                    assert (
+                        _read_discovery(runtime)["generation"] != previous["generation"]
+                    )
 
         async with anyio.create_task_group() as group:
             group.start_soon(attach)
             if boundary == "closing":
                 with anyio.fail_after(4):
                     while True:
-                        with file_lock(layout.startup_lock, blocking=False) as available:
+                        with file_lock(
+                            layout.startup_lock, blocking=False
+                        ) as available:
                             if not available:
                                 break
                         await anyio.sleep(0.02)
@@ -837,7 +845,7 @@ class TestOwnerHandover:
     async def test_upgrade_finishes_running_job_and_restarts_waiting_job(
         self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
     ) -> None:
-        """An upgrade waits for a running job but leaves waiting work to its successor."""
+        """An upgrade finishes the running job and hands off the waiting one."""
         environment, runtime = owned_graph
         old = _proxy_parameters(
             environment,
@@ -906,7 +914,9 @@ class TestOwnerHandover:
             previous = _read_discovery(runtime)
             with anyio.fail_after(8):
                 completed = await anyio.run_process(
-                    [older.command, *older.args], env=older.env, check=False,
+                    [older.command, *older.args],
+                    env=older.env,
+                    check=False,
                     stdin=subprocess.DEVNULL,
                 )
             assert completed.returncode != 0
