@@ -5,6 +5,7 @@ flag, the document scope, and the stored schema before the job starts.
 """
 
 import asyncio
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
@@ -16,6 +17,11 @@ from pydantic import Field
 from agrag.common.data_models.document import SourceFormat
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.mcp_job import McpJob
+from agrag.common.data_models.mcp_waiting_work import (
+    McpAddSnapshot,
+    McpSchemaAddition,
+    McpWaitingWork,
+)
 from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
@@ -23,7 +29,7 @@ from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
-from agrag.mcp_server.sessions import SessionRegistry
+from agrag.mcp_server.sessions import MCP_SESSION_HEADER, SessionRegistry
 from agrag.schema.errors import SchemaLoadError
 from agrag.schema.loader import load_schema
 
@@ -47,6 +53,40 @@ def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
         raise ToolError(str(error)) from None
 
 
+async def execute_graph_write(
+    slot: GraphSlot, work: McpWaitingWork, handle: JobHandle
+) -> dict[str, Any]:
+    """Run a schema addition or document add from its saved inputs."""
+    operation = work.operation
+    if isinstance(operation, McpSchemaAddition):
+        await handle.progress("adding schema types")
+        schema = operation.graph_schema
+        await slot.install(schema)
+        return {"schema": schema.name, "version": schema.version}
+
+    document_key = operation.document_key
+    options = ReadOptions()
+    normalized, normalization = normalize_inline_text(operation.text, options)
+    document = build_prose_document(
+        source=SourceRef(uri=document_key, extension=".txt"),
+        text=normalized,
+        encoding="utf-8",
+        source_format=SourceFormat.TXT,
+        loader_name="inline",
+        opts=options,
+        title=document_key,
+        sections=text_sections(normalized),
+    ).model_copy(
+        update={
+            "normalization": normalization,
+            "document_key": document_key,
+        }
+    )
+    await handle.progress("adding document")
+    await slot.write(lambda graph: graph.add(documents=[document]))
+    return {"document_key": document_key}
+
+
 def register_graph_write_tools(  # noqa: PLR0915
     server: MCPServer,
     sessions: SessionRegistry,
@@ -62,43 +102,39 @@ def register_graph_write_tools(  # noqa: PLR0915
         jobs: The manager that runs writes in the background.
     """
 
-    async def check_document_write(ctx: Context[Any, Any], document_key: str) -> None:
+    def check_document_write(ctx: Context[Any, Any], document_key: str) -> None:
+        """Check the caller's permission to write the document."""
         settings = sessions.state(ctx).settings
         if settings.read_only:
             raise ToolError("the server is read-only")
         if not settings.allows_document(document_key):
             raise ToolError("the document key is outside the configured scope")
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
 
-    async def start_add(
-        ctx: Context[Any, Any], kind: str, document_key: str, text: str
+    async def start_waitable(
+        ctx: Context[Any, Any], operation: McpAddSnapshot | McpSchemaAddition
     ) -> CallToolResult:
+        """Start a write now or save its inputs while the model is preparing."""
         settings = sessions.state(ctx).settings
-        options = ReadOptions()
-        normalized, normalization = normalize_inline_text(text, options)
-        document = build_prose_document(
-            source=SourceRef(uri=document_key, extension=".txt"),
-            text=normalized,
-            encoding="utf-8",
-            source_format=SourceFormat.TXT,
-            loader_name="inline",
-            opts=options,
-            title=document_key,
-            sections=text_sections(normalized),
-        ).model_copy(
-            update={
-                "normalization": normalization,
-                "document_key": document_key,
-            }
+        scope = sorted(settings.scope)
+        if isinstance(operation, McpAddSnapshot):
+            if not await slot.has_schema() and not await jobs.has_waiting_schema():
+                raise ToolError(NO_SCHEMA_MESSAGE)
+            keys = [operation.document_key]
+        else:
+            keys = scope
+        work = McpWaitingWork(
+            operation=operation,
+            scope=scope,
+            project_id=settings.project_id,
+            agent_id=settings.agent_id,
+            session_id=(ctx.headers or {}).get(MCP_SESSION_HEADER),
         )
-
-        async def add(handle: JobHandle) -> dict[str, Any]:
-            await handle.progress("adding document")
-            await slot.write(lambda graph: graph.add(documents=[document]))
-            return {"document_key": document_key}
-
-        job = await jobs.start(kind, add, document_keys=[document_key])
+        job = await jobs.start(
+            operation.kind,
+            partial(execute_graph_write, slot, work),
+            document_keys=keys,
+            waiting=work,
+        )
         return bounded_value(settings.max_response_chars, job)
 
     @server.tool(
@@ -114,8 +150,11 @@ def register_graph_write_tools(  # noqa: PLR0915
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
     ) -> Annotated[CallToolResult, McpJob]:
         """Start a job that adds or changes one text document."""
-        await check_document_write(ctx, document_key)
-        return await start_add(ctx, "add_document", document_key, text)
+        check_document_write(ctx, document_key)
+        return await start_waitable(
+            ctx,
+            McpAddSnapshot(kind="add_document", document_key=document_key, text=text),
+        )
 
     @server.tool(
         annotations=_WRITE,
@@ -137,9 +176,9 @@ def register_graph_write_tools(  # noqa: PLR0915
         document_key, text = await asyncio.to_thread(
             read_ingest_file, settings, path, cwd=state.cwd
         )
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
-        return await start_add(ctx, "add_file", document_key, text)
+        return await start_waitable(
+            ctx, McpAddSnapshot(kind="add_file", document_key=document_key, text=text)
+        )
 
     @server.tool(
         annotations=_WRITE,
@@ -157,7 +196,10 @@ def register_graph_write_tools(  # noqa: PLR0915
         """Start a job that replaces the text of one stored document."""
         state = sessions.state(ctx)
         settings = state.settings
-        await check_document_write(ctx, document_key)
+        check_document_write(ctx, document_key)
+        await jobs.reject_waiting_document(document_key)
+        if not await slot.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
 
         async def update(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("updating document")
@@ -189,17 +231,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             raise ToolError("the server is read-only")
         if "*" not in settings.scope:
             raise ToolError("the server scope must be '*' to change the schema")
-        graph_schema = _load(schema)
-
-        async def add_types(handle: JobHandle) -> dict[str, Any]:
-            await handle.progress("adding schema types")
-            await slot.install(graph_schema)
-            return {"schema": graph_schema.name, "version": graph_schema.version}
-
-        job = await jobs.start(
-            "apply_schema_additions", add_types, document_keys=sorted(settings.scope)
-        )
-        return bounded_value(settings.max_response_chars, job)
+        return await start_waitable(ctx, McpSchemaAddition(graph_schema=_load(schema)))
 
     @server.tool(
         annotations=_WRITE,

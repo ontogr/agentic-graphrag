@@ -31,7 +31,7 @@ from agrag.common.data_models.theme_search import ThemeEntity, ThemeHit, ThemeRe
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.community_read import community_candidates_query, theme_passages_query
 from agrag.cypher.schema import vector_index_name
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     chunk_location,
@@ -181,6 +181,8 @@ async def search_themes(  # noqa: PLR0911, PLR0912
             },
             timeout=timeout,
         )
+    except EmbeddingUnavailableError:
+        raise
     except Exception:
         _LOGGER.exception("Theme search read failed")
         return ThemeResult(
@@ -220,6 +222,8 @@ async def _semantic_failure(
             kind=VectorKind.COMMUNITY,
             timeout=timeout,
         )
+    except EmbeddingUnavailableError:
+        raise
     except Exception:
         _LOGGER.exception("The query embedder could not report its dimensions")
         return LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_FAILED_MESSAGE)

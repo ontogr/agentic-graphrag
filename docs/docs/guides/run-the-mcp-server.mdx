@@ -67,13 +67,32 @@ Each `agrag-mcp` process forwards its client's session to a graph owner. The own
 
 What you see:
 
-- The first session takes longer to start while the owner opens the graph. Later sessions attach to the running owner.
 - Sessions share one graph and its stored state. Each session sees only the documents in its own scope, and only the jobs that name those documents. A job that names a document outside a session's scope is reported as not found there, and that session cannot cancel it.
 - Each session keeps its own document scope (`MCP_SCOPE_DOCUMENT_KEYS`), project and agent identity, read-only policy, output limits, and working directory. A relative file path resolves against the working directory of the session that asks for it.
 - The graph store, vector store, embedding model, reranker, and idle period come from the proxy that starts the owner. A session that attaches later cannot change them.
 - If the owner stops, the call that was running returns an error that starts with `result unknown`. The change may or may not have happened, so check the job or the document before you retry it. The next call starts a new owner.
 
-The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
+The first session waits for the graph store to open. Once it opens, the client can list tools while the owner prepares the embedding model in the background. The first download can take several minutes.
+
+| Owner state | What the client can do |
+| --- | --- |
+| `starting`, `opening_store` | Wait for the connection to open. |
+| `model_preparing` | Run lexical searches, list documents, fetch evidence, read job status, or list pending work. Schema additions and document adds return a waiting job. Other operations that need embeddings report that the model is still preparing. |
+| `placement_mismatch` | Keep reading without embeddings. Embedding operations report why the model or vector store differs from the graph's recorded placement. |
+| `failed` | Keep reading without embeddings. Embedding operations report the preparation failure. A new owner tries again. |
+| `ready` | Use both lexical and embedding operations. The owner has resumed unfinished document runs and processed the waiting jobs in order. |
+
+While the model prepares, `apply_schema_additions`, `add_file`, and `add_document` return a durable job in the `waiting` state. An add requires a stored schema or an earlier waiting schema job. `add_file` checks and reads the file when you call it. The waiting job uses that copy even if the file changes or disappears. Waiting document snapshots are limited to 1,000,000 UTF-8 bytes per document and 5,000,000 bytes total. If the queue is full, retry after the model is ready.
+
+Use `get_job` to check a waiting job and `cancel_job` to stop it before it runs. Update and delete refuse a document that has a waiting job. If the owner restarts while a job is waiting, the replacement uses the same job ID. If preparation fails, the waiting jobs fail with its cause.
+
+When a session starts with a newer owner protocol, it asks the current owner to drain. During the drain, the owner refuses new mutations with `the graph owner is restarting; retry` and gives running operations up to 15 seconds to finish. The new owner starts after the old one releases the graph, then processes waiting jobs. Reconnect a session that was attached to the old owner before starting more writes.
+
+If your proxy reports that its protocol is older than the running owner's, upgrade the client install. The error also gives the process ID and discovery file if you need to stop the owner before reconnecting. An older owner that does not support draining also needs to be stopped before the session can start.
+
+If your MCP client supports form elicitation, it shows the owner's confirmation form for destructive tools. Approving the preview lets the call continue. Declining or cancelling leaves the graph unchanged. Clients without form elicitation receive a preview and a single-use confirmation token, which they can send with a second call to the same tool.
+
+The owner exits by itself after five minutes with no connected session and no running or waiting job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
 The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.
 

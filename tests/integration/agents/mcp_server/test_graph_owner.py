@@ -14,16 +14,31 @@ import sys
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import httpx
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.client.session import ClientRequestContext
+from mcp.types import ElicitRequestFormParams, ElicitRequestParams, ElicitResult
 
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
+from agrag.mcp_server.owner.layout import file_lock, owner_layout
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
-from tests.integration._backend import isolated_test_store, selected_backend
-from tests.integration.agents.mcp_server._graph_client import run_job, text_of
+from agrag.schema.loader import load_schema
+from tests.integration._backend import (
+    build_test_store,
+    isolated_test_store,
+    selected_backend,
+)
+from tests.integration.agents.mcp_server._graph_client import (
+    finish_job,
+    run_job,
+    text_of,
+)
+from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -143,6 +158,324 @@ class TestSharedOwner:
             _DOCUMENT_KEY
         ]
         assert found.structured_content["hits"]
+
+
+class TestOwnerReadiness:
+    """A cold embedding cache blocks embedding but leaves graph reads available."""
+
+    @pytest.fixture
+    async def seeded_graph(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> tuple[dict[str, str], Path, str]:
+        """Keep data and a finished job from an owner that has already exited."""
+        environment, runtime = owned_graph
+        async with Client(_proxy_parameters(environment, runtime)) as client:
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema["state"] == "done"
+            job = await run_job(
+                client,
+                "add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
+            )
+            assert job["state"] == "done"
+            os.kill(_read_discovery(runtime)["pid"], signal.SIGKILL)
+        return environment, runtime, job["id"]
+
+    async def test_lists_tools_and_reads_while_the_model_download_is_blocked(
+        self, seeded_graph: tuple[dict[str, str], Path, str], tmp_path: Path
+    ) -> None:
+        """The first listing arrives within five seconds of starting the proxy."""
+        environment, runtime, job_id = seeded_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_MODEL_DIR=str(model_dir)
+        )
+
+        started = time.monotonic()
+        async with Client(parameters) as client:
+            listing = await client.list_tools()
+            elapsed = time.monotonic() - started
+            assert "search_evidence" in {tool.name for tool in listing.tools}
+            assert elapsed < 5
+            with anyio.fail_after(3):
+                while not (model_dir / "downloading").exists():
+                    await anyio.sleep(0.02)
+
+            query = {"query": "lighthouse", "mode": "semantic"}
+            blocked = await client.call_tool("search_evidence", query)
+            assert blocked.is_error
+            assert "still preparing" in text_of(blocked)
+            lexical = await client.call_tool(
+                "search_evidence", {**query, "mode": "lexical"}
+            )
+            assert lexical.is_error is False, text_of(lexical)
+            hit = lexical.structured_content["hits"][0]
+            assert hit["document_key"] == _DOCUMENT_KEY
+            documents = await client.call_tool("list_documents", {})
+            assert documents.structured_content["result"][0]["document_key"] == (
+                _DOCUMENT_KEY
+            )
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            assert fetched.structured_content["outcomes"][0]["status"] == "ok"
+            job = await client.call_tool("get_job", {"job_id": job_id})
+            assert job.structured_content["state"] == "done"
+            pending = await client.call_tool(
+                "list_pending_work", {"kind": "extraction"}
+            )
+            assert pending.is_error is False, text_of(pending)
+
+            (model_dir / "release").touch()
+            with anyio.fail_after(3):
+                while (
+                    result := await client.call_tool("search_evidence", query)
+                ).is_error:
+                    assert "still preparing" in text_of(result)
+                    await anyio.sleep(0.02)
+
+        assert result.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
+
+    async def test_idle_owner_exits_while_the_download_is_blocked(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """An in-progress download does not keep an owner with no sessions alive."""
+        environment, runtime = owned_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(model_dir),
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+        )
+        async with Client(parameters) as client:
+            await client.list_tools()
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(3):
+                while not (model_dir / "downloading").exists():
+                    await anyio.sleep(0.02)
+
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        assert not (model_dir / "release").exists()
+        assert list(_discovery_files(runtime)) == []
+
+    @pytest.mark.parametrize(
+        ("mode", "cause"),
+        [
+            ("fail", "fixture transfer failed"),
+            ("timeout", "fixture transfer timed out"),
+        ],
+    )
+    async def test_model_failure_reports_the_last_cause_and_the_owner_exits(
+        self,
+        seeded_graph: tuple[dict[str, str], Path, str],
+        tmp_path: Path,
+        mode: str,
+        cause: str,
+    ) -> None:
+        """The failed owner reports three attempts and still exits when idle."""
+        environment, runtime, _ = seeded_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(model_dir),
+            AGRAG_TEST_MODEL_MODE=mode,
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+        )
+        async with Client(parameters) as client:
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(5):
+                while True:
+                    result = await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                    if "still preparing" not in text_of(result):
+                        break
+                    await anyio.sleep(0.02)
+
+            assert result.is_error
+            assert "failed after 3 attempts" in text_of(result)
+            assert cause in text_of(result)
+
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        assert list(_discovery_files(runtime)) == []
+
+
+class TestWaitingJobs:
+    """Cold owners save jobs that need embeddings and run them when ready."""
+
+    async def test_waiting_schema_and_file_run_in_order(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """The owner ingests the checked file snapshot after installing the schema."""
+        environment, runtime = owned_graph
+        source = tmp_path / "source.txt"
+        source.write_text(_DOCUMENT_TEXT, encoding="utf-8")
+        parameters = _proxy_parameters(
+            environment, runtime, cwd=tmp_path, AGRAG_TEST_MODEL_DIR=str(tmp_path)
+        )
+        async with Client(parameters) as client:
+            missing = await client.call_tool("add_file", {"path": source.name})
+            assert missing.is_error
+            assert "apply_schema_additions" in text_of(missing)
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            add = await client.call_tool("add_file", {"path": source.name})
+            job_id = add.structured_content["id"]
+            assert add.structured_content["state"] == "waiting"
+            for tool, args in [
+                ("update_document", {"text": "replacement"}),
+                ("delete_document", {}),
+                ("delete_document", {"purge": True}),
+            ]:
+                refused = await client.call_tool(
+                    tool, {"document_key": str(source.resolve()), **args}
+                )
+                assert refused.is_error
+                assert job_id in text_of(refused)
+            source.unlink()
+
+            (tmp_path / "release").touch()
+            with anyio.fail_after(6):
+                installed = await finish_job(client, schema.structured_content["id"])
+                assert installed["state"] == "done"
+                assert (await finish_job(client, job_id))["state"] == "done"
+            with anyio.fail_after(3):
+                while (
+                    found := await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                ).is_error:
+                    assert "still preparing" in text_of(found)
+                    await anyio.sleep(0.02)
+
+        assert found.structured_content["hits"][0]["document_key"] == str(source)
+
+    async def test_waiting_add_survives_owner_death(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """A replacement owner completes the original job ID."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_MODEL_DIR=str(tmp_path)
+        )
+        async with Client(parameters) as client:
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            add = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            assert add.structured_content["state"] == "waiting"
+            job_id = add.structured_content["id"]
+            owner = _read_discovery(runtime)
+            os.kill(owner["pid"], signal.SIGKILL)
+
+        async with Client(parameters) as client:
+            assert _read_discovery(runtime)["generation"] != owner["generation"]
+            waiting = await client.call_tool("get_job", {"job_id": job_id})
+            assert waiting.structured_content["state"] == "waiting"
+            (tmp_path / "release").touch()
+            with anyio.fail_after(6):
+                done = await finish_job(client, job_id)
+
+        assert done["state"] == "done"
+        assert done["id"] == job_id
+
+    async def test_cancel_and_failure_are_terminal_for_waiting_jobs(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """A cancelled job stays cancelled and a transfer failure fails other jobs."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+            AGRAG_TEST_MODEL_MODE="fail_on_release",
+        )
+        async with Client(parameters) as client:
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            oversized = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": "é" * 500_001}
+            )
+            assert oversized.is_error
+            assert "retry when the model is ready" in text_of(oversized)
+            add = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            job_id = add.structured_content["id"]
+            cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
+            assert cancelled.structured_content["cancellation_requested"] is True
+
+            (tmp_path / "release").touch()
+            with anyio.fail_after(5):
+                failed = await finish_job(client, schema.structured_content["id"])
+            add = await client.call_tool("get_job", {"job_id": job_id})
+
+        assert failed["state"] == "failed"
+        assert "failed after 3 attempts" in failed["error"]
+        assert "fixture transfer failed" in failed["error"]
+        assert add.structured_content["state"] == "cancelled"
+
+    async def test_owner_resumes_an_interrupted_run_without_an_mcp_call(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Starting the owner alone finishes an add interrupted after one chunk."""
+        environment, runtime = owned_graph
+        params = _proxy_parameters(environment, runtime, AGRAG_OWNER_IDLE_SECONDS="1")
+
+        async def read_status():
+            store = build_test_store()
+            try:
+                await store.connect()
+                graph = Graph(
+                    schema=load_schema("default"),
+                    graph_store=store,
+                    embedder=BagOfWordsEmbedder(),
+                    extraction_settings=ExtractionSettings(client_work=True),
+                )
+                return await graph.document_run_status("notes/recovery.txt")
+            finally:
+                await store.close()
+
+        with anyio.fail_after(15):
+            interrupted = await anyio.run_process(
+                [sys.executable, str(_ENTRY), "interrupt-run"],
+                env=params.env,
+                check=False,
+            )
+        assert interrupted.returncode == 23, interrupted.stderr
+        unfinished = await read_status()
+        assert unfinished is not None
+        assert unfinished.state == "running"
+        assert unfinished.chunks_done == 1
+        assert unfinished.chunks_left > 0
+
+        with anyio.fail_after(15):
+            await anyio.run_process(
+                [sys.executable, str(_ENTRY), "owner"],
+                env=params.env,
+            )
+        complete = await read_status()
+        assert complete is not None
+        assert complete.state == "complete"
+        assert complete.chunks_left == 0
 
 
 class TestSessionIsolation:
@@ -447,6 +780,318 @@ class TestOwnerLifetime:
 
         assert _pid_is_alive(pid)
         assert still_listed.tools
+
+
+class TestOwnerHandover:
+    """A proxy can attach across idle exit or replace an older owner."""
+
+    @pytest.mark.parametrize("boundary", ["idle", "closing"])
+    async def test_first_call_succeeds_at_the_idle_boundary(
+        self,
+        owned_graph: tuple[dict[str, str], Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        boundary: str,
+    ) -> None:
+        """Attach before the idle recheck or after discovery has been removed."""
+        environment, runtime = owned_graph
+        first = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+            AGRAG_TEST_IDLE_DIR=str(tmp_path),
+            AGRAG_TEST_IDLE_AT=boundary,
+        )
+        async with Client(first) as client:
+            assert (await client.list_tools()).tools
+            previous = _read_discovery(runtime)
+        with anyio.fail_after(4):
+            while not (tmp_path / "idle-boundary").exists():
+                await anyio.sleep(0.02)
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+        layout = owner_layout(Path(environment["AGRAG_GRAPH_DIR"]))
+        second = _proxy_parameters(environment, runtime)
+
+        async def attach() -> None:
+            async with Client(second) as client:
+                result = await client.call_tool("list_documents", {})
+                assert result.is_error is False, text_of(result)
+                if boundary == "idle":
+                    (tmp_path / "finish-idle").touch()
+                    await anyio.sleep(0.15)
+                    assert (
+                        await client.call_tool("list_documents", {})
+                    ).is_error is False
+                    assert (
+                        _read_discovery(runtime)["generation"] == previous["generation"]
+                    )
+                else:
+                    assert (
+                        _read_discovery(runtime)["generation"] != previous["generation"]
+                    )
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(attach)
+            if boundary == "closing":
+                with anyio.fail_after(4):
+                    while True:
+                        with file_lock(
+                            layout.startup_lock, blocking=False
+                        ) as available:
+                            if not available:
+                                break
+                        await anyio.sleep(0.02)
+                (tmp_path / "finish-idle").touch()
+
+    async def test_upgrade_finishes_running_job_and_restarts_waiting_job(
+        self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
+    ) -> None:
+        """An upgrade finishes the running job and hands off the waiting one."""
+        environment, runtime = owned_graph
+        old = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_PROXY_PROTOCOL="1",
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+            AGRAG_TEST_PAUSE_WRITE=str(tmp_path),
+        )
+        upgrade = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_PROXY_PROTOCOL="2",
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
+        )
+        async with Client(old) as client:
+            previous = _read_discovery(runtime)
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema.structured_content["state"] == "waiting"
+            queued = await client.call_tool(
+                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+            )
+            assert queued.structured_content["state"] == "waiting"
+            (tmp_path / "release").touch()
+            with anyio.fail_after(4):
+                while not (tmp_path / "writing").exists():
+                    await anyio.sleep(0.02)
+            schema_id = schema.structured_content["id"]
+            add_id = queued.structured_content["id"]
+            running = await client.call_tool("get_job", {"job_id": schema_id})
+            assert running.structured_content["state"] == "running"
+
+            async def replace() -> None:
+                async with Client(upgrade) as new:
+                    current = _read_discovery(runtime)
+                    assert current["generation"] != previous["generation"]
+                    assert current["protocol_version"] == 2
+                    assert (await finish_job(new, schema_id))["state"] == "done"
+                    assert (await finish_job(new, add_id))["state"] == "done"
+
+            with anyio.fail_after(15):
+                async with anyio.create_task_group() as group:
+                    group.start_soon(replace)
+                    while True:
+                        mutation = await client.call_tool(
+                            "cancel_job", {"job_id": "unknown"}
+                        )
+                        if mutation.is_error:
+                            break
+                        await anyio.sleep(0.02)
+                    assert "the graph owner is restarting; retry" in text_of(mutation)
+                    (tmp_path / "finish-write").touch()
+        with anyio.fail_after(3):
+            while _pid_is_alive(previous["pid"]):
+                await anyio.sleep(0.02)
+
+    async def test_older_proxy_refuses_to_replace_newer_owner(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """An older install reports how to reconnect and leaves the owner running."""
+        environment, runtime = owned_graph
+        newer = _proxy_parameters(environment, runtime, AGRAG_TEST_PROXY_PROTOCOL="2")
+        older = _proxy_parameters(environment, runtime, AGRAG_TEST_PROXY_PROTOCOL="1")
+        async with Client(newer) as client:
+            previous = _read_discovery(runtime)
+            with anyio.fail_after(8):
+                completed = await anyio.run_process(
+                    [older.command, *older.args],
+                    env=older.env,
+                    check=False,
+                    stdin=subprocess.DEVNULL,
+                )
+            assert completed.returncode != 0
+            assert b"older than the running owner" in completed.stderr
+            assert b"upgrade" in completed.stderr
+            assert (await client.list_tools()).tools
+            assert _read_discovery(runtime)["generation"] == previous["generation"]
+
+
+class TestOwnerElicitation:
+    """The owner asks the outer client to confirm destructive calls."""
+
+    async def test_two_proxies_relay_their_own_approvals(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Overlapping request IDs cannot apply one proxy's answer to the other."""
+        environment, runtime = owned_graph
+        params = _proxy_parameters(environment, runtime)
+        decline_key = "notes/decline.txt"
+        async with Client(params) as setup:
+            await self._seed_documents(setup, _DOCUMENT_KEY, decline_key)
+
+        received: dict[str, str] = {}
+        both_prompted = anyio.Event()
+
+        async def accept(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            received["accept"] = prompt.message
+            if len(received) == 2:
+                both_prompted.set()
+            await both_prompted.wait()
+            return ElicitResult(action="accept", content={"confirm": True})
+
+        async def decline(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            received["decline"] = prompt.message
+            if len(received) == 2:
+                both_prompted.set()
+            await both_prompted.wait()
+            return ElicitResult(action="decline")
+
+        async def apply(key: str, choice: Literal["accept", "decline"]) -> None:
+            async with Client(
+                params,
+                mode="legacy",
+                elicitation_callback=accept if choice == "accept" else decline,
+            ) as client:
+                result = await client.call_tool(
+                    "delete_document", {"document_key": key}
+                )
+                assert result.is_error is False, text_of(result)
+                if choice == "accept":
+                    assert (await finish_job(client, result.structured_content["id"]))[
+                        "state"
+                    ] == "done"
+                else:
+                    assert result.structured_content["declined"] is True
+
+        with anyio.fail_after(15):
+            async with anyio.create_task_group() as group:
+                group.start_soon(apply, _DOCUMENT_KEY, "accept")
+                group.start_soon(apply, decline_key, "decline")
+
+        assert _DOCUMENT_KEY in received["accept"]
+        assert decline_key in received["decline"]
+        async with Client(params) as client:
+            assert await self._visible_documents(client) == {decline_key}
+            preview = await client.call_tool(
+                "delete_document", {"document_key": decline_key}
+            )
+            token = preview.structured_content["confirmation_token"]
+            assert await self._visible_documents(client) == {decline_key}
+            deleted = await client.call_tool(
+                "delete_document",
+                {"document_key": decline_key, "confirmation_token": token},
+            )
+            assert (await finish_job(client, deleted.structured_content["id"]))[
+                "state"
+            ] == "done"
+            assert await self._visible_documents(client) == set()
+
+    async def test_cancelling_an_outer_call_cancels_its_form(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Cancellation ends the form and leaves the same proxy usable."""
+        environment, runtime = owned_graph
+        prompted = anyio.Event()
+        cancelled = anyio.Event()
+
+        async def hold(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            prompted.set()
+            try:
+                await anyio.sleep_forever()
+            finally:
+                cancelled.set()
+            return ElicitResult(action="cancel")
+
+        async with Client(
+            _proxy_parameters(environment, runtime),
+            mode="legacy",
+            elicitation_callback=hold,
+        ) as client:
+            await self._seed_documents(client, _DOCUMENT_KEY)
+            request = anyio.CancelScope()
+
+            async def remove() -> None:
+                with request:
+                    await client.call_tool(
+                        "delete_document", {"document_key": _DOCUMENT_KEY}
+                    )
+
+            with anyio.fail_after(5):
+                async with anyio.create_task_group() as group:
+                    group.start_soon(remove)
+                    await prompted.wait()
+                    assert (await client.list_tools()).tools
+                    request.cancel()
+                    await cancelled.wait()
+                assert await self._visible_documents(client) == {_DOCUMENT_KEY}
+
+    async def test_modern_client_answers_the_forwarded_form(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """A client using input responses can approve the same destructive tool."""
+        environment, runtime = owned_graph
+        prompts: list[str] = []
+
+        async def accept(
+            _context: ClientRequestContext, prompt: ElicitRequestParams
+        ) -> ElicitResult:
+            assert isinstance(prompt, ElicitRequestFormParams)
+            prompts.append(prompt.message)
+            return ElicitResult(action="accept", content={"confirm": True})
+
+        async with Client(
+            _proxy_parameters(environment, runtime), elicitation_callback=accept
+        ) as client:
+            await self._seed_documents(client, _DOCUMENT_KEY)
+            applied = await client.call_tool(
+                "delete_document", {"document_key": _DOCUMENT_KEY}
+            )
+            assert applied.is_error is False, text_of(applied)
+            assert (await finish_job(client, applied.structured_content["id"]))[
+                "state"
+            ] == "done"
+            assert await self._visible_documents(client) == set()
+        assert len(prompts) == 1
+        assert _DOCUMENT_KEY in prompts[0]
+
+    async def _seed_documents(self, client: Client, *keys: str) -> None:
+        """Add documents with deterministic contents through the owner."""
+        schema = await run_job(client, "apply_schema_additions", {"schema": "default"})
+        assert schema["state"] == "done"
+        for key in keys:
+            added = await run_job(
+                client, "add_document", {"document_key": key, "text": _DOCUMENT_TEXT}
+            )
+            assert added["state"] == "done"
+
+    async def _visible_documents(self, client: Client) -> set[str]:
+        """Return keys still searchable after confirmation."""
+        result = await client.call_tool(
+            "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+        )
+        assert result.is_error is False, text_of(result)
+        return {hit["document_key"] for hit in result.structured_content["hits"]}
 
 
 class TestStdioRefusal:

@@ -10,20 +10,79 @@ from agrag.cypher._job_fence import job_lock_clause
 MCP_GRAPH_SCOPE_KEY = "__mcp_graph_scope__"
 
 
-def mcp_job_upsert_query() -> str:
+def mcp_job_upsert_query(*, waiting: bool = False) -> str:
     """Build Cypher creating one job record under the caller's lease token.
 
     Returns:
         Parameterized Cypher expecting ``$id``, ``$kind``, ``$document_keys``,
-        ``$state``, ``$lease_expires_at`` and ``$created_at``.
+        ``$state``, ``$lease_expires_at`` and ``$created_at``. Waiting jobs
+        also supply ``$waiting_work`` and ``$snapshot_bytes``.
     """
+    payload = (
+        ", job.waiting_work = $waiting_work, job.snapshot_bytes = $snapshot_bytes"
+        if waiting
+        else ""
+    )
     return (
         f"MERGE (job:{MCP_JOB_LABEL} {{id: $id}}) "
         "ON CREATE SET job.kind = $kind, job.document_keys = $document_keys, "
         "job.state = $state, job.progress = '', "
         "job.cancellation_requested = false, job.lease_expires_at = $lease_expires_at, "
-        "job.created_at = $created_at "
+        f"job.created_at = $created_at{payload} "
         "RETURN job.id AS id"
+    )
+
+
+def mcp_job_waiting_summary_query() -> str:
+    """Build Cypher counting waiting jobs and their document snapshot bytes."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
+        "RETURN count(job) AS count, coalesce(sum(job.snapshot_bytes), 0) AS bytes"
+    )
+
+
+def mcp_job_first_waiting_query() -> str:
+    """Build Cypher reading the next waiting job in creation order."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
+        "RETURN job.id AS id, job.kind AS kind, job.waiting_work AS waiting_work "
+        "ORDER BY job.created_at, job.id LIMIT 1"
+    )
+
+
+def mcp_job_waiting_schema_query() -> str:
+    """Build Cypher finding a queued schema before its installation finishes."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL}) "
+        "WHERE job.kind = 'apply_schema_additions' AND job.waiting_work IS NOT NULL "
+        "AND job.state IN ['waiting', 'pending', 'running'] "
+        "RETURN job.id AS id LIMIT 1"
+    )
+
+
+def mcp_job_waiting_document_query() -> str:
+    """Build Cypher finding a waiting job for a single document key."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
+        "AND job.document_keys = $document_keys RETURN job.id AS id LIMIT 1"
+    )
+
+
+def mcp_job_promote_query() -> str:
+    """Build Cypher assigning a waiting job its newly acquired lease deadline."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) WHERE job.state = 'waiting' "
+        "SET job.state = 'pending', job.lease_expires_at = $lease_expires_at "
+        "RETURN job.id AS id"
+    )
+
+
+def mcp_job_fail_waiting_query() -> str:
+    """Build Cypher failing all waiting jobs and discarding their snapshots."""
+    return (
+        f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
+        "SET job.state = 'failed', job.error = $error, "
+        "job.waiting_work = null, job.snapshot_bytes = null"
     )
 
 
@@ -51,11 +110,17 @@ def mcp_job_progress_query() -> str:
 
 
 def mcp_job_cancel_query() -> str:
-    """Build Cypher requesting cancellation for a running or pending job."""
+    """Build Cypher cancelling a waiting job or requesting it stop at a safe point."""
     return (
         f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
-        "WHERE job.state IN ['pending', 'running'] "
-        "SET job.cancellation_requested = true "
+        "WHERE job.state IN ['waiting', 'pending', 'running'] "
+        "SET job.waiting_work = CASE WHEN job.state = 'waiting' THEN null "
+        "ELSE job.waiting_work END, "
+        "job.snapshot_bytes = CASE WHEN job.state = 'waiting' THEN null "
+        "ELSE job.snapshot_bytes END, "
+        "job.state = CASE WHEN job.state = 'waiting' THEN 'cancelled' "
+        "ELSE job.state END, "
+        "job.cancellation_requested = true "
         "RETURN job.id AS id"
     )
 
@@ -69,7 +134,7 @@ def mcp_job_finish_query() -> str:
         f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
         "SET job.state = $state, job.result = $result, job.error = $error, "
-        "job.progress = '' "
+        "job.progress = '', job.waiting_work = null, job.snapshot_bytes = null "
         "RETURN job.id AS id"
     )
 
@@ -82,7 +147,8 @@ def mcp_job_fail_lost_lease_query() -> str:
     return (
         f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
-        "SET job.state = 'failed', job.error = $error, job.progress = '' "
+        "SET job.state = 'failed', job.error = $error, job.progress = '', "
+        "job.waiting_work = null, job.snapshot_bytes = null "
         "RETURN job.id AS id"
     )
 
@@ -140,7 +206,8 @@ def mcp_job_mark_expired_query() -> str:
         f"MATCH (job:{MCP_JOB_LABEL}) "
         "WHERE job.state IN ['pending', 'running'] "
         "AND coalesce(job.lease_expires_at, 0) < timestamp() "
-        "SET job.state = 'interrupted', job.progress = '' "
+        "SET job.state = 'interrupted', job.progress = '', "
+        "job.waiting_work = null, job.snapshot_bytes = null "
         "RETURN job.id AS id"
     )
 

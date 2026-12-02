@@ -55,6 +55,7 @@ def _context() -> Any:
     return SimpleNamespace(
         request_id="test-request",
         client_capabilities=capabilities,
+        request_context=SimpleNamespace(meta=None),
     )
 
 

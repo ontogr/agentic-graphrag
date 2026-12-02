@@ -45,7 +45,7 @@ from agrag.common.data_models.task import (
 from agrag.common.data_models.theme_search import ThemeResult
 from agrag.cypher.documents import document_list_query
 from agrag.cypher.evidence import entity_mentions_query
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence import (
     entity_search as entity_search_evidence,
 )
@@ -910,7 +910,11 @@ async def _schema_aware(operation: Any) -> Any:
     """
     try:
         return await operation
-    except (UnknownSchemaNameError, StoredSchemaMissingError) as exc:
+    except (
+        EmbeddingUnavailableError,
+        UnknownSchemaNameError,
+        StoredSchemaMissingError,
+    ) as exc:
         raise ToolError(str(exc)) from None
 
 
