@@ -90,6 +90,12 @@ class PendingWorkBatch(BaseModel):
     items: list[PendingWorkItem] = Field(default_factory=list)
 
 
+RESULT_ENVELOPE_INSTRUCTION = (
+    "Submit one result per item as {item_id, content_version, output}. Copy "
+    "item_id and content_version from the item, and put the answer in output."
+)
+
+
 class WorkResult(BaseModel):
     """A client's result for one pending item.
 
