@@ -204,7 +204,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
             return await slot.write(write)
 
-        return await jobs.start(kind, run, document_keys=document_keys)
+        job = await jobs.start(kind, run, document_keys=document_keys)
+        return await jobs.reply(job)
 
     async def match_preview(ctx: Context[Any, Any], match_id: UUID) -> tuple[str, str]:
         """Describe one match and bind approval to its endpoints."""
@@ -426,9 +427,10 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
                 return await verified_write(preview, revision, delete)
 
-            return await jobs.start(
+            job = await jobs.start(
                 "delete_document", remove, document_keys=[document_key]
             )
+            return await jobs.reply(job)
 
         return await run_destructive(
             ctx,
@@ -497,9 +499,10 @@ def register_graph_destructive_tools(  # noqa: PLR0915
                 )
                 return {"schema": graph_schema.name, "version": graph_schema.version}
 
-            return await jobs.start(
+            job = await jobs.start(
                 "replace_schema", publish, document_keys=sorted(settings.scope)
             )
+            return await jobs.reply(job)
 
         return await run_destructive(
             ctx,

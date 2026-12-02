@@ -15,7 +15,7 @@ from agrag.common.data_models.client_work import (
     WorkResult,
     WorkResultError,
 )
-from agrag.common.data_models.mcp_job import McpJob
+from agrag.common.data_models.mcp_job import McpJobReply
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
@@ -119,7 +119,7 @@ def register_client_work_tools(
         ctx: Context[Any, Any],
         kind: str,
         results: list[dict[str, Any]],
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Validate a batch of results and start a job to apply them."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -160,4 +160,4 @@ def register_client_work_tools(
         job = await jobs.start(
             "submit_work_results", apply, document_keys=sorted(settings.scope)
         )
-        return bounded_value(settings.max_response_chars, job)
+        return bounded_value(settings.max_response_chars, await jobs.reply(job))

@@ -116,7 +116,11 @@ def mcp_job_cancel_query() -> str:
 
 
 def mcp_job_finish_query() -> str:
-    """Build Cypher finalizing a job only while its graph-scope lease is held."""
+    """Build Cypher finalizing a job and releasing its graph-scope lease.
+
+    The job and the lease change in one write, so a reader that sees the final
+    state of the job also sees the lease free for the next job.
+    """
     return (
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $scope_key}}) "
         f"{job_lock_clause('lock')}"
@@ -124,7 +128,8 @@ def mcp_job_finish_query() -> str:
         f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
         "SET job.state = $state, job.result = $result, job.error = $error, "
-        "job.progress = '', job.waiting_work = null, job.snapshot_bytes = null "
+        "job.progress = '', job.waiting_work = null, job.snapshot_bytes = null, "
+        "lock.status = 'done', lock.lease_expires_at = 0 "
         "RETURN job.id AS id"
     )
 

@@ -33,6 +33,7 @@ class DocumentRunStatus(BaseModel):
     Attributes:
         document_key: The key of the document the run saves.
         state: The lifecycle state of the run.
+        chunks_total: How many chunks the run saves in total.
         chunks_done: How many chunks are saved.
         chunks_left: How many chunks are not saved yet and have not failed.
         chunks_failed: How many chunks failed on every attempt.
@@ -45,6 +46,7 @@ class DocumentRunStatus(BaseModel):
 
     document_key: str
     state: DocumentRunState
+    chunks_total: int
     chunks_done: int
     chunks_left: int
     chunks_failed: int
@@ -97,6 +99,7 @@ def build_run_status(
     return DocumentRunStatus(
         document_key=document_key,
         state=state,
+        chunks_total=units,
         chunks_done=done,
         chunks_left=units - done - failed,
         chunks_failed=failed,

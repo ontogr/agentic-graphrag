@@ -12,7 +12,7 @@ from agrag.common.data_models.evidence import (
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.documents import source_status_query
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
-from agrag.evidence.run_status import unfinished_run_statuses
+from agrag.evidence.run_status import run_statuses
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
 
@@ -48,6 +48,7 @@ async def source_status(
         source_status_query(), {"document_key": document_key}
     )
     indexes = await _source_index_statuses(store, vector_store, dimensions)
+    run = (await run_statuses(store, [document_key])).get(document_key)
     if not rows:
         return SourceStatus(
             document_key=document_key, state=SourceState.UNKNOWN, indexes=indexes
@@ -71,11 +72,10 @@ async def source_status(
     else:
         state = SourceState.FAILED
 
-    runs = await unfinished_run_statuses(store, [document_key])
     return SourceStatus(
         document_key=document_key,
         state=state,
-        run=runs.get(document_key),
+        run=run,
         content_hash=(
             row.get("content_hash") if state is not SourceState.DELETED else None
         ),

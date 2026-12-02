@@ -96,20 +96,20 @@ def read_units_query() -> str:
     )
 
 
-def unfinished_runs_progress_query() -> str:
-    """Build Cypher counting the units of each unfinished run among some keys.
+def runs_progress_query() -> str:
+    """Build Cypher counting the units of each run among some keys.
 
-    Complete runs and keys without a run match nothing.
+    Keys without a run match nothing.
 
     Returns:
         Cypher with ``document_keys`` and ``max_attempts`` parameters. Returns
-        each unfinished run's ``document_key``, ``state``, ``cause``,
-        ``waiting``, and the counts ``units``, ``done`` and ``failed``. A
-        pending unit that used up ``max_attempts`` counts as failed.
+        each run's ``document_key``, ``state``, ``cause``, ``waiting``, and the
+        counts ``units``, ``done`` and ``failed``. A pending unit that used up
+        ``max_attempts`` counts as failed.
     """
     return (
         f"MATCH (r:{DOCUMENT_RUN_LABEL}) "
-        "WHERE r.document_key IN $document_keys AND r.state <> 'complete' "
+        "WHERE r.document_key IN $document_keys "
         f"OPTIONAL MATCH (r)-[:HAS_UNIT]->{_UNIT} "
         "RETURN r.document_key AS document_key, r.state AS state, "
         "r.cause AS cause, r.waiting AS waiting, count(u) AS units, "

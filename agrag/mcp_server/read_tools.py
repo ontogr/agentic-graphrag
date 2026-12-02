@@ -34,6 +34,7 @@ from agrag.common.data_models.evidence import (
     SourceStatus,
 )
 from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
+from agrag.common.data_models.owner_readiness import OwnerReadinessState
 from agrag.common.data_models.resolved_entity import MatchBlock, MatchRecord
 from agrag.common.data_models.task import (
     EventLookup,
@@ -104,6 +105,7 @@ from agrag.mcp_server.attribution import (
     delivered_decision_ids,
     delivered_document_keys,
 )
+from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.sessions import SessionRegistry
 from agrag.mcp_server.settings import McpServerSettings
@@ -132,10 +134,16 @@ _PATCH_CANDIDATE_LIMIT = 500
 
 
 class DocumentListing(SourceStatus):
-    """A page of visible documents, or the status of one document."""
+    """A page of visible documents, or the status of one document.
+
+    Attributes:
+        embedding: The embedding readiness of the owner that answered.
+        result: The visible documents, set when the listing names no key.
+    """
 
     document_key: str = ""
     state: SourceState = SourceState.UNKNOWN
+    embedding: OwnerReadinessState
     result: list[DocumentSummary] | None = None
 
 
@@ -637,6 +645,7 @@ def register_resource_read_tools(  # noqa: PLR0915
     store: GraphStore,
     embedder: Embedder,
     sessions: SessionRegistry,
+    jobs: JobManager,
 ) -> None:
     """Register document, candidate, match, community and schema read tools.
 
@@ -645,6 +654,7 @@ def register_resource_read_tools(  # noqa: PLR0915
         store: Graph store used by the document and graph reads.
         embedder: Passed to the community dry run, which never embeds anything.
         sessions: Per-session scope and output limits.
+        jobs: The manager whose embedding readiness the replies report.
     """
 
     @server.tool(
@@ -664,7 +674,14 @@ def register_resource_read_tools(  # noqa: PLR0915
         if document_key is not None:
             if not settings.allows_document(document_key):
                 raise ToolError("the document key is outside the configured scope")
-            return await _bounded(settings, read_source_status(store, document_key))
+
+            async def read_one() -> DocumentListing:
+                status = await read_source_status(store, document_key)
+                return DocumentListing(
+                    **status.model_dump(), embedding=jobs.embedding_state
+                )
+
+            return await _bounded(settings, read_one())
         rows = await store.execute_read(document_list_query(), {})
         summaries = [
             DocumentSummary.model_validate(row)
@@ -672,7 +689,8 @@ def register_resource_read_tools(  # noqa: PLR0915
             if row.get("document_key") and settings.allows_document(row["document_key"])
         ]
         summaries = await attach_run_statuses(store, summaries)
-        return bounded_value(settings.max_response_chars, summaries)
+        listing = DocumentListing(embedding=jobs.embedding_state, result=summaries)
+        return bounded_value(settings.max_response_chars, listing)
 
     @server.tool(
         annotations=_READ_ONLY,

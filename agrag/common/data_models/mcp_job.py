@@ -5,6 +5,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agrag.common.data_models.document_run import DocumentRunStatus
+from agrag.common.data_models.owner_readiness import OwnerReadinessState
+
 
 MCP_JOB_LABEL = "McpJob"
 
@@ -35,3 +38,16 @@ class McpJob(BaseModel):
     result: dict[str, Any] | None = None
     error: str | None = None
     lease_expires_at: int = Field(default=0, ge=0)
+
+
+class McpJobReply(McpJob):
+    """A job as a tool reply, with the embedding state and the runs it names.
+
+    Attributes:
+        embedding: The embedding readiness of the owner that serves the job.
+        runs: The run of each document the job names that has one, including
+            runs that are complete, so their chunk counts are readable.
+    """
+
+    embedding: OwnerReadinessState
+    runs: list[DocumentRunStatus] = Field(default_factory=list)

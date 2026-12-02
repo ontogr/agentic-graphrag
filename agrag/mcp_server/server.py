@@ -23,7 +23,7 @@ from agrag.common.data_models.evidence import (
     CitationResult,
     EvidenceSearchHit,
     EvidenceSearchMode,
-    EvidenceSearchResult,
+    EvidenceSearchReply,
     EvidenceSearchStatus,
     FetchResult,
     FetchStatus,
@@ -165,7 +165,7 @@ def _register_history_tools(
         retrieval_settings=retrieval_settings,
     )
     register_history_read_tools(server, store, sessions)
-    register_resource_read_tools(server, store, embedder, sessions)
+    register_resource_read_tools(server, store, embedder, sessions, jobs)
     register_job_tools(server, jobs, sessions)
     register_write_tools(
         server,
@@ -296,7 +296,7 @@ def build_server(  # noqa: PLR0915
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         task_name: str | None = None,
-    ) -> EvidenceSearchResult:
+    ) -> EvidenceSearchReply:
         """Find passages that match a query, best first.
 
         Args:
@@ -341,6 +341,9 @@ def build_server(  # noqa: PLR0915
         except Exception:
             _LOGGER.exception("Evidence search failed")
             raise ToolError(_STORE_UNAVAILABLE) from None
+        result = EvidenceSearchReply(
+            **result.model_dump(), embedding=jobs.embedding_state
+        )
         if result.status is EvidenceSearchStatus.FAILED:
             if result.failures:
                 raise ToolError(result.failures[0].message)

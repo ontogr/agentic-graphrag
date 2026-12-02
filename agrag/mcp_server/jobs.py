@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from agrag.common.data_models.mcp_job import McpJob, McpJobState
+from agrag.common.data_models.mcp_job import McpJob, McpJobReply, McpJobState
 from agrag.common.data_models.mcp_waiting_work import McpAddSnapshot, McpWaitingWork
 from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.cypher.cutover_job_write import acquire_lease_query, steal_terminal_job_query
@@ -42,6 +42,7 @@ from agrag.cypher.mcp_jobs import (
     mcp_job_waiting_document_query,
     mcp_job_waiting_summary_query,
 )
+from agrag.evidence.run_status import run_statuses
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._cutover import lease_expiry_millis
 from agrag.mcp_server.results import bounded_value
@@ -74,6 +75,7 @@ _LEASE_TTL_SECONDS = 60
 _RENEW_INTERVAL_SECONDS = 15
 _TERMINAL_JOB_STATES = frozenset({"done", "rolled_back"})
 _MAX_WAITING_DOCUMENT_BYTES = 1_000_000
+_MAX_JOB_WAIT_SECONDS = 20
 _MAX_WAITING_TOTAL_BYTES = 5_000_000
 
 
@@ -154,6 +156,13 @@ class JobManager:
     def draining(self) -> bool:
         """Report whether an upgrade has closed write admission."""
         return self._draining
+
+    @property
+    def embedding_state(self) -> OwnerReadinessState:
+        """Return the embedding readiness, which is ready when no owner tracks it."""
+        if self._readiness is None:
+            return OwnerReadinessState.READY
+        return self._readiness.state
 
     @property
     def active_writes(self) -> int:
@@ -251,6 +260,16 @@ class JobManager:
             row["result"] = json.loads(row["result"])
         row["document_keys"] = json.loads(row["document_keys"])
         return McpJob.model_validate(row)
+
+    async def reply(self, job: McpJob) -> McpJobReply:
+        """Build the tool reply for a job, with its runs in document-key order."""
+        keys = sorted(set(job.document_keys))
+        runs = await run_statuses(self.store, keys)
+        return McpJobReply(
+            **job.model_dump(),
+            embedding=self.embedding_state,
+            runs=[runs[key] for key in keys if key in runs],
+        )
 
     async def get(self, job_id: str, settings: McpServerSettings) -> McpJob | None:
         """Read one job when every document key it names is in the session's scope.
@@ -580,24 +599,28 @@ def register_job_tools(
     @server.tool(
         annotations=_READ_ONLY,
         description=(
-            "Read a job's state and progress by id. wait_seconds holds the "
-            "call open until the job finishes or the wait expires."
+            "Read a job's state, progress and document runs by id. wait_seconds "
+            "holds the call open until the job finishes or the wait expires. The "
+            "wait is clamped to at most 20 seconds."
         ),
     )
     async def get_job(
         ctx: Context[Any, Any],
         job_id: Annotated[str, Field(min_length=1, max_length=64)],
-        wait_seconds: Annotated[int, Field(ge=0, le=20)] = 0,
-    ) -> Annotated[CallToolResult, McpJob]:
+        wait_seconds: int = 0,
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Return the current state of one job within this session's scope.
 
         Args:
             ctx: The request context. Its session supplies the scope.
             job_id: The id of the job.
             wait_seconds: How long to hold the call open for the job to finish.
+                Values below 0 wait for nothing, and values above 20 wait 20
+                seconds.
 
         Returns:
-            The job, bounded to the response limit of the session.
+            The job with its embedding state and runs, bounded to the response
+            limit of the session.
 
         Raises:
             ToolError: The job does not exist or names a document outside the
@@ -605,7 +628,8 @@ def register_job_tools(
         """
         settings = sessions.state(ctx).settings
         job = await jobs.get(job_id, settings)
-        deadline = asyncio.get_running_loop().time() + wait_seconds
+        wait = min(max(wait_seconds, 0), _MAX_JOB_WAIT_SECONDS)
+        deadline = asyncio.get_running_loop().time() + wait
         while job is not None and job.state not in _TERMINAL_STATES:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -614,7 +638,7 @@ def register_job_tools(
             job = await jobs.get(job_id, settings)
         if job is None:
             raise ToolError("job not found")
-        return bounded_value(settings.max_response_chars, job)
+        return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
         annotations=_WRITE,

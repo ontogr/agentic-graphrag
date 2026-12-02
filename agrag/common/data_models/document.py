@@ -23,8 +23,8 @@ class DocumentSummary(BaseModel):
         document_key: The stable key of the document.
         activation_seq: The number of versions activated for the key.
         content_hash: The content hash of the current version, or None.
-        run: The unfinished run that saves the document, or None when the
-            document is complete. Its saved chunks are searchable.
+        run: The run that saves the document, or None when it has none. A
+            complete run keeps its chunk counts. Its saved chunks are searchable.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -37,7 +37,7 @@ class DocumentSummary(BaseModel):
     @property
     def incomplete(self) -> bool:
         """Return whether the document still has chunks to save or has stopped."""
-        return self.run is not None
+        return self.run is not None and self.run.is_unfinished
 
 
 class DocumentFamily(StrEnum):

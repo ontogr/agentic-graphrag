@@ -408,12 +408,18 @@ class TestWaitingJobs:
             assert _read_discovery(runtime)["generation"] != owner["generation"]
             waiting = await client.call_tool("get_job", {"job_id": job_id})
             assert waiting.structured_content["state"] == "waiting"
+            assert waiting.structured_content["embedding"] != "ready"
+            assert waiting.structured_content["runs"] == []
             (tmp_path / "release").touch()
             with anyio.fail_after(6):
                 done = await finish_job(client, job_id)
 
         assert done["state"] == "done"
         assert done["id"] == job_id
+        assert done["embedding"] == "ready"
+        [run] = done["runs"]
+        assert run["state"] == "complete"
+        assert run["chunks_done"] == run["chunks_total"]
 
     async def test_cancel_and_failure_are_terminal_for_waiting_jobs(
         self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path

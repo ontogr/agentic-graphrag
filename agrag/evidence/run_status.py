@@ -1,4 +1,4 @@
-"""Reads the unfinished document runs that search and document listings report."""
+"""Reads the document runs that replies and document listings report."""
 
 from collections.abc import Iterable, Sequence
 
@@ -9,29 +9,30 @@ from agrag.common.data_models.document_run import (
     DocumentRunStatus,
     build_run_status,
 )
-from agrag.cypher.document_runs import unfinished_runs_progress_query
+from agrag.cypher.document_runs import runs_progress_query
 from agrag.graphdb.base import GraphStore
 
 
-async def unfinished_run_statuses(
+async def run_statuses(
     graph_store: GraphStore, document_keys: Iterable[str]
 ) -> dict[str, DocumentRunStatus]:
-    """Return the status of each key's unfinished run, keyed by document key.
+    """Return the status of each key's run, keyed by document key.
 
-    A key whose run is complete, or that has no run, is absent from the result.
+    A complete run is included, so its chunk counts stay readable. A key that
+    has no run is absent from the result.
 
     Args:
         graph_store: The store that holds the runs.
         document_keys: The keys to look up. Duplicates are ignored.
 
     Returns:
-        The status of each unfinished run among the keys.
+        The status of each run among the keys.
     """
     keys = sorted(set(document_keys))
     if not keys:
         return {}
     rows = await graph_store.execute_read(
-        unfinished_runs_progress_query(),
+        runs_progress_query(),
         {"document_keys": keys, "max_attempts": MAX_UNIT_ATTEMPTS},
     )
     return {
@@ -51,7 +52,7 @@ async def unfinished_run_statuses(
 async def attach_run_statuses(
     graph_store: GraphStore, summaries: Sequence[DocumentSummary]
 ) -> list[DocumentSummary]:
-    """Return the summaries with the unfinished run of each document attached.
+    """Return the summaries with the run of each document attached.
 
     Args:
         graph_store: The store that holds the runs.
@@ -59,9 +60,9 @@ async def attach_run_statuses(
 
     Returns:
         One summary per input, in the same order, with ``run`` set when the
-        document's run is unfinished and None otherwise.
+        document has a run and None otherwise.
     """
-    runs = await unfinished_run_statuses(
+    runs = await run_statuses(
         graph_store, [summary.document_key for summary in summaries]
     )
     return [
