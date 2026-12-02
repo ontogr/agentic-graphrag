@@ -82,6 +82,7 @@ from agrag.evidence.run_status import attach_run_statuses
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion._candidate_conversion import (
     check_patch_applied,
     convert_candidates,
@@ -645,7 +646,11 @@ class Graph:
                 add/update/delete_document run through. None uses
                 CutoverJobSettings defaults.
             extraction_settings: Extraction settings for this graph; see
-                __init__.
+                __init__. Fields it sets win over the project settings file. When
+                it is None, the file's ``[extraction]`` values apply to the
+                default settings. The file applies only when no ``extractor`` is
+                passed. Raises ``ProjectSettingsConflictError`` when an
+                environment value differs from the file.
             llm_extractor: The LLM slot; see __init__.
             chunker: The chunker that splits every document; see __init__.
             embed_heading_path: Whether chunk embeddings include the heading path;
@@ -673,6 +678,8 @@ class Graph:
 
         Raises:
             ValueError: ``llm_concurrency`` is less than one.
+            ProjectSettingsConflictError: An environment value disagrees with the
+                project settings file. Nothing is opened.
             SchemaChangeError: The change removes or tightens the stored schema
                 and ``replace_schema`` is false.
             EmbeddingDimensionMismatchError: A vector index in graph_store
@@ -690,10 +697,30 @@ class Graph:
         if llm_concurrency < 1:
             raise ValueError("llm_concurrency must be at least 1")
         schema = schema if isinstance(schema, GraphSchema) else load_schema(schema)
+        # Imported here: the project settings module imports agrag.ingestion.settings,
+        # which initializes this package while this module is still loading.
+        from agrag.common.project_settings import (  # noqa: PLC0415
+            ProjectSettings,
+            load_project_settings,
+            resolve_embedding_settings,
+            resolve_extraction_settings,
+            resolve_retrieval_settings,
+        )
+
         resolved_tracer = get_tracer(tracer)
         builds_store = isinstance(graph_store, str)
         if isinstance(graph_store, str):
             graph_store = build_graph_store(graph_store, tracer=tracer)
+        project = (
+            load_project_settings(graph_store.graph_dir)
+            if isinstance(graph_store, RelateGraphStore)
+            else ProjectSettings()
+        )
+        resolved_extraction = resolve_extraction_settings(project, extraction_settings)
+        resolve_embedding_settings(project)
+        resolve_retrieval_settings(project)
+        if extractor is None:
+            extraction_settings = resolved_extraction
         with resolved_tracer.start_as_current_span("agrag.ingestion.open"):
             try:
                 await graph_store.connect()

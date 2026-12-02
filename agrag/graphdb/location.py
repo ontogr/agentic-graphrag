@@ -40,5 +40,6 @@ def resolve_graph_dir(graph_dir: Path | None = None) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     ignore = directory / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
+        # Graph data stays local. config.toml holds settings a team can share.
+        ignore.write_text("*\n!config.toml\n", encoding="utf-8")
     return directory

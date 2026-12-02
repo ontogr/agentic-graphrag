@@ -48,6 +48,7 @@ statement cannot be interrupted, so cancellation waits for it to finish.
 **Attributes:**
 
 - [**fulltext_uses_plain_terms**](#agrag-graphdb-relate-RelateGraphStore-fulltext_uses_plain_terms) –
+- [**graph_dir**](#agrag-graphdb-relate-RelateGraphStore-graph_dir) (<code>Path</code>) – The project graph folder this store uses, resolved from its settings.
 - [**rolls_back_failed_transactions**](#agrag-graphdb-relate-RelateGraphStore-rolls_back_failed_transactions) –
 
 ## `blocked_candidate_keys` \{#agrag-graphdb-relate-RelateGraphStore-blocked_candidate_keys}
@@ -150,6 +151,14 @@ Build a call to the native full-text index.
 ```python
 fulltext_uses_plain_terms = True
 ```
+
+## `graph_dir` \{#agrag-graphdb-relate-RelateGraphStore-graph_dir}
+
+```python
+graph_dir: Path
+```
+
+The project graph folder this store uses, resolved from its settings.
 
 ## `list_indexes` \{#agrag-graphdb-relate-RelateGraphStore-list_indexes}
 

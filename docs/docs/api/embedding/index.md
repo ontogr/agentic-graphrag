@@ -14,6 +14,7 @@ Text embedding: turn strings into dense vectors.
 - [**cached**](cached/index.md) – Embedder wrapper that caches query vectors in memory.
 - [**errors**](errors/index.md) – Errors that the embedding layer raises.
 - [**fastembed_dense**](fastembed_dense/index.md) – Dense embedder backed by FastEmbed and ONNX Runtime.
+- [**readiness**](readiness/index.md) – Prepare the default embedding model artifact and report whether it is ready.
 - [**sentence_transformers**](sentence_transformers/index.md) – Sentence-transformers embedder implementation.
 - [**settings**](settings/index.md) – Settings for the dense embedders.
 
