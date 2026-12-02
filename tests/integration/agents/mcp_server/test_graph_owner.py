@@ -145,6 +145,124 @@ class TestSharedOwner:
         assert found.structured_content["hits"]
 
 
+class TestOwnerReadiness:
+    """A cold embedding cache blocks embedding but leaves graph reads available."""
+
+    @pytest.fixture
+    async def seeded_graph(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> tuple[dict[str, str], Path, str]:
+        """Keep data and a finished job from an owner that has already exited."""
+        environment, runtime = owned_graph
+        async with Client(_proxy_parameters(environment, runtime)) as client:
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
+            assert schema["state"] == "done"
+            job = await run_job(
+                client,
+                "add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
+            )
+            assert job["state"] == "done"
+            os.kill(_read_discovery(runtime)["pid"], signal.SIGKILL)
+        return environment, runtime, job["id"]
+
+    async def test_lists_tools_and_reads_while_the_model_download_is_blocked(
+        self, seeded_graph: tuple[dict[str, str], Path, str], tmp_path: Path
+    ) -> None:
+        """The first listing arrives within five seconds of starting the proxy."""
+        environment, runtime, job_id = seeded_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_MODEL_DIR=str(model_dir)
+        )
+
+        started = time.monotonic()
+        async with Client(parameters) as client:
+            listing = await client.list_tools()
+            elapsed = time.monotonic() - started
+            assert "search_evidence" in {tool.name for tool in listing.tools}
+            assert elapsed < 5
+            with anyio.fail_after(3):
+                while not (model_dir / "downloading").exists():
+                    await anyio.sleep(0.02)
+
+            query = {"query": "lighthouse", "mode": "semantic"}
+            blocked = await client.call_tool("search_evidence", query)
+            assert blocked.is_error
+            assert "still preparing" in text_of(blocked)
+            lexical = await client.call_tool(
+                "search_evidence", {**query, "mode": "lexical"}
+            )
+            assert lexical.is_error is False, text_of(lexical)
+            hit = lexical.structured_content["hits"][0]
+            assert hit["document_key"] == _DOCUMENT_KEY
+            documents = await client.call_tool("list_documents", {})
+            assert documents.structured_content["result"][0]["document_key"] == (
+                _DOCUMENT_KEY
+            )
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            assert fetched.structured_content["outcomes"][0]["status"] == "ok"
+            job = await client.call_tool("get_job", {"job_id": job_id})
+            assert job.structured_content["state"] == "done"
+            pending = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            assert pending.is_error is False, text_of(pending)
+
+            (model_dir / "release").touch()
+            with anyio.fail_after(3):
+                while (result := await client.call_tool("search_evidence", query)).is_error:
+                    assert "still preparing" in text_of(result)
+                    await anyio.sleep(0.02)
+
+        assert result.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
+
+    @pytest.mark.parametrize(
+        ("mode", "cause"),
+        [("fail", "fixture transfer failed"), ("timeout", "fixture transfer timed out")],
+    )
+    async def test_model_failure_reports_the_last_cause_and_the_owner_exits(
+        self,
+        seeded_graph: tuple[dict[str, str], Path, str],
+        tmp_path: Path,
+        mode: str,
+        cause: str,
+    ) -> None:
+        """The failed owner reports three attempts and still exits when idle."""
+        environment, runtime, _ = seeded_graph
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        parameters = _proxy_parameters(
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(model_dir),
+            AGRAG_TEST_MODEL_MODE=mode,
+            AGRAG_OWNER_IDLE_SECONDS="0.5",
+        )
+        async with Client(parameters) as client:
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(5):
+                while True:
+                    result = await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                    if "still preparing" not in text_of(result):
+                        break
+                    await anyio.sleep(0.02)
+
+            assert result.is_error
+            assert "failed after 3 attempts" in text_of(result)
+            assert cause in text_of(result)
+
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        assert list(_discovery_files(runtime)) == []
+
+
 class TestSessionIsolation:
     """Proxies on one owner keep their own scope, working directory and jobs."""
 
