@@ -7,10 +7,12 @@ suite owns its graph database; collections use a unique prefix per test.
 import hashlib
 import os
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
+import anyio
 import pytest
 from mcp import Client, StdioServerParameters
 from opentelemetry.sdk.trace import TracerProvider
@@ -42,6 +44,9 @@ from tests.integration.e2e._artifact import write_artifact
 
 
 _BACKENDS = [name for name in selected_vector_stores() if name != "fake"]
+_MODEL_PREPARATION_TIMEOUT_SECONDS = 120.0
+_MODEL_PREPARATION_POLL_SECONDS = 0.25
+_PREPARING_MESSAGE = "still preparing"
 
 
 class _TopicEmbedder(Embedder):
@@ -254,10 +259,21 @@ class TestExternalPlacementE2E:
             )
             async with Client(parameters, raise_exceptions=True) as client:
                 listing = await client.list_tools()
-                result = await client.call_tool(
-                    "search_evidence",
-                    {"query": "spacecraft trajectories", "mode": "hybrid"},
-                )
+                # The owner answers tool listings before its model is ready, so
+                # poll a semantic call until preparation finishes.
+                deadline = time.monotonic() + _MODEL_PREPARATION_TIMEOUT_SECONDS
+                while True:
+                    result = await client.call_tool(
+                        "search_evidence",
+                        {"query": "spacecraft trajectories", "mode": "hybrid"},
+                    )
+                    if not result.is_error:
+                        break
+                    if _PREPARING_MESSAGE not in str(result.content):
+                        raise AssertionError(result.content)
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(result.content)
+                    await anyio.sleep(_MODEL_PREPARATION_POLL_SECONDS)
                 evidence = EvidenceSearchResult.model_validate(
                     result.structured_content
                 )
