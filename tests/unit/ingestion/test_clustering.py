@@ -8,6 +8,7 @@ edge cases.
 from uuid import UUID, uuid4
 
 import numpy as np
+import pytest
 
 from agrag.ingestion._clustering import average_linkage_clusters
 
@@ -30,6 +31,60 @@ def _group_of(groups: list[list[UUID]], id_: UUID) -> list[UUID]:
 
 class TestAverageLinkageClusters:
     """average_linkage_clusters cuts average-linkage groups at a distance."""
+
+    def test_returns_tight_pairs_and_distant_singleton_in_input_order(self) -> None:
+        """Interleaved pairs follow input order within and across clusters."""
+        first, second, singleton, fourth, fifth = [
+            UUID(int=value) for value in (5, 3, 1, 4, 2)
+        ]
+        distances = _distances({(0, 3): 0.25, (1, 4): 0.125}, 5)
+
+        groups = average_linkage_clusters(
+            [first, second, singleton, fourth, fifth], distances, cut_distance=0.25
+        )
+
+        assert groups == [[first, fourth], [second, fifth], [singleton]]
+
+    @pytest.mark.parametrize(("distance", "merges"), [(0.25, True), (0.3125, False)])
+    def test_pair_merges_at_cut_but_not_above(
+        self, distance: float, merges: bool
+    ) -> None:
+        """The cut includes merges at exactly its height."""
+        first, second = uuid4(), uuid4()
+        distances = _distances({(0, 1): distance}, 2)
+
+        groups = average_linkage_clusters([first, second], distances, cut_distance=0.25)
+
+        assert groups == ([[first, second]] if merges else [[first], [second]])
+
+    @pytest.mark.parametrize(
+        ("cut_distance", "merges"), [(0.375, True), (0.3125, False)]
+    )
+    def test_merges_at_mean_distance_to_existing_pair(
+        self, cut_distance: float, merges: bool
+    ) -> None:
+        """The third id joins the pair at a mean distance of 0.375."""
+        first, second, third = uuid4(), uuid4(), uuid4()
+        distances = _distances({(0, 1): 0.125, (0, 2): 0.25, (1, 2): 0.5}, 3)
+
+        groups = average_linkage_clusters(
+            [first, second, third], distances, cut_distance=cut_distance
+        )
+
+        assert groups == (
+            [[first, second, third]] if merges else [[first, second], [third]]
+        )
+
+    def test_tied_pairs_merge_in_upper_triangle_order(self) -> None:
+        """The first pair wins a tie even when the second shares a member."""
+        first, second, third = uuid4(), uuid4(), uuid4()
+        distances = _distances({(0, 1): 0.125, (1, 2): 0.125, (0, 2): 0.5}, 3)
+
+        groups = average_linkage_clusters(
+            [first, second, third], distances, cut_distance=0.125
+        )
+
+        assert groups == [[first, second], [third]]
 
     def test_chaining_does_not_merge_distant_members(self) -> None:
         """A-B and B-C close but A-C far keeps A and C in separate groups."""
