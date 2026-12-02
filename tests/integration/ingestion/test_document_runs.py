@@ -14,7 +14,7 @@ written and the assertions cover documents and chunks only.
 import asyncio
 import hashlib
 import unicodedata
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 from uuid import uuid4
 
@@ -63,7 +63,7 @@ class _FixedEmbedder(Embedder):
         """Return a small fixed dimension."""
         return FAKE_EMBEDDING_DIMENSIONS
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return a vector derived from each text's hash."""
         return [
             [byte / 127.5 - 1.0 for byte in hashlib.sha256(text.encode()).digest()[:4]]
@@ -386,6 +386,7 @@ class TestRefusedWrites:
             with pytest.raises(DocumentRunInProgressError) as refused_add:
                 await graph.add(documents=[_document(key, _UPDATED_TEXT)])
             assert refused_add.value.status.state is DocumentRunState.RUNNING
+            assert refused_add.value.status.next_call is not None
             assert "cancel_document_run" in refused_add.value.status.next_call
 
             with pytest.raises(DocumentRunInProgressError):
