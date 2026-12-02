@@ -525,7 +525,7 @@ The model name of the LLM slot, or None when it is unset.
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE, embedder:Embedder | None = None, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
@@ -556,7 +556,9 @@ observed, so a writer that started from an obsolete schema is refused.
 - **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md) | [GraphStoreName](../../graphdb/GraphStoreName.md)</code>) – Store instance or backend name. The default opens a
   Relate graph in the project graph directory. Call `close()`
   to release the store when the graph is no longer needed.
-- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Populates entity embeddings for native vector search.
+- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md) | None</code>) – Populates embeddings for vector search. None builds a
+  FastEmbed embedder with the project file's `[embedding]` settings
+  for a Relate store, or with session settings for other stores.
 - **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Exclusive external vector index. None uses graph indexes.
 - **extractor** (<code>[Extractor](../extract/Extractor.md) | None</code>) – The local extraction slot, used in `gliner` and
   `hybrid` modes.

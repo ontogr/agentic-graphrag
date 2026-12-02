@@ -77,6 +77,7 @@ from agrag.cypher.stored_schema import (
     add_parent_label_query,
 )
 from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
+from agrag.embedding import FastEmbedEmbedder
 from agrag.embedding.base import Embedder
 from agrag.evidence.run_status import attach_run_statuses
 from agrag.evidence.source_status import source_status as read_source_status
@@ -594,7 +595,7 @@ class Graph:
         *,
         schema: SchemaSource,
         graph_store: GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE,
-        embedder: Embedder,
+        embedder: Embedder | None = None,
         vector_store: VectorStore | None = None,
         extractor: Extractor | None = None,
         tracer: Tracer | None = None,
@@ -637,7 +638,9 @@ class Graph:
             graph_store: Store instance or backend name. The default opens a
                 Relate graph in the project graph directory. Call ``close()``
                 to release the store when the graph is no longer needed.
-            embedder: Populates entity embeddings for native vector search.
+            embedder: Populates embeddings for vector search. None builds a
+                FastEmbed embedder with the project file's ``[embedding]`` settings
+                for a Relate store, or with session settings for other stores.
             vector_store: Exclusive external vector index. None uses graph indexes.
             extractor: The local extraction slot, used in ``gliner`` and
                 ``hybrid`` modes.
@@ -704,7 +707,6 @@ class Graph:
             load_project_settings,
             resolve_embedding_settings,
             resolve_extraction_settings,
-            resolve_retrieval_settings,
         )
 
         resolved_tracer = get_tracer(tracer)
@@ -717,8 +719,9 @@ class Graph:
             else ProjectSettings()
         )
         resolved_extraction = resolve_extraction_settings(project, extraction_settings)
-        resolve_embedding_settings(project)
-        resolve_retrieval_settings(project)
+        embedding_settings = resolve_embedding_settings(project)
+        if embedder is None:
+            embedder = FastEmbedEmbedder(settings=embedding_settings, tracer=tracer)
         if extractor is None:
             extraction_settings = resolved_extraction
         with resolved_tracer.start_as_current_span("agrag.ingestion.open"):

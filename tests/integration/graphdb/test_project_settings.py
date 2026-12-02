@@ -1,8 +1,11 @@
 """Project settings file: file values apply, explicit settings win, conflicts raise."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
+import fastembed
 import pytest
+from mcp import Client
 
 from agrag.common.project_settings import (
     ProjectSettingsConflictError,
@@ -12,8 +15,16 @@ from agrag.common.project_settings import (
     resolve_retrieval_settings,
 )
 from agrag.embedding import FastEmbedEmbedder
+from agrag.embedding.settings import EmbeddingSettings
+from agrag.graphdb import build_graph_store
 from agrag.ingestion import Graph
 from agrag.ingestion.settings import ExtractionSettings
+from tests.integration.agents.mcp_server._graph_client import graph_server, text_of
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    NoEntityExtractor,
+    make_document,
+)
 
 
 CONFIG = """
@@ -36,6 +47,8 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "AGRAG_GRAPH_DIR",
         "EXTRACTION_MODE",
         "EMBEDDING_CACHE_FOLDER",
+        "EMBEDDING_MODEL",
+        "RETRIEVAL_CROSS_ENCODER_MODEL",
         "RETRIEVAL_RERANK_ENABLED",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -91,3 +104,97 @@ class TestProjectSettingsFile:
 
         with pytest.raises(ProjectSettingsConflictError, match="gliner"):
             await Graph.open(schema="default", embedder=FastEmbedEmbedder())
+
+    async def test_graph_open_uses_project_model_for_vector_placement(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A graph created without an embedder can reopen with the pinned model."""
+        graph_dir = _write_config(tmp_path / "graph")
+        (graph_dir / "config.toml").write_text(
+            '[embedding]\nmodel = "test/project-model"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(graph_dir))
+        monkeypatch.setattr(fastembed, "TextEmbedding", _TestTextEmbedding)
+
+        graph = await Graph.open(
+            schema="default",
+            extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        await graph.close()
+
+        reopened = await Graph.open(
+            schema="default",
+            embedder=FastEmbedEmbedder(
+                settings=EmbeddingSettings(model="test/project-model")
+            ),
+            extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        await reopened.close()
+
+    async def test_mcp_search_reranks_with_the_project_cross_encoder(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A hybrid MCP search ranks the passage preferred by the pinned model."""
+        graph_dir = _write_config(tmp_path / "graph")
+        (graph_dir / "config.toml").write_text(
+            "[retrieval]\nrerank_enabled = true\n"
+            'cross_encoder_model = "test/project-reranker"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(graph_dir))
+        monkeypatch.setattr(
+            "fastembed.rerank.cross_encoder.TextCrossEncoder", _TestCrossEncoder
+        )
+        store = build_graph_store("relate")
+        graph = await Graph.open(
+            schema="default",
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        try:
+            await graph.add(
+                documents=[
+                    make_document("first.txt", "The lighthouse has a red lamp."),
+                    make_document("second.txt", "The lighthouse has a gold lamp."),
+                ]
+            )
+            async with Client(graph_server(store)) as client:
+                result = await client.call_tool(
+                    "search_evidence", {"query": "lighthouse lamp"}
+                )
+        finally:
+            await graph.close()
+
+        assert result.is_error is False, text_of(result)
+        assert result.structured_content["reranked"] is True
+        assert result.structured_content["hits"][0]["document_key"] == "second.txt"
+
+
+class _TestTextEmbedding:
+    """Provide deterministic vectors for the project's model without downloads."""
+
+    embedding_size = 4
+
+    def __init__(self, model_name: str, cache_dir: str | None) -> None:
+        if model_name != "test/project-model":
+            raise ValueError(f"Unknown test embedding model {model_name}")
+
+    def embed(self, texts: Sequence[str], *, batch_size: int) -> list[list[float]]:
+        """Return a fixed nonzero vector for each text."""
+        return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+
+class _TestCrossEncoder:
+    """Score passages with the project's cross-encoder without downloads."""
+
+    def __init__(self, model_name: str) -> None:
+        if model_name != "test/project-reranker":
+            raise ValueError(f"Unknown test reranker {model_name}")
+
+    def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
+        """Rank the gold lamp higher than the other lamps."""
+        return [float("gold lamp" in passage) for passage in passages]

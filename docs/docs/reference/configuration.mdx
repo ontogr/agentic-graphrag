@@ -20,7 +20,7 @@ For the settings in [Project settings file](#project-settings-file), the file ta
 
 ## Project settings file
 
-A graph folder can hold a `config.toml` file. It pins the settings that decide how the graph is built and searched, so every session that opens the graph uses the same values. The graph folder is the one `AGRAG_GRAPH_DIR` names, or the `.agrag` folder that Agentic GraphRAG resolves for the project.
+A graph folder can hold a `config.toml` file. It pins the settings that supported Relate operations use to build and search the graph. The graph folder is the one `AGRAG_GRAPH_DIR` names, or the `.agrag` folder that Agentic GraphRAG resolves for the project.
 
 ```toml
 [extraction]
@@ -51,9 +51,13 @@ For each key, the first value that applies wins:
 2. The file.
 3. The default.
 
-An environment variable or `.env` value counts as a session value. When it differs from the file, the open fails before it connects to the store. The error gives both values. Unset the variable or change the file. Unknown tables and keys in the file are rejected.
+An environment variable or `.env` value counts as a session value. When it differs from the file for a setting the operation resolves, the operation fails before it uses that setting. The error gives both values. Unset the variable or change the file. Unknown tables and keys in the file are rejected.
 
-`Graph.open` reads the file and checks every key against the session values. It applies the `[extraction]` table when the call does not pass an `extractor`. The `[embedding]` and `[retrieval]` tables are checked but not applied yet: the embedder and search still take their values from the environment or from the settings you pass in code.
+| Table | Where it applies |
+| --- | --- |
+| `[extraction]` | `Graph.open` uses the file when the caller leaves out `extractor`. |
+| `[embedding]` | `Graph.open` uses the file to build a FastEmbed embedder when the caller leaves out `embedder`. An injected embedder keeps its own configuration. The MCP owner builds its embedder from session settings. |
+| `[retrieval]` | `build_agent` and the MCP server use the file to configure reranking for Relate. An injected reranker keeps its own model. |
 
 The `.agrag` folder contains a `.gitignore` that ignores everything in it except `config.toml`. Graph data stays local, and the settings file can be committed so the team shares it.
 

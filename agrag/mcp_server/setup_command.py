@@ -132,7 +132,13 @@ def _prepare_embedding_model() -> None:
     from agrag.embedding.readiness import prepare_embedding_model  # noqa: PLC0415
     from agrag.embedding.settings import EmbeddingSettings  # noqa: PLC0415
 
-    prepare_embedding_model(EmbeddingSettings())
+    settings = EmbeddingSettings()
+    print(f"preparing embedding model {settings.model}", flush=True)
+    readiness = prepare_embedding_model(settings)
+    if readiness.state == "failed":
+        print(f"embedding model preparation failed: {readiness.cause}", flush=True)
+    else:
+        print(f"embedding model {settings.model} is ready", flush=True)
 
 
 def _print_portable_configuration(command: str) -> None:
