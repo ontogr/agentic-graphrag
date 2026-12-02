@@ -184,6 +184,7 @@ def build_server(  # noqa: PLR0915
     extractor: Extractor | None = None,
     jobs: JobManager | None = None,
     sessions: SessionRegistry | None = None,
+    graph_slot: GraphSlot | None = None,
 ) -> MCPServer:
     """Return the evidence MCP server with its read tools and, when enabled, writes.
 
@@ -209,6 +210,7 @@ def build_server(  # noqa: PLR0915
             server.
         sessions: The registry of MCP sessions. None creates one that gives
             every session ``settings``.
+        graph_slot: The graph used by writes. None creates a slot for this server.
 
     Returns:
         A server ready for ``run()`` or for an in-memory client.
@@ -217,7 +219,9 @@ def build_server(  # noqa: PLR0915
     cached_embedder = CachedEmbedder(embedder)
     jobs = jobs or JobManager(store)
     sessions = sessions or SessionRegistry(store, settings)
-    graph_slot = GraphSlot(store, cached_embedder, vector_store, extractor)
+    graph_slot = graph_slot or GraphSlot(
+        store, cached_embedder, vector_store, extractor
+    )
 
     skills = load_packaged_skills()
     server = MCPServer(

@@ -32,6 +32,7 @@ Shared data models used by agrag components.
 - [**graph_schema**](graph_schema/index.md) – The GraphSchema contract: entity and relation types extraction validates against.
 - [**index_record**](index_record/index.md) – Index descriptions that a graph store reports to retrieval and ingestion.
 - [**mcp_job**](mcp_job/index.md) – Models for long-running MCP operations.
+- [**mcp_waiting_work**](mcp_waiting_work/index.md) – Inputs saved while an MCP job waits for the embedding model.
 - [**navigation**](navigation/index.md) – Models for bounded navigation around one evidence passage.
 - [**normalization**](normalization/index.md) – The Normalization model: how a loader turned source bytes into text.
 - [**owner_readiness**](owner_readiness/index.md) – Readiness of a shared graph owner.

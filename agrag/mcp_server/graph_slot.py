@@ -106,15 +106,7 @@ class GraphSlot:
             StaleSchemaError: The stored schema changed under the cached graph.
                 The next write opens the stored schema again.
         """
-        async with self._lock:
-            stored = await read_stored_schema(self._store)
-            if stored is None:
-                raise ToolError(NO_SCHEMA_MESSAGE)
-            fingerprint = stored_schema_fingerprint(stored)
-            if self._graph is None or fingerprint != self._fingerprint:
-                self._graph = await self._open(stored)
-                self._fingerprint = fingerprint
-            graph = self._graph
+        graph = await self.open()
         try:
             with no_llm_descriptions():
                 return await action(graph)
@@ -123,6 +115,18 @@ class GraphSlot:
                 if self._graph is graph:
                     self._graph = None
             raise
+
+    async def open(self) -> Graph:
+        """Open the stored schema and resume any unfinished document runs."""
+        async with self._lock:
+            stored = await read_stored_schema(self._store)
+            if stored is None:
+                raise ToolError(NO_SCHEMA_MESSAGE)
+            fingerprint = stored_schema_fingerprint(stored)
+            if self._graph is None or fingerprint != self._fingerprint:
+                self._graph = await self._open(stored)
+                self._fingerprint = fingerprint
+            return self._graph
 
     async def dry_run(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run a read-only action on a graph built from the stored schema.

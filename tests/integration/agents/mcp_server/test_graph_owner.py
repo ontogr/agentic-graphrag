@@ -25,8 +25,16 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
 from agrag.schema.loader import load_schema
-from tests.integration._backend import build_test_store, isolated_test_store, selected_backend
-from tests.integration.agents.mcp_server._graph_client import finish_job, run_job, text_of
+from tests.integration._backend import (
+    build_test_store,
+    isolated_test_store,
+    selected_backend,
+)
+from tests.integration.agents.mcp_server._graph_client import (
+    finish_job,
+    run_job,
+    text_of,
+)
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
@@ -317,7 +325,9 @@ class TestWaitingJobs:
             missing = await client.call_tool("add_file", {"path": source.name})
             assert missing.is_error
             assert "apply_schema_additions" in text_of(missing)
-            schema = await client.call_tool("apply_schema_additions", {"schema": "default"})
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
             assert schema.structured_content["state"] == "waiting"
             add = await client.call_tool("add_file", {"path": source.name})
             job_id = add.structured_content["id"]
@@ -336,12 +346,15 @@ class TestWaitingJobs:
 
             (tmp_path / "release").touch()
             with anyio.fail_after(6):
-                assert (await finish_job(client, schema.structured_content["id"]))["state"] == "done"
+                installed = await finish_job(client, schema.structured_content["id"])
+                assert installed["state"] == "done"
                 assert (await finish_job(client, job_id))["state"] == "done"
             with anyio.fail_after(3):
-                while (found := await client.call_tool(
-                    "search_evidence", {"query": "lighthouse", "mode": "semantic"}
-                )).is_error:
+                while (
+                    found := await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                ).is_error:
                     assert "still preparing" in text_of(found)
                     await anyio.sleep(0.02)
 
@@ -356,7 +369,9 @@ class TestWaitingJobs:
             environment, runtime, AGRAG_TEST_MODEL_DIR=str(tmp_path)
         )
         async with Client(parameters) as client:
-            schema = await client.call_tool("apply_schema_additions", {"schema": "default"})
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
             assert schema.structured_content["state"] == "waiting"
             add = await client.call_tool(
                 "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
@@ -383,11 +398,15 @@ class TestWaitingJobs:
         """A cancelled job stays cancelled and a transfer failure fails other jobs."""
         environment, runtime = owned_graph
         parameters = _proxy_parameters(
-            environment, runtime, AGRAG_TEST_MODEL_DIR=str(tmp_path),
+            environment,
+            runtime,
+            AGRAG_TEST_MODEL_DIR=str(tmp_path),
             AGRAG_TEST_MODEL_MODE="fail_on_release",
         )
         async with Client(parameters) as client:
-            schema = await client.call_tool("apply_schema_additions", {"schema": "default"})
+            schema = await client.call_tool(
+                "apply_schema_additions", {"schema": "default"}
+            )
             assert schema.structured_content["state"] == "waiting"
             oversized = await client.call_tool(
                 "add_document", {"document_key": _DOCUMENT_KEY, "text": "é" * 500_001}
@@ -434,7 +453,8 @@ class TestWaitingJobs:
 
         with anyio.fail_after(15):
             interrupted = await anyio.run_process(
-                [sys.executable, str(_ENTRY), "interrupt-run"], env=params.env,
+                [sys.executable, str(_ENTRY), "interrupt-run"],
+                env=params.env,
                 check=False,
             )
         assert interrupted.returncode == 23, interrupted.stderr
@@ -446,7 +466,8 @@ class TestWaitingJobs:
 
         with anyio.fail_after(15):
             await anyio.run_process(
-                [sys.executable, str(_ENTRY), "owner"], env=params.env,
+                [sys.executable, str(_ENTRY), "owner"],
+                env=params.env,
             )
         complete = await read_status()
         assert complete is not None

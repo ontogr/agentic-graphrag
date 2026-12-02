@@ -14,6 +14,7 @@ The current readiness and any terminal failure for one owner.
 **Attributes:**
 
 - [**cause**](#agrag-common-data_models-owner_readiness-OwnerReadiness-cause) (<code>str | None</code>) –
+- [**embedding_error**](#agrag-common-data_models-owner_readiness-OwnerReadiness-embedding_error) (<code>str | None</code>) – Return the reason embedding is unavailable, or None when ready.
 - [**state**](#agrag-common-data_models-owner_readiness-OwnerReadiness-state) (<code>[OwnerReadinessState](OwnerReadinessState.md)</code>) –
 
 ## `cause` \{#agrag-common-data_models-owner_readiness-OwnerReadiness-cause}
@@ -21,6 +22,14 @@ The current readiness and any terminal failure for one owner.
 ```python
 cause: str | None = None
 ```
+
+## `embedding_error` \{#agrag-common-data_models-owner_readiness-OwnerReadiness-embedding_error}
+
+```python
+embedding_error: str | None
+```
+
+Return the reason embedding is unavailable, or None when ready.
 
 ## `state` \{#agrag-common-data_models-owner_readiness-OwnerReadiness-state}
 

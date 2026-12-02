@@ -20,11 +20,13 @@ from pydantic import ValidationError
 
 from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.embedding.base import Embedder
-from agrag.embedding.readiness import ModelReadiness
+from agrag.embedding.readiness import ModelPreparationError, ModelReadiness
 from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.location import resolve_graph_dir
-from agrag.mcp_server.jobs import JobManager
+from agrag.mcp_server.graph_slot import GraphSlot
+from agrag.mcp_server.graph_write_tools import execute_graph_write
+from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.owner.guard import OwnerGuard
 from agrag.mcp_server.owner.layout import (
     OWNER_PROTOCOL_VERSION,
@@ -188,9 +190,15 @@ async def _serve_graph(
         if settings.vector_store is not None
         else None
     )
-    jobs = JobManager(store)
-    sessions = SessionRegistry(store, settings)
     readiness = OwnerReadiness()
+    jobs = JobManager(store, readiness=readiness)
+    sessions = SessionRegistry(store, settings)
+    graph = GraphSlot(store, embedder, vectors, extractor=None)
+
+    async def resume(handle: JobHandle) -> None:
+        """Open the graph under the job lease so it can resume document runs."""
+        await handle.progress("resuming document runs")
+        await graph.open()
 
     async def prepare() -> None:
         """Enable embedding after model preparation and the placement check."""
@@ -200,9 +208,9 @@ async def _serve_graph(
         try:
             result = await _prepare_in_thread(prepare_model)
             if result.state != "ready":
-                readiness.cause = result.cause or "model preparation did not complete"
-                readiness.state = OwnerReadinessState.FAILED
-                return
+                raise ModelPreparationError(
+                    result.cause or "model preparation did not complete"
+                )
             await validate_placement(
                 store,
                 vector_store=vectors,
@@ -212,21 +220,24 @@ async def _serve_graph(
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
                 write=False,
             )
+            if reranker is not None:
+                try:
+                    await reranker.warm_up()
+                except Exception:
+                    _LOGGER.exception("The reranker model did not load")
+            await jobs.finish_preparation(
+                resume if await graph.has_schema() else None,
+                partial(execute_graph_write, graph),
+            )
         except VectorPlacementError as exc:
             readiness.cause = str(exc)
             readiness.state = OwnerReadinessState.PLACEMENT_MISMATCH
-            return
         except Exception as exc:
             readiness.cause = str(exc)
             readiness.state = OwnerReadinessState.FAILED
             _LOGGER.exception("Could not prepare the embedding model")
-            return
-        if reranker is not None:
-            try:
-                await reranker.warm_up()
-            except Exception:
-                _LOGGER.exception("The reranker model did not load")
-        readiness.state = OwnerReadinessState.READY
+        if (error := readiness.embedding_error) is not None:
+            await jobs.fail_waiting(error)
 
     try:
         if vectors is not None:
@@ -240,6 +251,7 @@ async def _serve_graph(
             reranker=reranker,
             jobs=jobs,
             sessions=sessions,
+            graph_slot=graph,
         )
         readiness.state = OwnerReadinessState.OPENING_STORE
         await _listen(
@@ -321,7 +333,11 @@ async def _listen(
         idle_since: float | None = None
         while True:
             await anyio.sleep(_IDLE_POLL_SECONDS)
-            if guard.live_sessions() or jobs.running_jobs:
+            if (
+                guard.live_sessions()
+                or jobs.running_jobs
+                or (jobs.task_group is not None and await jobs.has_waiting_jobs())
+            ):
                 idle_since = None
                 continue
             if idle_since is None:
