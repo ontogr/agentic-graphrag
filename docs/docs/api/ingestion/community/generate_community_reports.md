@@ -33,10 +33,9 @@ max_relations_per_prompt), so the report can state connections the
 evidence actually attests; a relation whose endpoint Entity was not
 loaded is omitted.
 
-When the `llm` extra (baml-py) is not installed, or no LLM settings
-are configured, qualifying communities fall back to the heuristic
-report: with ErrorPolicy SKIP a warning is logged and the pipeline
-completes, with RAISE the ImportError or a RuntimeError propagates.
+When no LLM settings are configured, qualifying communities fall back to
+the heuristic report: with ErrorPolicy SKIP a warning is logged and the
+pipeline completes, with RAISE a RuntimeError propagates.
 
 A batch call failure does not block other batches: it is recorded as
 one StageFailure per community in that batch, each of which then falls
@@ -63,8 +62,8 @@ and one warning per batch names the communities left out.
 - **max_relations_per_prompt** (<code>int</code>) – Attested-relation lines per community
   fed into the LLM prompt, most-attested first.
 - **max_concurrency** (<code>int</code>) – Max concurrent SummarizeCommunities calls.
-- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a batch call failure, a missing
-  `llm` extra, or missing LLM settings; anything else records
+- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a batch call failure or missing LLM
+  settings; anything else records
   it or falls back and continues.
 - **tracer** (<code>Tracer | None</code>) – Opens one span per batch.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Declared entity types. Each batch describes the member types

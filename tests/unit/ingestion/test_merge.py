@@ -353,29 +353,6 @@ class TestResolveDescription:
         assert conflicted is True
         assert failure is None
 
-    async def test_settings_path_baml_import_failure_fallback(self) -> None:
-        """Missing baml extra falls back to concatenation."""
-        settings = SimpleNamespace(
-            clients=[LLMClientConfig(name="c", provider="openai", model="gpt-4o")],
-            strategy="single",
-            retry=RetryConfig(max_retries=0),
-        )
-        mock_registry = object()
-        with (
-            patch(
-                "agrag.llm.client_registry.build_client_registry",
-                return_value=mock_registry,
-            ),
-            patch.dict("sys.modules", {"agrag.llm.baml_client": None}),
-        ):
-            value, conflicted, failure = await resolve_description(
-                ["x", "y"], client=None, settings=settings
-            )
-        assert value == "x | y"
-        assert conflicted is True
-        assert isinstance(failure, StageFailure)
-        assert failure.error_type == "ImportError"
-
 
 class TestResolveDescriptionSpans:
     """resolve_description opens a span only for multiple distinct candidates."""

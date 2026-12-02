@@ -290,7 +290,7 @@ class TestInstallSkills:
         assert "kept" in result.stdout
 
     def test_install_does_not_import_mcp(self, tmp_path: Path) -> None:
-        """The install path runs when the mcp extra cannot be imported."""
+        """The install path runs without importing the MCP server SDK."""
         project = tmp_path / "project"
         code = (
             "import sys; sys.modules['mcp'] = None; "

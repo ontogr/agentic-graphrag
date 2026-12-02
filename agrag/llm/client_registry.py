@@ -32,19 +32,12 @@ def build_client_registry(
             in order, and make it primary.
 
     Returns:
-        A ClientRegistry instance. The return type is ``object`` because
-        ``baml-py`` is an optional dependency (the ``llm`` extra).
+        A ClientRegistry instance. The return type is ``object``.
 
     Raises:
         ValueError: ``clients`` is empty or contains duplicate names.
-        ExtractorMissingExtraError: The ``llm`` package extra is not installed.
     """
-    try:
-        from baml_py import ClientRegistry  # noqa: PLC0415
-    except ImportError as exc:
-        from agrag.ingestion.extract import ExtractorMissingExtraError  # noqa: PLC0415
-
-        raise ExtractorMissingExtraError("build_client_registry", "llm") from exc
+    from baml_py import ClientRegistry  # noqa: PLC0415
 
     if not clients:
         raise ValueError("build_client_registry needs at least one client.")

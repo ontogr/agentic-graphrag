@@ -185,6 +185,7 @@ async def _open(
     llm_extractor: LLMExtractor | None = None,
     max_llm_pairs: int = 0,
     with_description: bool = False,
+    close_stores_on_error: bool = True,
 ) -> Graph:
     """Open a graph in client mode on the run's store."""
     return await Graph.open(
@@ -196,6 +197,7 @@ async def _open(
         or ExtractionSettings(mode="hybrid", client_work=True),
         llm_extractor=llm_extractor,
         max_llm_pairs=max_llm_pairs,
+        close_stores_on_error=close_stores_on_error,
     )
 
 
@@ -758,17 +760,14 @@ class TestClientModelWork:
 
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""
-        store = build_test_store()
-        await store.connect()
         with pytest.raises(ValueError, match="does not accept an llm_extractor"):
             await _open(
                 env,
                 _RecordingEmbedder(),
                 _KeywordExtractor({"ada": (env.person, "Ada")}),
-                graph_store=store,
                 llm_extractor=_FakeLLMExtractor(),
+                close_stores_on_error=False,
             )
-        await store.close()
 
     async def test_conflicting_duplicate_results_are_refused(self, env: _Env) -> None:
         """Two outputs for one item in one submission are refused, not applied."""

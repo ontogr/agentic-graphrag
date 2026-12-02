@@ -20,13 +20,13 @@ The modes do not establish an accuracy ranking. Check the extracted entities, re
 
 ## Install and configure your chosen mode
 
-For the default extractors, install `extract` for `gliner`, `extract,llm` for `hybrid`, or `llm` for `llm` mode. For example, install the hybrid dependencies:
+For the default extractors, install `extract` for `gliner` and `hybrid`. `llm` mode needs no extra. For example, install the hybrid dependencies:
 
 ```bash
-uv pip install "agentic-graphrag[extract,llm]"
+uv pip install "agentic-graphrag[extract]"
 ```
 
-For Python `hybrid` or `llm`, also [configure an extraction LLM](./extract-and-resolve.mdx#configure-the-llm-provider). Installing the extra does not configure a provider. Set `EXTRACTION_LLM_CLIENTS`, or use `LLM_BASE_URL` with `LLM_MODEL_ID` and any credentials your endpoint requires.
+For Python `hybrid` or `llm`, also [configure an extraction LLM](./extract-and-resolve.mdx#configure-the-llm-provider). Installing the package does not configure a provider. Set `EXTRACTION_LLM_CLIENTS`, or use `LLM_BASE_URL` with `LLM_MODEL_ID` and any credentials your endpoint requires.
 
 Set the mode in your shell before starting the application:
 

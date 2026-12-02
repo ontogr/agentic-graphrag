@@ -1,6 +1,5 @@
 """Tests for generate_community_reports batching and fallbacks."""
 
-import importlib.util
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,9 +12,6 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.ingestion.community import generate_community_reports
 from agrag.loaders.types import ErrorPolicy
-
-
-baml_missing = importlib.util.find_spec("baml_py") is None
 
 
 @pytest.fixture
@@ -54,7 +50,6 @@ class TestGenerateCommunityReports:
         with pytest.raises(ValueError, match="must be positive"):
             await generate_community_reports([], {}, **{argument: value})
 
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     async def test_out_of_range_rating_is_clamped(self) -> None:
         """An LLM rating outside 0-10 is clamped, not persisted as-is."""
         eids = [uuid4() for _ in range(2)]
@@ -87,7 +82,6 @@ class TestGenerateCommunityReports:
             await generate_community_reports([c1], entities_by_id)
             assert c1.rating == 10.0
 
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     async def test_batch_failure_raises_when_policy_is_raise(self) -> None:
         """RAISE policy propagates a batch failure instead of falling back."""
         eids = [uuid4() for _ in range(2)]
@@ -112,7 +106,6 @@ class TestGenerateCommunityReports:
                 )
             assert not c1.title
 
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     async def test_number_outside_batch_keeps_only_its_unreported_template(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -164,7 +157,6 @@ class TestGenerateCommunityReports:
         assert len(warnings) == 1
         assert "missing for numbers 1" in warnings[0]
 
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     @pytest.mark.parametrize("policy", [ErrorPolicy.SKIP, ErrorPolicy.RAISE])
     async def test_no_endpoint_respects_policy(
         self, policy: ErrorPolicy, monkeypatch: pytest.MonkeyPatch
@@ -203,7 +195,6 @@ class TestGenerateCommunityReports:
             assert failures == []
             assert community.title == "Ada"
 
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     async def test_report_prompt_receives_member_types(self) -> None:
         """A report batch carries declared member types with descriptions."""
         eids = [uuid4() for _ in range(2)]

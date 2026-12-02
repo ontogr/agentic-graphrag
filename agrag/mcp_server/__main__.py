@@ -1,6 +1,5 @@
 """Start the evidence MCP server on stdio."""
 
-import importlib.util
 import logging
 import sys
 
@@ -10,7 +9,6 @@ from pydantic import ValidationError
 from agrag.embedding import EmbeddingSettings, FastEmbedEmbedder
 from agrag.evidence.rerank import reranker_from_settings
 from agrag.graphdb import build_graph_store
-from agrag.mcp_server.errors import McpServerMissingExtraError
 from agrag.mcp_server.install_skills import main as install_skills_main
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
@@ -32,9 +30,6 @@ def main() -> None:
     ``EMBEDDING_*`` settings. For other backends, construct the embedder and
     pass it to ``build_server``. The graph store is closed when the server
     stops.
-
-    Raises:
-        McpServerMissingExtraError: The ``mcp`` extra is not installed.
     """
     if sys.argv[1:2] == ["install-skills"]:
         raise SystemExit(install_skills_main(sys.argv[1:]))
@@ -44,9 +39,6 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    if importlib.util.find_spec("mcp") is None:
-        raise McpServerMissingExtraError("mcp")
-
     from agrag.mcp_server.server import build_server, serve_stdio  # noqa: PLC0415
 
     try:

@@ -12,11 +12,7 @@ Extraction examples run on one chunk of text, and resolution examples run on a g
 
 ## Extract with the default schema
 
-`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` then finds each name in the chunk text and sets the offsets itself. It needs the `llm` extra:
-
-```bash
-uv pip install "agentic-graphrag[llm]"
-```
+`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` then finds each name in the chunk text and sets the offsets itself. The client ships with the base install, so no extra is needed.
 
 ```python notest
 import asyncio
@@ -166,10 +162,10 @@ The default chunk size fits the model in one pass. See [Configure chunking](./co
 
 ## Run locally first, escalating to an LLM
 
-`GlinerExtractor` runs a local model on every chunk. Pass an LLM extractor as `llm_extractor` to `Graph.open`, and the graph sends the LLM only the chunks where the local result is weak, up to a budget. The LLM reads each of those chunks together with the entities that the local model found, and the two results combine. This needs both extras:
+`GlinerExtractor` runs a local model on every chunk. Pass an LLM extractor as `llm_extractor` to `Graph.open`, and the graph sends the LLM only the chunks where the local result is weak, up to a budget. The LLM reads each of those chunks together with the entities that the local model found, and the two results combine. This needs the `extract` extra:
 
 ```bash
-uv pip install "agentic-graphrag[extract,llm]"
+uv pip install "agentic-graphrag[extract]"
 ```
 
 {/* pmd-metadata: notest */}

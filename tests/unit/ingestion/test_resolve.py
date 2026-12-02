@@ -4,10 +4,8 @@ Covers ExactMatch (case/whitespace-insensitive match, otherwise UNCERTAIN,
 never NO_MATCH), FuzzyMatch's fast-path accept (MATCH at or above
 threshold, otherwise UNCERTAIN, never NO_MATCH), and LLMVerify's fail-safe
 UNCERTAIN on a raising injected client, working without settings when a
-client is injected directly, raising
-ExtractorMissingExtraError when no client is available (simulated by
-patching ``agrag.llm.baml_client`` out of ``sys.modules``), and
-retry-with-backoff behavior driven by ExtractionLLMSettings.retry (sleep is
+client is injected directly, and retry-with-backoff behavior driven by
+ExtractionLLMSettings.retry (sleep is
 patched to record delays instead of actually sleeping).
 
 Also covers the union-find _group_matches helper clustering transitively
@@ -38,7 +36,6 @@ from agrag.common.data_models.provenance import TextProvenance
 from agrag.embedding.base import Embedder
 from agrag.ingestion.extract import (
     ExtractionLLMSettings,
-    ExtractorMissingExtraError,
 )
 from agrag.ingestion.resolve import (
     ComparisonVerdict,
@@ -255,19 +252,6 @@ class TestLLMVerify:
         assert verifier.settings is None
         verdict = await verifier.compare(a, b)
         assert verdict is ComparisonVerdict.MATCH
-
-    async def test_raises_when_no_client(self) -> None:
-        """Missing llm extra raises ExtractorMissingExtraError."""
-        from unittest.mock import patch  # noqa: PLC0415
-
-        settings = ExtractionLLMSettings(clients=[])
-        verifier = LLMVerify(chunks_by_id={}, settings=settings)
-        verifier._client = None
-        with patch.dict("sys.modules", {"agrag.llm.baml_client": None}):
-            a = _entity("Ada")
-            b = _entity("Charles")
-            with pytest.raises(ExtractorMissingExtraError):
-                await verifier.compare(a, b)
 
     async def test_compare_retries_a_transient_failure_per_settings_retry(
         self, monkeypatch

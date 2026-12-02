@@ -108,4 +108,4 @@ The report gives checked, missing, upserted, and pruned counts and failures per 
 
 ## Use the same placement in MCP
 
-Install the `mcp` extra too. Set `MCP_VECTOR_STORE` to `qdrant`, `milvus`, or `weaviate`, with the same backend settings used during ingestion. MCP validates placement at startup. In hybrid evidence search, the store fuses both signals internally and the reported hit has `legs=["semantic"]`. Lexical-only evidence search continues to use the graph full-text index.
+Set `MCP_VECTOR_STORE` to `qdrant`, `milvus`, or `weaviate`, with the same backend settings used during ingestion. MCP validates placement at startup. In hybrid evidence search, the store fuses both signals internally and the reported hit has `legs=["semantic"]`. Lexical-only evidence search continues to use the graph full-text index.

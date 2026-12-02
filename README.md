@@ -321,7 +321,7 @@ Run `agrag-mcp` to give an MCP client tools that search your documents, read exa
 Install the server in the same virtual environment as before:
 
 ```bash
-uv pip install "agentic-graphrag[neo4j,mcp]"
+uv pip install "agentic-graphrag[neo4j]"
 ```
 
 The server must read the graph that you built with ingestion, with the same embedding model. Set `EMBEDDING_MODEL` to the model you used for ingestion if you changed the default. Then add the server to your MCP client. Replace the document path with the full path of a file you added to the graph. It must equal the path that ingestion stored, which is the value of `str(DOCUMENT)` in the quickstart.
@@ -348,11 +348,11 @@ The server also gives clients a `guide` tool. Call it with no topic for the inde
 
 To let the client's model do the LLM steps, the MCP server runs ingestion with local models only. Call `list_pending_work` to read the pending chunks and `submit_work_results` to return validated results. The server never calls an LLM.
 
-For FalkorDB, install `agentic-graphrag[falkordb,mcp]` instead. In the client configuration, replace the `NEO4J_*` entries with `"MCP_GRAPH_STORE": "falkordb"`, `"FALKORDB_URL": "redis://localhost:6379"`, and `"FALKORDB_GRAPH": "agrag"`.
+For FalkorDB, install `agentic-graphrag[falkordb]` instead. In the client configuration, replace the `NEO4J_*` entries with `"MCP_GRAPH_STORE": "falkordb"`, `"FALKORDB_URL": "redis://localhost:6379"`, and `"FALKORDB_GRAPH": "agrag"`.
 
 ### Write and ingest documents
 
-A writable MCP server can publish the first schema with `apply_schema_additions` and add or change text with `add_document`, `update_document`, and `add_file`. The graph destructive tools, such as `delete_document` and `replace_schema`, ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,mcp,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
+A writable MCP server can publish the first schema with `apply_schema_additions` and add or change text with `add_document`, `update_document`, and `add_file`. The graph destructive tools, such as `delete_document` and `replace_schema`, ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
 
 `add_file` reads UTF-8 files from the working directory and from the directories listed in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, which must be inside `MCP_SCOPE_DOCUMENT_KEYS`. The server opens each path beneath a matching root, so parent paths, glob patterns, symbolic links, and files outside the roots are refused.
 

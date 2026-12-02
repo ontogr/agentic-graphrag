@@ -7,8 +7,8 @@ the document scope restrict what a tool may do; no setting unlocks a tool.
 Destructive tools preview the change and require a confirmation token when the
 client cannot answer a form-elicitation prompt. The document scope comes only
 from server configuration, so a tool call cannot widen it. The server needs
-the ``mcp`` and ``neo4j`` extras. Install them with ``uv sync --extra mcp
---extra neo4j``.
+the ``neo4j`` extra for the Neo4j graph store in the example below. Install it
+with ``uv sync --extra neo4j``.
 
 A client starts the server with a configuration entry such as this one:
 
@@ -18,7 +18,7 @@ A client starts the server with a configuration entry such as this one:
       "mcpServers": {
         "agrag-evidence": {
           "command": "uv",
-          "args": ["run", "--extra", "mcp", "--extra", "neo4j", "agrag-mcp"],
+          "args": ["run", "--extra", "neo4j", "agrag-mcp"],
           "env": {
             "NEO4J_URI": "bolt://localhost:7687",
             "NEO4J_USERNAME": "neo4j",
