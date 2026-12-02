@@ -6,6 +6,10 @@ from collections.abc import Sequence
 from agrag.common.data_models.vector_record import Distance
 
 
+class EmbeddingUnavailableError(RuntimeError):
+    """The embedder cannot serve a request in its current readiness state."""
+
+
 class EmbeddingCache(ABC):
     """A content-addressed cache for embedding vectors.
 

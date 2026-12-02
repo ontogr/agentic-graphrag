@@ -1,13 +1,16 @@
 """The graph owner: one process per graph that serves the MCP server over loopback."""
 
+import asyncio
 import logging
 import os
 import secrets
 import socket
 import sys
+import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from functools import partial
 
 import anyio
@@ -15,7 +18,9 @@ import uvicorn
 from mcp.server import MCPServer
 from pydantic import ValidationError
 
+from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.embedding.base import Embedder
+from agrag.embedding.readiness import ModelReadiness
 from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.location import resolve_graph_dir
@@ -30,12 +35,15 @@ from agrag.mcp_server.owner.layout import (
     remove_discovery,
     write_discovery,
 )
+from agrag.mcp_server.owner.readiness import OwnerEmbedder
 from agrag.mcp_server.owner.settings import OwnerSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.sessions import SessionRegistry
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb import build_vector_store
+from agrag.vectordb.errors import VectorPlacementError
+from agrag.vectordb.placement import PROBE_TEXT, validate_placement
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,7 +53,9 @@ _IDLE_POLL_SECONDS = 0.5
 _STARTUP_POLL_SECONDS = 0.05
 
 
-def run_owner_process(embedder: Embedder) -> None:
+def run_owner_process(
+    embedder: Embedder, *, prepare_model: Callable[[], ModelReadiness]
+) -> None:
     """Run the owner for the graph in ``AGRAG_GRAPH_DIR`` until it goes idle.
 
     Logs go to stderr. Once the owner publishes its discovery record, it writes
@@ -54,6 +64,7 @@ def run_owner_process(embedder: Embedder) -> None:
 
     Args:
         embedder: Embeds queries and documents for the graph.
+        prepare_model: Downloads and verifies the model in a worker thread.
 
     Raises:
         SystemExit: The settings are invalid, or another owner holds the graph.
@@ -77,6 +88,7 @@ def run_owner_process(embedder: Embedder) -> None:
             settings,
             owner_settings,
             embedder,
+            prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
             reranker=reranker_from_settings(retrieval_settings),
             on_ready=_announce_ready,
@@ -98,6 +110,7 @@ async def run_owner(
     owner_settings: OwnerSettings,
     embedder: Embedder,
     *,
+    prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
     reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
@@ -112,6 +125,7 @@ async def run_owner(
         settings: Scope, limits and the graph store the owner serves.
         owner_settings: Idle period before the owner exits.
         embedder: Embeds queries and documents for the graph.
+        prepare_model: Downloads and verifies the model in a worker thread.
         retrieval_settings: Fusion and rerank configuration for searches.
         reranker: Optional cross-encoder for hybrid search.
         on_ready: Called once the discovery record is published.
@@ -130,10 +144,30 @@ async def run_owner(
             owner_settings,
             embedder,
             layout,
+            prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
             reranker=reranker,
             on_ready=on_ready,
         )
+
+
+async def _prepare_in_thread(
+    prepare_model: Callable[[], ModelReadiness],
+) -> ModelReadiness:
+    """Wait for preparation without joining the transfer thread on owner exit."""
+    result: Future[ModelReadiness] = Future()
+
+    def transfer() -> None:
+        # The transfer owns the artifact lock even if the caller stops waiting.
+        if not result.set_running_or_notify_cancel():
+            return
+        try:
+            result.set_result(prepare_model())
+        except Exception as exc:
+            result.set_exception(exc)
+
+    threading.Thread(target=transfer, name="agrag-model-prepare", daemon=True).start()
+    return await asyncio.wrap_future(result)
 
 
 async def _serve_graph(
@@ -142,6 +176,7 @@ async def _serve_graph(
     embedder: Embedder,
     layout: OwnerLayout,
     *,
+    prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
     reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
@@ -155,12 +190,50 @@ async def _serve_graph(
     )
     jobs = JobManager(store)
     sessions = SessionRegistry(store, settings)
+    readiness = OwnerReadiness()
+
+    async def prepare() -> None:
+        """Enable embedding after model preparation and the placement check."""
+        if jobs.task_group is None:
+            return
+        readiness.state = OwnerReadinessState.MODEL_PREPARING
+        try:
+            result = await _prepare_in_thread(prepare_model)
+            if result.state != "ready":
+                readiness.cause = result.cause or "model preparation did not complete"
+                readiness.state = OwnerReadinessState.FAILED
+                return
+            await validate_placement(
+                store,
+                vector_store=vectors,
+                dimensions=await embedder.dimensions(),
+                distance=embedder.distance,
+                embedding_model=embedder.model,
+                probe_vector=await embedder.embed_one(PROBE_TEXT),
+                write=False,
+            )
+        except VectorPlacementError as exc:
+            readiness.cause = str(exc)
+            readiness.state = OwnerReadinessState.PLACEMENT_MISMATCH
+            return
+        except Exception as exc:
+            readiness.cause = str(exc)
+            readiness.state = OwnerReadinessState.FAILED
+            _LOGGER.exception("Could not prepare the embedding model")
+            return
+        if reranker is not None:
+            try:
+                await reranker.warm_up()
+            except Exception:
+                _LOGGER.exception("The reranker model did not load")
+        readiness.state = OwnerReadinessState.READY
+
     try:
         if vectors is not None:
             await vectors.initialize()
         server = build_server(
             store,
-            embedder,
+            OwnerEmbedder(embedder, readiness),
             settings,
             vector_store=vectors,
             retrieval_settings=retrieval_settings,
@@ -168,8 +241,15 @@ async def _serve_graph(
             jobs=jobs,
             sessions=sessions,
         )
+        readiness.state = OwnerReadinessState.OPENING_STORE
         await _listen(
-            server, owner_settings, layout, jobs, sessions=sessions, on_ready=on_ready
+            server,
+            owner_settings,
+            layout,
+            jobs,
+            sessions=sessions,
+            on_ready=on_ready,
+            prepare=prepare,
         )
     finally:
         if vectors is not None:
@@ -185,6 +265,7 @@ async def _listen(
     *,
     sessions: SessionRegistry,
     on_ready: Callable[[Discovery], None],
+    prepare: Callable[[], Awaitable[None]],
 ) -> None:
     """Serve the MCP app on a loopback port until the owner goes idle."""
     bearer = secrets.token_urlsafe(32)
@@ -209,6 +290,13 @@ async def _listen(
         finally:
             stopped.set()
 
+    preparation_scope = anyio.CancelScope()
+
+    async def prepare_until_shutdown() -> None:
+        """Stop waiting for the preparation worker when the owner shuts down."""
+        with preparation_scope:
+            await prepare()
+
     async with anyio.create_task_group() as group:
         group.start_soon(run_uvicorn)
         while not uvicorn_server.started:
@@ -228,6 +316,7 @@ async def _listen(
             "graph owner started generation=%s pid=%s", generation, os.getpid()
         )
         on_ready(discovery)
+        group.start_soon(prepare_until_shutdown)
 
         idle_since: float | None = None
         while True:
@@ -242,4 +331,5 @@ async def _listen(
 
         _LOGGER.info("graph owner idle, stopping generation=%s", generation)
         remove_discovery(layout, generation)
+        preparation_scope.cancel()
         uvicorn_server.should_exit = True

@@ -47,7 +47,7 @@ from agrag.cypher.evidence import (
     explore_edges_query,
 )
 from agrag.cypher.schema import vector_index_name
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     IndexSpec,
@@ -409,7 +409,7 @@ async def _leg_outcome(
         rankings: dict[EvidenceSearchLeg, _Ranked] = {}
         leg_failures: list[LegFailure] = []
         for leg, result in zip(legs, results, strict=True):
-            if isinstance(result, asyncio.CancelledError):
+            if isinstance(result, (asyncio.CancelledError, EmbeddingUnavailableError)):
                 raise result
             if isinstance(result, BaseException):
                 _LOGGER.error("Entity search leg %s failed: %r", leg.value, result)
@@ -497,6 +497,8 @@ async def _semantic_guard_failure(
             kind=VectorKind.ENTITY,
             timeout=timeout,
         )
+    except EmbeddingUnavailableError:
+        raise
     except Exception:
         _LOGGER.exception("The query embedder could not report its dimensions")
         return LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_LEG_FAILED_MESSAGE)
