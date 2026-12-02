@@ -114,7 +114,7 @@ Run `uv run pre-commit install` once to enable the commit hooks.
 
 ## Releasing
 
-1. In a pull request, raise `version` in `pyproject.toml` and run `uv lock` to update the package version in `uv.lock`.
+1. In a pull request, raise `version` in `pyproject.toml` and run `uv lock` to update the package version in `uv.lock`. In the same pull request, set the same version in the plugin files, which pin the package that the plugins and `agrag-mcp setup` install: `version` in `plugins/agentic-graphrag/.codex-plugin/plugin.json` and `plugins/agentic-graphrag/.claude-plugin/plugin.json`, and the `agentic-graphrag==<VERSION>` pin in `plugins/agentic-graphrag/.mcp.json`. The plugin bundle test fails when these differ from the package version.
 2. Update `CHANGELOG.md` before freezing the docs. Run `uvx git-cliff@2.14.2 --tag v<VERSION> --output CHANGELOG.md`, replacing `<VERSION>` with the package version. The command generates a release section without creating a Git tag. Check the release date and entries, preserve any manually recorded changes, and keep an empty `Unreleased` section with a comparison link from the new tag to `HEAD`.
 3. Run `make docs-version` to freeze the docs and API reference as the new version of the docs site. Include the new files in `docs/versioned_docs/`, `docs/versioned_sidebars/` and `docs/versions.json`. The newest version is served at `/stable/`, and main-branch docs remain at `/latest/`. Point website entry links at `/stable/` when the new snapshot includes their target pages.
 4. Run `make docs-build` and `make wheel-test`. The docs build fails if the package version has no frozen docs or if links are broken. The wheel check builds the package and checks imports in a clean environment.
