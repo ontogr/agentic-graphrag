@@ -67,7 +67,9 @@ async def _interrupt_update(document_key: str) -> None:
 class TestCutoverCommitCrash:
     """A reopened graph can finish an update interrupted at commit."""
 
-    async def test_reopens_after_writer_dies_during_commit(self) -> None:
+    async def test_reopens_after_writer_dies_during_commit(
+        self, tmp_path: Path
+    ) -> None:
         """Recover one current version and remove all pending tags."""
         backend = selected_backend()
         if backend not in ("neo4j", "falkordb"):
@@ -79,24 +81,27 @@ class TestCutoverCommitCrash:
             graph = await _open_graph(store, _NoopExtractor())
             await graph.add(documents=[_document(document_key, _ORIGINAL)])
 
-            worker = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "tests.integration.ingestion.test_cutover_commit_crash",
-                document_key,
-                cwd=Path(__file__).resolve().parents[3],
-                env={**os.environ, **environment},
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
+            output_path = tmp_path / "worker.log"
+            with output_path.open("wb") as output:
+                worker = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "tests.integration.ingestion.test_cutover_commit_crash",
+                    document_key,
+                    cwd=Path(__file__).resolve().parents[3],
+                    env={**os.environ, **environment},
+                    stdout=output,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
             try:
-                async with asyncio.timeout(30):
-                    output, _ = await worker.communicate()
-            finally:
-                if worker.returncode is None:
-                    worker.kill()
-                    await worker.wait()
-            assert worker.returncode == -signal.SIGKILL, output.decode()
+                # Wait on the process, not its pipes: a child it spawned can
+                # keep an output pipe open after the SIGKILL.
+                await asyncio.wait_for(worker.wait(), timeout=30)
+            except TimeoutError:
+                worker.kill()
+                await worker.wait()
+                pytest.fail(f"Worker never crashed:\n{output_path.read_text()}")
+            assert worker.returncode == -signal.SIGKILL, output_path.read_text()
 
             jobs = await store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
@@ -118,7 +123,8 @@ class TestCutoverCommitCrash:
             await _age_lease(store, document_key)
             async with isolated_test_store() as (reopened, _):
                 await reopened.connect()
-                await _open_graph(reopened, _NoopExtractor())
+                async with asyncio.timeout(60):
+                    await _open_graph(reopened, _NoopExtractor())
                 assert await _job_status(reopened, document_key) == "done"
                 assert await _tagged_rows(reopened, job_id) == (0, 0)
                 current = await reopened.execute_read(
