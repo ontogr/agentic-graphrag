@@ -25,6 +25,10 @@ from agrag.common.data_models.task import (
     EventKind,
     StepState,
 )
+from agrag.common.project_settings import (
+    load_project_settings,
+    resolve_retrieval_settings,
+)
 from agrag.decisions import DecisionTraces
 from agrag.embedding.base import Embedder
 from agrag.embedding.cached import CachedEmbedder
@@ -32,6 +36,7 @@ from agrag.evidence import check_citations, render_citations
 from agrag.evidence.citation import parse_citations
 from agrag.evidence.rerank import reranker_from_settings
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.relate import RelateGraphStore
 from agrag.history import ConversationHistory
 from agrag.retrieval import RetrievalSettings
 from agrag.schema.stored import require_stored_schema
@@ -51,6 +56,8 @@ def build_agent(
     tracer: Tracer | None = None,
 ) -> Any:
     """Build one agent bound to trusted document, history, and decision scopes.
+
+    For a Relate graph, the project settings file configures reranking.
 
     Args:
         graph_store: Store used by evidence, history, and decision operations.
@@ -122,7 +129,11 @@ class _TaskAgent:
         tracer: Tracer | None,
     ) -> None:
         self._graph_store = graph_store
-        self._retrieval_settings = RetrievalSettings()
+        self._retrieval_settings = (
+            resolve_retrieval_settings(load_project_settings(graph_store.graph_dir))
+            if isinstance(graph_store, RelateGraphStore)
+            else RetrievalSettings()
+        )
         self._embedder = CachedEmbedder(embedder)
         self._reranker = reranker_from_settings(self._retrieval_settings)
         self._scope = scope

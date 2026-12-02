@@ -5,16 +5,19 @@ The tests use a local fake artifact and a fake downloader, so no model is fetche
 
 import hashlib
 import multiprocessing
+import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 
 import pytest
 
+from agrag.embedding import readiness
 from agrag.embedding.readiness import (
     ModelArtifact,
     ModelReadiness,
@@ -22,6 +25,7 @@ from agrag.embedding.readiness import (
     prepare_embedding_model,
 )
 from agrag.embedding.settings import EmbeddingSettings
+from agrag.mcp_server.setup_command import main as setup_main
 
 
 FAKE_ARTIFACT = ModelArtifact(
@@ -114,6 +118,49 @@ def _settings(tmp_path: Path) -> EmbeddingSettings:
 
 class TestPrepareEmbeddingModel:
     """Concurrent, corrupt and warm preparation of the embedding model artifact."""
+
+    def test_setup_reports_progress_during_the_download(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Setup writes to stdout before downloading and after verification."""
+        monkeypatch.setenv("EMBEDDING_CACHE_FOLDER", str(tmp_path / "models"))
+        monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/bin/tool")
+        fake_files = _fake_downloader([])
+        download_output: list[str] = []
+        completed_output: list[str] = []
+
+        def download(artifact: ModelArtifact, destination: Path) -> None:
+            """Capture stdout before writing any model files."""
+            download_output.append(capsys.readouterr().out)
+            fake_files(artifact, destination)
+
+        def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+            """Succeed without installing a tool or changing client settings."""
+            if argv[:3] == ["uv", "tool", "dir"]:
+                completed_output.append(capsys.readouterr().out)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(
+            readiness,
+            "prepare_embedding_model",
+            partial(
+                prepare_embedding_model, artifact=FAKE_ARTIFACT, downloader=download
+            ),
+        )
+
+        assert setup_main(["setup", "codex"], run=run) == 0
+
+        assert len(download_output) == 1
+        assert len(download_output[0].splitlines()) >= 2
+        assert len(completed_output) == 1
+        assert completed_output[0].strip()
+        assert (
+            embedding_model_state(_settings(tmp_path), artifact=FAKE_ARTIFACT).state
+            == "ready"
+        )
 
     def test_concurrent_prepares_download_once(self, tmp_path: Path) -> None:
         """Two callers for one revision share one download; the second sees ready."""

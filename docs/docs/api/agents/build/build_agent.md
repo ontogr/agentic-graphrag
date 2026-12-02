@@ -11,6 +11,8 @@ build_agent(*, graph_store:GraphStore, embedder:Embedder, scope:frozenset[str], 
 
 Build one agent bound to trusted document, history, and decision scopes.
 
+For a Relate graph, the project settings file configures reranking.
+
 **Parameters:**
 
 - **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Store used by evidence, history, and decision operations.

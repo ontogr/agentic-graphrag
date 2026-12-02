@@ -28,6 +28,10 @@ from agrag.common.data_models.evidence import (
     FetchResult,
     FetchStatus,
 )
+from agrag.common.project_settings import (
+    load_project_settings,
+    resolve_retrieval_settings,
+)
 from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations as verify_citations
@@ -42,9 +46,10 @@ from agrag.evidence.contract import (
     Query,
     SearchLimit,
 )
-from agrag.evidence.rerank import CrossEncoderReranker
+from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreBusyError
+from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
 from agrag.mcp_server.client_work_tools import register_client_work_tools
@@ -201,9 +206,11 @@ def build_server(  # noqa: PLR0915
             declare their own. Stdio and in-memory clients use these.
         vector_store: Optional external vector store.
         retrieval_settings: Fusion and rerank configuration for the evidence
-            searches. None uses the defaults.
-        reranker: Optional cross-encoder for hybrid search. None runs hybrid
-            search without reranking.
+            searches. A Relate store fills unset fields from its project file.
+            None starts with session settings.
+        reranker: Optional cross-encoder for hybrid search. Its model loads
+            when the server starts. When the project file configures reranking
+            and no reranker is passed, the server builds one from the settings.
         extractor: Local extractor for ``gliner`` and ``hybrid``. None uses the
             default GLiNER model in those modes.
         jobs: The job manager the caller observes. None creates one for the
@@ -215,7 +222,13 @@ def build_server(  # noqa: PLR0915
     Returns:
         A server ready for ``run()`` or for an in-memory client.
     """
-    retrieval = retrieval_settings or RetrievalSettings()
+    if isinstance(store, RelateGraphStore):
+        project = load_project_settings(store.graph_dir)
+        retrieval = resolve_retrieval_settings(project, retrieval_settings)
+        if reranker is None and project.retrieval.model_fields_set:
+            reranker = reranker_from_settings(retrieval)
+    else:
+        retrieval = retrieval_settings or RetrievalSettings()
     cached_embedder = CachedEmbedder(embedder)
     jobs = jobs or JobManager(store)
     sessions = sessions or SessionRegistry(store, settings)
