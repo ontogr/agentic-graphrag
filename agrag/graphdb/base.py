@@ -118,6 +118,9 @@ class GraphStore(ABC):
     # its rows would otherwise be written again.
     rolls_back_failed_transactions: ClassVar[bool] = False
 
+    # True when full-text inputs require plain terms without query operators.
+    fulltext_uses_plain_terms: ClassVar[bool] = False
+
     @abstractmethod
     async def connect(self) -> None:
         """Open the backend connection and verify connectivity."""

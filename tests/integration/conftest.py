@@ -60,6 +60,8 @@ async def isolated_backends(
     isolation = TestIsolation(
         run_id=run_id, backend=selected_backend(), worker_neo4j=worker_neo4j
     )
+    if isolation.backend == "relate":
+        isolation.relate_directory()
     isolation.patch.setenv("AGRAG_TEST_RUN_ID", run_id)
     isolation.patch.setenv("FALKORDB_GRAPH", isolation.falkor_graph)
     for name in ("qdrant", "milvus", "weaviate"):

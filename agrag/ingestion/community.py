@@ -849,6 +849,7 @@ async def _replace_community_nodes(
         for row in old_rows
         if isinstance(row, dict) and row.get("id") is not None
     ]
+    await graph_store.register_relation_types([MEMBER_OF_RELATION])
     await graph_store.run_in_transaction(replace)
     if vector_sync is not None:
         await vector_sync.replace_communities(communities, old_ids=old_ids)

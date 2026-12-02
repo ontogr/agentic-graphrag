@@ -48,6 +48,7 @@ driver's managed transactions with no added retry loop.
 
 **Attributes:**
 
+- [**fulltext_uses_plain_terms**](#agrag-graphdb-neo4j-Neo4jGraphStore-fulltext_uses_plain_terms) (<code>bool</code>) –
 - [**rolls_back_failed_transactions**](#agrag-graphdb-neo4j-Neo4jGraphStore-rolls_back_failed_transactions) –
 
 **Parameters:**
@@ -200,6 +201,12 @@ fulltext_search_call(*, label:str, properties:Sequence[str]) -> SearchCall
 ```
 
 Build the Cypher fragment that searches a full-text index.
+
+## `fulltext_uses_plain_terms` \{#agrag-graphdb-neo4j-Neo4jGraphStore-fulltext_uses_plain_terms}
+
+```python
+fulltext_uses_plain_terms: bool = False
+```
 
 ## `list_indexes` \{#agrag-graphdb-neo4j-Neo4jGraphStore-list_indexes}
 

@@ -467,10 +467,10 @@ class TestStoreContract:
 
         assert await store.run_in_transaction(work) == 2
 
-    async def test_a_failing_transaction_rolls_back_on_neo4j_only(
+    async def test_a_failing_transaction_rolls_back_on_transactional_backends(
         self, store: GraphStore
     ) -> None:
-        """Neo4j undoes a failed callback; other backends keep earlier writes."""
+        """Relate and Neo4j undo a failed callback. FalkorDB keeps earlier writes."""
         label = _label("Rollback")
         node = _node(label, name="kept?")
 
@@ -482,4 +482,4 @@ class TestStoreContract:
             await store.run_in_transaction(work)
         rows = await store.execute_read(f"MATCH (n:{label}) RETURN count(n) AS count")
 
-        assert rows[0]["count"] == (0 if selected_backend() == "neo4j" else 1)
+        assert rows[0]["count"] == (1 if selected_backend() == "falkordb" else 0)

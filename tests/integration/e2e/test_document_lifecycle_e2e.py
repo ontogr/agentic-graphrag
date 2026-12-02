@@ -18,6 +18,7 @@ import importlib.util
 import unicodedata
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -37,9 +38,11 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, fetch_evidence, search_evidence
+from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
@@ -333,7 +336,11 @@ class TestDocumentLifecycleE2E:
         embedder = _KeywordEmbedder()
         extractor = _KeywordExtractor(drug_label, condition_label)
         graph = await Graph.open(
-            schema=schema, graph_store=store, embedder=embedder, extractor=extractor
+            schema=schema,
+            graph_store=store,
+            embedder=embedder,
+            extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         env = _Env(
             run=run,
@@ -352,6 +359,46 @@ class TestDocumentLifecycleE2E:
                 await drop_schema_for(store, drug_label, condition_label)
             finally:
                 await store.close()
+
+    async def test_add_and_search_document(self, env: _Env) -> None:
+        """A saved document is readable and searchable by its contents."""
+        await env.graph.add(
+            documents=[_document(env.key("a"), env.text("Aspirin relieves headache."))]
+        )
+        assert await env.supported_entities("a") == ["Aspirin", "Headache"]
+        assert (await env.chunk_hits("aspirin"))[0] == "aspirin+headache"
+
+    async def test_add_with_default_graph_store_reopens_from_disk(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The default graph can release its connection and reopen saved data."""
+        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(tmp_path / "graph"))
+        schema = GraphSchema(
+            name="lifecycle",
+            version="1",
+            entities=[
+                EntityType(label="Drug", description="A medication."),
+                EntityType(label="Condition", description="A condition."),
+            ],
+            relations=[],
+        )
+        graph = await Graph.open(
+            schema=schema,
+            embedder=_KeywordEmbedder(),
+            extractor=_KeywordExtractor("Drug", "Condition"),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        try:
+            await graph.add(
+                documents=[_document("example", "Aspirin relieves headache.")]
+            )
+        finally:
+            await graph.close()
+
+        async with build_graph_store("relate") as store:
+            assert await store.execute_read("MATCH (n:Drug) RETURN n.name AS name") == [
+                {"name": "Aspirin"}
+            ]
 
     async def test_add_update_delete_keeps_retrieval_current(  # noqa: PLR0915
         self, env: _Env
@@ -564,6 +611,7 @@ class TestDocumentLifecycleE2E:
             graph_store=env.store,
             embedder=env.embedder,
             extractor=env.extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         status = await reopened.source_status(key)
@@ -614,6 +662,7 @@ class TestDocumentLifecycleE2E:
             graph_store=env.store,
             embedder=env.embedder,
             extractor=env.extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
         recovered = await env.graph.source_status(key)

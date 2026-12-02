@@ -10,6 +10,7 @@ Errors that the graph-store layer raises.
 **Classes:**
 
 - [**GraphStoreAliasConflictError**](GraphStoreAliasConflictError.md) – A merge-key alias a merge tried to claim already names another entity.
+- [**GraphStoreBusyError**](GraphStoreBusyError.md) – Another writer has the embedded graph open.
 - [**GraphStoreConstraintViolationError**](GraphStoreConstraintViolationError.md) – A write violated a uniqueness constraint the backend enforces.
 - [**GraphStoreError**](GraphStoreError.md) – The base class for every graph-store error.
 - [**GraphStoreFenceError**](GraphStoreFenceError.md) – A pending write ran for a Cutover Job that no longer holds a live lease.

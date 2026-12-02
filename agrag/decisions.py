@@ -91,6 +91,7 @@ from agrag.cypher.history import (
     union_task_read_keys_query,
 )
 from agrag.cypher.scope import scope_parameters, visible_task_clause
+from agrag.evidence._shared import lucene_terms
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
@@ -574,6 +575,11 @@ class DecisionTraces:
         Visibility is applied inside the query before the row limit, so a
         hidden decision cannot push a visible one out of the page.
         """
+        terms = query
+        if self._store.fulltext_uses_plain_terms:
+            terms = lucene_terms(query)
+            if not terms:
+                return []
         size = max(1, min(limit, MAX_DECISIONS))
         call = await self._store.fulltext_search_call(
             label=DECISION_LABEL, properties=DECISION_TEXT_PROPERTIES
@@ -582,7 +588,7 @@ class DecisionTraces:
             decision_search_query(call.text),
             {
                 **call.params,
-                "fulltext_terms": query,
+                "fulltext_terms": terms,
                 "k": _SEARCH_CANDIDATES,
                 "project_id": self._project_id,
                 "task_name": task_name,

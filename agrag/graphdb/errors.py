@@ -7,6 +7,10 @@ class GraphStoreError(Exception):
     """The base class for every graph-store error."""
 
 
+class GraphStoreBusyError(GraphStoreError):
+    """Another writer has the embedded graph open."""
+
+
 class GraphStoreMissingExtraError(GraphStoreError):
     """A graph store exists, but its package extra is not installed.
 
@@ -84,6 +88,7 @@ class GraphStoreAliasConflictError(GraphStoreConstraintViolationError):
 
 __all__ = [
     "GraphStoreAliasConflictError",
+    "GraphStoreBusyError",
     "GraphStoreConstraintViolationError",
     "GraphStoreError",
     "GraphStoreFenceError",

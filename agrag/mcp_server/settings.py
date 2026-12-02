@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.scope import parse_document_scope
+from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName
 
 
 class McpServerSettings(BaseSettings):
@@ -20,9 +21,8 @@ class McpServerSettings(BaseSettings):
     starts with all documents in scope and writes enabled.
 
     Attributes:
-        graph_store: The graph store the server reads and writes, ``neo4j`` or
-            ``falkordb``. The store's own settings come from its usual
-            environment variables. Env: ``MCP_GRAPH_STORE``.
+        graph_store: The graph store the server reads and writes. Choose
+            ``neo4j``, ``falkordb``, or ``relate``. Env: ``MCP_GRAPH_STORE``.
         vector_store: Optional exclusive vector index. None keeps graph-native
             placement. Env: ``MCP_VECTOR_STORE``.
         scope_document_keys: Comma-separated document keys the server may read.
@@ -63,7 +63,7 @@ class McpServerSettings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    graph_store: Literal["neo4j", "falkordb"] = "neo4j"
+    graph_store: GraphStoreName = DEFAULT_GRAPH_STORE
     vector_store: Literal["qdrant", "milvus", "weaviate"] | None = None
     scope_document_keys: str = "*"
     ingest_roots: str = ""

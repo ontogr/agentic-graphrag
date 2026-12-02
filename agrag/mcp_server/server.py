@@ -13,9 +13,10 @@ from typing import Any, TypeVar
 
 import anyio
 from mcp.server import MCPServer
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
 
 from agrag.common.data_models.evidence import (
@@ -45,6 +46,7 @@ from agrag.evidence.contract import (
 )
 from agrag.evidence.rerank import CrossEncoderReranker
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.errors import GraphStoreBusyError
 from agrag.history import ConversationHistory
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
@@ -98,6 +100,7 @@ class _Session:
             they cannot be replayed before they expire.
         jobs: The manager for this server's long-running operations.
         task_group: The group that keeps jobs running after a client leaves.
+        graph_busy: Startup error when another process has the graph open.
     """
 
     fetched_ids: set[str] = field(default_factory=set)
@@ -109,6 +112,19 @@ class _Session:
     consumed_states: dict[str, float] = field(default_factory=dict)
     jobs: JobManager | None = None
     task_group: Any = None
+    graph_busy: str | None = None
+
+
+async def _report_busy_graph(
+    ctx: ServerRequestContext[_Session, Any], call_next: CallNext
+) -> HandlerResult:
+    """Report a busy graph on tool calls while keeping discovery available."""
+    busy = ctx.lifespan_context.graph_busy
+    if busy is not None and ctx.method == "tools/call":
+        return CallToolResult(
+            is_error=True, content=[TextContent(type="text", text=busy)]
+        )
+    return await call_next(ctx)
 
 
 def _store_lifespan(  # noqa: PLR0917
@@ -151,6 +167,9 @@ def _store_lifespan(  # noqa: PLR0917
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
                 write=False,
             )
+        except GraphStoreBusyError as exc:
+            yield _Session(graph_busy=str(exc))
+            return
         except Exception:
             _LOGGER.exception("Could not validate the evidence store placement")
             raise
@@ -280,6 +299,7 @@ def build_server(  # noqa: PLR0915
         name=_SERVER_NAME,
         instructions=SERVER_INSTRUCTIONS,
         extensions=[SkillsExtension(skills)],
+        middleware=[_report_busy_graph],
         lifespan=_store_lifespan(
             store,
             cached_embedder,

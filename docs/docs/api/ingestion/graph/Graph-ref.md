@@ -21,6 +21,7 @@ A write whose fingerprint check detects a replacement raises
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
 - [**allow_match**](#agrag-ingestion-graph-Graph-allow_match) – Lift the keep apart block on a pair.
 - [**apply_patch**](#agrag-ingestion-graph-Graph-apply_patch) – Publish an additive schema patch and convert its approved candidates.
+- [**close**](#agrag-ingestion-graph-Graph-close) – Release the graph store. Close any external vector store separately.
 - [**consolidate**](#agrag-ingestion-graph-Graph-consolidate) – Run non-destructive resolution against every persisted raw entity.
 - [**convert_candidates**](#agrag-ingestion-graph-Graph-convert_candidates) – Turn approved candidates into graph data after applying their patch.
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
@@ -233,6 +234,14 @@ chunker: Chunker
 ```
 
 The chunker that splits every document.
+
+## `close` \{#agrag-ingestion-graph-Graph-close}
+
+```python
+close() -> None
+```
+
+Release the graph store. Close any external vector store separately.
 
 ## `consolidate` \{#agrag-ingestion-graph-Graph-consolidate}
 
@@ -483,7 +492,7 @@ The model name of the LLM slot, or None when it is unset.
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE, embedder:Embedder, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
@@ -511,8 +520,9 @@ observed, so a writer that started from an obsolete schema is refused.
   `"legal"`), a file path, a dict, a list of strings, a Pydantic
   class, or JSON text. Raises `SchemaLoadError` when the
   value is not a valid schema.
-- **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Where entities, relations, chunks, and MENTIONED_IN
-  edges are written.
+- **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md) | [GraphStoreName](../../graphdb/GraphStoreName.md)</code>) – Store instance or backend name. The default opens a
+  Relate graph in the project graph directory. Call `close()`
+  to release the store when the graph is no longer needed.
 - **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Populates entity embeddings for native vector search.
 - **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Exclusive external vector index. None uses graph indexes.
 - **extractor** (<code>[Extractor](../extract/Extractor.md) | None</code>) – The local extraction slot, used in `gliner` and
@@ -542,7 +552,8 @@ observed, so a writer that started from an obsolete schema is refused.
   this one. None uses the schema the open observes.
 - **close_stores_on_error** (<code>bool</code>) – Close the graph store, and the vector store
   when present, if provisioning fails. Set False when the caller
-  shares those stores with active readers.
+  shares those stores with active readers. A store built by
+  this call is always closed on error.
 
 **Returns:**
 

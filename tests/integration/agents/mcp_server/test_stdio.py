@@ -13,7 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from mcp import Client, StdioServerParameters
+from mcp.types import TextContent
 
 from agrag.common.data_models.evidence import (
     CitationResult,
@@ -22,6 +24,7 @@ from agrag.common.data_models.evidence import (
     FetchResult,
     FetchStatus,
 )
+from tests.integration._backend import isolated_test_store, selected_backend
 from tests.integration.retrieval.evidence._corpus import KEEP_TEXT
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
@@ -72,6 +75,29 @@ def _server_environment(
 
 class TestStdioSession:
     """A real stdio session answers every call with clean protocol output."""
+
+    async def test_busy_graph_allows_discovery_and_reports_tool_error(self) -> None:
+        """The stdio server lists tools while a writer holds the graph."""
+        if selected_backend() != "relate":
+            pytest.skip("requires the Relate backend")
+        async with isolated_test_store() as (store, environment):
+            await store.connect()
+            parameters = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "agrag.mcp_server"],
+                env=_server_environment("*", environment),
+                cwd=os.getcwd(),
+            )
+            async with Client(parameters, raise_exceptions=False) as client:
+                listing = await client.list_tools()
+                assert "search_evidence" in {tool.name for tool in listing.tools}
+                result = await client.call_tool("search_evidence", {"query": _QUERY})
+
+        assert result.is_error
+        assert any(
+            isinstance(block, TextContent) and "graph busy" in block.text
+            for block in result.content
+        )
 
     async def test_full_session_writes_only_protocol_lines_to_stdout(
         self, evidence_env: EvidenceEnv, tmp_path: Path

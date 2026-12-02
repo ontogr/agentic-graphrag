@@ -10,14 +10,14 @@ The `agrag-mcp` command runs a local stdio server. An MCP client such as an IDE 
 
 ## Before you start
 
-- A graph that already holds your documents. See [Ingest documents](./ingest-documents.mdx).
+- An existing graph if you want to search documents you have already ingested. To start with an empty graph, use the schema and document write tools.
 - The extras for the server and the graph store:
 
 ```bash
-uv pip install "agentic-graphrag[neo4j,mcp]"
+uv pip install "agentic-graphrag[mcp]"
 ```
 
-- For FalkorDB, replace `neo4j` with `falkordb` in the install command and set `MCP_GRAPH_STORE=falkordb`. Use the selected backend's `NEO4J_*` or `FALKORDB_*` connection values and the `EMBEDDING_MODEL` used for ingestion. [Configure storage backends](./configure-storage-backends.mdx) for server setup and connection checks.
+- Relate is the default. For Neo4j or FalkorDB, install the corresponding extra and set `MCP_GRAPH_STORE` and the backend connection variables. See [Configure storage backends](./configure-storage-backends.mdx).
 
 ## Choose the documents the server can read
 
@@ -43,9 +43,7 @@ Add an entry like this one to the MCP configuration of your client:
     "agrag": {
       "command": "agrag-mcp",
       "env": {
-        "NEO4J_URI": "bolt://localhost:7687",
-        "NEO4J_USERNAME": "neo4j",
-        "NEO4J_PASSWORD": "your-password",
+        "AGRAG_GRAPH_DIR": "/home/you/project/.agrag",
         "MCP_SCOPE_DOCUMENT_KEYS": "/home/you/notes/policy.md"
       }
     }
@@ -53,7 +51,7 @@ Add an entry like this one to the MCP configuration of your client:
 }
 ```
 
-To read from FalkorDB, set `MCP_GRAPH_STORE` to `falkordb` and set `FALKORDB_URL` (and `FALKORDB_GRAPH` if you use another graph name) in place of the `NEO4J_*` variables. The default is `neo4j`.
+Set `AGRAG_GRAPH_DIR` when the server starts outside the project directory. For Neo4j, set `MCP_GRAPH_STORE=neo4j` and the `NEO4J_*` variables. For FalkorDB, set `MCP_GRAPH_STORE=falkordb` and `FALKORDB_URL`. Set `FALKORDB_GRAPH` if you use a custom graph name. Keep `EMBEDDING_MODEL` consistent with ingestion.
 
 If ingestion uses Qdrant, also install the `qdrant` extra and set `MCP_VECTOR_STORE=qdrant`, `QDRANT_URL`, and `QDRANT_COLLECTION_PREFIX` to the ingestion values. Set `QDRANT_API_KEY` for an authenticated endpoint. MCP checks recorded placement before serving requests. [Choose where vectors live](./choose-where-vectors-live.mdx) describes collection configuration and repair. Hybrid evidence searches use one internally fused Qdrant leg, reported as `semantic`; lexical-only search still uses graph full-text indexes.
 
@@ -128,7 +126,7 @@ The server caps what it returns. A result states when it left items out.
 
 | Variable | Default | Limits |
 | --- | --- | --- |
-| `MCP_GRAPH_STORE` | `neo4j` | The graph store to read, `neo4j` or `falkordb`. |
+| `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
 | `MCP_MAX_SNIPPET_CHARS` | `240` | Characters in one snippet. |
 | `MCP_MAX_FETCH_CHARS` | `4000` | Characters for each fetched id. |

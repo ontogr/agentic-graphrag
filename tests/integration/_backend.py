@@ -1,9 +1,8 @@
 """Builds the graph store that integration tests run against.
 
 ``AGRAG_TEST_BACKENDS`` names the backend for the whole run: ``neo4j`` (the
-default) or ``falkordb``. Tests that depend on Neo4j-only behavior carry the
-``neo4j_only`` marker and are skipped on any other backend. Every store is
-bound to the endpoints of the running test case.
+default), ``falkordb``, or ``relate``. Tests marked ``neo4j_only`` are skipped
+on other backends. Each test case has its own store.
 """
 
 import asyncio
@@ -20,13 +19,16 @@ from tests.integration._isolation import IsolationSetupError, current_isolation
 
 def selected_backend() -> str:
     """Return the backend name this test run targets."""
-    return os.environ.get("AGRAG_TEST_BACKENDS", "neo4j").strip() or "neo4j"
+    backend = os.environ.get("AGRAG_TEST_BACKENDS", "neo4j").strip() or "neo4j"
+    if backend not in ("neo4j", "falkordb", "relate"):
+        raise ValueError(f"unknown graph test backend: {backend}")
+    return backend
 
 
 def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
     """Build a store bound to the endpoints of the running test case.
 
-    The selected graph backend runs in a container assigned to this case.
+    Relate uses a test directory. The server backends use test containers.
 
     Args:
         tracer: Opens the spans the store produces.
@@ -41,7 +43,10 @@ def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
     isolation = current_isolation()
     if isolation is None:
         raise IsolationSetupError("no active test isolation context")
-    if selected_backend() == "falkordb":
+    backend = selected_backend()
+    if backend == "relate":
+        return isolation.build_relate_store(tracer=tracer)
+    if backend == "falkordb":
         return isolation.build_falkor_store(tracer=tracer)
     return isolation.build_neo4j_store(tracer=tracer)
 

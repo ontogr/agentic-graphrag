@@ -22,6 +22,16 @@
       "id": "neo4j-graphdb"
     },
     {
+      "name": "graphdb",
+      "backend": "relate",
+      "paths": "tests/integration/graphdb/test_relate_contract.py tests/integration/graphdb/test_graph_directory.py tests/integration/graphdb/test_store_contract.py tests/integration/e2e/test_document_lifecycle_e2e.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 10,
+      "id": "relate-graphdb"
+    },
+    {
       "name": "cypher-retrieval",
       "backend": "neo4j",
       "paths": "tests/integration/cypher tests/integration/retrieval --ignore=tests/integration/retrieval/evidence",

@@ -39,6 +39,7 @@ A graph database backend: schema, writes, and native vector search.
 
 **Attributes:**
 
+- [**fulltext_uses_plain_terms**](#agrag-graphdb-base-GraphStore-fulltext_uses_plain_terms) (<code>bool</code>) –
 - [**rolls_back_failed_transactions**](#agrag-graphdb-base-GraphStore-rolls_back_failed_transactions) (<code>bool</code>) –
 
 ## `blocked_candidate_keys` \{#agrag-graphdb-base-GraphStore-blocked_candidate_keys}
@@ -219,6 +220,12 @@ Build the Cypher fragment that searches a full-text index.
 **Raises:**
 
 - <code>ValueError</code> – `label` or a property is not a safe identifier.
+
+## `fulltext_uses_plain_terms` \{#agrag-graphdb-base-GraphStore-fulltext_uses_plain_terms}
+
+```python
+fulltext_uses_plain_terms: bool = False
+```
 
 ## `list_indexes` \{#agrag-graphdb-base-GraphStore-list_indexes}
 

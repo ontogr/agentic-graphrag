@@ -23,7 +23,7 @@ from agrag.common.data_models.vector_record import Distance, VectorKind, VectorR
 from agrag.graphdb.base import GraphStore
 from agrag.vectordb.base import VectorStore
 from tests.integration._backend import build_test_store, selected_backend
-from tests.integration._isolation import current_isolation
+from tests.integration._isolation import TestIsolation, current_isolation
 from tests.integration._vector_backend import (
     build_vector_store,
     selected_vector_stores,
@@ -182,11 +182,12 @@ class TestParallelStoreIsolation:
                     "FOR (n:IsolationIndex) ON (n.value)"
                 )
             environment = _subprocess_environment()
-            endpoint = (
-                environment["FALKORDB_URL"]
-                if environment["MCP_GRAPH_STORE"] == "falkordb"
-                else environment["NEO4J_URI"]
-            )
+            endpoint_key = {
+                "falkordb": "FALKORDB_URL",
+                "neo4j": "NEO4J_URI",
+                "relate": "AGRAG_GRAPH_DIR",
+            }[environment["MCP_GRAPH_STORE"]]
+            endpoint = environment[endpoint_key]
             pending = written.with_suffix(".pending")
             pending.write_text(endpoint)
             pending.replace(written)
@@ -196,6 +197,8 @@ class TestParallelStoreIsolation:
             assert peer.read_text() != endpoint
             await _assert_case_data(case, store, vector_store)
 
+            if selected_backend() == "relate":
+                await store.close()
             completed = subprocess.run(
                 [sys.executable, "-c", _SUBPROCESS_SCRIPT],
                 env=environment,
@@ -259,3 +262,19 @@ class TestSequentialStoreIsolation:
         finally:
             await vector_store.close()
             await store.close()
+
+
+class TestBackendSelection:
+    """Invalid backend names must not route tests to a live database."""
+
+    def test_unknown_backend_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Reject misspelled backend names before provisioning a store."""
+        monkeypatch.setenv("AGRAG_TEST_BACKENDS", "ne04j")
+        with pytest.raises(ValueError, match="ne04j"):
+            selected_backend()
+
+    def test_unknown_isolation_backend_is_rejected(self) -> None:
+        """Reject invalid subprocess routes before starting a container."""
+        isolation = TestIsolation(run_id="invalid", backend="ne04j")
+        with pytest.raises(ValueError, match="ne04j"):
+            isolation.subprocess_environment()

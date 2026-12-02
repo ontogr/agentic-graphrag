@@ -47,6 +47,7 @@ connection, query execution, schema statements and error classification.
 
 **Attributes:**
 
+- [**fulltext_uses_plain_terms**](#agrag-graphdb-cypher_store-CypherGraphStore-fulltext_uses_plain_terms) (<code>bool</code>) –
 - [**rolls_back_failed_transactions**](#agrag-graphdb-cypher_store-CypherGraphStore-rolls_back_failed_transactions) (<code>bool</code>) –
 
 **Parameters:**
@@ -231,6 +232,12 @@ Build the Cypher fragment that searches a full-text index.
 **Raises:**
 
 - <code>ValueError</code> – `label` or a property is not a safe identifier.
+
+## `fulltext_uses_plain_terms` \{#agrag-graphdb-cypher_store-CypherGraphStore-fulltext_uses_plain_terms}
+
+```python
+fulltext_uses_plain_terms: bool = False
+```
 
 ## `list_indexes` \{#agrag-graphdb-cypher_store-CypherGraphStore-list_indexes}
 

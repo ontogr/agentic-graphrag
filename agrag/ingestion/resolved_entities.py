@@ -389,6 +389,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             "Every match decision must reference a supplied component member"
         )
 
+    await graph_store.register_relation_types([RESOLVED_AS_RELATION])
     decided_at = max(decision.decided_at for decision in decisions)
 
     async def prepare(  # noqa: PLR0912
@@ -683,6 +684,7 @@ async def rebuild_resolved_entities(
                 members,
             )
 
+        await graph_store.register_relation_types([RESOLVED_AS_RELATION])
         result, members = await graph_store.run_in_transaction(rebuild)
         if result is not None:
             results.append(result)
@@ -763,7 +765,7 @@ async def _write_resolved_entity(
     return list(dict.fromkeys(removed_entity_ids))
 
 
-async def deactivate_match_and_rebuild(
+async def deactivate_match_and_rebuild(  # noqa: PLR0915
     match_id: UUID,
     *,
     graph_store: GraphStore,
@@ -911,6 +913,7 @@ async def deactivate_match_and_rebuild(
             still_connected_pairs=still_connected_pairs,
         )
 
+    await graph_store.register_relation_types([RESOLVED_AS_RELATION])
     result = await graph_store.run_in_transaction(deactivate)
     if vector_sync is not None:
         await vector_sync.delete_absent(
@@ -1059,6 +1062,7 @@ async def prune_orphaned_entities(
                 )
                 return removed_ids, resolved
 
+            await graph_store.register_relation_types([RESOLVED_AS_RELATION])
             removed_ids, resolved = await graph_store.run_in_transaction(
                 rebuild_cluster
             )

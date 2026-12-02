@@ -207,6 +207,7 @@ async def convert_candidates(
                 with_embedding=vector_sync is None,
             )
 
+        await graph_store.register_relation_types(["MENTIONED_IN"])
         (
             handled,
             converted_ids,
