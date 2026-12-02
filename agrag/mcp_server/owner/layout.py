@@ -1,0 +1,139 @@
+"""Private runtime files shared by one graph owner and its stdio proxies."""
+
+import fcntl
+import hashlib
+import os
+import stat
+import tempfile
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import BaseModel
+
+
+OWNER_PROTOCOL_VERSION = 1
+
+
+class Discovery(BaseModel):
+    """How a proxy reaches one running owner.
+
+    Attributes:
+        endpoint: The streamable HTTP endpoint on the loopback interface.
+        protocol_version: The owner protocol the owner speaks.
+        generation: Random id of one owner process, changed on every start.
+        bearer: Token every request to the owner must present.
+        pid: Operating-system id of the owner process.
+    """
+
+    endpoint: str
+    protocol_version: int
+    generation: str
+    bearer: str
+    pid: int
+
+
+@dataclass(frozen=True)
+class OwnerLayout:
+    """The files of one graph owner, in a folder private to this user."""
+
+    directory: Path
+
+    @property
+    def discovery(self) -> Path:
+        """Return the file that holds the owner's discovery record."""
+        return self.directory / "discovery.json"
+
+    @property
+    def owner_lock(self) -> Path:
+        """Return the file whose lock the running owner holds for its life."""
+        return self.directory / "owner.lock"
+
+    @property
+    def startup_lock(self) -> Path:
+        """Return the file whose lock serializes owner startup."""
+        return self.directory / "startup.lock"
+
+    @property
+    def log(self) -> Path:
+        """Return the file that receives the owner's log output."""
+        return self.directory / "owner.log"
+
+
+def owner_layout(graph_dir: Path) -> OwnerLayout:
+    """Return the private folder of the owner for one canonical graph folder.
+
+    Args:
+        graph_dir: The resolved graph folder. Its hash names the owner folder.
+
+    Raises:
+        OSError: A folder on the path exists but is not private to this user.
+    """
+    key = hashlib.sha256(str(graph_dir).encode("utf-8")).hexdigest()[:32]
+    root = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    root = root / f"agrag-{os.getuid()}"
+    directory = root / key
+    for folder in (root, directory):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _require_private(folder)
+    return OwnerLayout(directory)
+
+
+def _require_private(folder: Path) -> None:
+    """Refuse a folder that another user owns or that others can open."""
+    info = folder.stat()
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise OSError(f"{folder} must be a folder private to this user")
+
+
+def read_discovery(layout: OwnerLayout) -> Discovery | None:
+    """Return the discovery record, or None when it is missing or unreadable."""
+    try:
+        text = layout.discovery.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        return Discovery.model_validate_json(text)
+    except ValueError:
+        return None
+
+
+def write_discovery(layout: OwnerLayout, discovery: Discovery) -> None:
+    """Publish a discovery record with an atomic rename."""
+    temporary = layout.directory / f".discovery-{uuid.uuid4().hex}.tmp"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(discovery.model_dump_json())
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, layout.discovery)
+
+
+def remove_discovery(layout: OwnerLayout, generation: str) -> None:
+    """Remove the discovery record when it still names this owner generation."""
+    current = read_discovery(layout)
+    if current is not None and current.generation == generation:
+        layout.discovery.unlink(missing_ok=True)
+
+
+@contextmanager
+def file_lock(path: Path, *, blocking: bool) -> Iterator[bool]:
+    """Hold an exclusive lock on a file while the block runs.
+
+    The operating system releases the lock when the process exits, even after a
+    crash. Yields False instead of waiting when ``blocking`` is false and
+    another process holds the lock.
+    """
+    flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+    with path.open("a+b") as handle:
+        try:
+            fcntl.flock(handle.fileno(), flags)
+        except BlockingIOError:
+            yield False
+        else:
+            try:
+                yield True
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)

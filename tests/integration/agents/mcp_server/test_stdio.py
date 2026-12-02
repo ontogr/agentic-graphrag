@@ -31,6 +31,7 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TEE = Path(__file__).with_name("_stdio_tee.py")
+_OWNER_ENTRIES = Path(__file__).with_name("_owner_entries.py")
 _QUERY = "keep upload activity database"
 _WITHOUT_POSIX_FLAGS = """
 import asyncio
@@ -76,16 +77,22 @@ def _server_environment(
 class TestStdioSession:
     """A real stdio session answers every call with clean protocol output."""
 
-    async def test_busy_graph_allows_discovery_and_reports_tool_error(self) -> None:
-        """The stdio server lists tools while a writer holds the graph."""
+    async def test_busy_graph_allows_discovery_and_reports_tool_error(
+        self, tmp_path: Path
+    ) -> None:
+        """The stdio proxy lists tools while a writer holds the graph."""
         if selected_backend() != "relate":
             pytest.skip("requires the Relate backend")
         async with isolated_test_store() as (store, environment):
             await store.connect()
             parameters = StdioServerParameters(
                 command=sys.executable,
-                args=["-m", "agrag.mcp_server"],
-                env=_server_environment("*", environment),
+                args=[str(_OWNER_ENTRIES), "proxy"],
+                env={
+                    **_server_environment("*", environment),
+                    "XDG_RUNTIME_DIR": str(tmp_path),
+                    "AGRAG_OWNER_IDLE_SECONDS": "1",
+                },
                 cwd=os.getcwd(),
             )
             async with Client(parameters, raise_exceptions=False) as client:

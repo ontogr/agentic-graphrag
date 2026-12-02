@@ -61,6 +61,21 @@ For Milvus, install the `milvus` extra instead and set `MCP_VECTOR_STORE=milvus`
 
 The server loads the embedding model on the first semantic or hybrid search. Logs go to stderr, and stdout carries only protocol messages.
 
+## Share a graph between sessions
+
+Each `agrag-mcp` process forwards its client's session to a graph owner. The owner is a background process that holds the graph for one project. The first session for a graph starts the owner, and later sessions for the same graph attach to it. Two agent windows on one project can therefore search and write at the same time.
+
+What you see:
+
+- The first session takes longer to start while the owner opens the graph. Later sessions attach to the running owner.
+- All sessions for a graph share its documents, jobs and state. A job started in one session can be checked or cancelled from another session on the same owner.
+- The owner takes its settings, including `MCP_SCOPE_DOCUMENT_KEYS`, from the session that started it. A later session with a different scope attaches to the same owner and keeps that scope. Restart the owner to change it.
+- If the owner stops, the call that was running returns an error that starts with `result unknown`. The change may or may not have happened, so check the job or the document before you retry it. The next call starts a new owner.
+
+The owner exits by itself after five minutes with no connected session and no running job. Set `AGRAG_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. The folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and a folder in the system temporary directory otherwise.
+
+The shared owner uses POSIX file locks, so it runs on Linux and macOS. Windows support is not available yet.
+
 ## Read evidence
 
 These tools work with only a document scope. Each tool reads the documents you listed in `MCP_SCOPE_DOCUMENT_KEYS`, and none of them can read more.

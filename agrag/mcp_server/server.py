@@ -249,6 +249,7 @@ def build_server(  # noqa: PLR0915
     retrieval_settings: RetrievalSettings | None = None,
     reranker: CrossEncoderReranker | None = None,
     extractor: Extractor | None = None,
+    jobs: JobManager | None = None,
 ) -> MCPServer:
     """Return the evidence MCP server with its read tools and, when enabled, writes.
 
@@ -271,6 +272,8 @@ def build_server(  # noqa: PLR0915
             when the server starts. None runs hybrid search without rerank.
         extractor: Local extractor for ``gliner`` and ``hybrid``. None uses the
             default GLiNER model in those modes.
+        jobs: The job manager the caller observes. None creates one for the
+            server.
 
     Returns:
         A server ready for ``run()`` or for an in-memory client.
@@ -279,7 +282,7 @@ def build_server(  # noqa: PLR0915
     deadline = settings.request_deadline_seconds
     retrieval = retrieval_settings or RetrievalSettings()
     cached_embedder = CachedEmbedder(embedder)
-    jobs = JobManager(store, scope)
+    jobs = jobs or JobManager(store, scope)
     graph_slot = GraphSlot(store, cached_embedder, vector_store, extractor)
     attribution_history = (
         ConversationHistory(

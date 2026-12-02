@@ -122,6 +122,12 @@ class JobManager:
         self.store = store
         self.scope = scope
         self.task_group: Any = None
+        self._running = 0
+
+    @property
+    def running_jobs(self) -> int:
+        """Return the number of jobs whose operation is still running."""
+        return self._running
 
     async def mark_expired(self) -> None:
         """Mark jobs whose lease expired before they finished as interrupted."""
@@ -224,6 +230,7 @@ class JobManager:
         the database. Such a write can still commit after the job is marked
         failed.
         """
+        self._running += 1
         operation_task = asyncio.ensure_future(operation(handle))
         renewal = asyncio.create_task(self._renew(lease))
         try:
@@ -252,6 +259,7 @@ class JobManager:
         else:
             await self._finish(handle, McpJobState.DONE, result)
         finally:
+            self._running -= 1
             renewal.cancel()
             await self._release(lease)
 
