@@ -263,6 +263,26 @@
   ],
   "pr": [
     {
+      "id": "pr-neo4j-commit-crash",
+      "name": "pr-neo4j-commit-crash",
+      "backend": "neo4j",
+      "paths": "tests/integration/ingestion/test_cutover_commit_crash.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
+      "id": "pr-falkordb-commit-crash",
+      "name": "pr-falkordb-commit-crash",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_cutover_commit_crash.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5
+    },
+    {
       "id": "pr-neo4j-graph",
       "name": "pr-neo4j-graph",
       "backend": "neo4j",
