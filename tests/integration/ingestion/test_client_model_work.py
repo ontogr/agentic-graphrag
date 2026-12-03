@@ -147,7 +147,7 @@ class _GatedLeaseStore:
         self, query: str, parameters: dict[str, Any] | None = None, **options: Any
     ) -> list[dict[str, Any]]:
         """Hold lease acquisitions to force the race."""
-        if self.armed and query == acquire_lease_query():
+        if self.armed and query == acquire_lease_query(track_holder=True):
             self.acquisitions += 1
             if self.acquisitions == 1:
                 await self.both_read.wait()

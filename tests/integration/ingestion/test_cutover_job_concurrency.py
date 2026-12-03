@@ -725,6 +725,8 @@ class TestStalledJobWrites:
                 {
                     "job_id": str(stalled_job_id),
                     "expected_lease_token": stalled_token,
+                    "lease_pid": 123,
+                    "lease_host": "test-host",
                     "lease_token": str(rollback_token),
                     "lease_expires_at": _epoch_millis(
                         datetime.now(UTC) + timedelta(seconds=60)

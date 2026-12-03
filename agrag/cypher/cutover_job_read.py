@@ -18,9 +18,10 @@ def find_incomplete_jobs_query() -> str:
 
     Returns:
         Parameterized Cypher expecting no parameters. Returns each
-        incomplete job's id, status, lease token, affected-entity snapshot,
-        component seed ids and created entity ids (both set when the commit
-        started), whether its commit had started, whether its document writes
+        incomplete job's id, status, lease token, holder PID and hostname,
+        affected-entity snapshot, component seed ids and created entity ids (both
+        set when the commit started), whether its commit had started, whether its
+        document writes
         were applied, the stored commit plan, how many deferred-write steps it
         had replayed, and whether its lease has lapsed. The lease token is
         required to fence the subsequent recovery claim.
@@ -30,6 +31,7 @@ def find_incomplete_jobs_query() -> str:
         "WHERE job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
         "RETURN job.id AS id, job.status AS status, "
         "job.lease_token AS lease_token, "
+        "job.lease_pid AS lease_pid, job.lease_host AS lease_host, "
         "job.affected_entity_ids AS affected_entity_ids, "
         "job.component_seed_ids AS component_seed_ids, "
         "job.created_entity_ids AS created_entity_ids, "

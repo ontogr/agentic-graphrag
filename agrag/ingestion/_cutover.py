@@ -6,6 +6,9 @@ every dependency explicitly rather than reaching into ``Graph``.
 
 import asyncio
 import logging
+import os
+import socket
+import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -39,6 +42,7 @@ from agrag.cypher.cutover_job_write import (
     begin_rollback_query,
     claim_pending_job_query,
     commit_job_query,
+    expire_dead_lease_query,
     finish_cleaning_query,
     job_status_query,
     record_parts_closed_query,
@@ -166,6 +170,63 @@ _COMMIT_RETRY_INITIAL_DELAY_SECONDS = 0.1
 _COMMIT_RETRY_MAX_DELAY_SECONDS = 2.0
 
 
+def _pid_is_dead(pid: int) -> bool:
+    """Check whether the local process has exited."""
+    if sys.platform == "win32":
+        import _winapi  # noqa: PLC0415
+
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as exc:
+            return exc.winerror == 87  # ERROR_INVALID_PARAMETER
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def lease_holder_parameters() -> dict[str, int | str]:
+    """Return the process identity to record with a newly assigned lease."""
+    return {"lease_pid": os.getpid(), "lease_host": socket.gethostname()}
+
+
+async def expire_dead_local_lease(
+    graph_store: GraphStore, row: Mapping[str, Any]
+) -> bool:
+    """Expire an unchanged lease whose holder has exited on this host.
+
+    Args:
+        graph_store: The store holding the lease.
+        row: The observed job row, including the lease token and holder identity.
+
+    Returns:
+        Whether this call expired the lease.
+    """
+    pid = row.get("lease_pid")
+    if (
+        row.get("status") in ("done", "rolled_back")
+        or row.get("lease_expired")
+        or row.get("lease_host") != socket.gethostname()
+        or type(pid) is not int
+        or not 0 < pid < 2**31
+        or not _pid_is_dead(pid)
+    ):
+        return False
+    return bool(
+        await graph_store.execute_write(
+            expire_dead_lease_query(),
+            {"job_id": row["id"], "lease_token": row["lease_token"]},
+        )
+    )
+
+
 def lease_expiry_millis(expires_at: datetime) -> int:
     """Return a lease expiry as epoch milliseconds, the form the lease Cypher stores.
 
@@ -202,12 +263,13 @@ async def _acquire_lease(
     now = datetime.now(UTC)
     token = uuid4()
     rows = await graph_store.execute_write(
-        acquire_lease_query(),
+        acquire_lease_query(track_holder=True),
         {
             "job_id": str(job_id),
             "document_key": document_key,
             "verb": verb,
             "lease_token": str(token),
+            **lease_holder_parameters(),
             "lease_expires_at": lease_expiry_millis(
                 now + timedelta(seconds=settings.lease_ttl_seconds)
             ),
@@ -218,6 +280,8 @@ async def _acquire_lease(
     existing_token = rows[0].get("lease_token") if rows else None
     if existing_token == str(token):
         return job_id, token
+    if rows and await expire_dead_local_lease(graph_store, rows[0]):
+        rows[0]["lease_expired"] = True
     if (
         rows
         and rows[0].get("status") in ("pending", "rolling_back")
@@ -231,6 +295,7 @@ async def _acquire_lease(
                 "job_id": str(rows[0]["id"]),
                 "expected_lease_token": existing_token,
                 "lease_token": str(rollback_token),
+                **lease_holder_parameters(),
                 "lease_expires_at": lease_expiry_millis(
                     now + timedelta(seconds=settings.lease_ttl_seconds)
                 ),
@@ -256,13 +321,14 @@ async def _acquire_lease(
     token = uuid4()
     now = datetime.now(UTC)
     rows = await graph_store.execute_write(
-        steal_terminal_job_query(),
+        steal_terminal_job_query(track_holder=True),
         {
             "job_id": str(job_id),
             "document_key": document_key,
             "expected_lease_token": existing_token,
             "verb": verb,
             "lease_token": str(token),
+            **lease_holder_parameters(),
             "lease_expires_at": lease_expiry_millis(
                 now + timedelta(seconds=settings.lease_ttl_seconds)
             ),
