@@ -375,9 +375,11 @@ class Neo4jGraphStore(CypherGraphStore):
         return self._driver
 
     async def connect(self) -> None:
-        """Open the driver and verify connectivity."""
+        """Open the driver, verify connectivity, and ensure the job key constraint."""
         driver = await self._ensure_driver()
         await driver.verify_connectivity()
+        # The lease claim's MERGE is atomic only under a uniqueness constraint.
+        await self._ensure_cutover_job_constraint()
 
     async def close(self) -> None:
         """Close the driver, releasing its connection pool."""

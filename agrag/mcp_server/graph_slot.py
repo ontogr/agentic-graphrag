@@ -14,7 +14,11 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
-from agrag.schema.stored import read_stored_schema, stored_schema_fingerprint
+from agrag.schema.stored import (
+    read_stored_schema,
+    require_stored_schema,
+    stored_schema_fingerprint,
+)
 from agrag.vectordb.base import VectorStore
 
 
@@ -68,6 +72,7 @@ class GraphSlot:
         *,
         replace_schema: bool = False,
         expected_fingerprint: str | None = None,
+        expect_absent: bool = False,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
 
@@ -78,11 +83,13 @@ class GraphSlot:
             expected_fingerprint: Fingerprint the stored schema must still have
                 when the publication commits. None checks the publication against
                 the schema the open observes.
+            expect_absent: Publish only while the graph holds no schema.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
                 and replace_schema is false.
-            StaleSchemaError: The stored schema is not the expected one.
+            StaleSchemaError: The stored schema is not the expected one, or
+                expect_absent is true and a schema is stored.
         """
         if self._before_write is not None:
             self._before_write()
@@ -91,11 +98,32 @@ class GraphSlot:
                 schema,
                 replace_schema=replace_schema,
                 expect_fingerprint=expected_fingerprint,
+                expect_absent=expect_absent,
             )
             stored = await read_stored_schema(self._store)
             self._fingerprint = (
                 None if stored is None else stored_schema_fingerprint(stored)
             )
+
+    async def ensure_schema(self, default: GraphSchema) -> GraphSchema:
+        """Return the stored schema, publishing ``default`` on an empty graph.
+
+        The publication commits only while the graph still has no schema. A
+        schema published by another writer after the check makes it raise
+        StaleSchemaError, so the first publication wins.
+
+        Args:
+            default: The schema to publish when the graph holds none.
+
+        Returns:
+            The schema the graph uses for the write that follows.
+
+        Raises:
+            StaleSchemaError: Another writer published a schema after the check.
+        """
+        if await read_stored_schema(self._store) is None:
+            await self.install(default, expect_absent=True)
+        return await require_stored_schema(self._store)
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
         """Run one write against the cached graph.
@@ -173,6 +201,7 @@ class GraphSlot:
         *,
         replace_schema: bool = False,
         expect_fingerprint: str | None = None,
+        expect_absent: bool = False,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
@@ -190,5 +219,6 @@ class GraphSlot:
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
                 expect_fingerprint=expect_fingerprint,
+                expect_absent=expect_absent,
                 close_stores_on_error=False,
             )

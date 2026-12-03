@@ -21,7 +21,7 @@ driver's managed transactions with no added retry loop.
 
 - [**blocked_candidate_keys**](#agrag-graphdb-neo4j-Neo4jGraphStore-blocked_candidate_keys) – Return keys with a committed candidate that is not pending.
 - [**close**](#agrag-graphdb-neo4j-Neo4jGraphStore-close) – Close the driver, releasing its connection pool.
-- [**connect**](#agrag-graphdb-neo4j-Neo4jGraphStore-connect) – Open the driver and verify connectivity.
+- [**connect**](#agrag-graphdb-neo4j-Neo4jGraphStore-connect) – Open the driver, verify connectivity, and ensure the job key constraint.
 - [**ensure_fulltext_index**](#agrag-graphdb-neo4j-Neo4jGraphStore-ensure_fulltext_index) – Create a full-text index over node properties if it does not exist.
 - [**ensure_relation_constraint**](#agrag-graphdb-neo4j-Neo4jGraphStore-ensure_relation_constraint) – Create a relationship type's `id` uniqueness constraint once.
 - [**ensure_unique_constraint**](#agrag-graphdb-neo4j-Neo4jGraphStore-ensure_unique_constraint) – Make a property combination unique across the nodes of a label.
@@ -81,7 +81,7 @@ Close the driver, releasing its connection pool.
 connect() -> None
 ```
 
-Open the driver and verify connectivity.
+Open the driver, verify connectivity, and ensure the job key constraint.
 
 ## `ensure_fulltext_index` \{#agrag-graphdb-neo4j-Neo4jGraphStore-ensure_fulltext_index}
 
