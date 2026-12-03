@@ -16,7 +16,7 @@ from agrag.common.data_models.task import (
     StepKind,
     StepState,
     StepSummary,
-    TaskStatus,
+    TaskState,
 )
 from agrag.history.tasks import (
     MAX_PAYLOAD_CHARACTERS,
@@ -54,7 +54,7 @@ class TestBoundPayload:
 def _step(name: str, state: StepState) -> StepSummary:
     """Build a step summary with a fixed kind and no result event."""
     return StepSummary(
-        name=name, kind=StepKind.OTHER, state=state, result_event_seq=None
+        name=name, kind=StepKind.OTHER, state=state, result_event_sequence=None
     )
 
 
@@ -78,8 +78,8 @@ class TestTaskView:
         view = build_task_view(
             task_name="t",
             goal="g",
-            status=TaskStatus.OPEN,
-            last_event_seq=4,
+            state=TaskState.OPEN,
+            last_event_sequence=4,
             step_counts=counts,
             steps=steps,
         )
@@ -102,8 +102,8 @@ class TestTaskView:
         view = build_task_view(
             task_name="t",
             goal="g",
-            status=TaskStatus.OPEN,
-            last_event_seq=0,
+            state=TaskState.OPEN,
+            last_event_sequence=0,
             step_counts=counts,
             steps=steps,
         )
@@ -122,8 +122,8 @@ class TestTaskView:
         view = build_task_view(
             task_name="t",
             goal="g",
-            status=TaskStatus.OPEN,
-            last_event_seq=0,
+            state=TaskState.OPEN,
+            last_event_sequence=0,
             step_counts=counts,
             steps=steps,
         )

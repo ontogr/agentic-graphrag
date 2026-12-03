@@ -69,7 +69,9 @@ def _run_vector(suffix: str, dim: int) -> list[float]:
     return [(int(char, 16) + 1) / 16 for char in suffix[:dim]]
 
 
-def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]:
+def _one_report_per_community(
+    communities: Sequence[object], **_: object
+) -> list[MagicMock]:
     """Return one fake LLM report per requested community."""
     return [
         MagicMock(
@@ -98,7 +100,11 @@ def _own_communities(
     communities: Sequence[Community], names_by_id: dict[str, str]
 ) -> list[Community]:
     """Keep the communities that contain at least one entity of this run."""
-    return [c for c in communities if any(str(m) in names_by_id for m in c.member_ids)]
+    return [
+        community
+        for community in communities
+        if any(str(m) in names_by_id for m in community.member_ids)
+    ]
 
 
 def _member_names(community: Community, names_by_id: dict[str, str]) -> list[str]:
@@ -106,7 +112,7 @@ def _member_names(community: Community, names_by_id: dict[str, str]) -> list[str
     return sorted(names_by_id[str(m)] for m in community.member_ids)
 
 
-class _FakeWorksAtExtractor(Extractor):
+class _KeywordWorksAtExtractor(Extractor):
     """Extract Person/Organization/WORKS_AT from known keywords."""
 
     def __init__(self, person_label: str, org_label: str) -> None:
@@ -129,30 +135,30 @@ class _FakeWorksAtExtractor(Extractor):
         entities: list[ExtractedEntity] = []
         name_to_index: dict[str, int] = {}
         for name in self._persons:
-            idx = text_lower.find(name)
-            if idx >= 0:
-                ent = ExtractedEntity(
+            char_index = text_lower.find(name)
+            if char_index >= 0:
+                entity = ExtractedEntity(
                     chunk_id=chunk.id,
                     label=self._person_label,
                     text=name.capitalize(),
-                    char_start=idx,
-                    char_end=idx + len(name),
+                    char_start=char_index,
+                    char_end=char_index + len(name),
                 )
                 name_to_index[name] = len(entities)
-                entities.append(ent)
+                entities.append(entity)
         org_to_index: dict[str, int] = {}
         for org in self._orgs:
-            idx = text_lower.find(org)
-            if idx >= 0:
-                ent = ExtractedEntity(
+            char_index = text_lower.find(org)
+            if char_index >= 0:
+                entity = ExtractedEntity(
                     chunk_id=chunk.id,
                     label=self._org_label,
                     text=org.capitalize(),
-                    char_start=idx,
-                    char_end=idx + len(org),
+                    char_start=char_index,
+                    char_end=char_index + len(org),
                 )
                 org_to_index[org] = len(entities)
-                entities.append(ent)
+                entities.append(entity)
         relations: list[ExtractedRelation] = []
         for person, org in self._person_to_org.items():
             if person in name_to_index and org in org_to_index:
@@ -251,15 +257,15 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
     await store.register_relation_types(["WORKS_AT", "MEMBER_OF", "MENTIONED_IN"])
     await store.setup_constraints()
     await store.setup_indexes()
-    for lbl in (person_label, org_label, COMMUNITY_LABEL, CHUNK_LABEL):
+    for label in (person_label, org_label, COMMUNITY_LABEL, CHUNK_LABEL):
         await store.ensure_vector_index(
-            label=lbl,
+            label=label,
             vector_property="embedding",
             dimensions=dim,
             distance=Distance.COSINE,
         )
-    for lbl in (person_label, org_label):
-        await store.ensure_fulltext_index(label=lbl, properties=["name"])
+    for label in (person_label, org_label):
+        await store.ensure_fulltext_index(label=label, properties=["name"])
     await store.ensure_fulltext_index(
         label=CHUNK_LABEL, properties=list(CHUNK_FULLTEXT_PROPERTIES)
     )
@@ -272,13 +278,15 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
     p3 = Entity(id=uuid4(), label=person_label, name="Carol")
     p4 = Entity(id=uuid4(), label=person_label, name="Dave")
     o2 = Entity(id=uuid4(), label=org_label, name="Globex")
-    for ent in (p1, p2, o1, p3, p4, o2):
-        ent.embedding = _run_vector(suffix, dim)
+    for entity in (p1, p2, o1, p3, p4, o2):
+        entity.embedding = _run_vector(suffix, dim)
     try:
         await store.upsert_nodes(
-            person_label, [e.to_node_record() for e in (p1, p2, p3, p4)]
+            person_label, [entity.to_node_record() for entity in (p1, p2, p3, p4)]
         )
-        await store.upsert_nodes(org_label, [e.to_node_record() for e in (o1, o2)])
+        await store.upsert_nodes(
+            org_label, [entity.to_node_record() for entity in (o1, o2)]
+        )
         for entity in (p1, p2, p3, p4, o1, o2):
             await store.execute_write(
                 upsert_merge_alias_query(),
@@ -340,31 +348,36 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
             schema=schema,
             graph_store=store,
             embedder=embedder,
-            extractor=_FakeWorksAtExtractor(person_label, org_label),
+            extractor=_KeywordWorksAtExtractor(person_label, org_label),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with patch(
             "agrag.llm.baml_client.b.SummarizeCommunities",
             new_callable=AsyncMock,
-            side_effect=_fake_reports,
+            side_effect=_one_report_per_community,
         ):
             report = await graph.detect_communities(apply=True)
             names_by_id = await _entity_names(store, [person_label, org_label])
             own = _own_communities(report.communities, names_by_id)
-            member_sets = sorted(_member_names(c, names_by_id) for c in own)
+            member_sets = sorted(
+                _member_names(community, names_by_id) for community in own
+            )
             assert member_sets == [
                 ["Acme", "Alice", "Bob"],
                 ["Carol", "Dave", "Globex"],
             ]
             # The Acme star has weight 6, above the LLM floor; Globex has 2.
-            titles = {tuple(_member_names(c, names_by_id)): c.title for c in own}
+            titles = {
+                tuple(_member_names(community, names_by_id)): community.title
+                for community in own
+            }
             assert titles[("Acme", "Alice", "Bob")] == "LLM Title"
             assert titles[("Carol", "Dave", "Globex")] != "LLM Title"
-            for comm in own:
-                assert comm.summary
-                assert comm.embedding is not None
-                assert len(comm.embedding) == dim
-            own_ids = {c.id for c in own}
+            for community in own:
+                assert community.summary
+                assert community.embedding is not None
+                assert len(community.embedding) == dim
+            own_ids = {community.id for community in own}
             # A committed document whose passages mention the seeded entities
             # gives the evidence tools an in-scope passage to return.
             await graph.add(
@@ -399,7 +412,10 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 {
                     "communities": member_sets,
                     "llm_titled": sorted(
-                        m for k, t in titles.items() if t == "LLM Title" for m in k
+                        m
+                        for members, title in titles.items()
+                        if title == "LLM Title"
+                        for m in members
                     ),
                     "embedding_dim": dim,
                     "entity_search_finds_entity": True,
@@ -453,7 +469,7 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
     )
     dim = 4
     embedder = _FixedEmbedder(dim=dim, vector=_run_vector(suffix, dim))
-    extractor = _FakeWorksAtExtractor(person_label, org_label)
+    extractor = _KeywordWorksAtExtractor(person_label, org_label)
     store = build_test_store()
     graph = await Graph.open(
         schema=schema,
@@ -469,23 +485,25 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
             Entity(id=uuid4(), label=other_person, name=f"R{i}") for i in range(3)
         ]
         hub = Entity(id=uuid4(), label=other_org, name="ResidueHub")
-        for ent in (*residue, hub):
-            ent.embedding = [0.1] * dim
-        await store.upsert_nodes(other_person, [e.to_node_record() for e in residue])
+        for entity in (*residue, hub):
+            entity.embedding = [0.1] * dim
+        await store.upsert_nodes(
+            other_person, [entity.to_node_record() for entity in residue]
+        )
         await store.upsert_nodes(other_org, [hub.to_node_record()])
         await store.upsert_relations(
             [
                 RelationRecord(
                     id=uuid4(),
                     type="WORKS_AT",
-                    start_id=e.id,
+                    start_id=entity.id,
                     end_id=hub.id,
                     properties={
                         "source_chunk_ids": [str(uuid4())],
                         "created_at": "2020-01-01T00:00:00",
                     },
                 )
-                for e in residue
+                for entity in residue
             ]
         )
         text = (
@@ -503,30 +521,32 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
         # parameter while detect_communities runs. The spy is removed right
         # after, so the chunk reads in engine.search do not fold into it.
         captured_ids: set[str] = set()
-        orig_read = store.execute_read
+        original_read = store.execute_read
 
-        async def spy_read(query: str, parameters=None, **kw):  # type: ignore[no-untyped-def]
+        async def spy_read(query: str, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
             if parameters and "ids" in parameters:
                 captured_ids.update(parameters["ids"])
-            return await orig_read(query, parameters, **kw)
+            return await original_read(query, parameters, **kwargs)
 
         with patch(
             "agrag.llm.baml_client.b.SummarizeCommunities",
             new_callable=AsyncMock,
-            side_effect=_fake_reports,
+            side_effect=_one_report_per_community,
         ):
             store.execute_read = spy_read  # type: ignore[method-assign]
             try:
                 report = await graph.detect_communities(apply=True)
             finally:
-                store.execute_read = orig_read  # type: ignore[method-assign]
+                store.execute_read = original_read  # type: ignore[method-assign]
             own = _own_communities(report.communities, names_by_id)
-            member_sets = sorted(_member_names(c, names_by_id) for c in own)
+            member_sets = sorted(
+                _member_names(community, names_by_id) for community in own
+            )
             assert member_sets == [
                 ["Acme", "Alice", "Bob", "Eve"],
                 ["Carol", "Dave", "Globex"],
             ]
-            residue_ids = {str(e.id) for e in (*residue, hub)}
+            residue_ids = {str(entity.id) for entity in (*residue, hub)}
             report_member_ids = {
                 str(member_id)
                 for community in report.communities
@@ -546,7 +566,7 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
             own_needed = {str(i) for i in required_member_ids(own)}
             assert captured_ids & set(names_by_id) == own_needed
             assert str(isolated.id) not in captured_ids
-            own_ids = {c.id for c in own}
+            own_ids = {community.id for community in own}
             scope = frozenset({support_key})
             found_entities = await entity_search(
                 store,

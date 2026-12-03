@@ -25,13 +25,13 @@ from tests.integration._isolation import (  # noqa: F401
 _PROVIDER_ENV_NAMES = (
     "LLM_BASE_URL",
     "LLM_API_KEY",
-    "LLM_MODEL_ID",
+    "LLM_MODEL_NAME",
     "AGENT_LLM_BASE_URL",
     "AGENT_LLM_API_KEY",
-    "AGENT_LLM_MODEL_ID",
+    "AGENT_LLM_MODEL_NAME",
     "EVAL_JUDGE_BASE_URL",
     "EVAL_JUDGE_API_KEY",
-    "EVAL_JUDGE_MODEL_ID",
+    "EVAL_JUDGE_MODEL_NAME",
 )
 
 

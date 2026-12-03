@@ -244,7 +244,7 @@ NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=your-neo4j-password
 AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
 AGENT_LLM_API_KEY=your-api-key
-AGENT_LLM_MODEL_ID=your-model-id
+AGENT_LLM_MODEL_NAME=your-model-name
 ```
 
 The last three lines are the address, key, and model of your OpenAI-compatible LLM endpoint. The address ends at `/v1`, because the client adds the `/chat/completions` path itself. For a Neo4j database on another machine, see [Configuration](https://ontogr.github.io/agentic-graphrag/stable/reference/configuration).
@@ -324,7 +324,7 @@ Install the server in the same virtual environment as before:
 uv pip install "agentic-graphrag[neo4j]"
 ```
 
-The server must read the graph that you built with ingestion, with the same embedding model. Set `EMBEDDING_MODEL` to the model you used for ingestion if you changed the default. Then add the server to your MCP client. Replace the document path with the full path of a file you added to the graph. It must equal the path that ingestion stored, which is the value of `str(DOCUMENT)` in the quickstart.
+The server must read the graph that you built with ingestion, with the same embedding model. Set `EMBEDDING_MODEL_NAME` to the model you used for ingestion if you changed the default. Then add the server to your MCP client. Replace the document path with the full path of a file you added to the graph. It must equal the path that ingestion stored, which is the value of `str(DOCUMENT)` in the quickstart.
 
 ```json
 {

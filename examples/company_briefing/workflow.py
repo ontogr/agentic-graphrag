@@ -128,16 +128,16 @@ def _download_pdf() -> Path:
         )
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                data = response.read()
+                report_bytes = response.read()
         except OSError as error:
             raise RuntimeError(
                 f"Could not download the pinned report from {SOURCE['download_url']}. "
                 "Check network access and retry."
             ) from error
     else:
-        data = path.read_bytes()
+        report_bytes = path.read_bytes()
 
-    digest = hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(report_bytes).hexdigest()
     if digest != SOURCE["sha256"]:
         source = (
             "the downloaded report" if downloaded else f"the cached report at {path}"
@@ -152,7 +152,7 @@ def _download_pdf() -> Path:
             f"{SOURCE['sha256']}. {remedy}"
         )
     if downloaded:
-        path.write_bytes(data)
+        path.write_bytes(report_bytes)
     return path
 
 
@@ -311,8 +311,8 @@ async def investigate() -> None:
             scope=scope,
             max_chars=12_000,
         )
-        _print({"revenue_passages": fetched})
-        for passage in fetched:
+        _print({"revenue_passages": fetched.outcomes})
+        for passage in fetched.outcomes:
             navigation = await navigate_document_tree(
                 store,
                 passage.evidence_id,
@@ -454,14 +454,14 @@ async def _fetch_support(
         limit=10,
         scope=scope,
     )
-    outcomes = await fetch_evidence(
+    fetched = await fetch_evidence(
         store,
         [hit.evidence_id for hit in found.hits],
         scope=scope,
         max_chars=12_000,
     )
     normalized = re.sub(r"\s+", " ", expected_text).strip() if expected_text else None
-    for outcome in outcomes:
+    for outcome in fetched.outcomes:
         if outcome.status is not FetchStatus.OK or outcome.text is None:
             continue
         if normalized is None or normalized in re.sub(r"\s+", " ", outcome.text):
@@ -488,7 +488,7 @@ async def review() -> None:
                 decision
                 for decision in page.page.decisions
                 if decision.choice_key == "briefing.airline-exposure"
-                and decision.status.value == "active"
+                and decision.state.value == "active"
             ),
             None,
         )
@@ -529,9 +529,7 @@ async def review() -> None:
             "industry.",
             "Restoring the omitted report paragraph adds direct evidence for "
             "the caveat.",
-            explanation=(
-                "The earlier working copy omitted a substantive risk paragraph."
-            ),
+            reason=("The earlier working copy omitted a substantive risk paragraph."),
             supports=[DocumentSupportInput(evidence_id=current.evidence_id)],
             fetched_evidence=[current],
             assumptions=["This conclusion is limited to the FY2022 report."],

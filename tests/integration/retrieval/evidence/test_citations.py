@@ -38,7 +38,11 @@ async def _fetched_ids(env: EvidenceEnv, evidence_ids: list[str]) -> list[str]:
         scope=frozenset({env.keep, env.viber, env.harbor}),
         max_chars=8000,
     )
-    return [o.evidence_id for o in result.outcomes if o.status is FetchStatus.OK]
+    return [
+        outcome.evidence_id
+        for outcome in result.outcomes
+        if outcome.status is FetchStatus.OK
+    ]
 
 
 async def _verdicts(
@@ -50,7 +54,7 @@ async def _verdicts(
     """Return the verdicts for cited ids in order."""
     result = await check_citations(env.store, cited, fetched, scope=scope)
     checks = result.checks
-    assert [check.cited_id for check in checks] == cited
+    assert [check.evidence_id for check in checks] == cited
     return [check.verdict for check in checks]
 
 

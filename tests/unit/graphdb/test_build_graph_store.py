@@ -15,7 +15,7 @@ from agrag.graphdb.settings import Neo4jSettings
 class TestBuildGraphStore:
     """build_graph_store resolves a name or passes an instance through."""
 
-    def test_passthrough_instance(self) -> None:
+    def test_returns_existing_graph_store_unchanged(self) -> None:
         """An existing GraphStore is returned unchanged."""
         store = Neo4jGraphStore(settings=Neo4jSettings())
         assert build_graph_store(store) is store

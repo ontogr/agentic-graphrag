@@ -35,6 +35,14 @@ _SLOW_FIRST_SECONDS = 0.3
 _STALL_FIRST_SECONDS = 1.2
 
 
+class _LocalServer(ThreadingHTTPServer):
+    """A local model server that records requests and connection probes."""
+
+    received: list[dict[str, Any]]
+    closed_connections: list[bool]
+    probe_complete: threading.Event
+
+
 def _reply_for(mode: str) -> str:
     """Return reply text that satisfies the BAML function for that mode.
 
@@ -78,8 +86,12 @@ class _Handler(BaseHTTPRequestHandler):
         mode = self.path.split("/")[1]
         length = int(self.headers.get("content-length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
-        self.server.received.append(body)  # type: ignore[attr-defined]
-        attempts = len(self.server.received)  # type: ignore[attr-defined]
+        server = self.server
+        if not isinstance(server, _LocalServer):
+            raise RuntimeError("The model handler requires a local model server")
+        received = server.received
+        received.append(body)
+        attempts = len(received)
         if mode == "slow-first" and attempts == 1:
             time.sleep(_SLOW_FIRST_SECONDS)
             readable, _, _ = select.select([self.connection], [], [], 0)
@@ -88,8 +100,8 @@ class _Handler(BaseHTTPRequestHandler):
                 and self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
                 == b""
             )
-            self.server.closed_connections.append(closed)  # type: ignore[attr-defined]
-            self.server.probe_complete.set()  # type: ignore[attr-defined]
+            server.closed_connections.append(closed)
+            server.probe_complete.set()
         if mode == "stall-first" and attempts == 1:
             time.sleep(_STALL_FIRST_SECONDS)
         if mode == "408-first" and attempts == 1:
@@ -147,10 +159,10 @@ class LocalLLM:
 
     def __init__(self) -> None:
         """Start the server on an ephemeral port."""
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self._server.received = []  # type: ignore[attr-defined]
-        self._server.closed_connections = []  # type: ignore[attr-defined]
-        self._server.probe_complete = threading.Event()  # type: ignore[attr-defined]
+        self._server = _LocalServer(("127.0.0.1", 0), _Handler)
+        self._server.received = []
+        self._server.closed_connections = []
+        self._server.probe_complete = threading.Event()
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -167,16 +179,16 @@ class LocalLLM:
     @property
     def received(self) -> list[dict[str, Any]]:
         """Return every request body the server saw, in order."""
-        return self._server.received  # type: ignore[attr-defined]
+        return self._server.received
 
     @property
     def closed_connections(self) -> list[bool]:
         """Return whether the client closed each probed slow request socket."""
-        return self._server.closed_connections  # type: ignore[attr-defined]
+        return self._server.closed_connections
 
     def wait_for_connection_probe(self, timeout: float) -> bool:
         """Wait until the slow request's client socket has been probed."""
-        return self._server.probe_complete.wait(timeout)  # type: ignore[attr-defined]
+        return self._server.probe_complete.wait(timeout)
 
     def close(self) -> None:
         """Stop the server and release its port."""
@@ -196,8 +208,8 @@ def registry(base_url: str, *, name: str = "primary") -> Any:
     """
     from baml_py import ClientRegistry  # noqa: PLC0415
 
-    reg = ClientRegistry()
-    reg.add_llm_client(
+    client_registry = ClientRegistry()
+    client_registry.add_llm_client(
         name=name,
         provider="openai-generic",
         options={
@@ -206,8 +218,8 @@ def registry(base_url: str, *, name: str = "primary") -> Any:
             "api_key": SECRET,
         },
     )
-    reg.set_primary(name)
-    return reg
+    client_registry.set_primary(name)
+    return client_registry
 
 
 def fallback_registry(local: LocalLLM) -> Any:
@@ -219,9 +231,9 @@ def fallback_registry(local: LocalLLM) -> Any:
     """
     from baml_py import ClientRegistry  # noqa: PLC0415
 
-    reg = ClientRegistry()
+    client_registry = ClientRegistry()
     for name, mode in (("primary", "500"), ("secondary", "ok")):
-        reg.add_llm_client(
+        client_registry.add_llm_client(
             name=name,
             provider="openai-generic",
             options={
@@ -230,13 +242,13 @@ def fallback_registry(local: LocalLLM) -> Any:
                 "api_key": SECRET,
             },
         )
-    reg.add_llm_client(
+    client_registry.add_llm_client(
         name="_composite",
         provider="fallback",
         options={"strategy": ["primary", "secondary"]},
     )
-    reg.set_primary("_composite")
-    return reg
+    client_registry.set_primary("_composite")
+    return client_registry
 
 
 def env_for(local: LocalLLM, monkeypatch: Any, mode: str = "ok") -> None:
@@ -248,7 +260,7 @@ def env_for(local: LocalLLM, monkeypatch: Any, mode: str = "ok") -> None:
         mode: The response mode the base URL selects.
     """
     monkeypatch.setenv("LLM_BASE_URL", local.url(mode))
-    monkeypatch.setenv("LLM_MODEL_ID", "requested-model")
+    monkeypatch.setenv("LLM_MODEL_NAME", "requested-model")
     monkeypatch.setenv("LLM_API_KEY", SECRET)
 
 

@@ -98,7 +98,7 @@ def _hide_index(
     readiness check is exercised by changing what the store reports for one
     index. The real index is never dropped.
     """
-    original = store.execute_read
+    original_execute_read = store.execute_read
 
     async def execute_read(
         query: str,
@@ -106,7 +106,7 @@ def _hide_index(
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
-        rows = await original(query, parameters, timeout=timeout)
+        rows = await original_execute_read(query, parameters, timeout=timeout)
         if "SHOW INDEXES" not in query:
             return rows
         if state == "missing":
@@ -305,8 +305,8 @@ class TestHeadingPaths:
             scope=frozenset({key}),
         )
         texts = [outcome.text or "" for outcome in fetched.outcomes]
-        led = [text for text in texts if text.startswith(f"{heading}\n\n")]
-        assert len(led) == 1
+        with_heading = [text for text in texts if text.startswith(f"{heading}\n\n")]
+        assert len(with_heading) == 1
 
     async def test_outer_heading_without_body_is_kept_in_the_next_chunk(
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
@@ -687,7 +687,7 @@ class TestLegacyChunkIndex:
             chunker=Chunker(size=60),
         )
 
-        body = await search_evidence(
+        body_result = await search_evidence(
             store,
             embedder,
             "lamp",
@@ -695,7 +695,7 @@ class TestLegacyChunkIndex:
             limit=5,
             scope=frozenset({key}),
         )
-        heading = await search_evidence(
+        heading_result = await search_evidence(
             store,
             embedder,
             "bravo",
@@ -704,10 +704,10 @@ class TestLegacyChunkIndex:
             scope=frozenset({key}),
         )
 
-        assert body.status is EvidenceSearchStatus.OK
-        assert heading.status is EvidenceSearchStatus.OK
-        body_hits = [hit for hit in body.hits if hit.document_key == key]
-        heading_hits = [hit for hit in heading.hits if hit.document_key == key]
+        assert body_result.status is EvidenceSearchStatus.OK
+        assert heading_result.status is EvidenceSearchStatus.OK
+        body_hits = [hit for hit in body_result.hits if hit.document_key == key]
+        heading_hits = [hit for hit in heading_result.hits if hit.document_key == key]
         assert body_hits
         assert heading_hits
         assert {hit.evidence_id for hit in body_hits} & {
@@ -754,7 +754,7 @@ class TestSearchFailures:
     ) -> None:
         """A failed index read gives the failed status and no error text."""
         store = evidence_env.store
-        original = store.execute_read
+        original_execute_read = store.execute_read
 
         async def execute_read(
             query: str,
@@ -764,7 +764,7 @@ class TestSearchFailures:
         ) -> list[dict[str, Any]]:
             if "SHOW INDEXES" in query:
                 raise RuntimeError("connection reset by peer at 10.0.0.9")
-            return await original(query, parameters, timeout=timeout)
+            return await original_execute_read(query, parameters, timeout=timeout)
 
         monkeypatch.setattr(store, "execute_read", execute_read)
 
@@ -789,7 +789,7 @@ class TestSearchFailures:
     ) -> None:
         """A limit of 1500 is served with candidate counts of at most 1000."""
         store = evidence_env.store
-        original = store.execute_read
+        original_execute_read = store.execute_read
         requested: list[int] = []
 
         async def execute_read(
@@ -800,7 +800,7 @@ class TestSearchFailures:
         ) -> list[dict[str, Any]]:
             if parameters and "k" in parameters:
                 requested.append(int(parameters["k"]))
-            return await original(query, parameters, timeout=timeout)
+            return await original_execute_read(query, parameters, timeout=timeout)
 
         monkeypatch.setattr(store, "execute_read", execute_read)
 
@@ -828,7 +828,7 @@ class TestSearchFailures:
         """A same-named index on another label is not used for search."""
         store = evidence_env.store
         assert isinstance(store, Neo4jGraphStore)
-        original = store.execute_read
+        original_execute_read = store.execute_read
         name = fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES)
 
         async def execute_read(
@@ -837,7 +837,7 @@ class TestSearchFailures:
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
-            rows = await original(query, parameters, timeout=timeout)
+            rows = await original_execute_read(query, parameters, timeout=timeout)
             if "SHOW INDEXES" not in query:
                 return rows
             return [
@@ -874,7 +874,7 @@ class TestReAddedDocument:
             documents=[make_document(evidence_env.keep, replacement)]
         )
 
-        old = await search_evidence(
+        old_result = await search_evidence(
             evidence_env.store,
             embedder,
             _QUERY,
@@ -882,7 +882,7 @@ class TestReAddedDocument:
             limit=5,
             scope=frozenset({evidence_env.keep}),
         )
-        new = await search_evidence(
+        new_result = await search_evidence(
             evidence_env.store,
             embedder,
             "orchard ledger apples",
@@ -891,9 +891,9 @@ class TestReAddedDocument:
             scope=frozenset({evidence_env.keep}),
         )
 
-        assert _gold_positions(old.hits, evidence_env.keep) == []
-        assert new.hits
-        assert {hit.content_hash for hit in new.hits} == {sha256_of(replacement)}
+        assert _gold_positions(old_result.hits, evidence_env.keep) == []
+        assert new_result.hits
+        assert {hit.content_hash for hit in new_result.hits} == {sha256_of(replacement)}
 
 
 class TestTelemetry:

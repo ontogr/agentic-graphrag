@@ -11,7 +11,7 @@ One retrieval-sized piece of a Document.
 
 **Attributes:**
 
-- [**document_id**](#agrag-common-data_models-chunk-Chunk-document_id) (<code>UUID</code>) – The id of the persisted Document graph node this chunk
+- [**document_node_id**](#agrag-common-data_models-chunk-Chunk-document_node_id) (<code>UUID</code>) – The id of the persisted Document graph node this chunk
   belongs to (see `Document.node_id_for`). It stays stable across
   content versions of the same logical document. Per-version
   identity lives in `Chunk.id` instead.
@@ -101,10 +101,10 @@ do not change.
 created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 ```
 
-## `document_id` \{#agrag-common-data_models-chunk-Chunk-document_id}
+## `document_node_id` \{#agrag-common-data_models-chunk-Chunk-document_node_id}
 
 ```python
-document_id: UUID
+document_node_id: UUID
 ```
 
 ## `embedding` \{#agrag-common-data_models-chunk-Chunk-embedding}
@@ -153,7 +153,7 @@ heading_path: list[str] = Field(default_factory=list)
 ## `id` \{#agrag-common-data_models-chunk-Chunk-id}
 
 ```python
-id: UUID | None = None
+id: UUID
 ```
 
 ## `index` \{#agrag-common-data_models-chunk-Chunk-index}

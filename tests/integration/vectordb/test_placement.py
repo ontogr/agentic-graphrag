@@ -113,7 +113,7 @@ class TestVectorPlacement:
                 distance=Distance.COSINE,
                 embedding_model=model_name,
                 probe_vector=probe,
-                write=True,
+                record_placement_if_missing=True,
             )
             await validate_placement(
                 graph_store,
@@ -122,7 +122,7 @@ class TestVectorPlacement:
                 distance=embedder.distance,
                 embedding_model=embedder.model,
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
-                write=False,
+                record_placement_if_missing=False,
             )
         finally:
             await graph_store.close()
@@ -151,10 +151,10 @@ class TestVectorPlacement:
                 }
             ]
             for kind in VectorKind:
-                info = await vector_store.collection_info(kind)
-                assert info is not None
-                assert info.dimensions == FAKE_EMBEDDING_DIMENSIONS
-                assert info.distance == Distance.COSINE
+                collection_details = await vector_store.collection_info(kind)
+                assert collection_details is not None
+                assert collection_details.dimensions == FAKE_EMBEDDING_DIMENSIONS
+                assert collection_details.distance == Distance.COSINE
         finally:
             await vector_store.close()
             await graph_store.close()
@@ -186,8 +186,8 @@ class TestVectorPlacement:
             await graph_store.close()
             await _clear_placement(graph_store)
 
-    async def test_graph_native_first_open_persists_native_placement(self) -> None:
-        """A first graph-native open records the same immutable placement rule."""
+    async def test_graph_native_placement_rejects_later_external_store(self) -> None:
+        """A graph first opened without a vector store rejects a later one."""
         graph_store = build_test_store()
         await _clear_placement(graph_store)
         vector_store = FakeVectorStore(collection_prefix="later")
@@ -315,7 +315,7 @@ class TestVectorPlacement:
 
         monkeypatch.setattr(losing_store, "execute_read", paused_read)
 
-        async def validate(embedder: Embedder, store: GraphStore) -> None:
+        async def claim_placement(embedder: Embedder, store: GraphStore) -> None:
             await validate_placement(
                 store,
                 vector_store=None,
@@ -323,17 +323,17 @@ class TestVectorPlacement:
                 distance=embedder.distance,
                 embedding_model=embedder.model,
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
-                write=True,
+                record_placement_if_missing=True,
             )
 
         loser = None
         try:
             loser = asyncio.create_task(
-                validate(_DifferentModelEmbedder(), losing_store)
+                claim_placement(_DifferentModelEmbedder(), losing_store)
             )
             await asyncio.wait_for(read_done.wait(), timeout=30)
             await asyncio.wait_for(
-                validate(_FixedEmbedder(), winning_store), timeout=30
+                claim_placement(_FixedEmbedder(), winning_store), timeout=30
             )
             release.set()
             outcome = await asyncio.wait_for(

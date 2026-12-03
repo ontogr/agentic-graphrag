@@ -45,8 +45,8 @@ class ItemOutcome(TypedDict):
 class UnverifiedPair(BaseModel):
     """An entity pair resolution left undecided, stored for client review."""
 
-    a_id: UUID
-    b_id: UUID
+    entity_a_id: UUID
+    entity_b_id: UUID
     similarity: float
     comparator: str = "EmbeddingCosine"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

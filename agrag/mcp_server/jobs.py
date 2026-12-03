@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -73,14 +73,22 @@ _TERMINAL_STATES = frozenset(
 )
 _LEASE_TTL_SECONDS = 60
 _RENEW_INTERVAL_SECONDS = 15
-_TERMINAL_JOB_STATES = frozenset({"done", "rolled_back"})
+_FINISHED_LEASE_STATUSES = frozenset({"done", "rolled_back"})
 _MAX_WAITING_DOCUMENT_BYTES = 1_000_000
 _MAX_JOB_WAIT_SECONDS = 20
 _MAX_WAITING_TOTAL_BYTES = 5_000_000
 
 
 class JobCancellation(BaseModel):
-    """The outcome of one job cancellation request."""
+    """The outcome of one job cancellation request.
+
+    Attributes:
+        job_id: The id of the job named in the request.
+        cancellation_requested: True when the call changed the job, either by
+            cancelling waiting work or by asking a pending or running job to
+            stop. False when the job is not visible in the session's scope or
+            has already reached a final state, so nothing was changed.
+    """
 
     job_id: str
     cancellation_requested: bool
@@ -179,7 +187,7 @@ class JobManager:
             raise ToolError("the graph owner is restarting; retry")
 
     @contextmanager
-    def mutation(self) -> Iterator[None]:
+    def mutation(self) -> Generator[None]:
         """Count a mutating request until its handler returns."""
         self.require_writes()
         self._mutations += 1
@@ -204,7 +212,7 @@ class JobManager:
             {"document_keys": json.dumps([document_key])},
         )
         if rows:
-            raise ToolError(f"document has waiting job {rows[0]['id']}")
+            raise ToolError(f"document has waiting job {rows[0]['job_id']}")
 
     async def fail_waiting(self, error: str) -> None:
         """Fail waiting jobs when embeddings will stay unavailable on this owner."""
@@ -247,7 +255,7 @@ class JobManager:
                 partial(execute, work),
                 keys,
                 wait=True,
-                waiting_job_id=row["id"],
+                waiting_job_id=row["job_id"],
             )
 
     async def read(self, job_id: str) -> McpJob | None:
@@ -347,7 +355,7 @@ class JobManager:
                     "retry when the model is ready"
                 )
         job = McpJob(
-            id=str(uuid4()),
+            job_id=str(uuid4()),
             kind=operation.kind,
             document_keys=sorted(set(document_keys)),
             state=McpJobState.WAITING,
@@ -355,7 +363,7 @@ class JobManager:
         await self.store.execute_write(
             mcp_job_upsert_query(waiting=True),
             {
-                "id": job.id,
+                "id": job.job_id,
                 "kind": job.kind,
                 "document_keys": json.dumps(job.document_keys),
                 "state": job.state.value,
@@ -432,11 +440,11 @@ class JobManager:
             return job
         self.task_group.start_soon(self._run, handle, operation, lease)
         return McpJob(
-            id=lease.job_id,
+            job_id=lease.job_id,
             kind=kind,
             document_keys=keys,
             state=McpJobState.PENDING,
-            lease_expires_at=expires_at,
+            lease_expires_at_ms=expires_at,
         )
 
     async def _claim(self, job_id: str | None = None) -> _Lease:
@@ -457,7 +465,7 @@ class JobManager:
         rows = await self.store.execute_write(acquire_lease_query(), parameters)
         if rows and rows[0].get("lease_token") == token:
             return _Lease(job_id, token)
-        if rows and rows[0].get("status") in _TERMINAL_JOB_STATES:
+        if rows and rows[0].get("status") in _FINISHED_LEASE_STATUSES:
             parameters["expected_lease_token"] = rows[0].get("lease_token")
             stolen = await self.store.execute_write(
                 steal_terminal_job_query(), parameters
@@ -485,11 +493,11 @@ class JobManager:
         the database. Such a write can still commit after the job is marked
         failed.
         """
-        token = self._in_job.set(True)
+        context_token = self._in_job.set(True)
         try:
             operation_task = asyncio.ensure_future(operation(handle))
         finally:
-            self._in_job.reset(token)
+            self._in_job.reset(context_token)
         renewal = asyncio.create_task(self._renew(lease))
         try:
             await asyncio.wait(

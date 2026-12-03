@@ -43,7 +43,7 @@ def _tool_arguments(properties: dict) -> dict:
     return {"reason": "It matches.", "score": 8}
 
 
-class FakeEndpoint:
+class RecordingChatEndpoint:
     """An OpenAI-compatible endpoint that records every request body."""
 
     def __init__(self, ignore_tools: bool = False) -> None:
@@ -93,7 +93,7 @@ class FakeEndpoint:
         )
 
 
-def _chat_model(endpoint: FakeEndpoint) -> ChatOpenAI:
+def _chat_model(endpoint: RecordingChatEndpoint) -> ChatOpenAI:
     transport = httpx.MockTransport(endpoint)
     return ChatOpenAI(
         model="fake",
@@ -110,9 +110,9 @@ def _settings(temperature: float | None) -> EvalJudgeSettings:
 
 
 @pytest.fixture
-def endpoint(monkeypatch: pytest.MonkeyPatch) -> FakeEndpoint:
+def endpoint(monkeypatch: pytest.MonkeyPatch) -> RecordingChatEndpoint:
     """A fake endpoint that build_chat_model reaches through a mock transport."""
-    fake = FakeEndpoint()
+    fake = RecordingChatEndpoint()
     monkeypatch.setattr(
         "agrag.eval.judge.build_chat_model", lambda client: _chat_model(fake)
     )
@@ -123,7 +123,7 @@ class TestChatModelJudge:
     """ChatModelJudge follows the settings and DeepEval's model contract."""
 
     async def test_sends_temperature_zero_on_the_wire(
-        self, endpoint: FakeEndpoint
+        self, endpoint: RecordingChatEndpoint
     ) -> None:
         """The request body carries temperature 0, not just a model attribute."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
@@ -133,7 +133,7 @@ class TestChatModelJudge:
         assert endpoint.bodies[0]["temperature"] == 0
 
     def test_sends_temperature_zero_on_the_wire_sync(
-        self, endpoint: FakeEndpoint
+        self, endpoint: RecordingChatEndpoint
     ) -> None:
         """The sync path sends the same temperature."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
@@ -142,7 +142,9 @@ class TestChatModelJudge:
 
         assert endpoint.bodies[0]["temperature"] == 0
 
-    async def test_sends_no_temperature_when_none(self, endpoint: FakeEndpoint) -> None:
+    async def test_sends_no_temperature_when_none(
+        self, endpoint: RecordingChatEndpoint
+    ) -> None:
         """A None temperature leaves the key out of the request."""
         judge = ChatModelJudge.from_settings(_settings(None))
 
@@ -151,7 +153,7 @@ class TestChatModelJudge:
         assert "temperature" not in endpoint.bodies[0]
 
     async def test_schema_returns_an_instance_async(
-        self, endpoint: FakeEndpoint
+        self, endpoint: RecordingChatEndpoint
     ) -> None:
         """With a schema, a_generate returns a schema instance."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
@@ -160,7 +162,9 @@ class TestChatModelJudge:
 
         assert result == Verdict(reason="It matches.", score=8)
 
-    def test_schema_returns_an_instance_sync(self, endpoint: FakeEndpoint) -> None:
+    def test_schema_returns_an_instance_sync(
+        self, endpoint: RecordingChatEndpoint
+    ) -> None:
         """With a schema, generate returns a schema instance."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
 
@@ -172,7 +176,7 @@ class TestChatModelJudge:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A reply in fenced JSON still yields a schema instance."""
-        fake = FakeEndpoint(ignore_tools=True)
+        fake = RecordingChatEndpoint(ignore_tools=True)
         monkeypatch.setattr(
             "agrag.eval.judge.build_chat_model", lambda client: _chat_model(fake)
         )
@@ -183,13 +187,13 @@ class TestChatModelJudge:
         )
         assert judge.generate("rate it", schema=Verdict).score == 5
 
-    def test_without_schema_returns_text(self, endpoint: FakeEndpoint) -> None:
+    def test_without_schema_returns_text(self, endpoint: RecordingChatEndpoint) -> None:
         """Without a schema, generate returns the reply text."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
 
         assert judge.generate("hi") == "plain reply"
 
-    def test_scores_a_real_geval(self, endpoint: FakeEndpoint) -> None:
+    def test_scores_a_real_geval(self, endpoint: RecordingChatEndpoint) -> None:
         """The judge works as model= on a GEval and yields a normalized score."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
         metric = GEval(
@@ -221,7 +225,7 @@ class TestJudgeTracing:
     """A traced judge emits a judge span with the model's LLM span beneath it."""
 
     async def test_the_judge_span_covers_the_structured_path(
-        self, endpoint: FakeEndpoint
+        self, endpoint: RecordingChatEndpoint
     ) -> None:
         """The schema branch is traced too, not just the plain reply."""
         provider, exporter = _tracing_provider()

@@ -60,7 +60,9 @@ def count_candidates(candidates: Iterable[CandidateRecord]) -> list[DroppedCount
     """Count extractor candidates by kind, label and reason."""
     counter: Counter[_DropKey] = Counter()
     for candidate in candidates:
-        counter[(candidate.kind, candidate.label, candidate.reason)] += candidate.count
+        counter[(candidate.kind, candidate.label, candidate.reason)] += (
+            candidate.sighting_count
+        )
     return _counts(counter)
 
 

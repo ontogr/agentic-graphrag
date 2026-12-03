@@ -48,7 +48,7 @@ class Chunk(DataPoint):
     """One retrieval-sized piece of a Document.
 
     Attributes:
-        document_id: The id of the persisted Document graph node this chunk
+        document_node_id: The id of the persisted Document graph node this chunk
             belongs to (see ``Document.node_id_for``). It stays stable across
             content versions of the same logical document. Per-version
             identity lives in ``Chunk.id`` instead.
@@ -82,8 +82,7 @@ class Chunk(DataPoint):
             ``None`` for a chunk written in another mode or one with no work.
     """
 
-    id: UUID | None = None
-    document_id: UUID
+    document_node_id: UUID
     content_hash: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     index: int = 0
     text: str
@@ -141,12 +140,6 @@ class Chunk(DataPoint):
                 raise ValueError("text provenance needs 0 <= char_start <= char_end")
         if self.content_kind == "table" and isinstance(self.provenance, TextProvenance):
             raise ValueError("a table chunk must carry page provenance")
-        return self
-
-    @model_validator(mode="after")
-    def _resolve_id(self) -> "Chunk":
-        if self.id is None:
-            raise ValueError("Chunk.id must be set by the chunker.")
         return self
 
     @classmethod
@@ -223,7 +216,7 @@ class Chunk(DataPoint):
         if self.id is None:
             raise ValueError("Chunk.id must be set before writing to GraphStore.")
         properties: dict[str, object] = {
-            "document_id": str(self.document_id),
+            "document_node_id": str(self.document_node_id),
             "content_hash": self.content_hash,
             "index": self.index,
             "text": self.text,

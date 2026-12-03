@@ -10,7 +10,8 @@ import hashlib
 
 import pytest
 
-from agrag.common.data_models.task import EventKind, WriteErrorCode
+from agrag.common.data_models.task import EventKind
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history.tasks import MAX_PAYLOAD_CHARACTERS
@@ -38,7 +39,7 @@ class TestRecordEvent:
         page = await history.list_events("summarize filings")
 
         assert page.found is True
-        assert [event.seq for event in page.events] == [1, 2, 3]
+        assert [event.sequence for event in page.events] == [1, 2, 3]
         assert [event.payload for event in page.events] == [
             "message 0",
             "message 1",
@@ -63,7 +64,7 @@ class TestRecordEvent:
         page = await history.list_events("parallel", limit=200)
 
         assert all(result.recorded for result in results)
-        assert [event.seq for event in page.events] == list(range(1, 21))
+        assert [event.sequence for event in page.events] == list(range(1, 21))
         assert len({event.id for event in page.events}) == 20
 
     async def test_cuts_oversized_payload_and_keeps_full_text_hash(
@@ -76,10 +77,11 @@ class TestRecordEvent:
         assert len(text) > MAX_PAYLOAD_CHARACTERS
 
         result = await history.record_event(
-            "long output", EventKind.TOOL_RESULT, name="search", payload=text
+            "long output", EventKind.TOOL_RESULT, tool_name="search", payload=text
         )
 
-        assert result.event is not None
+        if result.event is None:
+            pytest.fail("Expected result.event to be present")
         assert result.event.truncated is True
         assert len(result.event.payload) == MAX_PAYLOAD_CHARACTERS
         assert result.event.payload_sha256 == hashlib.sha256(text.encode()).hexdigest()
@@ -96,14 +98,15 @@ class TestRecordEvent:
         await history.create_task("kinds", "Store every kind")
 
         result = await history.record_event(
-            "kinds", kind, role="tool", name="lookup", payload="body"
+            "kinds", kind, role="tool", tool_name="lookup", payload="body"
         )
         page = await history.list_events("kinds")
 
-        assert result.event is not None
+        if result.event is None:
+            pytest.fail("Expected result.event to be present")
         assert page.events[0].kind == kind
         assert page.events[0].role == "tool"
-        assert page.events[0].name == "lookup"
+        assert page.events[0].tool_name == "lookup"
         assert page.events[0].truncated is False
 
     async def test_refuses_event_for_unknown_task_without_writing(

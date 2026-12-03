@@ -1,6 +1,6 @@
 """Tests for the vector_search helper in agrag.retrieval.methods.vector.
 
-Uses an AsyncMock graph store and a minimal MockEmbedder. Covers per-label native
+Uses an AsyncMock graph store and a minimal FixedVectorEmbedder. Covers per-label native
 search fan-out with score-merged results, and that native search with an empty
 label list raises ValueError. The graph-store path runs against Neo4j in the
 integration suite.
@@ -15,8 +15,8 @@ from agrag.common.data_models.vector_record import VectorHit
 from agrag.retrieval.methods.vector import vector_search
 
 
-class MockEmbedder:
-    """Mock embedder for vector search tests."""
+class FixedVectorEmbedder:
+    """Embedder that returns one fixed vector for every text."""
 
     async def embed_one(self, text: str) -> list[float]:
         """Method under test."""
@@ -35,7 +35,7 @@ class TestVectorSearch:
 
         hits = await vector_search(
             "q",
-            embedder=MockEmbedder(),
+            embedder=FixedVectorEmbedder(),
             graph_store=gs,
             labels=["Person", "Drug"],
             limit=10,
@@ -53,7 +53,7 @@ class TestVectorSearch:
         with pytest.raises(ValueError, match="at least one label"):
             await vector_search(
                 "q",
-                embedder=MockEmbedder(),
+                embedder=FixedVectorEmbedder(),
                 graph_store=gs,
                 labels=[],
                 limit=10,

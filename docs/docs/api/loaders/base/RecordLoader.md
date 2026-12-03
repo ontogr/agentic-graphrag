@@ -10,7 +10,7 @@ Bases: <code>[Loader](Loader.md)</code>
 A loader that makes one Document per record in a source.
 
 Concrete readers read and decode the whole source into memory up front, up
-to `opts.max_document_bytes`; that byte limit is what bounds memory use,
+to `read_options.max_document_bytes`; that byte limit is what bounds memory use,
 not incremental reads from disk. Whether records are parsed incrementally
 from there is format-dependent: the CSV and JSONL readers parse and yield
 one record at a time, so a malformed record later in the source surfaces
@@ -70,7 +70,7 @@ counts.
 ## `load` \{#agrag-loaders-base-RecordLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield documents read from one source.
@@ -79,7 +79,7 @@ Yield documents read from one source.
 
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source, positioned at the start.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options for this call.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options for this call.
 - **start_at** (<code>int</code>) – The record index to resume from. Prose loaders ignore this
   argument.
 

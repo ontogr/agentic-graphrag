@@ -13,7 +13,7 @@ from agrag.common.data_models.graph_schema import (
     PropertySpec,
     RelationType,
 )
-from agrag.ingestion.resolve import SYSTEM_RELATION_TYPES
+from agrag.ingestion.resolve import BUILTIN_RELATION_TYPES
 
 
 # A schema exercising properties, hierarchy, limits, symmetry and patterns.
@@ -139,7 +139,7 @@ class TestRelationTypeReservedLabels:
 
     def test_system_edge_types_are_reserved(self) -> None:
         """Every neighbor-context system edge type is in the reserved set."""
-        assert set(SYSTEM_RELATION_TYPES) <= RESERVED_RELATION_TYPES
+        assert set(BUILTIN_RELATION_TYPES) <= RESERVED_RELATION_TYPES
 
     @pytest.mark.parametrize("label", ["EVIDENCED_BY", "SOURCE", "TARGET"])
     def test_candidate_edge_types_are_reserved(self, label: str) -> None:

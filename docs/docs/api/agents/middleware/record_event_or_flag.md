@@ -6,7 +6,7 @@ sidebar_label: record_event_or_flag
 # `agrag.agents.middleware.record_event_or_flag` \{#agrag-agents-middleware-record_event_or_flag}
 
 ```python
-record_event_or_flag(history:Any, task_name:str, run_state:RunState, kind:EventKind, *, payload:str, role:str | None = None, name:str | None = None) -> Any
+record_event_or_flag(history:Any, task_name:str, run_state:RunState, kind:EventKind, *, payload:str, role:str | None = None, tool_name:str | None = None) -> Any
 ```
 
 Append one event, retry it once, and flag the run if it still fails.
@@ -22,7 +22,7 @@ error returns its stored result instead of a second event.
 - **kind** (<code>[EventKind](../../common/data_models/task/EventKind.md)</code>) – The kind of event.
 - **payload** (<code>str</code>) – The event text.
 - **role** (<code>str | None</code>) – The speaker role for a message, or None.
-- **name** (<code>str | None</code>) – The tool or source name for a tool event, or None.
+- **tool_name** (<code>str | None</code>) – The tool or source name for a tool event, or None.
 
 **Returns:**
 

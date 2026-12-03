@@ -57,7 +57,8 @@ def lock_current_document_query() -> str:
         f"MATCH (doc:{NODE_IDENTITY_LABEL}:Document {{id: $id}}) "
         "SET doc._agrag_decision_lock = true "
         "REMOVE doc._agrag_decision_lock "
-        "RETURN doc.current_content_hash AS hash, doc.activation_seq AS seq"
+        "RETURN doc.current_content_hash AS hash, "
+        "doc.activation_sequence AS sequence"
     )
 
 
@@ -126,7 +127,7 @@ def set_chunk_extraction_fingerprint_query() -> str:
 def record_activation_query() -> str:
     """Build Cypher recording one committed change to a document.
 
-    Increments the document's ``activation_seq`` and creates a
+    Increments the document's ``activation_sequence`` and creates a
     ``DocumentActivation`` node that carries the new value, linked to the
     document by ``HAS_ACTIVATION``. The cutover job runs it in its commit
     transaction, so a record exists exactly when its change is committed.
@@ -142,7 +143,7 @@ def record_activation_query() -> str:
         ``$previous_content_hash``, ``$version_id``, ``$activated_at`` and
         ``$job_id``. ``$activated_at`` is an ISO-8601 string stored as given.
         Null hashes and version ids are left unset on the node. Returns the new
-        ``activation_seq`` on the first run, and no row when the record exists
+        ``activation_sequence`` on the first run, and no row when the record exists
         or the document is absent.
     """
     return (
@@ -150,16 +151,16 @@ def record_activation_query() -> str:
         f"OPTIONAL MATCH (d)-[:{HAS_ACTIVATION}]->"
         f"(existing:{NODE_IDENTITY_LABEL}:{DOCUMENT_ACTIVATION_LABEL} {{id: $id}}) "
         "WITH d, existing WHERE existing IS NULL "
-        "SET d.activation_seq = coalesce(d.activation_seq, 0) + 1 "
+        "SET d.activation_sequence = coalesce(d.activation_sequence, 0) + 1 "
         "WITH d "
         f"CREATE (d)-[:{HAS_ACTIVATION}]->"
         f"(a:{NODE_IDENTITY_LABEL}:{DOCUMENT_ACTIVATION_LABEL} {{"
         "id: $id, document_key: $document_key, verb: $verb, "
         "content_hash: $content_hash, "
         "previous_content_hash: $previous_content_hash, "
-        "version_id: $version_id, activation_seq: d.activation_seq, "
+        "version_id: $version_id, activation_sequence: d.activation_sequence, "
         "activated_at: $activated_at, job_id: $job_id}) "
-        "RETURN a.activation_seq AS activation_seq"
+        "RETURN a.activation_sequence AS activation_sequence"
     )
 
 
@@ -169,7 +170,7 @@ def flag_decisions_for_activation_query() -> str:
     A decision is flagged when it cites the document through a current support,
     or when it read the document without citing it and recorded a version
     that this activation replaces or removes (``consulted_refs`` holds
-    ``document_node_id:activation_seq`` entries). A cited match gives the
+    ``document_node_id:activation_sequence`` entries). A cited match gives the
     reason ``source_changed`` or ``source_removed``. A read-only match gives
     ``consulted_source_changed``.
 
@@ -181,21 +182,21 @@ def flag_decisions_for_activation_query() -> str:
         f"MATCH (doc:Document)-[:{HAS_ACTIVATION}]->"
         f"(a:{DOCUMENT_ACTIVATION_LABEL} {{id: $activation_id}}) "
         f"MATCH (d:Decision {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active'}) "
+        "state: 'active'}) "
         f"OPTIONAL MATCH (d)-[:{HAS_SUPPORT}]->"
         f"(s:DecisionSupport {{{HISTORY_RECORD_PROPERTY}: true, "
         "kind: 'document', current: true}) "
         "WHERE s.document_node_id = doc.id "
         "AND (a.verb IN ['delete', 'purge'] "
-        "OR s.recorded_activation_seq <> a.activation_seq) "
+        "OR s.recorded_activation_sequence <> a.activation_sequence) "
         "WITH doc, a, d, count(s) > 0 AS cited "
         "WITH doc, a, d, cited, any(ref IN coalesce(d.consulted_refs, []) "
         "WHERE ref STARTS WITH (doc.id + ':') AND (a.verb IN ['delete', 'purge'] "
-        "OR ref <> doc.id + ':' + toString(a.activation_seq))) AS consulted "
+        "OR ref <> doc.id + ':' + toString(a.activation_sequence))) AS consulted "
         "WHERE cited OR consulted "
         "WITH DISTINCT d, a, cited "
-        f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true}})-[:MADE]->(d) "
-        f"MATCH (p:Project {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true}})-[:MADE]->(d) "
+        f"MATCH (p:HistoryProject {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: t.project_id}) "
         "WITH d, a, cited, p, coalesce(d.review_activation_id, '') <> a.id "
         "AS first_flag, d.review_state AS prior_state, "
@@ -217,14 +218,14 @@ def document_list_query() -> str:
     """Build Cypher reading one summary row per current stored document.
 
     Returns:
-        Parameterless Cypher with ``document_key``, ``activation_seq`` and
+        Parameterless Cypher with ``document_key``, ``activation_sequence`` and
         ``content_hash`` columns, ordered by document key.
     """
     return (
         f"MATCH (d:{validate_identifier(DOCUMENT_LABEL)}) "
         f"WHERE {pending_filter_clause('d')} "
         "RETURN DISTINCT d.document_key AS document_key, "
-        "coalesce(d.activation_seq, 0) AS activation_seq, "
+        "coalesce(d.activation_sequence, 0) AS activation_sequence, "
         "d.current_content_hash AS content_hash "
         "ORDER BY document_key"
     )
@@ -236,7 +237,7 @@ def source_status_query() -> str:
         f"OPTIONAL MATCH (d:{NODE_IDENTITY_LABEL}:Document "
         "{document_key: $document_key}) "
         f"OPTIONAL MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
-        "WHERE job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+        "WHERE job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
         "WITH d, job ORDER BY job.created_at DESC "
         "WITH d, collect(job)[0] AS job "
         f"OPTIONAL MATCH (d)-[part:{HAS_PART}]->"
@@ -252,19 +253,21 @@ def source_status_query() -> str:
         f"OPTIONAL MATCH (d)-[:{HAS_ACTIVATION}]->(a:{NODE_IDENTITY_LABEL}:"
         f"{DOCUMENT_ACTIVATION_LABEL}) "
         "WITH d, job, version_id, has_current, complete, a "
-        "ORDER BY a.activation_seq DESC "
+        "ORDER BY a.activation_sequence DESC "
         "WITH d, job, version_id, has_current, complete, collect(a)[0] AS activation "
         f"RETURN d IS NOT NULL AND {pending_filter_clause('d')} "
         "AS document_exists, "
         f"CASE WHEN {pending_filter_clause('d')} "
         "THEN d.current_content_hash END AS content_hash, "
         f"CASE WHEN {pending_filter_clause('d')} "
-        "THEN d.activation_seq END AS activation_seq, version_id, "
+        "THEN d.activation_sequence END AS activation_sequence, version_id, "
         "has_current, complete, "
         "activation.verb AS last_verb, job.id AS job_id, "
-        "job.status AS job_status, job.lease_expires_at AS lease_expires_at, "
+        "job.state AS job_state, "
+        "job.lease_expires_at_ms AS lease_expires_at_ms, "
         "job.created_at AS job_created_at, "
-        "job.error AS job_error, job.lease_expires_at < timestamp() AS lease_expired"
+        "job.error AS job_error, "
+        "job.lease_expires_at_ms < timestamp() AS lease_expired"
     )
 
 
@@ -277,7 +280,7 @@ def document_content_ids_query() -> str:
     """
     return (
         f"MATCH (n:{NODE_IDENTITY_LABEL}) "
-        "WHERE n.document_id = $document_node_id "
+        "WHERE n.document_node_id = $document_node_id "
         f"AND (n:{CHUNK_LABEL} OR n:{SECTION_LABEL} OR n:{TABLE_LABEL} "
         f"OR n:{FIGURE_LABEL}) "
         "RETURN n.id AS id LIMIT $limit"
@@ -293,7 +296,7 @@ def document_mentioned_entities_query() -> str:
     """
     return (
         f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_id: $document_node_id})"
+        "{document_node_id: $document_node_id})"
         f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
         "RETURN DISTINCT e.id AS id LIMIT $limit"
     )
@@ -317,7 +320,7 @@ def purge_relation_evidence_query() -> str:
         "WHERE r.source_chunk_ids IS NOT NULL "
         "CALL { WITH r "
         f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_id: $document_node_id}) "
+        "{document_node_id: $document_node_id}) "
         "WHERE c.id IN r.source_chunk_ids "
         "RETURN collect(c.id) AS present } "
         "WITH r, present WHERE size(present) > 0 "
@@ -344,7 +347,7 @@ def document_cited_relation_endpoints_query() -> str:
         "WHERE r.source_chunk_ids IS NOT NULL "
         "CALL { WITH r "
         f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_id: $document_node_id}) "
+        "{document_node_id: $document_node_id}) "
         "WHERE c.id IN r.source_chunk_ids "
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
         "WITH a, b, n WHERE n > 0 "
@@ -358,7 +361,7 @@ def document_cited_relation_ids_query() -> str:
         "MATCH ()-[r]->() WHERE r.source_chunk_ids IS NOT NULL "
         "CALL { WITH r "
         f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_id: $document_node_id}) "
+        "{document_node_id: $document_node_id}) "
         "WHERE c.id IN r.source_chunk_ids "
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
         "WITH r, n WHERE n > 0 "
@@ -370,7 +373,8 @@ def document_pending_candidate_ids_query() -> str:
     """Build Cypher reading a bounded set of pending candidates on document chunks."""
     return (
         f"MATCH (n:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->"
-        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{document_id: $document_node_id}}) "
+        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
+        "{document_node_id: $document_node_id}) "
         "WHERE n.state = 'pending' RETURN DISTINCT n.id AS id LIMIT $limit"
     )
 
@@ -383,7 +387,8 @@ def purge_candidate_evidence_query() -> str:
     """
     return (
         f"MATCH (n:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->"
-        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{document_id: $document_node_id}}) "
+        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
+        "{document_node_id: $document_node_id}) "
         "WHERE n.state = 'pending' "
         "WITH DISTINCT n "
         "DETACH DELETE n RETURN count(n) AS deleted"
@@ -393,7 +398,7 @@ def purge_candidate_evidence_query() -> str:
 def purge_document_nodes_query() -> str:
     """Build Cypher hard-deleting every chunk, section, table and figure of a document.
 
-    Matches on the ``document_id`` property, so every version is removed. Detach
+    Matches on the ``document_node_id`` property, so every version is removed. Detach
     deletion also removes the nodes' edges, including ``HAS_PART`` and
     ``MENTIONED_IN``. The Document node and its activation records stay.
 
@@ -402,7 +407,7 @@ def purge_document_nodes_query() -> str:
     """
     return (
         f"MATCH (n:{NODE_IDENTITY_LABEL}) "
-        "WHERE n.document_id = $document_node_id "
+        "WHERE n.document_node_id = $document_node_id "
         f"AND (n:{CHUNK_LABEL} OR n:{SECTION_LABEL} OR n:{TABLE_LABEL} "
         f"OR n:{FIGURE_LABEL}) "
         "DETACH DELETE n RETURN count(n) AS deleted"

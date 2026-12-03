@@ -116,16 +116,20 @@ The whole table fits in one chunk, so the result holds only that chunk. A long t
 result = await navigate_document_tree(
     store, chunk_id, NavigationRelation.NEXT, scope=scope, limit=5, max_chars=80
 )
-print(result.truncated, result.truncation_reason.value, result.items[0].text_truncated)
+print(
+    result.truncated,
+    [reason.value for reason in result.truncated_by],
+    result.items[0].text_truncated,
+)
 print(repr(result.items[0].text))
 ```
 
 ```text
-True chars True
+True ['chars'] True
 '| Component | Owner | Purpose |\n| --- | --- | --- |\n| Orion Planner | Maria Chen'
 ```
 
-The text stops at 80 characters, and `text_truncated` and `truncation_reason` say why. Fetch the id with a larger `max_chars` to read the rest.
+The text stops at 80 characters, and `text_truncated` and `truncated_by` say why. Fetch the id with a larger `max_chars` to read the rest.
 
 ## Usage
 
@@ -161,7 +165,7 @@ An item has these fields.
 | `text_truncated` | True when the text was cut to fit the budget. |
 | `location` | Page numbers, and character offsets when the loader recorded them. |
 
-The result also has `status`, `truncated`, `truncation_reason`, `version_status`, and `multi_section`.
+The result also has `status`, `truncated`, `truncated_by`, `version_status`, and `multi_section`.
 
 | Status | Meaning |
 |---|---|
@@ -171,7 +175,7 @@ The result also has `status`, `truncated`, `truncation_reason`, `version_status`
 | `malformed` | The id does not decode. |
 | `failed` | The store failed while reading the neighbors. |
 
-The call applies `limit` and then the `max_chars` budget. The first item that does not fit is cut to the remaining budget and marked `text_truncated`, and later items are dropped. `truncation_reason` is `limit` when more items existed and `chars` when the text budget ran out. `version_status` reports whether the version of the starting passage is `current` or `superseded`.
+The call applies `limit` and then the `max_chars` budget. The first item that does not fit is cut to the remaining budget and marked `text_truncated`, and later items are dropped. `truncated_by` lists `limit` when more items existed and `chars` when the text budget ran out, so it can list both. `version_status` reports whether the version of the starting passage is `current` or `superseded`.
 
 <details>
 <summary>Full JSON of the `siblings` result</summary>
@@ -193,7 +197,7 @@ This is `result.model_dump_json(indent=2)` for the `siblings` call in the exampl
     }
   ],
   "truncated": false,
-  "truncation_reason": null,
+  "truncated_by": [],
   "version_status": "current",
   "multi_section": true,
   "detail": null

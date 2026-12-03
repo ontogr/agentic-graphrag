@@ -52,17 +52,16 @@ from agrag.common.data_models.task import (
     StepSummary,
     Task,
     TaskLookup,
-    TaskStatus,
+    TaskState,
     TaskView,
-    WriteErrorCode,
-    WriteResult,
 )
+from agrag.common.data_models.write_result import WriteErrorCode, WriteResult
 from agrag.cypher.decision_review import current_document_query, support_event_query
 from agrag.cypher.history import (
     append_event_query,
     claim_request_query,
     create_task_query,
-    event_by_seq_query,
+    event_by_sequence_query,
     events_page_query,
     find_task_query,
     history_unique_constraints,
@@ -149,8 +148,8 @@ def build_task_view(
     *,
     task_name: str,
     goal: str,
-    status: TaskStatus,
-    last_event_seq: int,
+    state: TaskState,
+    last_event_sequence: int,
     step_counts: Mapping[StepState, int],
     steps: Sequence[StepSummary],
     decisions: Sequence[Decision] = (),
@@ -168,8 +167,8 @@ def build_task_view(
     Args:
         task_name: The task name.
         goal: The task goal.
-        status: The task status.
-        last_event_seq: The sequence number of the last event, or 0.
+        state: The task state.
+        last_event_sequence: The sequence number of the last event, or 0.
         step_counts: The number of steps in each state. Missing states count
             as zero.
         steps: Step summaries to choose from. The list may be longer than the
@@ -196,8 +195,8 @@ def build_task_view(
     return TaskView(
         task_name=task_name,
         goal=goal,
-        status=status,
-        last_event_seq=last_event_seq,
+        state=state,
+        last_event_sequence=last_event_sequence,
         steps=grouped,
         step_counts=counts,
         steps_truncated=sum(counts.values()) > len(shown),
@@ -331,7 +330,7 @@ class ConversationHistory:
         kind: EventKind,
         *,
         role: str | None = None,
-        name: str | None = None,
+        tool_name: str | None = None,
         payload: str,
         read_document_keys: Sequence[str] = (),
         request_id: str | None = None,
@@ -345,7 +344,7 @@ class ConversationHistory:
             task_name: The task the event belongs to.
             kind: The kind of event.
             role: The speaker role for a message, or None.
-            name: The tool or source name for a tool event, or None.
+            tool_name: The tool or source name for a tool event, or None.
             payload: The event text.
             read_document_keys: Document keys the caller read to produce this
                 event. They are persisted on the task for scope checks.
@@ -359,7 +358,7 @@ class ConversationHistory:
             "task_name": task_name,
             "kind": kind.value,
             "role": role,
-            "name": name,
+            "tool_name": tool_name,
             "payload_sha256": bounded.payload_sha256,
         }
         return await self._write(
@@ -374,12 +373,12 @@ class ConversationHistory:
                 task_name=task_name,
                 kind=kind,
                 role=role,
-                name=name,
+                tool_name=tool_name,
                 bounded=bounded,
             ),
         )
 
-    async def record_read_keys(
+    async def record_document_reads(
         self, task_name: str, read_document_keys: Sequence[str]
     ) -> bool:
         """Persist document keys delivered to a task without writing an event.
@@ -501,7 +500,7 @@ class ConversationHistory:
         state: StepState,
         *,
         kind: StepKind = StepKind.OTHER,
-        result_event_seq: int | None = None,
+        result_event_sequence: int | None = None,
         result_basis: StepResultBasis = StepResultBasis.UNKNOWN,
         supports: Sequence[SupportInput] = (),
         fetched_evidence: Sequence[FetchOutcome] = (),
@@ -514,8 +513,8 @@ class ConversationHistory:
             name: The step name, unique within the task.
             state: The new state. Use ``unknown`` when the outcome is not known.
             kind: The broad category of the step.
-            result_event_seq: The sequence number of the event that holds the
-                result, or None.
+            result_event_sequence: The sequence number of the event that holds
+                the result, or None.
             result_basis: Whether the result is independent, supported, or
                 unknown. Supported results are reusable only while available.
             supports: Explicit source references for a supported result.
@@ -525,14 +524,14 @@ class ConversationHistory:
         Returns:
             The step when recorded. A completed step without a result event
             gives ``result_required``. Otherwise ``task_not_found`` or
-            ``event_not_found`` when ``result_event_seq`` names no event.
+            ``event_not_found`` when ``result_event_sequence`` names no event.
         """
         arguments = {
             "task_name": task_name,
             "name": name,
             "state": state.value,
             "kind": kind.value,
-            "result_event_seq": result_event_seq,
+            "result_event_sequence": result_event_sequence,
             "result_basis": result_basis.value,
             "supports": [item.model_dump(mode="json") for item in supports],
             "fetched_evidence": [
@@ -552,7 +551,7 @@ class ConversationHistory:
                 name=name,
                 state=state,
                 kind=kind,
-                result_event_seq=result_event_seq,
+                result_event_sequence=result_event_sequence,
                 result_basis=result_basis,
                 supports=supports,
                 fetched_evidence=fetched_evidence,
@@ -562,7 +561,7 @@ class ConversationHistory:
     async def get_task(self, task_name: str) -> TaskLookup:
         """Read the bounded resume view of a task.
 
-        The view has the goal, status, last event sequence number and the first
+        The view has the goal, state, last event sequence number and the first
         steps in view order, with counts for every state. It has no event
         bodies.
 
@@ -599,7 +598,7 @@ class ConversationHistory:
             task_decision_page_query(), {**scoped, "limit": 21}
         )
         decisions = [_decision_from_row(row) for row in decision_rows[:20]]
-        decision_count = await self._store.execute_read(
+        decision_count_rows = await self._store.execute_read(
             task_decision_count_query(), scoped
         )
         review_rows = await self._store.execute_read(
@@ -643,12 +642,12 @@ class ConversationHistory:
         view = build_task_view(
             task_name=task.name,
             goal=task.goal,
-            status=task.status,
-            last_event_seq=task.event_seq,
+            state=task.state,
+            last_event_sequence=task.event_sequence,
             step_counts=counts,
             steps=steps,
             decisions=decisions,
-            decision_count=int(decision_count[0]["count"]),
+            decision_count=int(decision_count_rows[0]["count"]),
             review_decisions=review_decisions,
             conflicts=conflicts,
             conflicts_truncated=len(conflict_keys) > 10,
@@ -726,7 +725,8 @@ class ConversationHistory:
                 if not rows or not rows[0]["live"]:
                     validity = StepResultValidity.UNAVAILABLE
                 elif (
-                    rows[0]["activation_seq"] != support.recorded_activation_seq
+                    rows[0]["activation_sequence"]
+                    != support.recorded_activation_sequence
                     or rows[0]["hash"] != support.content_hash
                 ):
                     validity = StepResultValidity.NEEDS_REVIEW
@@ -736,7 +736,7 @@ class ConversationHistory:
                     {
                         "project_id": self._project_id,
                         "task_name": support.task_name,
-                        "seq": support.seq,
+                        "sequence": support.sequence,
                     },
                 )
                 if not rows or rows[0]["redacted_at"] or rows[0]["truncated"]:
@@ -748,7 +748,7 @@ class ConversationHistory:
                 if not parent.found or parent.decision is None:
                     validity = StepResultValidity.UNAVAILABLE
                 elif (
-                    parent.decision.status.value != "active"
+                    parent.decision.state.value != "active"
                     or parent.decision.review_state.value != "clear"
                 ):
                     validity = StepResultValidity.NEEDS_REVIEW
@@ -781,13 +781,14 @@ class ConversationHistory:
         return True
 
     async def list_events(
-        self, task_name: str, *, after_seq: int = 0, limit: int = 50
+        self, task_name: str, *, after_sequence: int | None = None, limit: int = 50
     ) -> EventPage:
         """Read events of a task in sequence order, one page at a time.
 
         Args:
             task_name: The task name.
-            after_seq: Return events with a larger sequence number than this.
+            after_sequence: Return events with a larger sequence number than this,
+                or the first page when None.
             limit: Maximum events in the page, between 1 and 200.
 
         Returns:
@@ -805,14 +806,14 @@ class ConversationHistory:
             {
                 "project_id": self._project_id,
                 "task_id": str(task.id),
-                "after_seq": max(0, after_seq),
+                "after_sequence": after_sequence,
                 "limit": size + 1,
                 **scope_parameters(self._scope),
             },
         )
         events = [Event.model_validate(row) for row in rows[:size]]
         if not events:
-            visible = await self._store.execute_read(
+            visibility_rows = await self._store.execute_read(
                 visible_task_by_id_query(),
                 {
                     "project_id": self._project_id,
@@ -820,17 +821,17 @@ class ConversationHistory:
                     **scope_parameters(self._scope),
                 },
             )
-            if not visible or not visible[0]["visible"]:
+            if not visibility_rows or not visibility_rows[0]["visible"]:
                 return EventPage(found=False, events=[], truncated=False)
         truncated = len(rows) > size
         return EventPage(
             found=True,
             events=events,
             truncated=truncated,
-            next_after_seq=events[-1].seq if truncated else None,
+            next_after_sequence=events[-1].sequence if truncated else None,
         )
 
-    async def fetch_event(self, task_name: str, seq: int) -> EventLookup:
+    async def fetch_event(self, task_name: str, sequence: int) -> EventLookup:
         """Read one exact event and its redaction state from this project."""
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -838,11 +839,11 @@ class ConversationHistory:
         if task is None:
             return EventLookup(found=False)
         rows = await self._store.execute_read(
-            event_by_seq_query(),
+            event_by_sequence_query(),
             {
                 "project_id": self._project_id,
                 "task_id": str(task.id),
-                "seq": seq,
+                "sequence": sequence,
                 **scope_parameters(self._scope),
             },
         )
@@ -987,7 +988,7 @@ class ConversationHistory:
                 "id": str(task_id),
                 "name": task_name,
                 "goal": goal,
-                "status": TaskStatus.OPEN.value,
+                "state": TaskState.OPEN.value,
                 "author": self._agent_id,
                 "created_at": created_at.isoformat(),
             },
@@ -997,8 +998,8 @@ class ConversationHistory:
             project_id=self._project_id,
             name=task_name,
             goal=goal,
-            status=TaskStatus.OPEN,
-            event_seq=0,
+            state=TaskState.OPEN,
+            event_sequence=0,
             author=self._agent_id,
             created_at=created_at,
         )
@@ -1011,7 +1012,7 @@ class ConversationHistory:
         task_name: str,
         kind: EventKind,
         role: str | None,
-        name: str | None,
+        tool_name: str | None,
         bounded: BoundedPayload,
     ) -> RecordEventResult:
         """Append the event with the next sequence number."""
@@ -1026,32 +1027,32 @@ class ConversationHistory:
                 "task_id": str(task.id),
                 "kind": kind.value,
                 "role": role,
-                "name": name,
+                "tool_name": tool_name,
                 "payload": bounded.payload,
                 "payload_sha256": bounded.payload_sha256,
                 "truncated": bounded.truncated,
                 "author": self._agent_id,
-                "at": recorded_at.isoformat(),
+                "recorded_at": recorded_at.isoformat(),
             },
         )
-        seq = int(rows[0]["seq"])
-        event_id = _uuid("Event", task.id, seq)
+        sequence = int(rows[0]["sequence"])
+        event_id = _uuid("Event", task.id, sequence)
         await tx.execute_write(
             set_event_id_query(),
-            {"task_id": str(task.id), "seq": seq, "id": str(event_id)},
+            {"task_id": str(task.id), "sequence": sequence, "id": str(event_id)},
         )
         event = Event(
             id=event_id,
             task_id=task.id,
-            seq=seq,
+            sequence=sequence,
             kind=kind,
             role=role,
-            name=name,
+            tool_name=tool_name,
             payload=bounded.payload,
             payload_sha256=bounded.payload_sha256,
             truncated=bounded.truncated,
             author=self._agent_id,
-            at=recorded_at,
+            recorded_at=recorded_at,
         )
         return RecordEventResult(recorded=True, event=event)
 
@@ -1063,7 +1064,7 @@ class ConversationHistory:
         name: str,
         state: StepState,
         kind: StepKind,
-        result_event_seq: int | None,
+        result_event_sequence: int | None,
         result_basis: StepResultBasis,
         supports: Sequence[SupportInput],
         fetched_evidence: Sequence[FetchOutcome],
@@ -1072,7 +1073,7 @@ class ConversationHistory:
         task = await _find_task(tx, self._project_id, task_name, scope=self._scope)
         if task is None:
             raise _WriteRefusedError(WriteErrorCode.TASK_NOT_FOUND)
-        if state is StepState.COMPLETED and result_event_seq is None:
+        if state is StepState.COMPLETED and result_event_sequence is None:
             raise _WriteRefusedError(WriteErrorCode.RESULT_REQUIRED)
         if state is StepState.COMPLETED and result_basis is StepResultBasis.SUPPORTED:
             if not supports:
@@ -1091,12 +1092,12 @@ class ConversationHistory:
         else:
             resolved = []
         task_params = {"project_id": self._project_id, "task_id": str(task.id)}
-        if result_event_seq is not None:
+        if result_event_sequence is not None:
             found = await tx.execute_read(
-                event_by_seq_query(),
+                event_by_sequence_query(),
                 {
                     **task_params,
-                    "seq": result_event_seq,
+                    "sequence": result_event_sequence,
                     **scope_parameters(self._scope),
                 },
             )
@@ -1122,14 +1123,14 @@ class ConversationHistory:
                 "name": name,
                 "kind": kind.value,
                 "state": state.value,
-                "result_event_seq": result_event_seq,
+                "result_event_sequence": result_event_sequence,
                 "result_basis": result_basis.value,
                 "result_supports": json.dumps(
                     resolved,
                     sort_keys=True,
                     separators=(",", ":"),
                 ),
-                "updated_seq": task.event_seq,
+                "updated_sequence": task.event_sequence,
             },
         )
         step_row = dict(rows[0])

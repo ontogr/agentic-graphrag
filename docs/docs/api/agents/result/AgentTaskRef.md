@@ -11,13 +11,13 @@ The task identity and latest persisted event sequence.
 
 **Attributes:**
 
-- [**last_event_seq**](#agrag-agents-result-AgentTaskRef-last_event_seq) (<code>int</code>) –
+- [**last_event_sequence**](#agrag-agents-result-AgentTaskRef-last_event_sequence) (<code>int</code>) –
 - [**name**](#agrag-agents-result-AgentTaskRef-name) (<code>str</code>) –
 
-## `last_event_seq` \{#agrag-agents-result-AgentTaskRef-last_event_seq}
+## `last_event_sequence` \{#agrag-agents-result-AgentTaskRef-last_event_sequence}
 
 ```python
-last_event_seq: int
+last_event_sequence: int
 ```
 
 ## `name` \{#agrag-agents-result-AgentTaskRef-name}

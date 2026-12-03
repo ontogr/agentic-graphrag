@@ -74,7 +74,7 @@ class _DatedLoader(ProseLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -155,7 +155,7 @@ class TestDocumentDates:
             }
             added_dates = rows[0]
 
-            unchanged = await graph.update(key, source=source, loader=loader)
+            unchanged = await graph.update(key, sources=source, loader=loader)
 
             assert unchanged.no_op is True
             assert unchanged.decision == UpdateDecision.NO_OP
@@ -228,12 +228,12 @@ class TestDocumentDates:
             initial_embeds = len(embedder.texts)
 
             loader.published_at = date(2025, 1, 2)
-            result = await graph.update(key, source=source, loader=loader)
+            published_result = await graph.update(key, sources=source, loader=loader)
 
-            assert result.no_op is False
-            assert result.decision == UpdateDecision.METADATA_ONLY
-            assert result.parts_closed == 0
-            assert result.add_result is None
+            assert published_result.no_op is False
+            assert published_result.decision == UpdateDecision.METADATA_ONLY
+            assert published_result.parts_closed == 0
+            assert published_result.add_result is None
             assert extractor.calls == initial_calls
             assert len(embedder.texts) == initial_embeds
             after = await store.execute_read(
@@ -255,7 +255,7 @@ class TestDocumentDates:
                 "content_date": "2023-12-31",
             }
             loader.content_date = date(2022, 6, 7)
-            content_date_result = await graph.update(key, source=source, loader=loader)
+            content_date_result = await graph.update(key, sources=source, loader=loader)
             assert content_date_result.decision == UpdateDecision.METADATA_ONLY
             dates = await store.execute_read(
                 "MATCH (d:Document {document_key: $key}) "
@@ -269,7 +269,7 @@ class TestDocumentDates:
             }
             loader.published_at = None
             loader.content_date = None
-            clear_result = await graph.update(key, source=source, loader=loader)
+            clear_result = await graph.update(key, sources=source, loader=loader)
             assert clear_result.decision == UpdateDecision.METADATA_ONLY
             cleared_dates = await store.execute_read(
                 "MATCH (d:Document {document_key: $key}) "
@@ -280,14 +280,14 @@ class TestDocumentDates:
             assert cleared_dates[0] == {"published_at": None, "content_date": None}
             assert extractor.calls == initial_calls
             assert len(embedder.texts) == initial_embeds
-            unchanged = await graph.update(key, source=source, loader=loader)
+            unchanged = await graph.update(key, sources=source, loader=loader)
             assert unchanged.decision == UpdateDecision.NO_OP
             artifact = write_artifact(
                 "document_dates_metadata_only",
                 {
-                    "decision": result.decision,
-                    "no_op": result.no_op,
-                    "parts_closed": result.parts_closed,
+                    "decision": published_result.decision,
+                    "no_op": published_result.no_op,
+                    "parts_closed": published_result.parts_closed,
                     "chunk_ids_stable": sorted(row["id"] for row in after)
                     == sorted(row["id"] for row in before),
                     "extraction_calls": extractor.calls,
@@ -328,7 +328,7 @@ class TestDocumentDates:
             )
             initial_calls = extractor.calls
             initial_embeds = len(embedder.texts)
-            forced = await graph.update(key, source=source, loader=loader, force=True)
+            forced = await graph.update(key, sources=source, loader=loader, force=True)
             assert forced.decision == UpdateDecision.IN_PLACE
             assert forced.no_op is False
             assert forced.parts_closed == 0
@@ -337,7 +337,7 @@ class TestDocumentDates:
             forced_calls = extractor.calls
             loader.published_at = date(2026, 2, 3)
             forced_dates = await graph.update(
-                key, source=source, loader=loader, force=True
+                key, sources=source, loader=loader, force=True
             )
             assert forced_dates.decision == UpdateDecision.IN_PLACE
             assert extractor.calls > forced_calls

@@ -20,7 +20,6 @@ from agrag.ingestion._lexical_backbone import (
     build_next_chunk_records,
     distinct_documents,
 )
-from agrag.ingestion.merge import next_chunk_id
 
 
 def _doc(
@@ -50,7 +49,7 @@ def _chunk(
 ) -> Chunk:
     return Chunk(
         id=uuid4(),
-        document_id=document_id,
+        document_node_id=document_id,
         index=index,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -73,22 +72,8 @@ class TestDistinctDocuments:
 class TestBuildNextChunkRecords:
     """build_next_chunk_records links adjacent chunks per document."""
 
-    def test_orders_chunks_and_keeps_documents_separate(self) -> None:
-        """Edges follow chunk indexes and never cross document boundaries."""
-        first_document, second_document = uuid4(), uuid4()
-        first = _chunk(first_document, "first", index=1)
-        previous = _chunk(first_document, "previous", index=0)
-        other = _chunk(second_document, "other", index=0)
-
-        records = build_next_chunk_records([first, other, previous])
-
-        assert len(records) == 1
-        assert records[0].start_id == previous.id
-        assert records[0].end_id == first.id
-        assert records[0].id == next_chunk_id(previous.id, first.id)
-
-    def test_sections_and_table_chunks_share_one_document_chain(self) -> None:
-        """document_id alone decides the chain, not section or content kind."""
+    def test_chain_orders_sections_and_tables_within_each_document(self) -> None:
+        """Each chain follows chunk order across sections and tables."""
         document_id = uuid4()
         chunks = [
             _chunk(document_id, f"c{i}", index=i).model_copy(
@@ -97,20 +82,24 @@ class TestBuildNextChunkRecords:
             for i in range(4)
         ]
         chunks[2] = chunks[2].model_copy(update={"content_kind": "table"})
+        isolated = _chunk(uuid4(), "other")
 
-        records = build_next_chunk_records([chunks[3], chunks[0], chunks[2], chunks[1]])
+        records = build_next_chunk_records(
+            [chunks[3], chunks[0], isolated, chunks[2], chunks[1]]
+        )
 
         assert [(r.start_id, r.end_id) for r in records] == [
             (chunks[0].id, chunks[1].id),
             (chunks[1].id, chunks[2].id),
             (chunks[2].id, chunks[3].id),
         ]
+        assert build_next_chunk_records([isolated, *chunks]) == records
+        assert len({record.id for record in records}) == 3
 
     def test_rejects_unresolved_chunk_ids(self) -> None:
         """An unresolved adjacent chunk cannot produce a deterministic edge."""
         document_id = uuid4()
-        chunk = _chunk(document_id, index=0)
-        chunk.id = None
+        chunk = _chunk(document_id, index=0).model_copy(update={"id": None})
 
         with pytest.raises(ValueError, match="Chunk.id"):
             build_next_chunk_records([chunk, _chunk(document_id, index=1)])

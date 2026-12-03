@@ -17,7 +17,7 @@ import pytest
 from agrag.candidates import prune_candidates
 from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.chunk import CHUNK_LABEL
-from agrag.cypher.candidate_review import delete_prunable_query, match_prunable_query
+from agrag.cypher.candidate_review import count_prunable_query, delete_prunable_query
 from agrag.cypher.candidate_review import list_candidates_query as review_list_query
 from agrag.cypher.candidates import list_candidates_query, upsert_candidates_query
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
@@ -96,7 +96,7 @@ OLD_LIST_CANDIDATES = (
     "target_label, first.target_text AS target_text, first.reason AS reason, "
     "first.schema_fingerprint AS schema_fingerprint, first.source_entity_id "
     "AS source_entity_id, first.target_entity_id AS target_entity_id, total "
-    "AS count, best AS confidence, [n IN nodes | n.id] AS ids, chunk_ids "
+    "AS count, best AS confidence, [n IN nodes | n.id] AS candidate_ids, chunk_ids "
     "ORDER BY total DESC, key SKIP $skip LIMIT $limit"
 )
 OLD_REVIEW_LIST_CANDIDATES = (
@@ -113,7 +113,7 @@ OLD_REVIEW_LIST_CANDIDATES = (
     "document_ids } WITH key, state, total, best, nodes, chunk_ids, "
     "document_ids, reduce(first = head(nodes), n IN nodes | CASE WHEN n.id < "
     "first.id THEN n ELSE first END) AS first RETURN key, state, total AS "
-    "count, [n IN nodes | n.id] AS ids, properties(first) AS candidate, best "
+    "count, [n IN nodes | n.id] AS candidate_ids, properties(first) AS candidate, best "
     "AS confidence, chunk_ids, size(document_ids) AS document_count ORDER BY "
     "count DESC, confidence DESC, key SKIP $skip LIMIT $limit"
 )
@@ -191,7 +191,7 @@ def _normalize_list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized = []
     for row in rows:
         item = dict(row)
-        item["ids"] = sorted(item["ids"])
+        item["candidate_ids"] = sorted(item["candidate_ids"])
         item["chunk_ids"] = sorted(item["chunk_ids"])
         normalized.append(item)
     return normalized
@@ -391,7 +391,7 @@ class TestCandidateBuilderEquivalence:
                 created_at=created_at,
             )
         old_rows = await self.store.execute_read(OLD_MATCH_PRUNABLE, params)
-        new_rows = await self.store.execute_read(match_prunable_query(), params)
+        new_rows = await self.store.execute_read(count_prunable_query(), params)
 
         assert new_rows == old_rows
         assert new_rows[0]["matched"] >= 1

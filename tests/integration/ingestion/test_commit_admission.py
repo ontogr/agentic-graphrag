@@ -81,7 +81,7 @@ async def _block(
 
     async def write(transaction: GraphStoreTransaction) -> None:
         await write_keep_apart_blocks(
-            transaction, [(first, second)], source=source, pending_job_id=None
+            transaction, [(first, second)], block_source=source, pending_job_id=None
         )
 
     await store.run_in_transaction(write)

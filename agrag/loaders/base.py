@@ -53,7 +53,7 @@ class Loader(ABC):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -62,7 +62,7 @@ class Loader(ABC):
         Args:
             source: The source to read.
             stream: The open binary stream for the source, positioned at the start.
-            opts: The read options for this call.
+            read_options: The read options for this call.
             start_at: The record index to resume from. Prose loaders ignore this
                 argument.
 
@@ -85,7 +85,7 @@ class RecordLoader(Loader):
     """A loader that makes one Document per record in a source.
 
     Concrete readers read and decode the whole source into memory up front, up
-    to ``opts.max_document_bytes``; that byte limit is what bounds memory use,
+    to ``read_options.max_document_bytes``; that byte limit is what bounds memory use,
     not incremental reads from disk. Whether records are parsed incrementally
     from there is format-dependent: the CSV and JSONL readers parse and yield
     one record at a time, so a malformed record later in the source surfaces

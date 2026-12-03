@@ -15,6 +15,7 @@ from agrag.common.data_models.structure import (
 )
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
+from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 
 
 _SYSTEM_LABELS = (
@@ -29,7 +30,7 @@ _SYSTEM_LABELS = (
     SOURCE_LABEL,
     CANDIDATE_LABEL,
     CUTOVER_JOB_LABEL,
-    "VectorPlacement",
+    VECTOR_PLACEMENT_LABEL,
 )
 
 

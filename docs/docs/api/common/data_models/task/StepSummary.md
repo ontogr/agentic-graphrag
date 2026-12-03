@@ -14,7 +14,7 @@ The fields of a step that a resume view shows.
 - [**name**](#agrag-common-data_models-task-StepSummary-name) (<code>str</code>) – Step name.
 - [**kind**](#agrag-common-data_models-task-StepSummary-kind) (<code>[StepKind](StepKind.md)</code>) – Broad category of the step.
 - [**state**](#agrag-common-data_models-task-StepSummary-state) (<code>[StepState](StepState.md)</code>) – Current state.
-- [**result_event_seq**](#agrag-common-data_models-task-StepSummary-result_event_seq) (<code>int | None</code>) – Sequence number of the result event, or None.
+- [**result_event_sequence**](#agrag-common-data_models-task-StepSummary-result_event_sequence) (<code>int | None</code>) – Sequence number of the result event, or None.
 
 ## `kind` \{#agrag-common-data_models-task-StepSummary-kind}
 
@@ -40,10 +40,10 @@ name: str
 result_basis: StepResultBasis = StepResultBasis.UNKNOWN
 ```
 
-## `result_event_seq` \{#agrag-common-data_models-task-StepSummary-result_event_seq}
+## `result_event_sequence` \{#agrag-common-data_models-task-StepSummary-result_event_sequence}
 
 ```python
-result_event_seq: int | None
+result_event_sequence: int | None
 ```
 
 ## `result_supports` \{#agrag-common-data_models-task-StepSummary-result_supports}

@@ -10,7 +10,7 @@ from agrag.common.data_models.graph_record import NodeRecord
 
 
 COMMUNITY_LABEL = "Community"
-MEMBER_OF_RELATION = "MEMBER_OF"
+MEMBER_OF = "MEMBER_OF"
 
 
 class Community(DataPoint):

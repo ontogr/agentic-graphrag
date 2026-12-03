@@ -64,7 +64,7 @@ class DoclingLoader(ProseLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -73,13 +73,13 @@ class DoclingLoader(ProseLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options.
+            read_options: The read options.
             start_at: Ignored by prose loaders.
 
         Yields:
-            One Document. When ``opts.store_text`` is on, its text is the docling
-            Markdown export and its sections hold the content; with the flag off
-            both are empty. Its title is the first heading, or the file name when
+            One Document. When ``read_options.store_text`` is on, its text is the
+            docling Markdown export and its sections hold the content; with the flag
+            off both are empty. Its title is the first heading, or the file name when
             the source has no heading.
 
         Raises:
@@ -95,9 +95,9 @@ class DoclingLoader(ProseLoader):
             DocumentConversionError: Docling or its export failed on the source,
                 for any other reason. Walker policies such as SKIP and QUARANTINE
                 catch this error.
-            ValueError: ``opts.max_document_bytes`` is not a positive integer.
+            ValueError: ``read_options.max_document_bytes`` is not a positive integer.
         """
-        raw = read_within_limit(stream, source, opts)
+        raw = read_within_limit(stream, source, read_options)
         try:
             parsed = self._convert(source, raw)
             text = parsed.export_to_markdown()
@@ -125,7 +125,7 @@ class DoclingLoader(ProseLoader):
             encoding="utf-8",
             source_format=self._formats[source.extension],
             loader_name="docling",
-            opts=opts,
+            read_options=read_options,
             title=title or source_title(source),
             sections=sections,
             source_hash=hashlib.sha256(raw).hexdigest(),

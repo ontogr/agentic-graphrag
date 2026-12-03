@@ -53,7 +53,7 @@ class _ScriptedModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
-class _FakeHistory:
+class _InMemoryHistory:
     """Conversation history stand-in that stores events and steps."""
 
     def __init__(self, failures: int = 0, record: bool = True) -> None:
@@ -70,7 +70,7 @@ class _FakeHistory:
         kind: EventKind,
         *,
         role: str | None = None,
-        name: str | None = None,
+        tool_name: str | None = None,
         payload: str,
         request_id: str | None = None,
         read_document_keys: Sequence[str] = (),
@@ -82,9 +82,9 @@ class _FakeHistory:
             raise RuntimeError("store unavailable")
         if not self._record:
             return SimpleNamespace(recorded=False, error="store rejected event")
-        self.events.append((kind, name, payload))
+        self.events.append((kind, tool_name, payload))
         return SimpleNamespace(
-            recorded=True, event=SimpleNamespace(seq=len(self.events))
+            recorded=True, event=SimpleNamespace(sequence=len(self.events))
         )
 
     async def set_step(
@@ -94,11 +94,11 @@ class _FakeHistory:
         state: StepState,
         *,
         kind: StepKind = StepKind.OTHER,
-        result_event_seq: int | None = None,
+        result_event_sequence: int | None = None,
         request_id: str | None = None,
     ) -> SetStepResult:
         """Keep the latest state and result event of each step."""
-        self.steps[name] = (state, result_event_seq)
+        self.steps[name] = (state, result_event_sequence)
         return SetStepResult(recorded=True)
 
 
@@ -119,7 +119,7 @@ class TestTaskEventCapture:
 
     async def test_records_tool_call_and_result_payloads(self) -> None:
         """A tool round trip records call identity, arguments, and content."""
-        history = _FakeHistory()
+        history = _InMemoryHistory()
         model = _ScriptedModel(
             replies=[
                 AIMessage(
@@ -161,7 +161,7 @@ class TestTaskEventCapture:
         self,
     ) -> None:
         """The agent runs two calls, then returns an error for the third."""
-        history = _FakeHistory()
+        history = _InMemoryHistory()
         model = _ScriptedModel(
             replies=[
                 AIMessage(
@@ -236,7 +236,7 @@ class TestToolErrors:
 
     async def test_error_result_fails_open_step_with_result_sequence(self) -> None:
         """The model gets an error message and the failed step links its event."""
-        history = _FakeHistory()
+        history = _InMemoryHistory()
         model = _ScriptedModel(
             replies=[
                 AIMessage(
@@ -278,7 +278,7 @@ class TestToolErrors:
     async def test_control_signals_propagate(self) -> None:
         """Graph interrupts are not converted into ordinary tool errors."""
         middleware = TaskEventMiddleware(
-            _FakeHistory(), "task", RunState(max_tool_calls=5)
+            _InMemoryHistory(), "task", RunState(max_tool_calls=5)
         )
 
         async def interrupted(_request: object) -> object:
@@ -294,7 +294,7 @@ class TestRecordEventOrFlag:
 
     async def test_retry_reuses_request_id(self) -> None:
         """A transient store error does not duplicate the event."""
-        history = _FakeHistory(failures=1)
+        history = _InMemoryHistory(failures=1)
         run_state = RunState(max_tool_calls=5)
 
         await record_event_or_flag(
@@ -307,10 +307,10 @@ class TestRecordEventOrFlag:
 
     @pytest.mark.parametrize(
         ("history",),
-        [(_FakeHistory(failures=2),), (_FakeHistory(record=False),)],
+        [(_InMemoryHistory(failures=2),), (_InMemoryHistory(record=False),)],
     )
     async def test_agent_run_flags_unrecorded_event(
-        self, history: _FakeHistory
+        self, history: _InMemoryHistory
     ) -> None:
         """A rejected or raising event write marks the run as failed."""
         model = _ScriptedModel(replies=[AIMessage(content="done")])
@@ -342,7 +342,7 @@ class TestToolBudgetAdmission:
         monkeypatch.setattr(
             "agrag.agents.tools.core.search_evidence", fake_search_evidence
         )
-        history = _FakeHistory()
+        history = _InMemoryHistory()
         tools, run_state = make_core_tools(
             graph_store=object(),
             embedder=object(),

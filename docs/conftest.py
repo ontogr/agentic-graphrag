@@ -75,7 +75,9 @@ def prepare_snippet(
     for name in os.environ.copy():
         if name.startswith(("EXTRACTION_LLM_", "LLM_", "OPENAI_")):
             monkeypatch.delenv(name)
-    monkeypatch.setitem(ExtractionLLMSettings.model_config, "env_file", None)
+    model_config = ExtractionLLMSettings.model_config.copy()
+    model_config["env_file"] = None
+    monkeypatch.setattr(ExtractionLLMSettings, "model_config", model_config)
 
     from pytest_markdown_docs.plugin import (  # noqa: PLC0415
         MarkdownInlinePythonItem,

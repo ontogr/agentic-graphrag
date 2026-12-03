@@ -86,12 +86,12 @@ class TestVectorIndexName:
 class TestVectorIndexQuery:
     """vector_index_query rejects unsupported distances and unsafe labels."""
 
-    def test_dot_unsupported(self) -> None:
+    def test_rejects_dot_distance_for_vector_index(self) -> None:
         """Neo4j vector indexes have no dot-product function."""
         with pytest.raises(ValueError):
             vector_index_query("Chunk", "embedding", 4, Distance.DOT)
 
-    def test_validates_label(self) -> None:
+    def test_rejects_unsafe_label(self) -> None:
         """An unsafe label is rejected."""
         with pytest.raises(ValueError):
             vector_index_query("Bad Label", "embedding", 4, Distance.COSINE)

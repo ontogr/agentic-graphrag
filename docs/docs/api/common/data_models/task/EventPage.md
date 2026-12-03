@@ -14,8 +14,8 @@ One page of events of a task, in sequence order.
 - [**found**](#agrag-common-data_models-task-EventPage-found) (<code>bool</code>) – Whether the task exists in the project.
 - [**events**](#agrag-common-data_models-task-EventPage-events) (<code>list\[[Event](Event.md)\]</code>) – The events after the requested sequence number.
 - [**truncated**](#agrag-common-data_models-task-EventPage-truncated) (<code>bool</code>) – Whether more events follow this page.
-- [**next_after_seq**](#agrag-common-data_models-task-EventPage-next_after_seq) (<code>int | None</code>) – The `after_seq` value that fetches the next page,
-  or None when no events follow.
+- [**next_after_sequence**](#agrag-common-data_models-task-EventPage-next_after_sequence) (<code>int | None</code>) – The `after_sequence` value that fetches the next
+  page, or None when no events follow.
 
 ## `events` \{#agrag-common-data_models-task-EventPage-events}
 
@@ -35,10 +35,10 @@ found: bool
 model_config = ConfigDict(frozen=True)
 ```
 
-## `next_after_seq` \{#agrag-common-data_models-task-EventPage-next_after_seq}
+## `next_after_sequence` \{#agrag-common-data_models-task-EventPage-next_after_sequence}
 
 ```python
-next_after_seq: int | None = None
+next_after_sequence: int | None = None
 ```
 
 ## `truncated` \{#agrag-common-data_models-task-EventPage-truncated}

@@ -1,17 +1,17 @@
 ---
-title: agrag.graphdb.location.resolve_graph_dir
-sidebar_label: resolve_graph_dir
+title: agrag.graphdb.location.ensure_graph_dir
+sidebar_label: ensure_graph_dir
 ---
 
-# `agrag.graphdb.location.resolve_graph_dir` \{#agrag-graphdb-location-resolve_graph_dir}
+# `agrag.graphdb.location.ensure_graph_dir` \{#agrag-graphdb-location-ensure_graph_dir}
 
 ```python
-resolve_graph_dir(graph_dir:Path | None = None) -> Path
+ensure_graph_dir(graph_dir:Path | None = None) -> Path
 ```
 
 Choose and create the graph directory for the current project.
 
-An explicit `AGRAG_GRAPH_DIR` takes precedence over project discovery.
+An explicit `RELATE_GRAPH_DIR` takes precedence over project discovery.
 Otherwise, an existing ancestor graph is preferred to the Git root.
 
 **Parameters:**

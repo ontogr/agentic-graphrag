@@ -125,7 +125,7 @@ family: DocumentFamily
 ## `id` \{#agrag-common-data_models-document-Document-id}
 
 ```python
-id: UUID | None = None
+id: UUID = Field(default_factory=lambda: _UNRESOLVED_DOCUMENT_ID)
 ```
 
 ## `line_count` \{#agrag-common-data_models-document-Document-line_count}

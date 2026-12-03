@@ -71,7 +71,7 @@ def expand_review_unit_query() -> str:
         "id: $decision_id}) "
         "CALL { WITH parent, p "
         f"MATCH (child:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active'})"
+        "state: 'active'})"
         f"-[:{DEPENDS_ON}]->(parent) "
         "WHERE child.id > coalesce(parent.review_cursor, '') "
         "AND coalesce(child.review_epoch, -1) <> p.review_epoch "
@@ -120,17 +120,17 @@ def current_document_query() -> str:
         "MATCH (doc:Document {id: $id}) "
         f"OPTIONAL MATCH (doc)-[part:{HAS_PART}]->() WHERE part.invalid_at IS NULL "
         "RETURN doc.document_key AS key, doc.current_content_hash AS hash, "
-        "doc.activation_seq AS activation_seq, count(part) > 0 AS live"
+        "doc.activation_sequence AS activation_sequence, count(part) > 0 AS live"
     )
 
 
 def support_event_query() -> str:
     """Read an event support without exposing another project's events."""
     return (
-        f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $task_name})"
-        f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
-        "seq: $seq}) "
+        f"-[:HAS_EVENT]->(e:HistoryEvent {{{HISTORY_RECORD_PROPERTY}: true, "
+        "sequence: $sequence}) "
         "RETURN e.id AS id, e.redacted_at AS redacted_at, e.truncated AS truncated"
     )
 
@@ -141,11 +141,12 @@ def support_history_query() -> str:
     The task that made the decision must be visible under the current scope.
     """
     return (
-        f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id})-[:MADE]->"
         f"(:Decision {{{HISTORY_RECORD_PROPERTY}: true, id: $id}})"
         f"-[:HAS_SUPPORT]->(s:DecisionSupport {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        f"WHERE {visible_task_clause('t')} AND s.ordinal > $after_ordinal "
+        f"WHERE {visible_task_clause('t')} "
+        "AND ($after_ordinal IS NULL OR s.ordinal > $after_ordinal) "
         "RETURN s AS support ORDER BY s.ordinal LIMIT $limit"
     )
 
@@ -153,7 +154,7 @@ def support_history_query() -> str:
 def next_support_ordinal_query() -> str:
     """Read the next append position without loading historical support bodies."""
     return (
-        f"MATCH (:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+        f"MATCH (:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id})-[:MADE]->"
         f"(:Decision {{{HISTORY_RECORD_PROPERTY}: true, id: $id}})"
         f"-[:HAS_SUPPORT]->(s:DecisionSupport {{{HISTORY_RECORD_PROPERTY}: true}}) "
@@ -176,7 +177,7 @@ def replace_document_supports_query() -> str:
         "kind: 'document', current: true}) "
         "SET old.current = false, old.reviewed_by = $reviewer, "
         "old.reviewed_at = $reviewed_at, "
-        "old.review_explanation = $explanation "
+        "old.review_explanation = $reason "
         "WITH DISTINCT d UNWIND $supports AS item "
         f"CREATE (d)-[:{HAS_SUPPORT}]->(s:{SUPPORT_LABEL}) SET s = item "
         f"SET s.{HISTORY_RECORD_PROPERTY} = true "
@@ -202,7 +203,7 @@ def queue_superseded_decision_query() -> str:
     return (
         f"MATCH (old:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $id, project_id: $project_id}) "
-        "SET old.status = 'superseded', old.review_state = 'clear', "
+        "SET old.state = 'superseded', old.review_state = 'clear', "
         "old.review_reason = null, old.review_pending = true "
         f"WITH old MATCH (p:{PROJECT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id}) "

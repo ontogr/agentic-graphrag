@@ -17,4 +17,3 @@ Load a GraphSchema from a dict, a label list, JSON, YAML, a path or a preset.
 - [**DEFAULT_VERSION**](DEFAULT_VERSION.md) –
 - [**SHIPPED_SCHEMA_NAMES**](SHIPPED_SCHEMA_NAMES.md) –
 - [**SchemaSource**](SchemaSource.md) –
-- [**logger**](logger.md) –

@@ -39,7 +39,7 @@ class TestValidateIdentifier:
 class TestUpsertNodeQuery:
     """upsert_node_query validates its labels."""
 
-    def test_validates_label(self) -> None:
+    def test_rejects_unsafe_label(self) -> None:
         """An unsafe label raises before the query is built."""
         with pytest.raises(ValueError):
             upsert_node_query(["Bad Label"])

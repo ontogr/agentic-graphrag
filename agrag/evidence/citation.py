@@ -108,7 +108,7 @@ async def check_citations(
             _LOGGER.exception("Citation document scope read failed")
             return CitationResult(
                 checks=[
-                    CitationCheck(cited_id=cited_id, verdict=CitationVerdict.FAILED)
+                    CitationCheck(evidence_id=cited_id, verdict=CitationVerdict.FAILED)
                     for cited_id in evidence_ids
                 ],
                 truncated=False,
@@ -128,7 +128,7 @@ async def check_citations(
 
     checks = [
         CitationCheck(
-            cited_id=cited_id,
+            evidence_id=cited_id,
             verdict=_verdict(cited_id, resolved, fetched_exact, fetched_spans),
         )
         for cited_id in evidence_ids

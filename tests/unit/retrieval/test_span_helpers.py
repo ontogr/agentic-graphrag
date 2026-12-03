@@ -31,8 +31,8 @@ def _named(spans: tuple[ReadableSpan, ...], name: str) -> list[ReadableSpan]:
     return [span for span in spans if span.name == name]
 
 
-class _MockEmbedder:
-    """Mock embedder for vector search tests."""
+class _FixedVectorEmbedder:
+    """Embedder that returns one fixed vector for every text."""
 
     async def embed_one(self, text: str) -> list[float]:
         """Return a fixed vector."""
@@ -53,7 +53,7 @@ class TestVectorSearchSpan:
 
         hits = await vector_search(
             "q",
-            embedder=_MockEmbedder(),
+            embedder=_FixedVectorEmbedder(),
             graph_store=gs,
             labels=["Person", "Drug"],
             limit=10,

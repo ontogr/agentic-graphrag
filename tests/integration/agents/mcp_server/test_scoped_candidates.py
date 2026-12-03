@@ -45,7 +45,7 @@ class TestMcpScopedCandidates:
                 text=text,
                 reason="entity_band",
                 chunk_id=visible,
-                count=3,
+                sighting_count=3,
             ),
             CandidateRecord(
                 kind="entity",
@@ -53,7 +53,7 @@ class TestMcpScopedCandidates:
                 text=text,
                 reason="entity_band",
                 chunk_id=hidden,
-                count=5,
+                sighting_count=5,
             ),
         ]
         for record in records:
@@ -89,12 +89,12 @@ class TestMcpScopedCandidates:
             listed = await client.call_tool("list_candidates", {"limit": 100})
             groups = [
                 group
-                for group in listed.structured_content["result"]
+                for group in listed.structured_content["candidates"]
                 if group["candidate"]["label"] == label
             ]
 
             assert len(groups) == 1
-            assert groups[0]["count"] == 3
+            assert groups[0]["sighting_count"] == 3
             assert set(groups[0]["chunk_ids"]) == {str(visible)}
             assert groups[0]["document_count"] == 1
 
@@ -112,12 +112,12 @@ class TestMcpScopedCandidates:
             found = await client.call_tool("list_candidates", {"query": label.lower()})
             hits = [
                 hit
-                for hit in found.structured_content["result"]
+                for hit in found.structured_content["candidates"]
                 if hit["label"] == label
             ]
 
             assert len(hits) == 1
-            assert hits[0]["count"] == 3
+            assert hits[0]["sighting_count"] == 3
             assert hits[0]["chunk_id"] == str(visible)
 
     async def test_review_refuses_a_group_fully_inside_a_narrow_scope(
@@ -132,7 +132,7 @@ class TestMcpScopedCandidates:
             text=f"visible {label}",
             reason="entity_band",
             chunk_id=visible,
-            count=2,
+            sighting_count=2,
         )
         await evidence_env.store.upsert_candidates([record])
         server = build_server(
@@ -152,7 +152,7 @@ class TestMcpScopedCandidates:
         assert preview.is_error is True
         assert "scope must be '*'" in text_of(preview)
 
-    @pytest.mark.parametrize("action", ["move", "reject"])
+    @pytest.mark.parametrize("action", ["approve", "reject"])
     async def test_review_refuses_a_group_with_hidden_records(
         self,
         evidence_env: EvidenceEnv,
@@ -168,7 +168,7 @@ class TestMcpScopedCandidates:
             listed = await client.call_tool("list_candidates", {"limit": 100})
             key = next(
                 group["key"]
-                for group in listed.structured_content["result"]
+                for group in listed.structured_content["candidates"]
                 if group["candidate"]["label"] == label
             )
             preview = await client.call_tool(

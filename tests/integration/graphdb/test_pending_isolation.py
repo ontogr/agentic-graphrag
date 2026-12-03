@@ -40,7 +40,7 @@ from agrag.ingestion.merge import apply_merge, compute_merge
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
-    matches_id,
+    match_id_for,
     write_matches_and_rebuild,
 )
 from tests.integration._backend import build_test_store
@@ -301,7 +301,7 @@ class TestJobsNeverChangeCommittedRows:
             Entity(id=uuid4(), label=label, name=name, properties={"probe": tag})
             for name in ("Ada", "Ada Lovelace")
         )
-        match = matches_id(first.id, second.id)
+        match = match_id_for(first.id, second.id)
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,

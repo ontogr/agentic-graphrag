@@ -15,14 +15,14 @@ RESULT_TEXT = "The result is in structuredContent."
 
 
 async def bounded_result(
-    deadline: float,
+    timeout_seconds: float,
     response_limit: int,
     operation: Awaitable[Any],
 ) -> CallToolResult:
-    """Apply the deadline and the size cap, then build the tool result.
+    """Apply the timeout and the size cap, then build the tool result.
 
     Args:
-        deadline: The most seconds the operation may take.
+        timeout_seconds: The most seconds the operation may take.
         response_limit: The most characters the sent result may take: the
             structured JSON plus the text block.
         operation: The history, decision, or evidence operation to await.
@@ -34,7 +34,7 @@ async def bounded_result(
         ToolError: The operation missed the deadline or the result is too large.
     """
     try:
-        async with asyncio.timeout(deadline):
+        async with asyncio.timeout(timeout_seconds):
             value = await operation
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None

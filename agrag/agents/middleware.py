@@ -69,7 +69,7 @@ async def record_event_or_flag(
     *,
     payload: str,
     role: str | None = None,
-    name: str | None = None,
+    tool_name: str | None = None,
 ) -> Any:
     """Append one event, retry it once, and flag the run if it still fails.
 
@@ -83,7 +83,7 @@ async def record_event_or_flag(
         kind: The kind of event.
         payload: The event text.
         role: The speaker role for a message, or None.
-        name: The tool or source name for a tool event, or None.
+        tool_name: The tool or source name for a tool event, or None.
 
     Returns:
         The stored event, or None when the write did not complete.
@@ -96,7 +96,7 @@ async def record_event_or_flag(
                 task_name,
                 kind,
                 role=role,
-                name=name,
+                tool_name=tool_name,
                 payload=payload,
                 read_document_keys=sorted(run_state.read_document_keys),
                 request_id=request_id,
@@ -107,7 +107,7 @@ async def record_event_or_flag(
         if result.recorded:
             return result.event
         error = str(result.error)
-    run_state.fail_recording(f"{kind.value} {name or role or ''}: {error}")
+    run_state.fail_recording(f"{kind.value} {tool_name or role or ''}: {error}")
     return None
 
 
@@ -200,7 +200,7 @@ class TaskEventMiddleware(AgentMiddleware):
             self._task_name,
             self._run_state,
             EventKind.TOOL_CALL,
-            name=call["name"],
+            tool_name=call["name"],
             payload=json.dumps(
                 {"tool_call_id": call["id"], "arguments": call["args"]}, default=str
             ),
@@ -226,7 +226,7 @@ class TaskEventMiddleware(AgentMiddleware):
         except Exception as exc:
             error = f"error: {type(exc).__name__}: {exc}"
             event = await self._record_tool_result(call, error)
-            await self._fail_open_steps(event.seq if event is not None else None)
+            await self._fail_open_steps(event.sequence if event is not None else None)
             return ToolMessage(
                 content=error,
                 tool_call_id=call["id"],
@@ -235,7 +235,9 @@ class TaskEventMiddleware(AgentMiddleware):
             )
         event = await self._record_tool_result(call, _tool_result_text(result))
         if event is not None and isinstance(result, ToolMessage):
-            reference = json.dumps({"task_name": self._task_name, "seq": event.seq})
+            reference = json.dumps(
+                {"task_name": self._task_name, "sequence": event.sequence}
+            )
             result = result.model_copy(
                 update={
                     "content": f"{_tool_result_text(result)}\n\n"
@@ -251,11 +253,11 @@ class TaskEventMiddleware(AgentMiddleware):
             self._task_name,
             self._run_state,
             EventKind.TOOL_RESULT,
-            name=call["name"],
+            tool_name=call["name"],
             payload=json.dumps({"tool_call_id": call["id"], "content": content}),
         )
 
-    async def _fail_open_steps(self, result_event_seq: int | None) -> None:
+    async def _fail_open_steps(self, result_event_sequence: int | None) -> None:
         """Mark each step this run left in progress as failed."""
         for name, kind in list(self._run_state.open_steps.items()):
             try:
@@ -264,7 +266,7 @@ class TaskEventMiddleware(AgentMiddleware):
                     name,
                     StepState.FAILED,
                     kind=kind,
-                    result_event_seq=result_event_seq,
+                    result_event_sequence=result_event_sequence,
                 )
             except Exception as exc:  # noqa: BLE001 - a store error must end up in the result
                 self._run_state.fail_recording(f"set_step {name}: {exc!r}")

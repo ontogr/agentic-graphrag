@@ -10,7 +10,7 @@ def job_lock_clause(alias: str = "job") -> str:
 
 def _live_pending(alias: str) -> str:
     """Return the predicate that holds while a job may still write pending rows."""
-    return f"{alias}.status = 'pending' AND {alias}.lease_expires_at >= timestamp()"
+    return f"{alias}.state = 'pending' AND {alias}.lease_expires_at_ms >= timestamp()"
 
 
 def fenced_write_query(query: str) -> str:

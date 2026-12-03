@@ -13,7 +13,7 @@ HC = namedtuple(  # type: ignore[misc]
 )
 
 
-def _mock_leiden(mock_clusters: list) -> MagicMock:
+def _graspologic_native_returning(mock_clusters: list) -> MagicMock:
     """Return a mocked graspologic_native module yielding mock_clusters."""
     return MagicMock(hierarchical_leiden=MagicMock(return_value=mock_clusters))
 
@@ -37,7 +37,8 @@ class TestComputeCommunities:
         ]
         edges = [(a, b, 2.0, "KNOWS"), (c, d, 1.0, "KNOWS")]
         with patch.dict(
-            "sys.modules", {"graspologic_native": _mock_leiden(mock_clusters)}
+            "sys.modules",
+            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges, max_cluster_size=10)
             assert len(comms) == 2
@@ -58,7 +59,8 @@ class TestComputeCommunities:
         ]
         edges = [(a, b, 2.0, "KNOWS"), (c, d, 1.0, "KNOWS"), (a, c, 5.0, "KNOWS")]
         with patch.dict(
-            "sys.modules", {"graspologic_native": _mock_leiden(mock_clusters)}
+            "sys.modules",
+            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges)
             for co in comms:
@@ -78,12 +80,13 @@ class TestComputeCommunities:
         ]
         edges = [(x, y, 10.0, "KNOWS"), (x, z, 1.0, "KNOWS")]
         with patch.dict(
-            "sys.modules", {"graspologic_native": _mock_leiden(mock_clusters)}
+            "sys.modules",
+            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges)
             assert [str(m) for m in comms[0].member_ids] == [x, y, z]
 
-    def test_tie_stable(self) -> None:
+    def test_tied_member_weights_keep_stable_order(self) -> None:
         """Tie in member weight produces stable order."""
         ids = [str(uuid4()) for _ in range(3)]
         mock_clusters = [
@@ -96,7 +99,8 @@ class TestComputeCommunities:
             (ids[2], ids[0], 1.0, "KNOWS"),
         ]
         with patch.dict(
-            "sys.modules", {"graspologic_native": _mock_leiden(mock_clusters)}
+            "sys.modules",
+            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges)
             assert [str(m) for m in comms[0].member_ids] == ids
@@ -116,7 +120,8 @@ class TestComputeCommunities:
         ]
         edges = [(a, b, 2.0, "KNOWS"), (a, unclustered, 9.0, "KNOWS")]
         with patch.dict(
-            "sys.modules", {"graspologic_native": _mock_leiden(mock_clusters)}
+            "sys.modules",
+            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges)
             assert len(comms) == 1

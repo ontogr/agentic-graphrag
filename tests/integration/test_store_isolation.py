@@ -99,7 +99,7 @@ def _subprocess_environment() -> dict[str, str]:
         "PYTHONPATH": str(_REPO_ROOT),
         "LLM_BASE_URL": "",
         "LLM_API_KEY": "",
-        "LLM_MODEL_ID": "",
+        "LLM_MODEL_NAME": "",
     }
 
 
@@ -185,7 +185,7 @@ class TestParallelStoreIsolation:
             endpoint_key = {
                 "falkordb": "FALKORDB_URL",
                 "neo4j": "NEO4J_URI",
-                "relate": "AGRAG_GRAPH_DIR",
+                "relate": "RELATE_GRAPH_DIR",
             }[environment["MCP_GRAPH_STORE"]]
             endpoint = environment[endpoint_key]
             pending = written.with_suffix(".pending")

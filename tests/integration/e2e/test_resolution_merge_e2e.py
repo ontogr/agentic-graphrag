@@ -720,12 +720,12 @@ class TestResolutionMerge:
 
         first, _ = await merge(None)
         last, _ = await merge(PropertyRules(default=PropertyStrategy.KEEP_LAST))
-        every, _ = await merge(
+        merge_all, _ = await merge(
             PropertyRules(
                 default=PropertyStrategy.MERGE_ALL, rules={"name": lambda vs: vs[0]}
             )
         )
-        custom, _ = await merge(PropertyRules(rules={"revenue": max}))  # type: ignore[type-var]
+        max_revenue, _ = await merge(PropertyRules(rules={"revenue": max}))  # type: ignore[type-var]
         summed = "SUMMARY of " + " + ".join(sorted(ORG_DESCRIPTIONS.values()))
 
         assert (first.survivor.name, first.survivor.properties["hq"]) == (
@@ -738,11 +738,11 @@ class TestResolutionMerge:
             "Bergen",
         )
         assert last.survivor.properties["revenue"] == 7
-        assert every.survivor.properties["hq"] == ["Oslo", "Bergen"]
-        assert every.survivor.properties["revenue"] == [5, 7]
-        assert custom.survivor.properties["revenue"] == 7
-        assert custom.survivor.properties["hq"] == "Oslo"
-        for plan in (first, last, every, custom):
+        assert merge_all.survivor.properties["hq"] == ["Oslo", "Bergen"]
+        assert merge_all.survivor.properties["revenue"] == [5, 7]
+        assert max_revenue.survivor.properties["revenue"] == 7
+        assert max_revenue.survivor.properties["hq"] == "Oslo"
+        for plan in (first, last, merge_all, max_revenue):
             assert plan.survivor.properties["employees"] == 120
             assert plan.survivor.properties["description"] == summed
         assert {c.field for c in first.conflicts} == {
@@ -764,9 +764,9 @@ class TestResolutionMerge:
             {
                 "keep_first": [first.survivor.name, first.survivor.properties["hq"]],
                 "keep_last": [last.survivor.name, last.survivor.properties["hq"]],
-                "merge_all_hq": every.survivor.properties["hq"],
-                "merge_all_revenue": every.survivor.properties["revenue"],
-                "custom_max_revenue": custom.survivor.properties["revenue"],
+                "merge_all_hq": merge_all.survivor.properties["hq"],
+                "merge_all_revenue": merge_all.survivor.properties["revenue"],
+                "custom_max_revenue": max_revenue.survivor.properties["revenue"],
                 "conflict_fields": sorted(c.field for c in first.conflicts),
                 "description": first.survivor.properties["description"],
                 "summarizer_failure": [f.error_message for f in broken_failures],

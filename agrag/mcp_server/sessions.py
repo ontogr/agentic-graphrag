@@ -23,7 +23,7 @@ from agrag.history import ConversationHistory, HistoryRetention
 from agrag.mcp_server.settings import McpServerSettings
 
 
-SESSION_HEADER = "x-agrag-session"
+OWNER_SESSION_HEADER = "x-agrag-session"
 MCP_SESSION_HEADER = "mcp-session-id"
 _INVALID_DECLARATION = "the session declaration is not valid"
 _NO_DECLARATION = "the client declared no session settings"
@@ -131,7 +131,7 @@ class SessionRegistry:
         session_id = headers.get(MCP_SESSION_HEADER)
         state = self._states.get(session_id)
         if state is None:
-            state = self._open(session_id, headers.get(SESSION_HEADER))
+            state = self._open(session_id, headers.get(OWNER_SESSION_HEADER))
             self._states[session_id] = state
         return state
 

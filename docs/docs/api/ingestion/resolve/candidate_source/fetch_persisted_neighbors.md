@@ -18,7 +18,7 @@ Fetch a bounded neighbor-relationship sample for persisted entities.
 - **exclude_relation_types** (<code>Sequence\[str\]</code>) – Relation types to omit, such as resolution's
   own system relation types (`MATCHES`, `RESOLVED_AS`, etc.) —
   passed by the caller rather than imported here, since importing
-  `SYSTEM_RELATION_TYPES` from `agrag.ingestion.resolve.resolution`
+  `BUILTIN_RELATION_TYPES` from `agrag.ingestion.resolve.resolution`
   into this module would create an import cycle (that module already
   imports from this one).
 - **max_neighbors** (<code>int</code>) – Maximum neighbor strings kept per entity id.

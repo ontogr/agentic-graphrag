@@ -1,12 +1,12 @@
 ---
-title: agrag.ingestion.merge.has_part_id
-sidebar_label: has_part_id
+title: agrag.ingestion.merge.part_edge_id
+sidebar_label: part_edge_id
 ---
 
-# `agrag.ingestion.merge.has_part_id` \{#agrag-ingestion-merge-has_part_id}
+# `agrag.ingestion.merge.part_edge_id` \{#agrag-ingestion-merge-part_edge_id}
 
 ```python
-has_part_id(document_node_id:UUID, node_id:UUID, version_id:UUID | str) -> UUID
+part_edge_id(document_node_id:UUID, node_id:UUID, version_id:UUID | str) -> UUID
 ```
 
 Return the id for one versioned edge from a Document node to a part.

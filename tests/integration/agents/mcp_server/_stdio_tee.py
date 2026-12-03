@@ -7,6 +7,7 @@ check each line of the server's stdout after the session. Usage:
 with the environment of this process.
 """
 
+import io
 import subprocess
 import sys
 import threading
@@ -24,15 +25,20 @@ _CHUNK_BYTES = 65536
 
 def _feed_stdin(child: subprocess.Popen[bytes]) -> None:
     """Forward this process's stdin to the server until the client closes it."""
-    assert child.stdin is not None
+    stdin = child.stdin
+    if stdin is None:
+        raise RuntimeError("Child process stdin was not opened")
+    source = sys.stdin.buffer
+    if not isinstance(source, io.BufferedReader):
+        raise RuntimeError("The stdio client must use a buffered pipe")
     try:
-        for chunk in iter(lambda: sys.stdin.buffer.read1(_CHUNK_BYTES), b""):
-            child.stdin.write(chunk)
-            child.stdin.flush()
+        for chunk in iter(lambda: source.read1(_CHUNK_BYTES), b""):
+            stdin.write(chunk)
+            stdin.flush()
     except (BrokenPipeError, OSError):
         pass
     finally:
-        child.stdin.close()
+        stdin.close()
 
 
 def main() -> None:
@@ -43,10 +49,12 @@ def main() -> None:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
-    assert child.stdout is not None
+    stdout = child.stdout
+    if not isinstance(stdout, io.BufferedReader):
+        raise RuntimeError("Child process stdout must be a buffered pipe")
     threading.Thread(target=_feed_stdin, args=(child,), daemon=True).start()
     with open(log_path, "wb") as log:
-        for chunk in iter(lambda: child.stdout.read1(_CHUNK_BYTES), b""):
+        for chunk in iter(lambda: stdout.read1(_CHUNK_BYTES), b""):
             log.write(chunk)
             log.flush()
             sys.stdout.buffer.write(chunk)

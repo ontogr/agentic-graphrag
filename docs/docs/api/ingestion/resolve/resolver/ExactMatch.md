@@ -17,7 +17,7 @@ Matches when normalized text is identical. Never returns NO_MATCH.
 ## `compare` \{#agrag-ingestion-resolve-resolver-ExactMatch-compare}
 
 ```python
-compare(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonVerdict
+compare(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonVerdict
 ```
 
 Return MATCH on identical normalized text, else UNCERTAIN.
@@ -25,7 +25,7 @@ Return MATCH on identical normalized text, else UNCERTAIN.
 ## `compare_with_evidence` \{#agrag-ingestion-resolve-resolver-ExactMatch-compare_with_evidence}
 
 ```python
-compare_with_evidence(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonResult
+compare_with_evidence(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonResult
 ```
 
 Compare two entities and retain any available decision evidence.

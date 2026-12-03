@@ -83,7 +83,7 @@ async def run_resolver_detailed(
     chunks = [
         Chunk(
             id=chunk_id,
-            document_id=uuid5(NAMESPACE_URL, "mentions"),
+            document_node_id=uuid5(NAMESPACE_URL, "mentions"),
             content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
             text=text,
             provenance=TextProvenance(char_start=0, char_end=max(len(text), 1)),

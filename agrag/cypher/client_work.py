@@ -39,7 +39,7 @@ def chunk_work_query() -> str:
         f"[p:{HAS_PART}]->(c) "
         "WHERE p.invalid_at IS NULL "
         f"AND {pending_filter_clause('p')} "
-        "RETURN c.id AS chunk_id, c.document_id AS document_id, "
+        "RETURN c.id AS chunk_id, c.document_node_id AS document_node_id, "
         "c.text AS text, c.provenance AS provenance, "
         "c.content_hash AS content_hash, "
         "c.extraction_fingerprint AS extraction_fingerprint, "

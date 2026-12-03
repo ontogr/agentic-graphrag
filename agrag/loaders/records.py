@@ -6,6 +6,8 @@ import json
 from collections.abc import Iterator
 from typing import BinaryIO
 
+from pydantic import JsonValue
+
 from agrag.common.data_models.document import Document, SourceFormat
 from agrag.loaders.base import RecordLoader
 from agrag.loaders.common import (
@@ -17,7 +19,7 @@ from agrag.loaders.common import (
 )
 from agrag.loaders.decode import decode_text
 from agrag.loaders.errors import MalformedRecordError
-from agrag.loaders.types import CsvMode, JsonMode, ReadOptions, SourceRef
+from agrag.loaders.types import CsvMode, DecodedText, JsonMode, ReadOptions, SourceRef
 
 
 class CsvLoader(RecordLoader):
@@ -36,7 +38,7 @@ class CsvLoader(RecordLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -45,8 +47,9 @@ class CsvLoader(RecordLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options. ``csv_delimiter`` overrides the separator.
-                ``csv_mode=TABLE`` reads the whole source as one prose Document.
+            read_options: The read options. ``csv_delimiter`` overrides the
+                separator. ``csv_mode=TABLE`` reads the whole source as one prose
+                Document.
             start_at: The record index to resume from.
 
         Yields:
@@ -56,22 +59,24 @@ class CsvLoader(RecordLoader):
         Raises:
             MalformedRecordError: A row fails to parse.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
-        if opts.csv_mode == CsvMode.TABLE:
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
+        if read_options.csv_mode == CsvMode.TABLE:
             yield build_prose_document(
                 source=source,
                 text=decoded.text,
                 encoding=decoded.encoding,
                 source_format=SourceFormat.CSV,
                 loader_name="csv",
-                opts=opts,
+                read_options=read_options,
                 title=source_title(source),
                 source_hash=raw_source_hash(raw),
             )
             return
 
-        delimiter = opts.csv_delimiter or ("\t" if source.extension == ".tsv" else ",")
+        delimiter = read_options.csv_delimiter or (
+            "\t" if source.extension == ".tsv" else ","
+        )
         source_hash = raw_source_hash(raw)
         try:
             reader = csv.DictReader(
@@ -85,7 +90,7 @@ class CsvLoader(RecordLoader):
                     decoded=decoded,
                     source_format=SourceFormat.CSV,
                     loader_name="csv",
-                    opts=opts,
+                    read_options=read_options,
                     record_index=index,
                     record=dict(row),
                     source_hash=source_hash,
@@ -113,7 +118,7 @@ class JsonlLoader(RecordLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -122,8 +127,8 @@ class JsonlLoader(RecordLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options. ``json_mode=DOCUMENT`` reads the whole source
-                as one prose Document.
+            read_options: The read options. ``json_mode=DOCUMENT`` reads the whole
+                source as one prose Document.
             start_at: The record index to resume from.
 
         Yields:
@@ -134,16 +139,16 @@ class JsonlLoader(RecordLoader):
         Raises:
             MalformedRecordError: A line is not valid JSON.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
-        if opts.json_mode == JsonMode.DOCUMENT:
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
+        if read_options.json_mode == JsonMode.DOCUMENT:
             yield build_prose_document(
                 source=source,
                 text=decoded.text,
                 encoding=decoded.encoding,
                 source_format=SourceFormat.JSONL,
                 loader_name="jsonl",
-                opts=opts,
+                read_options=read_options,
                 title=source_title(source),
                 source_hash=raw_source_hash(raw),
             )
@@ -165,17 +170,24 @@ class JsonlLoader(RecordLoader):
                     f"Failed to parse line {line_no + 1} of {source.uri}: {exc}"
                 ) from exc
             yield self._document(
-                source, decoded, opts, record_index, record, source_hash
+                source, decoded, read_options, record_index, record, source_hash
             )
 
     @staticmethod
-    def _document(source, decoded, opts, index, record, source_hash) -> Document:  # noqa: PLR0917
+    def _document(  # noqa: PLR0917
+        source: SourceRef,
+        decoded: DecodedText,
+        read_options: ReadOptions,
+        index: int,
+        record: JsonValue,
+        source_hash: str,
+    ) -> Document:
         """Build one record Document from a parsed JSON value.
 
         Args:
             source: The source the record came from.
             decoded: The decoded text and its metadata.
-            opts: The read options.
+            read_options: The read options.
             index: The 0-based line number.
             record: The parsed JSON value.
             source_hash: The hash of the whole source file.
@@ -189,7 +201,7 @@ class JsonlLoader(RecordLoader):
                 decoded=decoded,
                 source_format=SourceFormat.JSONL,
                 loader_name="jsonl",
-                opts=opts,
+                read_options=read_options,
                 record_index=index,
                 record=record,
                 source_hash=source_hash,
@@ -201,7 +213,7 @@ class JsonlLoader(RecordLoader):
             encoding=decoded.encoding,
             source_format=SourceFormat.JSONL,
             loader_name="jsonl",
-            opts=opts,
+            read_options=read_options,
             title=str(index),
             source_hash=source_hash,
         )
@@ -220,7 +232,7 @@ class JsonLoader(RecordLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -235,7 +247,7 @@ class JsonLoader(RecordLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options. ``json_mode`` overrides the sniff.
+            read_options: The read options. ``json_mode`` overrides the sniff.
             start_at: The record index to resume from (arrays only).
 
         Yields:
@@ -244,50 +256,59 @@ class JsonLoader(RecordLoader):
         Raises:
             MalformedRecordError: The source is not valid JSON.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
         try:
-            data = json.loads(decoded.text)
+            parsed = json.loads(decoded.text)
         except json.JSONDecodeError as exc:
             raise MalformedRecordError(f"Failed to parse {source.uri}: {exc}") from exc
 
         source_hash = raw_source_hash(raw)
-        if isinstance(data, list) and opts.json_mode != JsonMode.DOCUMENT:
-            for index, element in enumerate(data):
+        if isinstance(parsed, list) and read_options.json_mode != JsonMode.DOCUMENT:
+            for index, element in enumerate(parsed):
                 if index < start_at:
                     continue
-                yield self._element(source, decoded, opts, index, element, source_hash)
+                yield self._element(
+                    source, decoded, read_options, index, element, source_hash
+                )
             return
 
-        if isinstance(data, list):
-            text = json.dumps(data, ensure_ascii=False)
-        elif isinstance(data, dict):
+        if isinstance(parsed, list):
+            text = json.dumps(parsed, ensure_ascii=False)
+        elif isinstance(parsed, dict):
             text = (
-                str(data.get(opts.text_column))
-                if opts.text_column and opts.text_column in data
-                else json.dumps(data, ensure_ascii=False)
+                str(parsed.get(read_options.text_column))
+                if read_options.text_column and read_options.text_column in parsed
+                else json.dumps(parsed, ensure_ascii=False)
             )
         else:
-            text = json.dumps(data, ensure_ascii=False)
+            text = json.dumps(parsed, ensure_ascii=False)
         yield build_prose_document(
             source=source,
             text=text,
             encoding=decoded.encoding,
             source_format=SourceFormat.JSON,
             loader_name="json",
-            opts=opts,
+            read_options=read_options,
             title=source_title(source),
             source_hash=source_hash,
         )
 
     @staticmethod
-    def _element(source, decoded, opts, index, element, source_hash) -> Document:  # noqa: PLR0917
+    def _element(  # noqa: PLR0917
+        source: SourceRef,
+        decoded: DecodedText,
+        read_options: ReadOptions,
+        index: int,
+        element: JsonValue,
+        source_hash: str,
+    ) -> Document:
         """Build one record Document from a parsed JSON array element.
 
         Args:
             source: The source the element came from.
             decoded: The decoded text and its metadata.
-            opts: The read options.
+            read_options: The read options.
             index: The 0-based element position.
             element: The parsed JSON value.
             source_hash: The hash of the whole source file.
@@ -301,7 +322,7 @@ class JsonLoader(RecordLoader):
                 decoded=decoded,
                 source_format=SourceFormat.JSON,
                 loader_name="json",
-                opts=opts,
+                read_options=read_options,
                 record_index=index,
                 record=element,
                 source_hash=source_hash,
@@ -313,7 +334,7 @@ class JsonLoader(RecordLoader):
             encoding=decoded.encoding,
             source_format=SourceFormat.JSON,
             loader_name="json",
-            opts=opts,
+            read_options=read_options,
             title=str(index),
             source_hash=source_hash,
         )

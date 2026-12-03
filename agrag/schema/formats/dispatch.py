@@ -11,7 +11,7 @@ from agrag.schema.formats.owl import load_owl
 from agrag.schema.formats.pydantic_models import from_pydantic
 
 
-logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 def _is_model_class(item: Any) -> bool:
@@ -39,7 +39,7 @@ def read_models(source: Any) -> GraphSchema:
     models = [source] if _is_model_class(source) else list(source)
     result = from_pydantic(models)
     for warning in result.warnings:
-        logger.warning("Schema import: %s", warning)
+        _LOGGER.warning("Schema import: %s", warning)
     return result.schema
 
 
@@ -52,5 +52,5 @@ def read_owl_file(path: Path) -> dict[str, Any]:
             "".join(char if char.isprintable() else " " for char in field)
             for field in fields
         )
-        logger.warning("%s: %s: %s", *safe_fields)
+        _LOGGER.warning("%s: %s: %s", *safe_fields)
     return result.schema.model_dump(mode="json")

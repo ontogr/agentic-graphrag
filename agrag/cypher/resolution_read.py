@@ -2,9 +2,9 @@
 
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
-    KEEP_APART_RELATION,
-    MATCHES_RELATION,
-    RESOLVED_AS_RELATION,
+    KEEP_APART,
+    MATCHES,
+    RESOLVED_AS,
     RESOLVED_ENTITY_LABEL,
 )
 from agrag.common.data_models.structure import HAS_PART
@@ -17,30 +17,30 @@ def fetch_decided_pairs_query() -> str:
     return (
         "UNWIND $pairs AS pair "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}}) "
-        f"MATCH (a)-[r:{MATCHES_RELATION}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
+        f"MATCH (a)-[r:{MATCHES}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
         "WHERE r.active = true "
         f"AND {pending_filter_clause('a', 'job_id')} "
         f"AND {pending_filter_clause('b', 'job_id')} "
         f"AND {pending_filter_clause('r', 'job_id')} "
-        "RETURN a.id AS a_id, b.id AS b_id, 'match' AS kind UNION "
+        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'match' AS kind UNION "
         "UNWIND $pairs AS pair "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}})"
-        f"-[first:{RESOLVED_AS_RELATION}]->(group:{RESOLVED_ENTITY_LABEL})"
-        f"<-[second:{RESOLVED_AS_RELATION}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
+        f"-[first:{RESOLVED_AS}]->(group:{RESOLVED_ENTITY_LABEL})"
+        f"<-[second:{RESOLVED_AS}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
         f"WHERE {pending_filter_clause('a', 'job_id')} "
         f"AND {pending_filter_clause('b', 'job_id')} "
         f"AND {pending_filter_clause('group', 'job_id')} "
         f"AND {pending_filter_clause('first', 'job_id')} "
         f"AND {pending_filter_clause('second', 'job_id')} "
-        "RETURN a.id AS a_id, b.id AS b_id, 'match' AS kind UNION "
+        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'match' AS kind UNION "
         "UNWIND $pairs AS pair "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}})"
-        f"-[block:{KEEP_APART_RELATION}]->"
+        f"-[block:{KEEP_APART}]->"
         f"(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
         f"WHERE {pending_filter_clause('a', 'job_id')} "
         f"AND {pending_filter_clause('b', 'job_id')} "
         f"AND {pending_filter_clause('block', 'job_id')} "
-        "RETURN a.id AS a_id, b.id AS b_id, 'block' AS kind"
+        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'block' AS kind"
     )
 
 
@@ -48,7 +48,7 @@ def fetch_match_endpoints_query() -> str:
     """Build Cypher returning both endpoints of one match edge."""
     return (
         f"MATCH (a:{NODE_IDENTITY_LABEL})-"
-        f"[match:{MATCHES_RELATION} {{id: $match_id}}]->"
+        f"[match:{MATCHES} {{id: $match_id}}]->"
         f"(b:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('match')} "
         f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
@@ -91,7 +91,7 @@ def fetch_active_match_neighbors_query() -> str:
     return (
         "UNWIND $ids AS id "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: id}})"
-        f"-[match:{MATCHES_RELATION}]-(b:{NODE_IDENTITY_LABEL}) "
+        f"-[match:{MATCHES}]-(b:{NODE_IDENTITY_LABEL}) "
         "WHERE match.active = true "
         f"AND {pending_filter_clause('match', 'job_id')} "
         f"AND {pending_filter_clause('a', 'job_id')} "
@@ -112,7 +112,7 @@ def fetch_committed_component_decided_at_query() -> str:
         committed matches whose two ends are both members.
     """
     return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[match:{MATCHES_RELATION}]->"
+        f"MATCH (a:{NODE_IDENTITY_LABEL})-[match:{MATCHES}]->"
         f"(b:{NODE_IDENTITY_LABEL}) "
         "WHERE a.id IN $member_ids AND b.id IN $member_ids "
         "AND match.active = true AND match._pending_job_id IS NULL "
@@ -164,7 +164,7 @@ def fetch_active_resolved_member_ids_query() -> str:
     return (
         "UNWIND $ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
-        f"-[edge:{RESOLVED_AS_RELATION}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
+        f"-[edge:{RESOLVED_AS}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
         "WHERE resolved.vector_sync_status = 'synced' "
         f"AND {pending_filter_clause('edge', 'job_id')} "
         f"AND {pending_filter_clause('resolved', 'job_id')} "
@@ -177,12 +177,12 @@ def fetch_active_matches_among_ids_query() -> str:
     return (
         "UNWIND $ids AS entity_id "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
-        f"-[match:{MATCHES_RELATION}]->(b:{NODE_IDENTITY_LABEL}) "
+        f"-[match:{MATCHES}]->(b:{NODE_IDENTITY_LABEL}) "
         "WHERE match.active = true AND b.id IN $ids "
         f"AND {pending_filter_clause('a', 'job_id')} "
         f"AND {pending_filter_clause('b', 'job_id')} "
         f"AND {pending_filter_clause('match', 'job_id')} "
-        "RETURN match.id AS match_id, a.id AS a_id, b.id AS b_id"
+        "RETURN match.id AS match_id, a.id AS entity_a_id, b.id AS entity_b_id"
     )
 
 
@@ -212,7 +212,7 @@ def fetch_entity_cluster_memberships_query() -> str:
     return (
         "UNWIND $ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
-        f"-[membership:{RESOLVED_AS_RELATION}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
+        f"-[membership:{RESOLVED_AS}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('entity', 'job_id')} "
         f"AND {pending_filter_clause('membership', 'job_id')} "
         f"AND {pending_filter_clause('resolved', 'job_id')} "
@@ -224,13 +224,13 @@ def fetch_entity_cluster_memberships_query() -> str:
 def list_matches_query() -> str:
     """List committed match edges with keyset pagination."""
     return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[r:{MATCHES_RELATION}]->"
+        f"MATCH (a:{NODE_IDENTITY_LABEL})-[r:{MATCHES}]->"
         f"(b:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('r')} "
         "AND ($entity_id IS NULL OR a.id = $entity_id OR b.id = $entity_id) "
         "AND ($after_decided_at IS NULL OR r.decided_at > $after_decided_at "
         "OR (r.decided_at = $after_decided_at AND r.id > $after_id)) "
-        "RETURN r.id AS id, a.id AS first_entity_id, b.id AS second_entity_id, "
+        "RETURN r.id AS match_id, a.id AS entity_a_id, b.id AS entity_b_id, "
         "r.active AS active, r.comparator AS comparator, r.score AS score, "
         "r.decided_at AS decided_at "
         "ORDER BY r.decided_at, r.id LIMIT $limit"
@@ -240,9 +240,9 @@ def list_matches_query() -> str:
 def fetch_pending_matches_query() -> str:
     """Read one job's pending match edges for the commit admission check."""
     return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[r:{MATCHES_RELATION}]->"
+        f"MATCH (a:{NODE_IDENTITY_LABEL})-[r:{MATCHES}]->"
         f"(b:{NODE_IDENTITY_LABEL}) "
         f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
-        "RETURN r.id AS match_id, a.id AS first_entity_id, "
-        "b.id AS second_entity_id"
+        "RETURN r.id AS match_id, a.id AS entity_a_id, "
+        "b.id AS entity_b_id"
     )

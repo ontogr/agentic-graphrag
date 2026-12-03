@@ -20,7 +20,7 @@ For the settings in [Project settings file](#project-settings-file), the file ta
 
 ## Project settings file
 
-A graph folder can hold a `config.toml` file. It pins the settings that supported Relate operations use to build and search the graph. The graph folder is the one `AGRAG_GRAPH_DIR` names, or the `.agrag` folder that Agentic GraphRAG resolves for the project.
+A graph folder can hold a `config.toml` file. It pins the settings that supported Relate operations use to build and search the graph. The graph folder is the one `RELATE_GRAPH_DIR` names, or the `.agrag` folder that Agentic GraphRAG resolves for the project.
 
 ```toml
 [extraction]
@@ -40,7 +40,7 @@ Every key is optional. A key that the file leaves out uses its environment varia
 | Table and key | Environment variable | Meaning |
 | --- | --- | --- |
 | `[extraction] mode` | `EXTRACTION_MODE` | Extraction mode: `gliner`, `hybrid` or `llm`. |
-| `[embedding] model` | `EMBEDDING_MODEL` | The embedding model name. |
+| `[embedding] model` | `EMBEDDING_MODEL_NAME` | The embedding model name. |
 | `[embedding] cache_folder` | `EMBEDDING_CACHE_FOLDER` | The model cache directory. |
 | `[retrieval] rerank_enabled` | `RETRIEVAL_RERANK_ENABLED` | Whether hybrid search reranks its top hits. |
 | `[retrieval] cross_encoder_model` | `RETRIEVAL_CROSS_ENCODER_MODEL` | The reranker model name. |
@@ -119,7 +119,7 @@ Class: `EmbeddingSettings`. Prefix: `EMBEDDING_`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EMBEDDING_MODEL` | `ibm-granite/granite-embedding-small-english-r2` | The model name. The default embedder takes a model that FastEmbed supports. A `SentenceTransformerEmbedder` takes a sentence-transformers model name or path. |
+| `EMBEDDING_MODEL_NAME` | `ibm-granite/granite-embedding-small-english-r2` | The model name. The default embedder takes a model that FastEmbed supports. A `SentenceTransformerEmbedder` takes a sentence-transformers model name or path. |
 | `EMBEDDING_DEVICE` | none | The device, such as `cpu` or `cuda`. Only `SentenceTransformerEmbedder` uses it. None lets sentence-transformers choose. |
 | `EMBEDDING_NORMALIZE` | `true` | Whether to L2-normalize the vectors. |
 | `EMBEDDING_BATCH_SIZE` | `32` | Texts encoded per call. |
@@ -177,7 +177,7 @@ Three roles call an LLM: extraction, the agent, and the evaluation judge. You ca
 | --- | --- | --- |
 | `LLM_BASE_URL` | none | `from_openai_compatible_env()` of the three roles. Required for extraction. |
 | `LLM_API_KEY` | none | The same three methods. |
-| `LLM_MODEL_ID` | none | The same three methods. Required for extraction and for the judge. |
+| `LLM_MODEL_NAME` | none | The same three methods. Required for extraction and for the judge. |
 
 ### Extraction
 
@@ -191,7 +191,7 @@ Class: `ExtractionLLMSettings`. Prefix: `EXTRACTION_LLM_`.
 
 Each client also receives `request_timeout_ms` as its HTTP request timeout, and `0` leaves a request unlimited. With the `fallback` strategy the value is split evenly across the clients, rounded up, so a client that stalls leaves time for the next one. A client that sets `http.request_timeout_ms` in its `options` keeps that value.
 
-`ExtractionLLMSettings.from_openai_compatible_env()` builds one `openai-generic` client from `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID`. It raises `RuntimeError` when `LLM_BASE_URL` or `LLM_MODEL_ID` is missing.
+`ExtractionLLMSettings.from_openai_compatible_env()` builds one `openai-generic` client from `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME`. It raises `RuntimeError` when `LLM_BASE_URL` or `LLM_MODEL_NAME` is missing.
 
 `Graph` falls back to the same shared variables when `EXTRACTION_LLM_CLIENTS` is not set. The default `llm` mode sends every chunk to the configured extraction model. Set `EXTRACTION_MODE=gliner` to keep extraction local.
 
@@ -207,7 +207,7 @@ Class: `AgentLLMSettings`. Prefix: `AGENT_LLM_`.
 | `AGENT_LLM_STRATEGY` | `single` | `single`, `fallback`, or `round_robin`. See [Agent strategies](#agent-strategies). Read from the environment only when you build `AgentLLMSettings()` directly. |
 | `AGENT_LLM_BASE_URL` | `LLM_BASE_URL` | Read by `from_openai_compatible_env()`. |
 | `AGENT_LLM_API_KEY` | `LLM_API_KEY` | Read by `from_openai_compatible_env()`. |
-| `AGENT_LLM_MODEL_ID` | `LLM_MODEL_ID` | Required if `LLM_MODEL_ID` is unset. Read by `from_openai_compatible_env()`. |
+| `AGENT_LLM_MODEL_NAME` | `LLM_MODEL_NAME` | Required if `LLM_MODEL_NAME` is unset. Read by `from_openai_compatible_env()`. |
 | `AGENT_LLM_MAX_RETRIES` | unset, the provider library's default | Retries of one model call after a failed attempt, such as HTTP 429 or a connection error. Must be `0` or more. Read by `from_openai_compatible_env()` and when you build `AgentLLMSettings()` directly. |
 
 The agent builds its chat model from the first client in `AGENT_LLM_CLIENTS`. It supports the providers `anthropic`, `openai`, `openai-generic`, and `google-ai`. `AGENT_LLM_MAX_RETRIES` caps the retries of one agent model call. It applies to the first client and to every other client that the `fallback` or `round_robin` strategy uses. When it is unset, each provider library uses its own default. The `openai` and `openai-generic` providers use the OpenAI Python SDK, which waits between tries with exponential backoff. Before jitter, the first wait is 0.5 seconds, each later wait doubles, and no wait exceeds 8 seconds. Jitter reduces each backoff wait by a random amount of up to 25 percent. When the server sends a `Retry-After` or `retry-after-ms` header with a value above 0 and up to 120 seconds, the client waits for that value instead of the backoff. When the header asks for more than 120 seconds, the client does not retry the request. Other providers use their own backoff. The retry settings under [Extraction](#extraction) configure extraction, merge-description, resolution-verification, and community-report calls, not the agent.
@@ -234,7 +234,7 @@ Class: `EvalJudgeSettings`. Prefix: `EVAL_JUDGE_`.
 | `EVAL_JUDGE_TEMPERATURE` | `0.0` | The sampling temperature. An empty value sends none. |
 | `EVAL_JUDGE_BASE_URL` | `LLM_BASE_URL` | Read by `from_openai_compatible_env()`. |
 | `EVAL_JUDGE_API_KEY` | `LLM_API_KEY` | Read by `from_openai_compatible_env()`. |
-| `EVAL_JUDGE_MODEL_ID` | `LLM_MODEL_ID` | Read by `from_openai_compatible_env()`. There is no default model. |
+| `EVAL_JUDGE_MODEL_NAME` | `LLM_MODEL_NAME` | Read by `from_openai_compatible_env()`. There is no default model. |
 
 ### Client object
 
@@ -299,7 +299,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_PROJECT_ID` | `default` | The project that conversation history and decision tools read and write. |
 | `MCP_AGENT_ID` | `default` | The author recorded on writes. |
 | `MCP_GRAPH_STORE` | `relate` | The server's graph backend. Choose `neo4j`, `falkordb`, or `relate`. |
-| `AGRAG_GRAPH_DIR` | discovered | The graph directory for Relate. Python and MCP use the same setting. |
+| `RELATE_GRAPH_DIR` | discovered | The graph directory for Relate. Python and MCP use the same setting. |
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_MAX_HITS` | `10` | The most hits one search returns. |
 | `MCP_MAX_SNIPPET_CHARS` | `240` | The most characters of one hit snippet. |
@@ -308,9 +308,9 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | The most characters of one result as sent. Search, fetch, and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count the UTF-8 bytes of that JSON. Their results are not cut, so a result over the cap returns an error. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
-Without `AGRAG_GRAPH_DIR`, Relate uses the nearest existing `.agrag` directory at or above the working directory. If none exists, it creates `.agrag` at the Git root, or in the working directory if there is no Git root. Automatic discovery requires a working directory outside the home directory itself and outside plugin directories.
+Without `RELATE_GRAPH_DIR`, Relate uses the nearest existing `.agrag` directory at or above the working directory. If none exists, it creates `.agrag` at the Git root, or in the working directory if there is no Git root. Automatic discovery requires a working directory outside the home directory itself and outside plugin directories.
 
-The server reads `NEO4J_*` or `FALKORDB_*` when the corresponding backend is selected. Set `EMBEDDING_MODEL` to the model you used for ingestion. `MCP_GRAPH_STORE` applies to MCP. Python callers can select a backend with `build_graph_store` or `Graph.open(graph_store=...)`.
+The server reads `NEO4J_*` or `FALKORDB_*` when the corresponding backend is selected. Set `EMBEDDING_MODEL_NAME` to the model you used for ingestion. `MCP_GRAPH_STORE` applies to MCP. Python callers can select a backend with `build_graph_store` or `Graph.open(graph_store=...)`.
 
 ### File ingestion roots
 

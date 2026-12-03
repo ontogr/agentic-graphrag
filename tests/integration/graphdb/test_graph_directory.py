@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agrag.graphdb.location import resolve_graph_dir
+from agrag.graphdb.location import ensure_graph_dir
 
 
 def _is_git_ignored(repo: Path, relative_path: str) -> bool:
@@ -39,8 +39,8 @@ def test_new_graph_folder_ignores_data_but_shares_config(
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     monkeypatch.chdir(repo)
-    monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
-    graph_dir = resolve_graph_dir()
+    monkeypatch.delenv("RELATE_GRAPH_DIR", raising=False)
+    graph_dir = ensure_graph_dir()
     (graph_dir / file_name).write_text("", encoding="utf-8")
 
     assert _is_git_ignored(repo, f"{graph_dir.name}/{file_name}") is ignored
@@ -55,14 +55,14 @@ def test_graph_directory_resolution(
     nested.mkdir(parents=True)
     (project / ".git").mkdir()
     monkeypatch.chdir(nested)
-    monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
-    assert resolve_graph_dir() == project / ".agrag"
+    monkeypatch.delenv("RELATE_GRAPH_DIR", raising=False)
+    assert ensure_graph_dir() == project / ".agrag"
     existing = project / "nested" / ".agrag"
     existing.mkdir()
-    assert resolve_graph_dir() == existing
+    assert ensure_graph_dir() == existing
     explicit = tmp_path / "chosen"
-    monkeypatch.setenv("AGRAG_GRAPH_DIR", str(explicit))
-    assert resolve_graph_dir() == explicit
+    monkeypatch.setenv("RELATE_GRAPH_DIR", str(explicit))
+    assert ensure_graph_dir() == explicit
 
 
 def test_graph_directory_rejects_home(
@@ -71,10 +71,10 @@ def test_graph_directory_rejects_home(
     """A bare home directory does not silently become a graph project."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
+    monkeypatch.delenv("RELATE_GRAPH_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="home"):
-        resolve_graph_dir()
+        ensure_graph_dir()
 
 
 def test_graph_directory_rejects_plugin_subdirectory(
@@ -86,6 +86,6 @@ def test_graph_directory_rejects_plugin_subdirectory(
     nested.mkdir(parents=True)
     (plugin / ".codex-plugin").mkdir()
     monkeypatch.chdir(nested)
-    monkeypatch.delenv("AGRAG_GRAPH_DIR", raising=False)
+    monkeypatch.delenv("RELATE_GRAPH_DIR", raising=False)
     with pytest.raises(ValueError, match="plugin"):
-        resolve_graph_dir()
+        ensure_graph_dir()

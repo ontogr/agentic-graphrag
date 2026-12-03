@@ -26,7 +26,7 @@ def _chunk(text: str = "context") -> Chunk:
     """Build a minimal Chunk."""
     return Chunk(
         id=uuid4(),
-        document_id=_DOC_ID,
+        document_node_id=_DOC_ID,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -138,7 +138,7 @@ class TestCompareBatch:
         ("count", "expected_calls", "expected_sizes"),
         [(6, 1, [5]), (8, 2, [5, 2]), (11, 2, [5, 5])],
     )
-    async def test_batching_bounds(
+    async def test_splits_pairs_into_batches_of_max_size(
         self, count: int, expected_calls: int, expected_sizes: list[int]
     ) -> None:
         """Five- and ten-pair populations split into requests of five."""

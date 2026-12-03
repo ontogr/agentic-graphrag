@@ -25,7 +25,7 @@ Neo4j and FalkorDB both store all three layers. The history and decision APIs ta
 
 A task is a named unit of work with a goal. A task name is unique within its project. Creating a task that already exists returns the existing task when the goal matches. When the goal differs, the write is refused with `task_exists`.
 
-A new task has the status `open`. The model also defines `done`, but no method in this version sets it.
+A new task starts in the `open` state. The model also defines `done`, but no method in this version sets it.
 
 ## Events
 
@@ -45,15 +45,15 @@ When a task view or a step list is read, the supports of a completed step result
 
 ## Task views
 
-`get_task` returns a bounded view of one task. The view holds the goal, the status, the last event sequence number, the steps grouped by state, the counts for each state, the active decisions, the decisions that need review, and the conflicts that involve the task. The view never includes event bodies. Use `list_events` to read the bodies in order.
+`get_task` returns a bounded view of one task. The view holds the goal, the state, the last event sequence number, the steps grouped by state, the counts for each state, the active decisions, the decisions that need review, and the conflicts that involve the task. The view never includes event bodies. Use `list_events` to read the bodies in order.
 
 ## Decisions
 
 A decision records a conclusion for one choice inside one task. It stores the conclusion, a rationale, assumptions, and open questions. The rationale is a concise statement of the reasoning.
 
-Each decision belongs to a choice key. A choice key has one active decision at a time. To change that decision, call `supersede_decision` with a non-blank explanation. The new decision gets the next revision number, and the old decision becomes `superseded`. The conclusion of a recorded decision never changes.
+Each decision belongs to a choice key. A choice key has one active decision at a time. To change that decision, call `supersede_decision` with a non-blank reason. The new decision gets the next revision number, and the old decision becomes `superseded`. The conclusion of a recorded decision never changes.
 
-To retire a decision without a replacement, call `reject_decision` with a reason. The decision keeps its record and its supports, and its status becomes `rejected`. The time of rejection is stored as `rejected_at`. Only active decisions are reused.
+To retire a decision without a replacement, call `reject_decision` with a reason. The decision keeps its record and its supports, and its state becomes `rejected`. The time of rejection is stored as `rejected_at`. Only active decisions are reused.
 
 `list_conflicts` lists choice keys whose active decisions in different tasks reach different conclusions.
 

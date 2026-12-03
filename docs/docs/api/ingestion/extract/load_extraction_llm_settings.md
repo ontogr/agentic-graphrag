@@ -12,7 +12,7 @@ load_extraction_llm_settings() -> ExtractionLLMSettings | None
 Return extraction LLM settings, or None when no endpoint is configured.
 
 `EXTRACTION_LLM_*` is read first. Only a missing client list falls back
-to `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL_ID`.
+to `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL_NAME`.
 
 **Returns:**
 

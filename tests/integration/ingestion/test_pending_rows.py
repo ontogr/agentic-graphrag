@@ -201,7 +201,7 @@ class TestRollbackJobRows:
     ) -> None:
         """A rollback whose token or status does not match deletes nothing."""
         tag, job, token = uuid4().hex, uuid4(), uuid4()
-        presented = token if presents_job_token else uuid4()
+        presented_token = token if presents_job_token else uuid4()
         try:
             await store.execute_write(
                 f"CREATE (:{NODE_IDENTITY_LABEL} {{name: 'identity', probe: $tag, "
@@ -221,7 +221,9 @@ class TestRollbackJobRows:
                 },
             )
 
-            rolled_back = await rollback_job_rows(store, job_id=job, token=presented)
+            rolled_back = await rollback_job_rows(
+                store, job_id=job, token=presented_token
+            )
 
             assert rolled_back is False
             assert await _node_tags(store, tag) == {

@@ -21,7 +21,7 @@ class TestReciprocalRankFusion:
 
     def test_scores_follow_the_standard_formula(self) -> None:
         """Each list adds 1 / (constant + rank) with ranks starting at 1."""
-        scores = reciprocal_rank_fusion([["a", "b"], ["b"]], constant=10)
+        scores = reciprocal_rank_fusion([["a", "b"], ["b"]], rrf_k=10)
 
         assert scores["a"] == pytest.approx(1 / 11)
         assert scores["b"] == pytest.approx(1 / 12 + 1 / 11)

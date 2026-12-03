@@ -37,7 +37,7 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 deepagents_missing = importlib.util.find_spec("deepagents") is None
 
 
-class _RecordingAgent:
+class _EmptyRunAgent:
     """Agent stand-in that returns an empty run without calling a model."""
 
     async def ainvoke(self, payload: dict, config: dict | None = None) -> dict:
@@ -89,37 +89,37 @@ class TestLedgerIntegration:
         """Same entity always gets the same citation key."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r1 = SearchResult(item=ent, score=0.9, method="entity")
-        r2 = SearchResult(item=ent, score=0.8, method="chunk")
+        entity_result = SearchResult(item=ent, score=0.9, method="entity")
+        chunk_method_result = SearchResult(item=ent, score=0.8, method="chunk")
 
-        k1 = ledger.cite(r1)
-        k2 = ledger.cite(r2)
-        assert k1 == k2
-        assert k1.startswith("E")
+        first_key = ledger.cite(entity_result)
+        second_key = ledger.cite(chunk_method_result)
+        assert first_key == second_key
+        assert first_key.startswith("E")
 
     def test_different_entities_get_different_keys(self) -> None:
         """Different entities get different citation keys."""
         ledger = Ledger()
-        r1 = SearchResult(
+        alice_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="Alice"),
             score=0.9,
             method="entity",
         )
-        r2 = SearchResult(
+        bob_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="Bob"),
             score=0.8,
             method="entity",
         )
-        k1 = ledger.cite(r1)
-        k2 = ledger.cite(r2)
-        assert k1 != k2
+        alice_key = ledger.cite(alice_result)
+        bob_key = ledger.cite(bob_result)
+        assert alice_key != bob_key
 
     def test_resolve_returns_correct_result(self) -> None:
         """resolve() returns the SearchResult behind a key."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r = SearchResult(item=ent, score=0.9, method="test")
-        key = ledger.cite(r)
+        search_result = SearchResult(item=ent, score=0.9, method="test")
+        key = ledger.cite(search_result)
         resolved = ledger.resolve(key)
         assert resolved is not None
         assert resolved.item.id == ent.id
@@ -128,8 +128,8 @@ class TestLedgerIntegration:
         """render() includes the citation key in output."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r = SearchResult(item=ent, score=0.9, method="test")
-        text = ledger.render(r)
+        search_result = SearchResult(item=ent, score=0.9, method="test")
+        text = ledger.render(search_result)
         assert "[E1]" in text
         assert "Alice" in text
 
@@ -225,10 +225,10 @@ class TestAgentBuildIntegration:
         await self._seed_chunk("Alice works at Acme.")
         captured: dict[str, str] = {}
 
-        def build_recording_agent(**kwargs: object) -> _RecordingAgent:
+        def build_recording_agent(**kwargs: object) -> _EmptyRunAgent:
             """Capture the agent's system prompt and return a fake agent."""
             captured["system_prompt"] = str(kwargs["system_prompt"])
-            return _RecordingAgent()
+            return _EmptyRunAgent()
 
         monkeypatch.setattr("deepagents.create_deep_agent", build_recording_agent)
         settings = AgentLLMSettings(

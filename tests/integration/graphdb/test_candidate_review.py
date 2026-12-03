@@ -87,7 +87,9 @@ class TestCandidateReview:
             assert len(listed) == 1
             assert listed[0].candidate.source_label is None
 
-            approval = await approve_candidates(store, DEFAULT_SCHEMA, ids=[record.id])
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, candidate_ids=[record.id]
+            )
 
             assert approval.outcome.changed == [record.key]
             assert approval.patch is not None
@@ -132,7 +134,7 @@ class TestCandidateReview:
             confidence=0.9,
             reason="entity_band",
             chunk_id=uuid4(),
-            count=3,
+            sighting_count=3,
         )
         try:
             await store.execute_write(
@@ -156,7 +158,7 @@ class TestCandidateReview:
                 store, CandidateQuery(label="ReviewNovelEntity")
             )
             assert len(groups) == 1
-            assert groups[0].count == 1
+            assert groups[0].sighting_count == 1
             visible_page = await list_candidates(
                 store,
                 CandidateQuery(kind="entity", label="ReviewNovelEntity"),
@@ -168,7 +170,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[approved_candidate.id],
+                candidate_ids=[approved_candidate.id],
                 type_descriptions={"entity": {"ReviewNovelEntity": "A review sample."}},
             )
             rejection = await reject_candidates(store, keys=[rejected_candidate.key])
@@ -231,7 +233,7 @@ class TestCandidateReview:
             result = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[records[0].id],
+                candidate_ids=[records[0].id],
                 output=path,
                 type_descriptions={
                     "entity": {"ReviewArtifactEntity": "A sample from a test."}
@@ -389,7 +391,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[
+                candidate_ids=[
                     ids["relation"],
                     ids["property"],
                     ids["ambiguous_relation"],
@@ -419,9 +421,9 @@ class TestCandidateReview:
                 ("Person", "review_score")
             ]
 
-            dry_run = await prune_candidates(store, rejected=True)
+            dry_run = await prune_candidates(store, include_rejected=True)
             assert (dry_run.matched, dry_run.deleted, dry_run.applied) == (1, 0, False)
-            applied = await prune_candidates(store, rejected=True, apply=True)
+            applied = await prune_candidates(store, include_rejected=True, apply=True)
             assert (applied.matched, applied.deleted, applied.applied) == (1, 1, True)
             states = await store.execute_read(
                 "MATCH (c:Candidate) WHERE c.id IN $ids "
@@ -538,7 +540,7 @@ class TestCandidateReview:
             await store.upsert_candidates([component, supplies])
 
             undescribed = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[component.id, supplies.id]
+                store, DEFAULT_SCHEMA, candidate_ids=[component.id, supplies.id]
             )
 
             assert undescribed.outcome.changed == []
@@ -549,7 +551,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[component.id, supplies.id],
+                candidate_ids=[component.id, supplies.id],
                 type_descriptions={
                     "entity": {"Component": "A part that a supplier makes."},
                     "relation": {"SUPPLIES_PART": "A supplier provides a part."},
@@ -626,7 +628,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[rotor.id, supplies.id],
+                candidate_ids=[rotor.id, supplies.id],
                 type_descriptions={
                     "entity": {"Component": "A part that a supplier makes."},
                     "relation": {"SUPPLIES_PART": "A supplier provides a part."},
@@ -711,7 +713,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[rotor.id, supplies.id],
+                candidate_ids=[rotor.id, supplies.id],
                 type_descriptions={
                     "entity": {"Component": "A part that a supplier makes."},
                     "relation": {"SUPPLIES_PART": "A supplier provides a part."},
@@ -748,8 +750,8 @@ class TestCandidateReview:
             )
             assert states == [{"state": "approved"}]
 
-            entity = await graph.convert_candidates(entity_only)
-            assert entity.converted_entities == 1
+            entity_conversion = await graph.convert_candidates(entity_only)
+            assert entity_conversion.converted_entities == 1
 
             connected = await graph.convert_candidates(relation_only)
 
@@ -795,7 +797,7 @@ class TestCandidateReview:
             )
             await store.upsert_candidates([grace, score])
             approval = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[grace.id, score.id]
+                store, DEFAULT_SCHEMA, candidate_ids=[grace.id, score.id]
             )
             assert approval.outcome.skipped == {}
             assert approval.patch is not None
@@ -886,7 +888,9 @@ class TestCandidateReview:
             await store.upsert_candidates([twin, employment, score])
 
             approval = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[twin.id, employment.id, score.id]
+                store,
+                DEFAULT_SCHEMA,
+                candidate_ids=[twin.id, employment.id, score.id],
             )
 
             assert approval.outcome.skipped == {}
@@ -945,7 +949,7 @@ class TestCandidateReview:
             await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[spring.id],
+                candidate_ids=[spring.id],
                 type_descriptions={"entity": {"Component": "A part."}},
             )
 
@@ -1038,7 +1042,7 @@ class TestCandidateReview:
             await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[rotor.id],
+                candidate_ids=[rotor.id],
                 type_descriptions={"entity": {"Component": "A part."}},
             )
 
@@ -1093,7 +1097,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[reviewed.id],
+                candidate_ids=[reviewed.id],
                 type_descriptions={"relation": {"MENTORS": "A person mentors."}},
             )
             assert approval.outcome.changed == [reviewed.key]
@@ -1198,7 +1202,7 @@ class TestCandidateReview:
             approval = await approve_candidates(
                 store,
                 DEFAULT_SCHEMA,
-                ids=[rotor.id, supplies.id],
+                candidate_ids=[rotor.id, supplies.id],
                 type_descriptions={
                     "entity": {"Component": "A part that a supplier makes."},
                     "relation": {"SUPPLIES_PART": "A supplier provides a part."},
@@ -1241,20 +1245,20 @@ class TestCandidateReview:
             )
             await store.upsert_candidates([first, second])
             original_read = store.execute_read
-            selected = False
+            reject_fired = False
 
             async def reject_after_selection(query, parameters=None):
-                nonlocal selected
+                nonlocal reject_fired
                 rows = await original_read(query, parameters)
-                if not selected:
-                    selected = True
+                if not reject_fired:
+                    reject_fired = True
                     await reject_candidates(store, keys=[first.key])
                 return rows
 
             monkeypatch.setattr(store, "execute_read", reject_after_selection)
 
             approval = await approve_candidates(
-                store, DEFAULT_SCHEMA, ids=[first.id, second.id]
+                store, DEFAULT_SCHEMA, candidate_ids=[first.id, second.id]
             )
 
             assert approval.outcome.changed == [second.key]
@@ -1323,7 +1327,7 @@ class TestCandidateReview:
         store = build_test_store()
         await store.connect()
         chunk_id = uuid4()
-        gadget = CandidateRecord(
+        lever = CandidateRecord(
             kind="entity",
             label="Component",
             text="Lever",
@@ -1335,7 +1339,7 @@ class TestCandidateReview:
                 f"CREATE (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk}})",
                 {"chunk": str(chunk_id)},
             )
-            await store.upsert_candidates([gadget])
+            await store.upsert_candidates([lever])
 
             await relabel_candidates(
                 store, kind="entity", from_label="Component", to_label="Person"
@@ -1345,7 +1349,9 @@ class TestCandidateReview:
                 CandidateQuery(kind="entity", label="Person"),
                 schema=DEFAULT_SCHEMA,
             )
-            approval = await approve_candidates(store, DEFAULT_SCHEMA, ids=[gadget.id])
+            approval = await approve_candidates(
+                store, DEFAULT_SCHEMA, candidate_ids=[lever.id]
+            )
 
             assert [group.key for group in listed] == ["entity|person|lever"]
             assert approval.outcome.changed == ["entity|person|lever"]

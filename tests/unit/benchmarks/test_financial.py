@@ -213,7 +213,7 @@ class TestDocuments:
             FinancialAdapter().documents(self._corpus("A_2022_10K"))
 
 
-class _FakeJudge:
+class _UnusedJudge:
     """Stands in for the judge; the patched quality function ignores it."""
 
 
@@ -253,7 +253,7 @@ class TestFinancialGrader:
         grade = await FinancialGrader().grade(
             _question(),
             SystemAnswer(text="5,466"),
-            _FakeJudge(),  # type: ignore[arg-type]
+            _UnusedJudge(),  # type: ignore[arg-type]
         )
 
         assert seen == {
@@ -280,7 +280,7 @@ class TestFinancialGrader:
         grade = await FinancialGrader(full=True).grade(
             _question(),
             SystemAnswer(text="5,466"),
-            _FakeJudge(),  # type: ignore[arg-type]
+            _UnusedJudge(),  # type: ignore[arg-type]
         )
 
         assert seen == {

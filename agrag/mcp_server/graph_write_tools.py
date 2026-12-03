@@ -6,7 +6,7 @@ flag, the document scope, and the stored schema before the job starts.
 
 import asyncio
 from functools import partial
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
@@ -22,6 +22,7 @@ from agrag.common.data_models.mcp_waiting_work import (
     McpSchemaAddition,
     McpWaitingWork,
 )
+from agrag.common.data_models.presets import ShippedSchemaName
 from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
@@ -40,10 +41,9 @@ _WRITE = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
-_PRESETS = Literal["default", "operations", "legal"]
 
 
-def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
+def _load(schema: ShippedSchemaName | dict[str, Any]) -> GraphSchema:
     """Load a shipped preset or an inline schema object without reading files."""
     if isinstance(schema, dict) and "extends" in schema:
         raise ToolError("external schema sources are not accepted")
@@ -74,7 +74,7 @@ async def execute_graph_write(
         encoding="utf-8",
         source_format=SourceFormat.TXT,
         loader_name="inline",
-        opts=options,
+        read_options=options,
         title=document_key,
         sections=text_sections(normalized),
     ).model_copy(
@@ -115,7 +115,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         if not settings.allows_document(document_key):
             raise ToolError("the document key is outside the configured scope")
 
-    async def start_waitable(
+    async def start_or_queue(
         ctx: Context[Any, Any], operation: McpAddSnapshot | McpSchemaAddition
     ) -> CallToolResult:
         """Start a write now or save its inputs while the model is preparing."""
@@ -156,7 +156,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that adds or changes one text document."""
         check_document_write(ctx, document_key)
-        return await start_waitable(
+        return await start_or_queue(
             ctx,
             McpAddSnapshot(kind="add_document", document_key=document_key, text=text),
         )
@@ -183,7 +183,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         document_key, text = await asyncio.to_thread(
             read_ingest_file, settings, path, cwd=state.cwd
         )
-        return await start_waitable(
+        return await start_or_queue(
             ctx, McpAddSnapshot(kind="add_file", document_key=document_key, text=text)
         )
 
@@ -224,13 +224,13 @@ def register_graph_write_tools(  # noqa: PLR0915
             "Add schema types and properties without removing or tightening "
             "what is stored, as a background job. On an empty graph it publishes "
             "the first schema. Call it before the first add to use a schema other "
-            "than the default. Pass a shipped preset name or an inline schema "
+            "than the default. Pass a shipped schema name or an inline schema "
             "object. The server scope must be '*'."
         ),
     )
     async def apply_schema_additions(
         ctx: Context[Any, Any],
-        schema: _PRESETS | dict[str, Any],
+        schema: ShippedSchemaName | dict[str, Any],
     ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that installs a schema additively."""
         state = sessions.state(ctx)
@@ -239,7 +239,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             raise ToolError("the server is read-only")
         if "*" not in settings.scope:
             raise ToolError("the server scope must be '*' to change the schema")
-        return await start_waitable(ctx, McpSchemaAddition(graph_schema=_load(schema)))
+        return await start_or_queue(ctx, McpSchemaAddition(graph_schema=_load(schema)))
 
     @server.tool(
         annotations=_WRITE,

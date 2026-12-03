@@ -108,7 +108,7 @@ async def write_keep_apart_blocks(
     txn: GraphStoreTransaction,
     pairs: Sequence[tuple[UUID, UUID]],
     *,
-    source: BlockSource,
+    block_source: BlockSource,
     pending_job_id: str | None,
     reason: str | None = None,
 ) -> None:
@@ -121,7 +121,7 @@ async def write_keep_apart_blocks(
     Args:
         txn: The transaction to write in.
         pairs: Entity id pairs to keep apart.
-        source: Whether the block comes from a user or the model.
+        block_source: Whether the block comes from a user or the model.
         pending_job_id: The in-flight job's id, or None outside a job.
         reason: Optional explanation to store with the block.
     """
@@ -132,10 +132,10 @@ async def write_keep_apart_blocks(
         await txn.execute_write(
             upsert_keep_apart_query(),
             {
-                "first_entity_id": str(first),
-                "second_entity_id": str(second),
+                "entity_a_id": str(first),
+                "entity_b_id": str(second),
                 "block_id": str(keep_apart_id(first, second)),
-                "source": source.value,
+                "source": block_source.value,
                 "reason": reason,
                 "created_at": datetime.now(UTC).isoformat(),
                 "pending_job_id": pending_job_id,
@@ -164,7 +164,7 @@ async def write_model_blocks(
         await write_keep_apart_blocks(
             transaction,
             pairs,
-            source=BlockSource.MODEL,
+            block_source=BlockSource.MODEL,
             pending_job_id=pending_job_id,
         )
 
@@ -190,8 +190,8 @@ async def fetch_blocked_partners(
     partners: dict[UUID, set[UUID]] = {}
     for row in rows:
         try:
-            first = UUID(str(row["first_entity_id"]))
-            second = UUID(str(row["second_entity_id"]))
+            first = UUID(str(row["entity_a_id"]))
+            second = UUID(str(row["entity_b_id"]))
         except (KeyError, TypeError, ValueError):
             continue
         partners.setdefault(first, set()).add(second)
@@ -199,7 +199,7 @@ async def fetch_blocked_partners(
     return partners
 
 
-async def allow_match(
+async def lift_keep_apart(
     graph_store: GraphStore, entity_a_id: UUID, entity_b_id: UUID
 ) -> bool:
     """Delete the block on a pair so a later call may match it again.
@@ -219,8 +219,8 @@ async def allow_match(
         rows = await transaction.execute_write(
             delete_keep_apart_query(),
             {
-                "first_entity_id": str(first),
-                "second_entity_id": str(second),
+                "entity_a_id": str(first),
+                "entity_b_id": str(second),
                 "block_id": str(keep_apart_id(first, second)),
             },
         )

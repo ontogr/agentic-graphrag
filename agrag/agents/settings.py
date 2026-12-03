@@ -12,11 +12,11 @@ from agrag.llm.client_config import LLMClientConfig
 class AgentLLMSettings(BaseSettings):
     """LLM client config for the agent's own reasoning turns.
 
-    Mirrors ExtractionLLMSettings for the agent role: same shape,
-    same from_openai_compatible_env() convention, because the
-    agent's model and the extraction model are configured the same
-    way even though the agent calls its model through LangChain,
-    not BAML.
+    Follows the from_openai_compatible_env() convention of
+    ExtractionLLMSettings, because the agent's model and the extraction
+    model are configured the same way even though the agent calls its
+    model through LangChain, not BAML. Unlike ExtractionLLMSettings, it
+    has a flat ``max_retries`` field instead of a ``RetryConfig``.
 
     Attributes:
         clients: The LLM client(s) to use. One element for a single
@@ -49,7 +49,7 @@ class AgentLLMSettings(BaseSettings):
         """Build settings from OpenAI-compatible env vars.
 
         Loads ``.env`` first, then reads ``AGENT_LLM_BASE_URL``,
-        ``AGENT_LLM_API_KEY``, and ``AGENT_LLM_MODEL_ID``. When the
+        ``AGENT_LLM_API_KEY``, and ``AGENT_LLM_MODEL_NAME``. When the
         agent-specific variables are unset, the shared ``LLM_*``
         convenience variables used by the extraction role stand in, so
         one ``.env`` can configure every LLM-backed role. A model name
@@ -70,9 +70,11 @@ class AgentLLMSettings(BaseSettings):
         api_key = (
             os.environ.get("AGENT_LLM_API_KEY") or os.environ.get("LLM_API_KEY") or ""
         )
-        model = os.environ.get("AGENT_LLM_MODEL_ID") or os.environ.get("LLM_MODEL_ID")
+        model = os.environ.get("AGENT_LLM_MODEL_NAME") or os.environ.get(
+            "LLM_MODEL_NAME"
+        )
         if not model:
-            raise ValueError("Set AGENT_LLM_MODEL_ID or LLM_MODEL_ID for the agent")
+            raise ValueError("Set AGENT_LLM_MODEL_NAME or LLM_MODEL_NAME for the agent")
 
         return cls(
             clients=[

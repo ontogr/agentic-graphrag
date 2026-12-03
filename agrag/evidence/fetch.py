@@ -122,7 +122,7 @@ async def _fetch_one(
 
     by_chunk = reference.kind is EvidenceKind.CHUNK
     parameters: dict[str, Any] = {
-        "document_id": str(reference.document_node_id),
+        "document_node_id": str(reference.document_node_id),
         "content_hash_prefix": reference.content_hash_prefix,
     }
     if reference.chunk_id is not None:
@@ -188,8 +188,8 @@ def _chunk_outcome(
         location=chunk_location(stored.chunk),
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
-        status_of_version=_version_status(stored, stored.chunk.content_hash),
-        observed_activation_seq=stored.activation_seq,
+        version_status=_version_status(stored, stored.chunk.content_hash),
+        observed_activation_sequence=stored.activation_sequence,
         covered_range=covered,
     )
 
@@ -219,10 +219,10 @@ def _span_outcome(
     covered_start: int | None = None
     covered_heading: list[str] = []
     cursor = start
-    for row in sorted(chunk_set, key=lambda row: _bounds(row.chunk)[0]):
+    for row in sorted(chunk_set, key=lambda row: _source_bounds(row.chunk)[0]):
         if cursor >= end:
             break
-        chunk_start, chunk_end = _bounds(row.chunk)
+        chunk_start, chunk_end = _source_bounds(row.chunk)
         if chunk_end <= cursor or chunk_start >= end:
             continue
         if covered_start is None:
@@ -262,14 +262,14 @@ def _span_outcome(
         ),
         heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
-        status_of_version=_version_status(first, first.chunk.content_hash),
-        observed_activation_seq=first.activation_seq,
+        version_status=_version_status(first, first.chunk.content_hash),
+        observed_activation_sequence=first.activation_sequence,
         covered_range=(covered_start, covered_start + len(text)),
         partial=partial,
     )
 
 
-def _bounds(chunk: Chunk) -> tuple[int, int]:
+def _source_bounds(chunk: Chunk) -> tuple[int, int]:
     """Return the offsets of a chunk whose body text is exactly its range."""
     bounds = source_range(chunk)
     if bounds is None:

@@ -331,17 +331,17 @@ async def _execute(
     outcomes: list[_Outcome] = []
     for corpus in manifest.corpora:
         schema = domain.adapter.schema(corpus)
-        info = SchemaInfo(
+        schema_info = SchemaInfo(
             name=schema.name,
             version=schema.version,
             sha256=canonical_sha256(schema.model_dump(mode="json")),
         )
-        if info not in schemas:
-            schemas.append(info)
+        if schema_info not in schemas:
+            schemas.append(schema_info)
         key = cache.cache_key(
             manifest=manifest,
             corpus_id=corpus.id,
-            schema_sha256=info.sha256,
+            schema_sha256=schema_info.sha256,
             extractor_model=env.models["extractor"]["model_id"],
             embedder_model=env.embedder_model,
             chunking_fingerprint=env.chunking.fingerprint,

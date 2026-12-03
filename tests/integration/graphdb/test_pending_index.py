@@ -18,6 +18,7 @@ from agrag.cypher.cutover_job_write import (
 )
 from agrag.cypher.entities import PENDING_TAGGED_NODE_LABELS
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.neo4j import Neo4jGraphStore
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
 
@@ -81,6 +82,8 @@ class TestPendingTagIndexes:
         """A relationship type's tagged edges are cleared through an index seek."""
         rel_type = f"PendingProbe{uuid4().hex[:8].upper()}"
         try:
+            if not isinstance(store, Neo4jGraphStore):
+                pytest.fail("The Neo4j fixture did not provide a Neo4j store")
             await store.ensure_relation_constraint(rel_type)
             await await_indexes(store)
 

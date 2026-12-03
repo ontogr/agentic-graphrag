@@ -17,7 +17,7 @@ from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
     claim_pending_job_query,
     commit_job_query,
-    job_status_query,
+    job_state_query,
     renew_lease_query,
 )
 from agrag.graphdb.base import GraphStore
@@ -94,7 +94,7 @@ class TestCutoverLeaseMillis:
             {
                 "id": str(job_id),
                 "lease_token": str(token),
-                "status": "pending",
+                "state": "pending",
                 "lease_expired": False,
             }
         ]
@@ -139,7 +139,7 @@ class TestCutoverLeaseMillis:
                 },
             )
             status = await store.execute_read(
-                job_status_query(), {"job_id": str(dead_job_id)}
+                job_state_query(), {"job_id": str(dead_job_id)}
             )
         finally:
             await self._delete_job(store, document_key)
@@ -185,45 +185,45 @@ class TestCutoverLeaseMillis:
                 },
             )
             status = await store.execute_read(
-                job_status_query(), {"job_id": str(job_id)}
+                job_state_query(), {"job_id": str(job_id)}
             )
         finally:
             await self._delete_job(store, document_key)
             await store.close()
 
         assert committed == ([{"id": str(job_id)}] if applied else [])
-        assert status[0]["status"] == ("committed" if applied else "pending")
+        assert status[0]["state"] == ("committed" if applied else "pending")
 
 
-# The datetime-based query texts that the builders replaced. Each is kept
-# verbatim so the new builders can be checked against the old decisions on
-# the same seeded graph.
+# Equivalent query texts with the current persisted property names. These keep
+# the comparison independent of the builders while using the epoch-millisecond
+# lease contract.
 LEGACY_ACQUIRE_QUERY = (
     "MERGE (job:CutoverJob {document_key: $document_key}) "
-    "ON CREATE SET job.id = $job_id, job.status = 'pending', "
+    "ON CREATE SET job.id = $job_id, job.state = 'pending', "
     "job.verb = $verb, job.lease_token = $lease_token, "
-    "job.lease_expires_at = datetime($lease_expires_at), "
+    "job.lease_expires_at_ms = $lease_expires_at, "
     "job.affected_entity_ids = $affected_entity_ids, "
     "job.created_at = $created_at "
-    "RETURN job.id AS id, job.lease_token AS lease_token, job.status AS status, "
-    "job.lease_expires_at < datetime() AS lease_expired"
+    "RETURN job.id AS id, job.lease_token AS lease_token, job.state AS state, "
+    "job.lease_expires_at_ms < timestamp() AS lease_expired"
 )
 LEGACY_RENEW_QUERY = (
     "MATCH (job:CutoverJob {id: $job_id}) "
     "SET job.lease_token = job.lease_token + '' WITH job "
     "WHERE job.lease_token = $lease_token "
-    "AND job.lease_expires_at >= datetime() "
-    "AND job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
-    "SET job.lease_expires_at = datetime($lease_expires_at) "
+    "AND job.lease_expires_at_ms >= timestamp() "
+    "AND job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+    "SET job.lease_expires_at_ms = $lease_expires_at "
     "RETURN job.id AS id"
 )
 LEGACY_COMMIT_QUERY = (
     "MATCH (job:CutoverJob {id: $job_id}) "
     "SET job.lease_token = job.lease_token + '' WITH job "
     "WHERE job.lease_token = $lease_token "
-    "AND job.lease_expires_at >= datetime() "
-    "AND job.status = 'pending' "
-    "SET job.status = 'committed', "
+    "AND job.lease_expires_at_ms >= timestamp() "
+    "AND job.state = 'pending' "
+    "SET job.state = 'committed', "
     "job.component_seed_ids = $component_seed_ids, "
     "job.created_entity_ids = $created_entity_ids "
     "RETURN job.id AS id"
@@ -231,29 +231,29 @@ LEGACY_COMMIT_QUERY = (
 LEGACY_CLAIM_PENDING_QUERY = (
     "MATCH (job:CutoverJob {id: $job_id}) "
     "SET job.lease_token = job.lease_token + '' WITH job "
-    "WHERE job.status IN ['pending', 'rolling_back'] "
+    "WHERE job.state IN ['pending', 'rolling_back'] "
     "AND job.lease_token = $expected_lease_token "
-    "AND job.lease_expires_at < datetime() "
-    "SET job.status = 'rolling_back', job.lease_token = $lease_token, "
-    "job.lease_expires_at = datetime($lease_expires_at) "
+    "AND job.lease_expires_at_ms < timestamp() "
+    "SET job.state = 'rolling_back', job.lease_token = $lease_token, "
+    "job.lease_expires_at_ms = $lease_expires_at "
     "RETURN job.id AS id"
 )
 LEGACY_FIND_INCOMPLETE_QUERY = (
     "MATCH (job:CutoverJob) "
-    "WHERE job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
-    "RETURN job.id AS id, job.status AS status, "
+    "WHERE job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+    "RETURN job.id AS id, job.state AS state, "
     "job.lease_token AS lease_token, "
     "job.affected_entity_ids AS affected_entity_ids, "
     "job.component_seed_ids AS component_seed_ids, "
     "job.created_entity_ids AS created_entity_ids, "
-    "job.lease_expires_at < datetime() AS lease_expired"
+    "job.lease_expires_at_ms < timestamp() AS lease_expired"
 )
 
 
-def _lease_expiry(offset_seconds: int, *, legacy: bool) -> int | str:
-    """Return a lease expiry as the legacy ISO string or the epoch milliseconds."""
+def _lease_expiry(offset_seconds: int) -> int:
+    """Return epoch milliseconds for now shifted by ``offset_seconds``."""
     moment = datetime.now(UTC) + timedelta(seconds=offset_seconds)
-    return moment.isoformat() if legacy else int(moment.timestamp() * 1000)
+    return int(moment.timestamp() * 1000)
 
 
 async def _decide_leases(
@@ -264,8 +264,8 @@ async def _decide_leases(
     Every job key starts with ``run`` so the caller can remove them all.
     """
 
-    def expiry(seconds: int) -> int | str:
-        return _lease_expiry(seconds, legacy=legacy)
+    def expiry(seconds: int) -> int:
+        return _lease_expiry(seconds)
 
     async def seed(key: str) -> tuple[UUID, UUID]:
         job_id, token = uuid4(), uuid4()
@@ -348,7 +348,7 @@ async def _decide_leases(
     importlib.util.find_spec("neo4j") is None, reason="neo4j extra not installed"
 )
 class TestLegacyLeaseQueriesAgree:
-    """The millisecond builders reach the same lease decisions as the old ones."""
+    """The builders reach the same decisions as independent query texts."""
 
     @pytest.mark.parametrize(
         ("offset_seconds", "expected"),

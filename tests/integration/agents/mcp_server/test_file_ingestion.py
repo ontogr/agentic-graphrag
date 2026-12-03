@@ -49,7 +49,7 @@ class TestMcpFileIngestion:
             job = await run_job(client, "add_file", {"path": str(harbor)})
             listed = await client.call_tool("list_documents", {})
 
-        keys = [row["document_key"] for row in listed.structured_content["result"]]
+        keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
         assert keys == [os.path.realpath(harbor)]
 
@@ -79,7 +79,7 @@ class TestMcpFileIngestion:
 
         for path, result in zip(refused, results, strict=True):
             assert result.is_error is True, path
-        assert listed.structured_content["result"] == []
+        assert listed.structured_content["documents"] == []
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
     async def test_fifo_in_a_root_is_refused_without_stalling_the_server(
@@ -127,7 +127,7 @@ class TestMcpFileIngestion:
             job = await run_job(client, "add_file", {"path": "./harbor.txt"})
             listed = await client.call_tool("list_documents", {})
 
-        keys = [row["document_key"] for row in listed.structured_content["result"]]
+        keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
         assert keys == [key]
 

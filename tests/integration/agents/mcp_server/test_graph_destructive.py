@@ -108,7 +108,7 @@ class TestMcpDestructiveGraphTools:
                 "delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
-            job = await finish_job(client, applied.structured_content["id"])
+            job = await finish_job(client, applied.structured_content["job_id"])
             after_apply = await _lexical_hits(client, "lighthouse")
 
         assert before_apply
@@ -143,7 +143,7 @@ class TestMcpDestructiveGraphTools:
         """A live job on the document does not invalidate the approval."""
         await seeded_store.execute_write(
             "MATCH (job:CutoverJob {document_key: $key}) "
-            "SET job.status = 'pending', job.lease_expires_at = $expires_at",
+            "SET job.state = 'pending', job.lease_expires_at_ms = $expires_at",
             {
                 "key": _KEY,
                 "expires_at": int(
@@ -159,10 +159,10 @@ class TestMcpDestructiveGraphTools:
                 {"document_key": _KEY, "confirmation_token": token},
             )
             if applied.is_error is False:
-                await finish_job(client, applied.structured_content["id"])
+                await finish_job(client, applied.structured_content["job_id"])
 
         assert applied.is_error is False, text_of(applied)
-        assert "id" in applied.structured_content
+        assert "job_id" in applied.structured_content
 
     async def test_token_applies_after_the_live_job_renews_its_lease(
         self, seeded_store: GraphStore
@@ -170,7 +170,7 @@ class TestMcpDestructiveGraphTools:
         """A lease renewal after the preview does not invalidate the approval."""
         await seeded_store.execute_write(
             "MATCH (job:CutoverJob {document_key: $key}) "
-            "SET job.status = 'pending', job.lease_expires_at = $expires_at",
+            "SET job.state = 'pending', job.lease_expires_at_ms = $expires_at",
             {
                 "key": _KEY,
                 "expires_at": int(
@@ -183,7 +183,7 @@ class TestMcpDestructiveGraphTools:
             token = preview.structured_content["confirmation_token"]
             await seeded_store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) "
-                "SET job.lease_expires_at = $expires_at",
+                "SET job.lease_expires_at_ms = $expires_at",
                 {
                     "key": _KEY,
                     "expires_at": int(
@@ -196,10 +196,10 @@ class TestMcpDestructiveGraphTools:
                 {"document_key": _KEY, "confirmation_token": token},
             )
             if applied.is_error is False:
-                await finish_job(client, applied.structured_content["id"])
+                await finish_job(client, applied.structured_content["job_id"])
 
         assert applied.is_error is False, text_of(applied)
-        assert "id" in applied.structured_content
+        assert "job_id" in applied.structured_content
 
     async def test_replace_schema_changes_nothing_until_the_token_returns(
         self, seeded_store: GraphStore
@@ -215,7 +215,7 @@ class TestMcpDestructiveGraphTools:
                 "replace_schema",
                 {"schema": "operations", "confirmation_token": token},
             )
-            job = await finish_job(client, applied.structured_content["id"])
+            job = await finish_job(client, applied.structured_content["job_id"])
             replaced = await client.call_tool("get_schema", {})
 
         assert (
@@ -246,7 +246,7 @@ class TestMcpDestructiveGraphTools:
             applied = await second.call_tool(
                 "replace_schema", {"schema": "operations", "confirmation_token": token}
             )
-            replacement = await finish_job(second, applied.structured_content["id"])
+            replacement = await finish_job(second, applied.structured_content["job_id"])
             assert replacement["state"] == "done"
             write = await run_job(
                 first,
@@ -285,7 +285,7 @@ class TestMcpDestructiveGraphTools:
                 "replace_schema",
                 {"schema": "operations", "confirmation_token": token},
             )
-            job = await finish_job(client, applied.structured_content["id"])
+            job = await finish_job(client, applied.structured_content["job_id"])
         stored = await read_stored_schema(seeded_store)
 
         assert job["state"] == "failed"

@@ -39,11 +39,11 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 _ACTIVATIONS = (
     "MATCH (:Document {document_key: $key})-[:HAS_ACTIVATION]->"
     "(a:DocumentActivation) "
-    "RETURN a.activation_seq AS seq, a.verb AS verb, "
+    "RETURN a.activation_sequence AS activation_sequence, a.verb AS verb, "
     "a.content_hash AS content_hash, "
     "a.previous_content_hash AS previous_content_hash, "
     "a.version_id AS version_id, a.document_key AS document_key "
-    "ORDER BY a.activation_seq"
+    "ORDER BY a.activation_sequence"
 )
 
 
@@ -122,7 +122,7 @@ class _Env:
         """Return the document key for a short name."""
         return f"activation://{self.run}/{name}"
 
-    def text(self, body: str) -> str:
+    def tagged_text(self, body: str) -> str:
         """Tag a body with the run id so its chunks are recognizable."""
         return f"{body} Reference {self.run}."
 
@@ -131,15 +131,16 @@ class _Env:
         rows = await self.store.execute_read(_ACTIVATIONS, {"key": self.key(name)})
         return [dict(row) for row in rows]
 
-    async def activation_seq(self, name: str) -> int | None:
-        """Return the stored activation_seq of one document, or None when absent."""
+    async def activation_sequence(self, name: str) -> int | None:
+        """Return the stored activation sequence, or None when absent."""
         rows = await self.store.execute_read(
-            "MATCH (d:Document {document_key: $key}) RETURN d.activation_seq AS seq",
+            "MATCH (d:Document {document_key: $key}) "
+            "RETURN d.activation_sequence AS activation_sequence",
             {"key": self.key(name)},
         )
-        if not rows or rows[0]["seq"] is None:
+        if not rows or rows[0]["activation_sequence"] is None:
             return None
-        return int(rows[0]["seq"])
+        return int(rows[0]["activation_sequence"])
 
     async def open_chunk_ids(self, name: str) -> set[str]:
         """Return the ids of chunks behind open HAS_PART edges of one document."""
@@ -204,8 +205,8 @@ class TestDocumentActivation:
     async def test_revert_records_each_change_in_order(self, env: _Env) -> None:
         """A to B to A records three activations and keeps A's chunks current."""
         key = env.key("doc")
-        text_a = env.text("Alpha activation probe, first version.")
-        text_b = env.text("Bravo activation probe, second version.")
+        text_a = env.tagged_text("Alpha activation probe, first version.")
+        text_b = env.tagged_text("Bravo activation probe, second version.")
 
         first = await env.graph.add(
             documents=[_document(key, text_a)], return_chunks=True
@@ -218,7 +219,7 @@ class TestDocumentActivation:
 
         assert reverted.no_op is False
         activations = await env.activations("doc")
-        assert [row["seq"] for row in activations] == [1, 2, 3]
+        assert [row["activation_sequence"] for row in activations] == [1, 2, 3]
         assert [row["verb"] for row in activations] == ["add", "update", "update"]
         assert [row["content_hash"] for row in activations] == [
             _content_hash(text_a),
@@ -232,14 +233,14 @@ class TestDocumentActivation:
         ]
         assert activations[0]["version_id"] == activations[2]["version_id"]
         assert activations[0]["version_id"] != activations[1]["version_id"]
-        assert await env.activation_seq("doc") == 3
+        assert await env.activation_sequence("doc") == 3
         assert await env.all_chunk_ids("doc") == chunks_after_b
         assert await env.open_chunk_ids("doc") == chunks_a
 
     async def test_delete_records_activation_without_hash(self, env: _Env) -> None:
         """Deleting a document records a delete with no content hash."""
         key = env.key("doc")
-        text = env.text("Charlie activation probe, deleted later.")
+        text = env.tagged_text("Charlie activation probe, deleted later.")
         await env.graph.add(documents=[_document(key, text)])
 
         deleted = await env.graph.delete_document(key)
@@ -248,13 +249,13 @@ class TestDocumentActivation:
         assert deleted.no_op is False
         assert again.parts_closed == 0
         activations = await env.activations("doc")
-        assert [row["seq"] for row in activations] == [1, 2]
+        assert [row["activation_sequence"] for row in activations] == [1, 2]
         removal = activations[1]
         assert removal["verb"] == "delete"
         assert removal["content_hash"] is None
         assert removal["version_id"] is None
         assert removal["previous_content_hash"] == _content_hash(text)
-        assert await env.activation_seq("doc") == 2
+        assert await env.activation_sequence("doc") == 2
         assert await env.open_chunk_ids("doc") == set()
 
     async def test_repeat_add_is_skipped_and_changed_add_is_an_update(
@@ -262,8 +263,8 @@ class TestDocumentActivation:
     ) -> None:
         """Adding the same key again changes nothing, and new text is a new version."""
         key = env.key("doc")
-        text = env.text("Delta activation probe.")
-        changed = env.text("Echo activation probe, edited.")
+        text = env.tagged_text("Delta activation probe.")
+        changed = env.tagged_text("Echo activation probe, edited.")
         first = await env.graph.add(
             documents=[_document(key, text)], return_chunks=True
         )
@@ -282,7 +283,7 @@ class TestDocumentActivation:
 
         assert await env.open_chunk_ids("doc") != open_before
         activations = await env.activations("doc")
-        assert [row["seq"] for row in activations] == [1, 2]
+        assert [row["activation_sequence"] for row in activations] == [1, 2]
         assert activations[1]["verb"] == "update"
         assert activations[1]["previous_content_hash"] == _content_hash(text)
         assert activations[1]["content_hash"] == _content_hash(changed)
@@ -290,32 +291,32 @@ class TestDocumentActivation:
     async def test_failed_pending_phase_leaves_no_activation(self, env: _Env) -> None:
         """A failed update records nothing, and its retry records one change."""
         key = env.key("doc")
-        before = env.text("Foxtrot activation probe, committed.")
-        bad = env.text("Golf activation probe. Explode.")
-        after = env.text("Hotel activation probe, retried.")
+        before = env.tagged_text("Foxtrot activation probe, committed.")
+        bad = env.tagged_text("Golf activation probe. Explode.")
+        after = env.tagged_text("Hotel activation probe, retried.")
         await env.graph.add(documents=[_document(key, before)])
 
         env.embedder.fail_marker = "Explode"
         with pytest.raises(RuntimeError, match="embedder unavailable"):
             await env.graph.update(key, text=bad)
 
-        assert await env.activation_seq("doc") == 1
+        assert await env.activation_sequence("doc") == 1
         assert len(await env.activations("doc")) == 1
 
         env.embedder.fail_marker = None
         await env.graph.update(key, text=after)
 
         activations = await env.activations("doc")
-        assert [row["seq"] for row in activations] == [1, 2]
+        assert [row["activation_sequence"] for row in activations] == [1, 2]
         assert activations[1]["content_hash"] == _content_hash(after)
-        assert await env.activation_seq("doc") == 2
+        assert await env.activation_sequence("doc") == 2
 
     async def test_in_place_refresh_and_metadata_update_write_no_activation(
         self, env: _Env
     ) -> None:
         """Changes that keep the content do not bump the sequence."""
         key = env.key("doc")
-        text = env.text("India activation probe, refreshed in place.")
+        text = env.tagged_text("India activation probe, refreshed in place.")
         await env.graph.add(documents=[_document(key, text)])
 
         refreshed = await env.graph.update(key, text=text, force=True)
@@ -327,14 +328,14 @@ class TestDocumentActivation:
         assert refreshed.decision is UpdateDecision.IN_PLACE
         assert metadata.decision is UpdateDecision.METADATA_ONLY
         assert len(await env.activations("doc")) == 1
-        assert await env.activation_seq("doc") == 1
+        assert await env.activation_sequence("doc") == 1
 
     async def test_source_status_tracks_current_deleted_and_unknown_sources(
         self, env: _Env
     ) -> None:
         """Status follows committed activation state and includes index readiness."""
         key = env.key("status")
-        text = env.text("A source status probe has one current version.")
+        text = env.tagged_text("A source status probe has one current version.")
 
         unknown = await env.graph.source_status(env.key("missing"))
         assert unknown.state is SourceState.UNKNOWN
@@ -343,21 +344,23 @@ class TestDocumentActivation:
         current = await env.graph.source_status(key)
         assert current.state is SourceState.CURRENT
         assert current.content_hash == _content_hash(text)
-        assert current.activation_seq == 1
+        assert current.activation_sequence == 1
         assert current.version_id is not None
         assert {index.state for index in current.indexes} == {"ONLINE"}
 
         await env.graph.delete_document(key)
         deleted = await env.graph.source_status(key)
         assert deleted.state is SourceState.DELETED
-        assert deleted.activation_seq == 2
+        assert deleted.activation_sequence == 2
         assert deleted.content_hash is None
 
     async def test_relation_listing_skips_activation_edges(self, env: _Env) -> None:
         """A relation listing from the document never returns its activation edges."""
         key = env.key("doc")
-        await env.graph.add(documents=[_document(key, env.text("Juliet probe."))])
-        await env.graph.update(key, text=env.text("Kilo probe."))
+        await env.graph.add(
+            documents=[_document(key, env.tagged_text("Juliet probe."))]
+        )
+        await env.graph.update(key, text=env.tagged_text("Kilo probe."))
         rows = await env.store.execute_read(
             "MATCH (d:Document {document_key: $key}) RETURN d.id AS id",
             {"key": key},

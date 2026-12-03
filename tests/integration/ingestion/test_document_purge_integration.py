@@ -224,10 +224,10 @@ async def _text_hits(store: GraphStore, needle: str) -> int:
 async def _structure_count(store: GraphStore, key: str) -> int:
     """Count the chunk, section, table and figure nodes of every version."""
     rows = await store.execute_read(
-        "MATCH (n) WHERE n.document_id = $document_id "
+        "MATCH (n) WHERE n.document_node_id = $document_node_id "
         "AND (n:Chunk OR n:Section OR n:Table OR n:Figure) "
         "RETURN count(n) AS nodes",
-        {"document_id": str(Document.node_id_for(document_key=key))},
+        {"document_node_id": str(Document.node_id_for(document_key=key))},
     )
     return rows[0]["nodes"]
 
@@ -235,8 +235,8 @@ async def _structure_count(store: GraphStore, key: str) -> int:
 async def _chunk_ids(store: GraphStore, key: str) -> set[str]:
     """Return the ids of every chunk of one document, in any version."""
     rows = await store.execute_read(
-        "MATCH (c:Chunk {document_id: $document_id}) RETURN c.id AS id",
-        {"document_id": str(Document.node_id_for(document_key=key))},
+        "MATCH (c:Chunk {document_node_id: $document_node_id}) RETURN c.id AS id",
+        {"document_node_id": str(Document.node_id_for(document_key=key))},
     )
     return {str(row["id"]) for row in rows}
 
@@ -312,8 +312,11 @@ class TestDocumentPurge:
             await store.execute_write(
                 "UNWIND range(1, 10001) AS index "
                 "CREATE (:_Node:Chunk {id: $prefix + toString(index), "
-                "document_id: $document_id})",
-                {"prefix": f"oversized-{uuid4().hex}-", "document_id": document_id},
+                "document_node_id: $document_node_id})",
+                {
+                    "prefix": f"oversized-{uuid4().hex}-",
+                    "document_node_id": document_id,
+                },
             )
 
             try:
@@ -332,9 +335,9 @@ class TestDocumentPurge:
             assert jobs[0]["count"] == 0
         finally:
             await store.execute_write(
-                "MATCH (n:Chunk {document_id: $document_id}) "
+                "MATCH (n:Chunk {document_node_id: $document_node_id}) "
                 "WHERE n.id STARTS WITH 'oversized-' DETACH DELETE n",
-                {"document_id": str(Document.node_id_for(document_key=key))},
+                {"document_node_id": str(Document.node_id_for(document_key=key))},
             )
             await _cleanup(store, [key], probe)
             await store.close()
@@ -491,9 +494,10 @@ class TestDocumentPurge:
             chunk_ids = await _chunk_ids(store, key)
             assert await _works_for_sources(store, probe)
             await store.execute_write(
-                "MATCH (c:Chunk {document_id: $document_id})-[m:MENTIONED_IN]->() "
+                "MATCH (c:Chunk {document_node_id: $document_node_id})"
+                "-[m:MENTIONED_IN]->() "
                 "DELETE m",
-                {"document_id": str(Document.node_id_for(document_key=key))},
+                {"document_node_id": str(Document.node_id_for(document_key=key))},
             )
             assert await _works_for_sources(store, probe)
 

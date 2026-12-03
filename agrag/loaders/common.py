@@ -6,6 +6,8 @@ from datetime import date, datetime
 from pathlib import PurePosixPath
 from typing import BinaryIO
 
+from pydantic import JsonValue
+
 from agrag.common.data_models.document import (
     Document,
     DocumentFamily,
@@ -41,8 +43,8 @@ def paragraph_units(text: str, offset: int = 0) -> list[Unit]:
     """
     units: list[Unit] = []
     position = 0
-    ends = [(m.start(), m.end()) for m in _BLANK_LINES.finditer(text)]
-    for end, next_start in [*ends, (len(text), len(text))]:
+    blank_line_spans = [(m.start(), m.end()) for m in _BLANK_LINES.finditer(text)]
+    for end, next_start in [*blank_line_spans, (len(text), len(text))]:
         block = text[position:end]
         body = block.strip()
         if body:
@@ -72,7 +74,9 @@ def text_sections(text: str) -> list[DocumentSection]:
     return [DocumentSection(heading="", depth=0, units=units)] if units else []
 
 
-def read_within_limit(stream: BinaryIO, source: SourceRef, opts: ReadOptions) -> bytes:
+def read_within_limit(
+    stream: BinaryIO, source: SourceRef, read_options: ReadOptions
+) -> bytes:
     """Read a source's bytes without exceeding ``max_document_bytes``.
 
     Rejects a source whose known size already exceeds the limit before reading, and
@@ -82,28 +86,25 @@ def read_within_limit(stream: BinaryIO, source: SourceRef, opts: ReadOptions) ->
     Args:
         stream: The open binary stream for the source.
         source: The source being read.
-        opts: The read options, for ``max_document_bytes``.
+        read_options: The read options, for ``max_document_bytes``.
 
     Returns:
         The source's raw bytes.
 
     Raises:
         DocumentTooLargeError: The source is, or would be, over the limit.
-        ValueError: ``opts.max_document_bytes`` is not a positive integer.
+        ValueError: ``read_options.max_document_bytes`` is not a positive integer.
     """
-    limit = opts.max_document_bytes
+    limit = read_options.max_document_bytes
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
         raise ValueError("max_document_bytes must be a positive integer")
-    if source.byte_size is not None and source.byte_size > opts.max_document_bytes:
+    if source.byte_size is not None and source.byte_size > limit:
         raise DocumentTooLargeError(
-            f"{source.uri} is {source.byte_size} bytes, over the "
-            f"{opts.max_document_bytes} limit"
+            f"{source.uri} is {source.byte_size} bytes, over the {limit} limit"
         )
-    raw = stream.read(opts.max_document_bytes + 1)
-    if len(raw) > opts.max_document_bytes:
-        raise DocumentTooLargeError(
-            f"{source.uri} is over the {opts.max_document_bytes} byte limit"
-        )
+    raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise DocumentTooLargeError(f"{source.uri} is over the {limit} byte limit")
     return raw
 
 
@@ -114,7 +115,7 @@ def build_prose_document(
     encoding: str,
     source_format: SourceFormat,
     loader_name: str,
-    opts: ReadOptions,
+    read_options: ReadOptions,
     title: str,
     sections: list[DocumentSection] | None = None,
     source_hash: str | None = None,
@@ -131,7 +132,7 @@ def build_prose_document(
         encoding: The encoding used to decode the source.
         source_format: The format the loader used.
         loader_name: The name to record for the loader.
-        opts: The read options, used for the ``store_text`` flag.
+        read_options: The read options, used for the ``store_text`` flag.
         title: The document title.
         sections: The sections of the document. Dropped when the read options do
             not store text, because their units point into the text.
@@ -143,7 +144,7 @@ def build_prose_document(
         The built Document.
     """
     return Document(
-        text=text if opts.store_text else "",
+        text=text if read_options.store_text else "",
         title=title,
         uri=source.uri,
         source_format=source_format,
@@ -155,8 +156,8 @@ def build_prose_document(
         encoding=encoding,
         char_count=len(text),
         line_count=text.count("\n") + 1,
-        sections=list(sections or []) if opts.store_text else [],
-        normalization=opts.normalization,
+        sections=list(sections or []) if read_options.store_text else [],
+        normalization=read_options.normalization,
     )
 
 
@@ -221,7 +222,7 @@ def raw_source_hash(raw: bytes) -> str:
 
 
 def _resolve_record_id(
-    record: dict, id_column: str | None, source: SourceRef
+    record: dict[str, JsonValue], id_column: str | None, source: SourceRef
 ) -> str | None:
     """Resolve and validate the record id column, when configured.
 
@@ -252,7 +253,9 @@ def _resolve_record_id(
     return value
 
 
-def _resolve_title(record: dict, title_column: str | None, fallback: str) -> str:
+def _resolve_title(
+    record: dict[str, JsonValue], title_column: str | None, fallback: str
+) -> str:
     """Resolve the record title from the configured title column.
 
     Args:
@@ -270,7 +273,9 @@ def _resolve_title(record: dict, title_column: str | None, fallback: str) -> str
     return str(value) if value is not None else fallback
 
 
-def _resolve_date(record: dict, column: str | None, source: SourceRef) -> date | None:
+def _resolve_date(
+    record: dict[str, JsonValue], column: str | None, source: SourceRef
+) -> date | None:
     """Read an ISO date or date-time from a record column.
 
     Args:
@@ -304,9 +309,9 @@ def build_record_document(
     decoded: DecodedText,
     source_format: SourceFormat,
     loader_name: str,
-    opts: ReadOptions,
+    read_options: ReadOptions,
     record_index: int,
-    record: dict,
+    record: dict[str, JsonValue],
     source_hash: str,
     title: str,
 ) -> Document:
@@ -317,29 +322,30 @@ def build_record_document(
         decoded: The decoded text and its metadata.
         source_format: The format the loader used.
         loader_name: The name to record for the loader.
-        opts: The read options, used for the id, title, date, and text columns.
+        read_options: The read options, used for the id, title, date, and text
+            columns.
         record_index: The 0-based row number.
         record: The parsed record data.
         source_hash: The sha256 of the whole source file.
-        title: The fallback document title, used when ``opts.title_column`` is unset
-            or absent from this record.
+        title: The fallback document title, used when
+            ``read_options.title_column`` is unset or absent from this record.
 
     Returns:
         The built Document.
 
     Raises:
-        MalformedRecordError: ``opts.id_column`` is configured but missing, null, or
-            blank in this record, or a configured date value is not an ISO date
-            or date-time.
+        MalformedRecordError: ``read_options.id_column`` is configured but missing,
+            null, or blank in this record, or a configured date value is not an ISO
+            date or date-time.
     """
-    text_column = resolve_text_column(list(record.keys()), opts.text_column)
+    text_column = resolve_text_column(list(record.keys()), read_options.text_column)
     raw_value = record.get(text_column)
     text = "" if raw_value is None else str(raw_value)
-    record_id = _resolve_record_id(record, opts.id_column, source)
-    resolved_title = _resolve_title(record, opts.title_column, title)
-    raw_record = record if opts.store_raw_record else None
+    record_id = _resolve_record_id(record, read_options.id_column, source)
+    resolved_title = _resolve_title(record, read_options.title_column, title)
+    raw_record = record if read_options.store_raw_record else None
     return Document(
-        text=text if opts.store_text else "",
+        text=text if read_options.store_text else "",
         title=resolved_title,
         uri=source.uri,
         source_format=source_format,
@@ -352,7 +358,7 @@ def build_record_document(
         record_index=record_index,
         record_id=record_id,
         raw_record=raw_record,
-        normalization=opts.normalization,
-        published_at=_resolve_date(record, opts.published_at_column, source),
-        content_date=_resolve_date(record, opts.content_date_column, source),
+        normalization=read_options.normalization,
+        published_at=_resolve_date(record, read_options.published_at_column, source),
+        content_date=_resolve_date(record, read_options.content_date_column, source),
     )

@@ -5,7 +5,7 @@ sidebar_label: RecordEventResult
 
 # `agrag.common.data_models.task.RecordEventResult` \{#agrag-common-data_models-task-RecordEventResult}
 
-Bases: <code>[WriteResult](WriteResult.md)</code>
+Bases: <code>[WriteResult](../write_result/WriteResult.md)</code>
 
 The outcome of appending one event.
 

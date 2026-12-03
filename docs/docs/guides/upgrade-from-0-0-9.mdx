@@ -40,7 +40,7 @@ Install the `neo4j` extra and keep the `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_
 The default `EXTRACTION_MODE` is now `llm`. In 0.0.9 it was `hybrid`, and `hybrid` ran GLiNER alone when no LLM was configured. Both `llm` and `hybrid` now need an LLM. `Graph.open` without one fails with:
 
 ```text
-Extraction mode needs an LLM, and none is configured. Set EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_ID, or pass llm_extractor=.
+Extraction mode needs an LLM, and none is configured. Set EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_NAME, or pass llm_extractor=.
 ```
 
 Code that passes a GLiNER extractor with `extractor=` and relied on the `hybrid` default now fails with:
@@ -51,7 +51,7 @@ extractor= cannot be used with extraction mode "llm", which does not run GLiNER.
 
 Pick one of these:
 
-- To extract with a model, set `EXTRACTION_LLM_CLIENTS`, `LLM_BASE_URL` and `LLM_MODEL_ID`, or pass `llm_extractor=` to `Graph.open`. The [LLM clients settings](../reference/configuration.mdx#llm-clients) list the variables.
+- To extract with a model, set `EXTRACTION_LLM_CLIENTS`, `LLM_BASE_URL` and `LLM_MODEL_NAME`, or pass `llm_extractor=` to `Graph.open`. The [LLM clients settings](../reference/configuration.mdx#llm-clients) list the variables.
 - To keep local extraction with no model calls, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
 - To keep GLiNER and add a model, set `EXTRACTION_MODE=hybrid` and configure the LLM variables.
 

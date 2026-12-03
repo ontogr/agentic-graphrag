@@ -76,7 +76,7 @@ class ScoreMetric(BaseMetric):
         return self.name
 
 
-def to_json_case(input: str, actual: BaseModel, expected: BaseModel) -> LLMTestCase:  # noqa: A002
+def to_json_case(value: str, actual: BaseModel, expected: BaseModel) -> LLMTestCase:
     """Build a test case that carries structured data as JSON.
 
     ``LLMTestCase`` has no field for structured gold data, so both models are
@@ -84,12 +84,12 @@ def to_json_case(input: str, actual: BaseModel, expected: BaseModel) -> LLMTestC
     also shows in DeepEval reports.
 
     Args:
-        input: The input text, such as a question or a chunk.
+        value: The input text, such as a question or a chunk.
         actual: The system output.
         expected: The gold data.
     """
     return LLMTestCase(
-        input=input,
+        input=value,
         actual_output=actual.model_dump_json(),
         expected_output=expected.model_dump_json(),
     )

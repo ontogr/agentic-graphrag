@@ -5,6 +5,8 @@ must be visible so the caller reruns it. A completed step's result must be
 reachable through its event sequence number.
 """
 
+import pytest
+
 from agrag.common.data_models.task import EventKind, StepState
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
@@ -20,10 +22,10 @@ class TestResumeAfterInterruption:
         before = ConversationHistory(store, project_id=project, agent_id="agent-a")
         await before.create_task("quarterly", "Prepare the quarterly memo")
         await before.record_event(
-            "quarterly", EventKind.TOOL_RESULT, name="fetch", payload="filing text"
+            "quarterly", EventKind.TOOL_RESULT, tool_name="fetch", payload="filing text"
         )
         await before.set_step(
-            "quarterly", "fetch filing", StepState.COMPLETED, result_event_seq=1
+            "quarterly", "fetch filing", StepState.COMPLETED, result_event_sequence=1
         )
         await before.set_step("quarterly", "draft summary", StepState.IN_PROGRESS)
         await before.set_step("quarterly", "compare figures", StepState.FAILED)
@@ -34,7 +36,8 @@ class TestResumeAfterInterruption:
         after = ConversationHistory(store, project_id=project, agent_id="agent-a")
         lookup = await after.get_task("quarterly")
 
-        assert lookup.view is not None
+        if lookup.view is None:
+            pytest.fail("Expected lookup.view to be present")
         view = lookup.view
         completed = {step.name for step in view.steps[StepState.COMPLETED]}
         to_rerun = {
@@ -51,8 +54,11 @@ class TestResumeAfterInterruption:
             "send memo",
         }
 
-        result_seq = view.steps[StepState.COMPLETED][0].result_event_seq
-        assert result_seq is not None
-        page = await after.list_events("quarterly", after_seq=result_seq - 1, limit=1)
+        result_sequence = view.steps[StepState.COMPLETED][0].result_event_sequence
+        if result_sequence is None:
+            pytest.fail("Expected result_sequence to be present")
+        page = await after.list_events(
+            "quarterly", after_sequence=result_sequence - 1, limit=1
+        )
         assert page.events[0].kind == EventKind.TOOL_RESULT
         assert page.events[0].payload == "filing text"

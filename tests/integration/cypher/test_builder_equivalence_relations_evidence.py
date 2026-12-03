@@ -109,8 +109,9 @@ _OLD_BFS_DEFAULT_QUERY = (
     "$job_id) AND NOT type(r) IN ['HAS_PART', 'HAS_CHILD', 'HAS_DOCUMENT', "
     "'HAS_ACTIVATION', 'HAS_EVENT', 'HAS_STEP']) AND EXISTS { MATCH "
     "(neighbor)<-[scoped_mention:MENTIONED_IN]-(scoped_chunk:_Node:Chunk) WHERE "
-    "scoped_chunk.document_id IN $document_ids AND (scoped_chunk._pending_job_id IS "
-    "NULL OR scoped_chunk._pending_job_id = $job_id) AND "
+    "scoped_chunk.document_node_id IN $document_ids AND "
+    "(scoped_chunk._pending_job_id IS NULL OR scoped_chunk._pending_job_id = "
+    "$job_id) AND "
     "(scoped_mention._pending_job_id IS NULL OR scoped_mention._pending_job_id = "
     "$job_id) } RETURN DISTINCT neighbor, neighbor.id AS id LIMIT 50"
 )
@@ -125,8 +126,9 @@ _OLD_BFS_TYPED_QUERY = (
     "path_node:_Node) AND ALL(r IN relationships(path) WHERE (r._pending_job_id IS "
     "NULL OR r._pending_job_id = $job_id)) AND EXISTS { MATCH "
     "(neighbor)<-[scoped_mention:MENTIONED_IN]-(scoped_chunk:_Node:Chunk) WHERE "
-    "scoped_chunk.document_id IN $document_ids AND (scoped_chunk._pending_job_id IS "
-    "NULL OR scoped_chunk._pending_job_id = $job_id) AND "
+    "scoped_chunk.document_node_id IN $document_ids AND "
+    "(scoped_chunk._pending_job_id IS NULL OR scoped_chunk._pending_job_id = "
+    "$job_id) AND "
     "(scoped_mention._pending_job_id IS NULL OR scoped_mention._pending_job_id = "
     "$job_id) } AND (neighbor:Person OR neighbor:Organization) RETURN DISTINCT "
     "neighbor, neighbor.id AS id LIMIT 50"
@@ -145,52 +147,53 @@ _OLD_ENTITIES_IN_DOCUMENTS_QUERY = (
 
 _OLD_CHUNKS_BY_ID_QUERY = (
     "MATCH (document:_Node:Document {id: "
-    "$document_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
+    "$document_node_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
     "STARTS WITH $content_hash_prefix AND chunk.id = $chunk_id AND "
     "document._pending_job_id IS NULL AND part._pending_job_id IS NULL AND "
     "chunk._pending_job_id IS NULL AND EXISTS { MATCH "
     "(document)-[open:HAS_PART]->(:_Node:Chunk) WHERE open.invalid_at IS NULL AND "
-    "open._pending_job_id IS NULL } RETURN chunk {.id, .document_id, .content_hash, "
+    "open._pending_job_id IS NULL } RETURN chunk {.id, .document_node_id, "
+    ".content_hash, "
     ".index, .text, .body_text, .provenance, .heading_path, .content_kind, "
     ".chunker, .chunker_hash, .schema_fingerprint, .extraction_fingerprint, "
     ".section_ids, "
     ".created_at} AS chunk, part.version_id AS version_id, toString(part.invalid_at) "
     "AS closed_at, document.document_key AS document_key, document.title AS title, "
     "document.uri AS uri, document.current_content_hash AS current_content_hash, "
-    "document.activation_seq AS activation_seq"
+    "document.activation_sequence AS activation_sequence"
 )
 
 _OLD_CHUNKS_BY_PREFIX_QUERY = (
     "MATCH (document:_Node:Document {id: "
-    "$document_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
+    "$document_node_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
     "STARTS WITH $content_hash_prefix AND document._pending_job_id IS NULL AND "
     "part._pending_job_id IS NULL AND chunk._pending_job_id IS NULL AND EXISTS { "
     "MATCH (document)-[open:HAS_PART]->(:_Node:Chunk) WHERE open.invalid_at IS NULL "
-    "AND open._pending_job_id IS NULL } RETURN chunk {.id, .document_id, "
+    "AND open._pending_job_id IS NULL } RETURN chunk {.id, .document_node_id, "
     ".content_hash, .index, .text, .body_text, .provenance, .heading_path, "
     ".content_kind, .chunker, .chunker_hash, .schema_fingerprint, "
     ".extraction_fingerprint, "
     ".section_ids, .created_at} AS chunk, part.version_id AS version_id, "
     "toString(part.invalid_at) AS closed_at, document.document_key AS document_key, "
     "document.title AS title, document.uri AS uri, document.current_content_hash AS "
-    "current_content_hash, document.activation_seq AS activation_seq"
+    "current_content_hash, document.activation_sequence AS activation_sequence"
 )
 
 _OLD_CHUNK_AT_OFFSET_QUERY = (
     "MATCH (document:_Node:Document {id: "
-    "$document_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
+    "$document_node_id})-[part:HAS_PART]->(chunk:_Node:Chunk) WHERE chunk.content_hash "
     "STARTS WITH $content_hash_prefix AND chunk.char_start <= $char_start AND "
     "$char_start < chunk.char_end AND document._pending_job_id IS NULL AND "
     "part._pending_job_id IS NULL AND chunk._pending_job_id IS NULL AND EXISTS { "
     "MATCH (document)-[open:HAS_PART]->(:_Node:Chunk) WHERE open.invalid_at IS NULL "
-    "AND open._pending_job_id IS NULL } RETURN chunk {.id, .document_id, "
+    "AND open._pending_job_id IS NULL } RETURN chunk {.id, .document_node_id, "
     ".content_hash, .index, .text, .body_text, .provenance, .heading_path, "
     ".content_kind, .chunker, .chunker_hash, .schema_fingerprint, "
     ".extraction_fingerprint, "
     ".section_ids, .created_at} AS chunk, part.version_id AS version_id, "
     "toString(part.invalid_at) AS closed_at, document.document_key AS document_key, "
     "document.title AS title, document.current_content_hash AS current_content_hash, "
-    "document.activation_seq AS activation_seq ORDER BY chunk.index LIMIT 1"
+    "document.activation_sequence AS activation_sequence ORDER BY chunk.index LIMIT 1"
 )
 
 _OLD_EXPLORE_EDGES_QUERY = (
@@ -214,7 +217,7 @@ _OLD_EXPLORE_EDGES_QUERY = (
     "NULL AND support_chunk._pending_job_id IS NULL WITH support_chunk, "
     "support_document, support_part ORDER BY support_chunk.index LIMIT "
     "$support_limit RETURN collect(CASE WHEN support_chunk IS NULL THEN NULL ELSE "
-    "{chunk: support_chunk {.id, .document_id, .content_hash, .index, .text, "
+    "{chunk: support_chunk {.id, .document_node_id, .content_hash, .index, .text, "
     ".body_text, .provenance, .heading_path, .content_kind, .chunker, .chunker_hash, "
     ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at}, "
     "version_id: support_part.version_id, closed_at: "
@@ -392,7 +395,7 @@ class TestRelationsEvidenceEquivalence:
                 "title": name,
                 "uri": f"memory://{name}",
                 "current_content_hash": f"hash-{name}",
-                "activation_seq": 1,
+                "activation_sequence": 1,
             }
             for name in _DOCUMENT_NAMES
         ]
@@ -401,7 +404,7 @@ class TestRelationsEvidenceEquivalence:
         for name, document, index, start, end, version, closed, pending in _CHUNKS:
             chunk: dict[str, Any] = {
                 "id": self._id(name),
-                "document_id": self._id(document),
+                "document_node_id": self._id(document),
                 "content_hash": f"abc-{name}",
                 "index": index,
                 "char_start": start,
@@ -573,7 +576,7 @@ class TestRelationsEvidenceEquivalence:
     ) -> None:
         """Document chunks are read only while the document has an open edge."""
         params: dict[str, Any] = {
-            "document_id": self._id(document),
+            "document_node_id": self._id(document),
             "content_hash_prefix": prefix,
         }
         if chunk is not None:
@@ -596,7 +599,7 @@ class TestRelationsEvidenceEquivalence:
     ) -> None:
         """The chunk at an offset is read only while the document has an open edge."""
         params = {
-            "document_id": self._id(document),
+            "document_node_id": self._id(document),
             "content_hash_prefix": "abc",
             "char_start": char_start,
         }

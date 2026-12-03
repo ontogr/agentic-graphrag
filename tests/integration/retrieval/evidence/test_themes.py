@@ -178,7 +178,9 @@ class _ClashExtractor(Extractor):
         )
 
 
-def _fake_reports(communities: Sequence[object], **_: object) -> list[MagicMock]:
+def _one_report_per_community(
+    communities: Sequence[object], **_: object
+) -> list[MagicMock]:
     """Return one fake LLM report per requested community."""
     return [
         MagicMock(
@@ -310,7 +312,7 @@ async def _detect(env: ThemesEnv, graph: Graph | None = None) -> None:
     with patch(
         "agrag.llm.baml_client.b.SummarizeCommunities",
         new_callable=AsyncMock,
-        side_effect=_fake_reports,
+        side_effect=_one_report_per_community,
     ):
         await (graph or env.graph).detect_communities(apply=True)
 
@@ -339,10 +341,10 @@ class TestThemeIndexReadiness:
         """A Community vector index that is not ONLINE gives index_not_ready."""
         store = themes_env.store
         name = vector_index_name(COMMUNITY_LABEL, "embedding")
-        original = store.list_indexes
+        original_list_indexes = store.list_indexes
 
         async def list_indexes(*, timeout=None):
-            indexes = await original(timeout=timeout)
+            indexes = await original_list_indexes(timeout=timeout)
             return [index for index in indexes if index.name != name]
 
         monkeypatch.setattr(store, "list_indexes", list_indexes)

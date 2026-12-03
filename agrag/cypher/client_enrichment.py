@@ -13,7 +13,7 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL
 def write_unverified_matches_query() -> str:
     """Build Cypher storing undecided entity pairs for client verification.
 
-    Expects ``$pairs`` with ``id``, ``a_id``, ``b_id``, ``similarity``,
+    Expects ``$pairs`` with ``id``, ``entity_a_id``, ``entity_b_id``, ``similarity``,
     ``comparator`` and ``created_at``, plus an optional ``$job_id``. An existing
     edge keeps its state, so a later ingestion run cannot reset a verdict.
     When ``$reopen_uncertain`` is true, an explicit reevaluation reopens an
@@ -21,8 +21,8 @@ def write_unverified_matches_query() -> str:
     """
     return (
         "UNWIND $pairs AS pair "
-        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair.a_id}}), "
-        f"(b:{NODE_IDENTITY_LABEL} {{id: pair.b_id}}) "
+        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair.entity_a_id}}), "
+        f"(b:{NODE_IDENTITY_LABEL} {{id: pair.entity_b_id}}) "
         "MERGE (a)-[u:UNVERIFIED_MATCH {id: pair.id}]->(b) "
         "ON CREATE SET u.state = 'pending', u.similarity = pair.similarity, "
         "u.comparator = pair.comparator, u.created_at = pair.created_at, "
@@ -37,7 +37,7 @@ def write_unverified_matches_query() -> str:
 def pending_match_pairs_query() -> str:
     """Build Cypher listing pending pairs, highest similarity first.
 
-    Expects ``$limit``. Returns ``pair_id``, ``a_id``, ``b_id`` and
+    Expects ``$limit``. Returns ``pair_id``, ``entity_a_id``, ``entity_b_id`` and
     ``similarity``.
     """
     return (
@@ -46,7 +46,7 @@ def pending_match_pairs_query() -> str:
         f"WHERE u.state = 'pending' AND {pending_filter_clause('u')} "
         f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
         "WITH a, b, u ORDER BY u.similarity DESC LIMIT $limit "
-        "RETURN u.id AS pair_id, a.id AS a_id, b.id AS b_id, "
+        "RETURN u.id AS pair_id, a.id AS entity_a_id, b.id AS entity_b_id, "
         "u.similarity AS similarity"
     )
 
@@ -103,7 +103,7 @@ def unverified_match_by_id_query() -> str:
         f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
         "RETURN u.id AS pair_id, u.state AS state, u.similarity AS similarity, "
         "u.verdict AS verdict, u.reasoning AS reasoning, "
-        "a.id AS a_id, b.id AS b_id"
+        "a.id AS entity_a_id, b.id AS entity_b_id"
     )
 
 

@@ -7,19 +7,20 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from agrag.common.data_models.decision import ConflictGroup, Decision, Support
+from agrag.common.data_models.write_result import WriteResult
 
 
-TASK_LABEL = "Task"
-EVENT_LABEL = "Event"
-STEP_LABEL = "Step"
-REQUEST_LABEL = "Request"
-PROJECT_LABEL = "Project"
+TASK_LABEL = "HistoryTask"
+EVENT_LABEL = "HistoryEvent"
+STEP_LABEL = "HistoryStep"
+REQUEST_LABEL = "HistoryRequest"
+PROJECT_LABEL = "HistoryProject"
 HISTORY_RECORD_PROPERTY = "_agrag_history_record"
 HAS_EVENT = "HAS_EVENT"
 HAS_STEP = "HAS_STEP"
 
 
-class TaskStatus(StrEnum):
+class TaskState(StrEnum):
     """Lifecycle state of a task."""
 
     OPEN = "open"
@@ -70,19 +71,6 @@ class StepResultValidity(StrEnum):
     UNKNOWN = "unknown"
 
 
-class WriteErrorCode(StrEnum):
-    """Fixed error codes returned by conversation history writes."""
-
-    TASK_EXISTS = "task_exists"
-    TASK_NOT_FOUND = "task_not_found"
-    EVENT_NOT_FOUND = "event_not_found"
-    SUPPORT_REQUIRED = "support_required"
-    SUPPORT_INVALID = "support_invalid"
-    RESULT_REQUIRED = "result_required"
-    REQUEST_ID_REUSED = "request_id_reused"
-    INVALID_REQUEST_ID = "invalid_request_id"
-
-
 class Task(BaseModel):
     """A named unit of work inside one project.
 
@@ -91,8 +79,8 @@ class Task(BaseModel):
         project_id: The project that owns the task.
         name: Task name, unique within the project.
         goal: The goal given when the task was created.
-        status: Lifecycle state.
-        event_seq: The sequence number of the last event appended, or 0.
+        state: Lifecycle state.
+        event_sequence: The sequence number of the last event appended, or 0.
         author: The agent that created the task.
         created_at: When the task was created.
     """
@@ -102,8 +90,8 @@ class Task(BaseModel):
     project_id: str
     name: str
     goal: str
-    status: TaskStatus
-    event_seq: int
+    state: TaskState
+    event_sequence: int
     author: str
     created_at: datetime
 
@@ -114,32 +102,32 @@ class Event(BaseModel):
     Attributes:
         id: Identifier derived from the task id and the sequence number.
         task_id: The task the event belongs to.
-        seq: Gapless position of the event in its task, starting at 1.
+        sequence: Gapless position of the event in its task, starting at 1.
         kind: Kind of event.
         role: Speaker role for a message, or None.
-        name: Tool or source name for a tool event, or None.
+        tool_name: Tool or source name for a tool event, or None.
         payload: Stored event text. Cut to the payload limit when
             ``truncated`` is true, and replaced with the redaction marker
             after redaction.
         payload_sha256: SHA-256 of the full text, before any cut.
         truncated: Whether the stored payload is shorter than the full text.
         author: The agent that recorded the event.
-        at: When the event was recorded.
+        recorded_at: When the event was recorded.
         redacted_at: When the payload was redacted, or None while available.
     """
 
     model_config = ConfigDict(frozen=True)
     id: UUID
     task_id: UUID
-    seq: int
+    sequence: int
     kind: EventKind
     role: str | None
-    name: str | None
+    tool_name: str | None
     payload: str
     payload_sha256: str
     truncated: bool
     author: str
-    at: datetime
+    recorded_at: datetime
     redacted_at: datetime | None = None
 
 
@@ -152,10 +140,10 @@ class Step(BaseModel):
         name: Step name, unique within the task.
         kind: Broad category of the step.
         state: Current state.
-        result_event_seq: Sequence number of the event that holds the step's
-            result, or None.
-        updated_seq: The task's event sequence number when the step was last
-            set.
+        result_event_sequence: Sequence number of the event that holds the
+            step's result, or None.
+        updated_sequence: The task's event sequence number when the step was
+            last set.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -164,8 +152,8 @@ class Step(BaseModel):
     name: str
     kind: StepKind
     state: StepState
-    result_event_seq: int | None
-    updated_seq: int
+    result_event_sequence: int | None
+    updated_sequence: int
     result_basis: StepResultBasis = StepResultBasis.UNKNOWN
     result_supports: list[Support] = Field(default_factory=list)
 
@@ -177,14 +165,14 @@ class StepSummary(BaseModel):
         name: Step name.
         kind: Broad category of the step.
         state: Current state.
-        result_event_seq: Sequence number of the result event, or None.
+        result_event_sequence: Sequence number of the result event, or None.
     """
 
     model_config = ConfigDict(frozen=True)
     name: str
     kind: StepKind
     state: StepState
-    result_event_seq: int | None
+    result_event_sequence: int | None
     result_basis: StepResultBasis = StepResultBasis.UNKNOWN
     result_validity: StepResultValidity = StepResultValidity.UNKNOWN
     result_supports: list[Support] = Field(default_factory=list)
@@ -205,8 +193,8 @@ class TaskView(BaseModel):
     Attributes:
         task_name: Task name.
         goal: The task goal.
-        status: Lifecycle state.
-        last_event_seq: The sequence number of the last event, or 0.
+        state: Lifecycle state.
+        last_event_sequence: The sequence number of the last event, or 0.
         steps: Shown steps grouped by state. Every state is a key, in the
             order of ``STEP_STATE_ORDER``. The shown steps are capped across
             all states.
@@ -221,8 +209,8 @@ class TaskView(BaseModel):
     model_config = ConfigDict(frozen=True)
     task_name: str
     goal: str
-    status: TaskStatus
-    last_event_seq: int
+    state: TaskState
+    last_event_sequence: int
     steps: dict[StepState, list[StepSummary]]
     step_counts: dict[StepState, int]
     steps_truncated: bool
@@ -270,15 +258,15 @@ class EventPage(BaseModel):
         found: Whether the task exists in the project.
         events: The events after the requested sequence number.
         truncated: Whether more events follow this page.
-        next_after_seq: The ``after_seq`` value that fetches the next page,
-            or None when no events follow.
+        next_after_sequence: The ``after_sequence`` value that fetches the next
+            page, or None when no events follow.
     """
 
     model_config = ConfigDict(frozen=True)
     found: bool
     events: list[Event]
     truncated: bool
-    next_after_seq: int | None = None
+    next_after_sequence: int | None = None
 
 
 class EventLookup(BaseModel):
@@ -287,20 +275,6 @@ class EventLookup(BaseModel):
     model_config = ConfigDict(frozen=True)
     found: bool
     event: Event | None = None
-
-
-class WriteResult(BaseModel):
-    """Base outcome of a conversation history write.
-
-    Attributes:
-        recorded: Whether the write is in effect. A retry with the same request
-            id reports the stored outcome of the first call.
-        error: The fixed error code when ``recorded`` is false.
-    """
-
-    model_config = ConfigDict(frozen=True)
-    recorded: bool
-    error: WriteErrorCode | None = None
 
 
 class CreateTaskResult(WriteResult):

@@ -2,8 +2,8 @@
 
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
-    MATCHES_RELATION,
-    RESOLVED_AS_RELATION,
+    MATCHES,
+    RESOLVED_AS,
     RESOLVED_ENTITY_LABEL,
 )
 from agrag.common.data_models.structure import HAS_PART
@@ -39,7 +39,7 @@ def upsert_matches_query() -> str:
     return (
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: $entity_a_id}}), "
         f"(b:{NODE_IDENTITY_LABEL} {{id: $entity_b_id}}) "
-        f"MERGE (a)-[r:{MATCHES_RELATION} {{id: $match_id}}]->(b) "
+        f"MERGE (a)-[r:{MATCHES} {{id: $match_id}}]->(b) "
         f"ON CREATE SET r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
         f"WITH r, {own} AS own "
         "FOREACH (_ IN CASE WHEN own THEN [1] ELSE [] END | "
@@ -54,7 +54,7 @@ def delete_pending_matches_query() -> str:
     """Delete one job's pending matches that failed the commit admission check."""
     return (
         "UNWIND $match_ids AS match_id "
-        f"MATCH ()-[r:{MATCHES_RELATION} {{id: match_id}}]->() "
+        f"MATCH ()-[r:{MATCHES} {{id: match_id}}]->() "
         f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
         "WITH r, count(*) AS removed DELETE r RETURN removed"
     )
@@ -63,7 +63,7 @@ def delete_pending_matches_query() -> str:
 def deactivate_match_query() -> str:
     """Build Cypher that retains but deactivates a match edge."""
     return (
-        f"MATCH ()-[r:{MATCHES_RELATION} {{id: $match_id}}]->() "
+        f"MATCH ()-[r:{MATCHES} {{id: $match_id}}]->() "
         f"WHERE {pending_filter_clause('r')} "
         "SET r.active = false RETURN r"
     )
@@ -81,7 +81,7 @@ def replace_component_resolved_entities_query() -> str:
         "UNWIND CASE WHEN $pending_job_id IS NULL THEN $member_ids ELSE [] END "
         "AS member_id "
         f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
-        f"-[membership:{RESOLVED_AS_RELATION}]->"
+        f"-[membership:{RESOLVED_AS}]->"
         f"(resolved:{RESOLVED_ENTITY_LABEL}) "
         "WITH collect(DISTINCT membership) AS memberships, "
         "collect(DISTINCT resolved) AS resolved_entities "
@@ -90,7 +90,7 @@ def replace_component_resolved_entities_query() -> str:
         "UNWIND resolved_entities AS resolved "
         "WITH resolved, resolved.id AS resolved_id "
         f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
-        f"-[:{RESOLVED_AS_RELATION}]->(resolved) "
+        f"-[:{RESOLVED_AS}]->(resolved) "
         "WITH resolved, resolved_id, count(remaining) AS remaining_members "
         "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
         "DETACH DELETE resolved) "
@@ -109,7 +109,7 @@ def delete_pending_refused_resolved_query() -> str:
     return (
         "UNWIND $member_ids AS member_id "
         f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
-        f"-[membership:{RESOLVED_AS_RELATION}]->"
+        f"-[membership:{RESOLVED_AS}]->"
         f"(resolved:{RESOLVED_ENTITY_LABEL}) "
         f"WHERE membership.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
         "WITH collect(DISTINCT membership) AS memberships, "
@@ -119,7 +119,7 @@ def delete_pending_refused_resolved_query() -> str:
         "UNWIND resolved_entities AS resolved "
         "WITH resolved, resolved.id AS resolved_id "
         f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
-        f"-[:{RESOLVED_AS_RELATION}]->(resolved) "
+        f"-[:{RESOLVED_AS}]->(resolved) "
         "WITH resolved, resolved_id, count(remaining) AS remaining_members "
         "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
         "DETACH DELETE resolved) "
@@ -150,7 +150,7 @@ def delete_entities_query() -> str:
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS evidence } "
         "WITH entity, evidence WHERE evidence = 0 "
         "OPTIONAL MATCH (entity)-[mention:MENTIONED_IN]-() "
-        f"OPTIONAL MATCH (entity)-[membership:{RESOLVED_AS_RELATION}]->"
+        f"OPTIONAL MATCH (entity)-[membership:{RESOLVED_AS}]->"
         f"(:{RESOLVED_ENTITY_LABEL}) "
         "WITH entity, entity.id AS entity_id, "
         "collect(DISTINCT mention) AS mentions, "

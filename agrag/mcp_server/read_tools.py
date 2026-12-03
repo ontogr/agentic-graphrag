@@ -20,10 +20,10 @@ from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.candidate_review import CandidateGroup, SchemaPatch
 from agrag.common.data_models.decision import (
     ConflictList,
-    DecisionHit,
     DecisionLookup,
     DecisionPageLookup,
     DecisionReviewList,
+    DecisionSearchResult,
     SupportHistoryPage,
 )
 from agrag.common.data_models.document import DocumentSummary
@@ -128,29 +128,40 @@ _READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 
-SchemaFormat = Literal["agrag", "json_schema", "jsonld", "shacl"]
+SchemaFormat = Literal["canonical", "json_schema", "jsonld", "shacl"]
 MatchKind = Literal["active", "blocks"]
+CandidateListKind = Literal["groups", "hits"]
 _PATCH_CANDIDATE_LIMIT = 500
 
 
-class DocumentListing(SourceStatus):
-    """A page of visible documents, or the status of one document.
+class DocumentList(SourceStatus):
+    """The visible documents, or the status of one document.
 
     Attributes:
         embedding: The embedding readiness of the owner that answered.
-        result: The visible documents, set when the listing names no key.
+        documents: The visible documents. Set only when the request names no
+            document key.
     """
 
     document_key: str = ""
     state: SourceState = SourceState.UNKNOWN
     embedding: OwnerReadinessState
-    result: list[DocumentSummary] | None = None
+    documents: list[DocumentSummary] | None = None
 
 
 class CandidateList(BaseModel):
-    """A page of candidate groups or lexical search hits."""
+    """A page of candidate groups or lexical search hits.
 
-    result: list[CandidateGroup | CandidateRecord] = Field(default_factory=list)
+    Attributes:
+        kind: Whether the items are candidate groups or lexical search hits.
+        candidates: The groups or hits of this page.
+        next_offset: The ``offset`` that fetches the next page of groups, or
+            None when no group follows or the reply holds search hits.
+    """
+
+    kind: CandidateListKind
+    candidates: list[CandidateGroup | CandidateRecord] = Field(default_factory=list)
+    next_offset: int | None = None
 
 
 class SchemaPreview(BaseModel):
@@ -163,15 +174,23 @@ class SchemaPreview(BaseModel):
 class SchemaView(BaseModel):
     """The stored schema rendered in one export format."""
 
-    format: SchemaFormat
-    value: dict[str, Any] | str = Field(alias="schema")
+    schema_format: SchemaFormat
+    rendered: dict[str, Any] | str = Field(alias="schema")
 
 
-class MatchListing(BaseModel):
-    """A bounded page of committed matches or keep apart blocks."""
+class MatchList(BaseModel):
+    """A bounded page of committed matches or keep apart blocks.
+
+    Attributes:
+        kind: Whether the rows are active matches or keep apart blocks.
+        matches: The rows of this page, in sort-key order.
+        next_after_key: The ``after_key`` that fetches the next page, or None
+            when the page is short and no rows follow.
+    """
 
     kind: MatchKind
-    result: list[MatchRecord | MatchBlock] = Field(default_factory=list)
+    matches: list[MatchRecord | MatchBlock] = Field(default_factory=list)
+    next_after_key: tuple[str, str] | None = None
 
 
 def register_evidence_read_tools(
@@ -205,7 +224,7 @@ def register_evidence_read_tools(
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> Annotated[CallToolResult, EntityResult]:
         """Find entities using only the configured document scope."""
         state = sessions.state(ctx)
@@ -227,7 +246,7 @@ def register_evidence_read_tools(
                     timeout=settings.request_deadline_seconds,
                 )
             ),
-            task_name=task_name,
+            task_name=attribute_to_task,
             history=state.attribution_history,
         )
 
@@ -242,7 +261,7 @@ def register_evidence_read_tools(
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> Annotated[CallToolResult, ExplorationResult]:
         """Explore relations without allowing the caller to widen source scope."""
         state = sessions.state(ctx)
@@ -261,7 +280,7 @@ def register_evidence_read_tools(
                     timeout=settings.request_deadline_seconds,
                 )
             ),
-            task_name=task_name,
+            task_name=attribute_to_task,
             history=state.attribution_history,
         )
 
@@ -275,7 +294,7 @@ def register_evidence_read_tools(
         relation: NavigationRelation,
         limit: SearchLimit = DEFAULT_NAV_LIMIT,
         max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> Annotated[CallToolResult, NavigationResult]:
         """Read neighboring passages within the trusted document scope."""
         state = sessions.state(ctx)
@@ -291,7 +310,7 @@ def register_evidence_read_tools(
                 max_chars=max_chars,
                 timeout=settings.request_deadline_seconds,
             ),
-            task_name=task_name,
+            task_name=attribute_to_task,
             history=state.attribution_history,
         )
 
@@ -304,7 +323,7 @@ def register_evidence_read_tools(
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> Annotated[CallToolResult, ThemeResult]:
         """Find themes using only the configured document scope."""
         state = sessions.state(ctx)
@@ -324,35 +343,36 @@ def register_evidence_read_tools(
                     timeout=settings.request_deadline_seconds,
                 )
             ),
-            task_name=task_name,
+            task_name=attribute_to_task,
             history=state.attribution_history,
         )
 
     @server.tool(
         annotations=_READ_ONLY,
         description=(
-            "Return the stored schema in the requested export format: agrag "
-            "canonical JSON, JSON Schema, JSON-LD, or SHACL Turtle."
+            "Return the stored schema in the requested export format: canonical "
+            "JSON, JSON Schema, JSON-LD, or SHACL Turtle."
         ),
     )
     async def get_schema(
         ctx: Context[Any, Any],
-        format: SchemaFormat = "agrag",  # noqa: A002
+        schema_format: SchemaFormat = "canonical",
     ) -> Annotated[CallToolResult, SchemaView]:
         """Return the stored schema in one of four export formats."""
         state = sessions.state(ctx)
         settings = state.settings
         schema = await _schema_aware(require_stored_schema(store))
-        if format == "agrag":
+        if schema_format == "canonical":
             exported: dict[str, Any] | str = dump_schema(schema)
-        elif format == "json_schema":
+        elif schema_format == "json_schema":
             exported = to_json_schema(schema)
-        elif format == "jsonld":
+        elif schema_format == "jsonld":
             exported = to_jsonld(schema)
         else:
             exported = to_shacl(schema)
         return bounded_value(
-            settings.max_response_chars, {"format": format, "schema": exported}
+            settings.max_response_chars,
+            {"schema_format": schema_format, "schema": exported},
         )
 
 
@@ -392,7 +412,7 @@ def register_history_read_tools(
     async def list_events(
         ctx: Context[Any, Any],
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
-        after_seq: Annotated[int, Field(ge=0)] = 0,
+        after_sequence: Annotated[int | None, Field(ge=0)] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> Annotated[CallToolResult, EventPage]:
         """Return task events in sequence order."""
@@ -400,7 +420,9 @@ def register_history_read_tools(
         settings = state.settings
         return await _bounded(
             settings,
-            state.history.list_events(task_name, after_seq=after_seq, limit=limit),
+            state.history.list_events(
+                task_name, after_sequence=after_sequence, limit=limit
+            ),
         )
 
     @server.tool(
@@ -410,12 +432,12 @@ def register_history_read_tools(
     async def fetch_event(
         ctx: Context[Any, Any],
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
-        seq: Annotated[int, Field(ge=1)],
+        sequence: Annotated[int, Field(ge=1)],
     ) -> Annotated[CallToolResult, EventLookup]:
         """Return exactly the requested event, or not-found."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(settings, state.history.fetch_event(task_name, seq))
+        return await _bounded(settings, state.history.fetch_event(task_name, sequence))
 
     @server.tool(
         annotations=_READ_ONLY, description="Read one bounded page of task steps."
@@ -448,31 +470,44 @@ def register_history_read_tools(
         ctx: Context[Any, Any],
         query: Annotated[str, Field(min_length=1, max_length=1000)],
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        task_name: Annotated[str | None, Field(max_length=200)] = None,
-    ) -> Annotated[CallToolResult, list[DecisionHit]]:
+        attribute_to_task: Annotated[str | None, Field(max_length=200)] = None,
+    ) -> Annotated[CallToolResult, DecisionSearchResult]:
         """Search decisions in the configured project."""
         state = sessions.state(ctx)
         settings = state.settings
+
+        async def search() -> DecisionSearchResult:
+            hits = await state.decisions.search_decisions(
+                query, limit=min(limit, settings.max_hits)
+            )
+            return DecisionSearchResult(hits=hits)
+
         return await _bounded_decision_read(
             settings,
-            state.decisions.search_decisions(
-                query, limit=min(limit, settings.max_hits)
-            ),
-            task_name=task_name,
+            search(),
+            task_name=attribute_to_task,
             history=state.history,
         )
 
     @server.tool(
         annotations=_READ_ONLY,
-        description="List active cross-task conflicts in the configured project.",
+        description=(
+            "List active cross-task conflicts in the configured project, one page "
+            "of choice keys at a time. Pass next_after_choice_key as "
+            "after_choice_key to read the next page."
+        ),
     )
     async def list_conflicts(
         ctx: Context[Any, Any],
+        after_choice_key: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, ConflictList]:
         """Return same-choice decisions with different conclusions."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(settings, state.decisions.list_conflicts())
+        return await _bounded(
+            settings,
+            state.decisions.list_conflicts(after_choice_key=after_choice_key),
+        )
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -483,7 +518,7 @@ def register_history_read_tools(
     async def get_decision(
         ctx: Context[Any, Any],
         decision_id: UUID,
-        task_name: Annotated[str | None, Field(max_length=200)] = None,
+        attribute_to_task: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, DecisionLookup]:
         """Return a project-scoped decision lookup."""
         state = sessions.state(ctx)
@@ -491,7 +526,7 @@ def register_history_read_tools(
         return await _bounded_decision_read(
             settings,
             state.decisions.get_decision(decision_id),
-            task_name=task_name,
+            task_name=attribute_to_task,
             history=state.history,
         )
 
@@ -502,7 +537,7 @@ def register_history_read_tools(
     async def list_support_history(
         ctx: Context[Any, Any],
         decision_id: UUID,
-        after_ordinal: int = -1,
+        after_ordinal: Annotated[int | None, Field(ge=0)] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
     ) -> Annotated[CallToolResult, SupportHistoryPage]:
         """Return original evidence identities and review transitions."""
@@ -540,19 +575,29 @@ def register_history_read_tools(
         ctx: Context[Any, Any],
         task_name: Annotated[str | None, Field(max_length=200)] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Annotated[CallToolResult, DecisionReviewList]:
         """Return decisions needing review, optionally limited to one task."""
         state = sessions.state(ctx)
         settings = state.settings
         return await _bounded_decision_read(
             settings,
-            state.decisions.list_decisions_for_review(task_name=task_name, limit=limit),
+            state.decisions.list_decisions_for_review(
+                task_name=task_name, limit=limit, offset=offset
+            ),
             task_name=task_name,
             history=state.history,
         )
 
 
-async def _await_scoped(settings: McpServerSettings, operation: Any) -> Any:
+def _match_key(row: MatchRecord | MatchBlock) -> tuple[str, str]:
+    """Return the keyset cursor of one match or keep apart block row."""
+    if isinstance(row, MatchBlock):
+        return (row.created_at.isoformat(), str(row.match_id))
+    return (row.decided_at.isoformat(), str(row.match_id))
+
+
+async def _await_with_deadline(settings: McpServerSettings, operation: Any) -> Any:
     """Await one read within the configured deadline."""
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
@@ -660,24 +705,30 @@ def register_resource_read_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_READ_ONLY,
         description=(
-            "List stored documents, or return the status of one document key. "
-            "Keys outside the configured scope are refused."
+            "Without document_key, list the visible documents in `documents`. "
+            "With document_key, return that document's status and leave "
+            "`documents` unset. Keys outside the configured scope are refused."
         ),
     )
     async def list_documents(
         ctx: Context[Any, Any],
         document_key: Annotated[str | None, Field(max_length=1000)] = None,
-    ) -> Annotated[CallToolResult, DocumentListing]:
-        """List visible documents or read the status of one visible key."""
+    ) -> Annotated[CallToolResult, DocumentList]:
+        """List visible documents, or read the status of one visible key.
+
+        Without a key, the reply holds the visible documents in ``documents``.
+        With a key, the reply holds that document's status and ``documents`` is
+        unset.
+        """
         state = sessions.state(ctx)
         settings = state.settings
         if document_key is not None:
             if not settings.allows_document(document_key):
                 raise ToolError("the document key is outside the configured scope")
 
-            async def read_one() -> DocumentListing:
+            async def read_one() -> DocumentList:
                 status = await read_source_status(store, document_key)
-                return DocumentListing(
+                return DocumentList(
                     **status.model_dump(), embedding=jobs.embedding_state
                 )
 
@@ -689,7 +740,7 @@ def register_resource_read_tools(  # noqa: PLR0915
             if row.get("document_key") and settings.allows_document(row["document_key"])
         ]
         summaries = await attach_run_statuses(store, summaries)
-        listing = DocumentListing(embedding=jobs.embedding_state, result=summaries)
+        listing = DocumentList(embedding=jobs.embedding_state, documents=summaries)
         return bounded_value(settings.max_response_chars, listing)
 
     @server.tool(
@@ -704,24 +755,40 @@ def register_resource_read_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         query: Annotated[str | None, Field(max_length=500)] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 100,
-        skip: Annotated[int, Field(ge=0)] = 0,
+        offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Annotated[CallToolResult, CandidateList]:
-        """List candidates without letting the caller widen document scope."""
+        """List candidates without letting the caller widen document scope.
+
+        A word query returns the lexical hits without paging. Without a query,
+        pass next_offset as offset to read the next page of groups.
+        """
         state = sessions.state(ctx)
         settings = state.settings
         resolved = await resolve_document_scope(
             store, settings.scope, timeout=settings.request_deadline_seconds
         )
         scope_ids = None if resolved.all_documents else resolved.node_ids
-        if query:
-            operation = search_candidates(
-                store, query, limit=min(limit, settings.max_hits), scope_ids=scope_ids
+
+        async def page() -> CandidateList:
+            if query:
+                hits = await search_candidates(
+                    store,
+                    query,
+                    limit=min(limit, settings.max_hits),
+                    scope_ids=scope_ids,
+                )
+                return CandidateList(kind="hits", candidates=hits)
+            groups = await list_candidate_groups(
+                store, limit=limit + 1, offset=offset, scope_ids=scope_ids
             )
-        else:
-            operation = list_candidate_groups(
-                store, limit=limit, skip=skip, scope_ids=scope_ids
+            more = len(groups) > limit
+            return CandidateList(
+                kind="groups",
+                candidates=groups[:limit],
+                next_offset=offset + limit if more else None,
             )
-        return await _bounded(settings, operation)
+
+        return await _bounded(settings, page())
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -733,18 +800,20 @@ def register_resource_read_tools(  # noqa: PLR0915
     )
     async def preview_schema_source(
         ctx: Context[Any, Any],
-        source_type: Literal["agrag", "owl"],
-        source: Annotated[str, Field(min_length=1, max_length=200_000)],
+        source_type: Literal["canonical", "owl"],
+        schema_source: Annotated[str, Field(min_length=1, max_length=200_000)],
     ) -> Annotated[CallToolResult, SchemaPreview]:
         """Return the canonical form and warnings for an in-memory schema source."""
         state = sessions.state(ctx)
         settings = state.settings
         source_value = (
-            _inline_schema_source(source) if source_type == "agrag" else source
+            _inline_schema_source(schema_source)
+            if source_type == "canonical"
+            else schema_source
         )
         try:
             if source_type == "owl":
-                imported = loads_owl(source)
+                imported = loads_owl(schema_source)
                 canonical = dump_schema(imported.schema)
                 warnings = list(imported.warnings)
             else:
@@ -770,23 +839,28 @@ def register_resource_read_tools(  # noqa: PLR0915
         kind: MatchKind = "active",
         entity_id: UUID | None = None,
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
-        after: tuple[str, str] | None = None,
-    ) -> Annotated[CallToolResult, MatchListing]:
-        """List scoped matches or blocks without changing either."""
+        after_key: tuple[str, str] | None = None,
+    ) -> Annotated[CallToolResult, MatchList]:
+        """List scoped matches or blocks without changing either.
+
+        Pass next_after_key as after_key to read the next page. The cursor is
+        the sort key of the last row returned, so rows hidden by scope are
+        skipped on the next page.
+        """
         state = sessions.state(ctx)
         settings = state.settings
         if kind == "blocks" and entity_id is not None:
             raise ToolError("entity_id applies only to active matches")
 
         async def scan() -> list[MatchRecord | MatchBlock]:
-            cursor = after
+            cursor = after_key
             kept: list[MatchRecord | MatchBlock] = []
             while len(kept) < limit:
                 operation = (
-                    read_match_blocks(store, limit=limit, after=cursor)
+                    read_match_blocks(store, limit=limit, after_key=cursor)
                     if kind == "blocks"
                     else read_matches(
-                        store, entity_id=entity_id, limit=limit, after=cursor
+                        store, entity_id=entity_id, limit=limit, after_key=cursor
                     )
                 )
                 rows = await operation
@@ -798,27 +872,30 @@ def register_resource_read_tools(  # noqa: PLR0915
                     (
                         endpoint
                         for row in rows
-                        for endpoint in (row.first_entity_id, row.second_entity_id)
+                        for endpoint in (row.entity_a_id, row.entity_b_id)
                     ),
                 )
                 kept.extend(
                     row
                     for row in rows
-                    if str(row.first_entity_id) in visible
-                    and str(row.second_entity_id) in visible
+                    if str(row.entity_a_id) in visible
+                    and str(row.entity_b_id) in visible
                 )
-                last = rows[-1]
-                if isinstance(last, MatchBlock):
-                    cursor = (last.created_at.isoformat(), str(last.id))
-                else:
-                    cursor = (last.decided_at.isoformat(), str(last.id))
+                cursor = _match_key(rows[-1])
                 if len(rows) < limit:
                     break
             return kept[:limit]
 
-        result = await _await_scoped(settings, scan())
+        matches = await _await_with_deadline(settings, scan())
         return bounded_value(
-            settings.max_response_chars, {"kind": kind, "result": result}
+            settings.max_response_chars,
+            MatchList(
+                kind=kind,
+                matches=matches,
+                next_after_key=_match_key(matches[-1])
+                if len(matches) == limit
+                else None,
+            ),
         )
 
     @server.tool(
@@ -828,7 +905,7 @@ def register_resource_read_tools(  # noqa: PLR0915
             "document scope. Nothing is written or generated by a model."
         ),
     )
-    async def get_candidate_patch(
+    async def build_candidate_patch(
         ctx: Context[Any, Any],
     ) -> Annotated[CallToolResult, SchemaPatch]:
         """Return the patch proposed by approved, in-scope candidates."""
@@ -840,23 +917,27 @@ def register_resource_read_tools(  # noqa: PLR0915
         )
         scope_ids = None if resolved.all_documents else resolved.node_ids
         ids = []
-        skip = 0
+        offset = 0
         while True:
-            groups = await _await_scoped(
+            groups = await _await_with_deadline(
                 settings,
                 list_candidate_groups(
                     store,
                     CandidateQuery(state="approved"),
                     limit=_PATCH_CANDIDATE_LIMIT,
-                    skip=skip,
+                    offset=offset,
                     scope_ids=scope_ids,
                 ),
             )
-            ids.extend(candidate_id for group in groups for candidate_id in group.ids)
+            ids.extend(
+                candidate_id for group in groups for candidate_id in group.candidate_ids
+            )
             if len(groups) < _PATCH_CANDIDATE_LIMIT:
                 break
-            skip += len(groups)
-        patch = await _await_scoped(settings, candidate_patch(store, schema, ids=ids))
+            offset += len(groups)
+        patch = await _await_with_deadline(
+            settings, candidate_patch(store, schema, ids=ids)
+        )
         return bounded_value(settings.max_response_chars, patch)
 
     @server.tool(
@@ -877,7 +958,7 @@ def register_resource_read_tools(  # noqa: PLR0915
         settings = state.settings
         schema = await _schema_aware(require_stored_schema(store))
         try:
-            report = await _await_scoped(
+            report = await _await_with_deadline(
                 settings,
                 detect_communities(
                     store,

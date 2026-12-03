@@ -106,7 +106,7 @@ _EXPLORE_ROW_LIMIT = 1000
 
 
 @dataclass(frozen=True)
-class _Visible:
+class _VisibleEntity:
     """An entity with the passages in scope that mention it.
 
     Attributes:
@@ -137,10 +137,10 @@ class _Candidate:
 
 @dataclass(frozen=True)
 class _Ranked:
-    """The candidates of one leg, best first, and whether a search hit its ceiling."""
+    """The candidates of one leg and whether search hit its result limit."""
 
     candidates: list[_Candidate]
-    ceiling: bool
+    hit_search_limit: bool
 
 
 def _search_labels(schema: GraphSchema, labels: Sequence[str] | None) -> list[str]:
@@ -282,7 +282,7 @@ async def entity_search(  # noqa: PLR0911
         )
 
     legs = _search_legs(mode, vector_store)
-    legs, guard_failure, index_state, error = await _semantic_fallback(
+    legs, guard_failure, index_state, early_result = await _semantic_fallback(
         store,
         embedder,
         entity_labels,
@@ -292,8 +292,8 @@ async def entity_search(  # noqa: PLR0911
         vector_store=vector_store,
         timeout=timeout,
     )
-    if error is not None:
-        return error
+    if early_result is not None:
+        return early_result
 
     candidate_cap = (
         min(_MAX_CANDIDATES, vector_store.max_results)
@@ -330,9 +330,9 @@ async def entity_search(  # noqa: PLR0911
         outcome.visible,
         mode=mode,
         limit=limit,
-        constant=retrieval.rrf_k,
+        rrf_k=retrieval.rrf_k,
     )
-    truncated = any(ranked.ceiling for ranked in outcome.rankings.values())
+    truncated = any(ranked.hit_search_limit for ranked in outcome.rankings.values())
     return EntityResult(
         status=_result_status(
             outcome.leg_failures, len(legs), guard_failure, bool(hits)
@@ -359,7 +359,7 @@ class _LegOutcome:
 
     rankings: dict[EvidenceSearchLeg, _Ranked]
     leg_failures: list[LegFailure]
-    visible: dict[str, _Visible]
+    visible: dict[str, _VisibleEntity]
     store_failed: bool
 
 
@@ -459,7 +459,7 @@ async def _leg_outcome(
         if (
             vector_store is None
             or external_ranking is None
-            or not external_ranking.ceiling
+            or not external_ranking.hit_search_limit
             or visible_count >= limit
             or candidate_count >= candidate_cap
         ):
@@ -548,7 +548,7 @@ async def _semantic_fallback(
                 ),
             )
         legs = [EvidenceSearchLeg.LEXICAL]
-    index_state, error = await _readiness(
+    index_state, early_result = await _readiness(
         store,
         labels,
         legs,
@@ -556,7 +556,7 @@ async def _semantic_fallback(
         indexes=indexes,
         timeout=timeout,
     )
-    return legs, guard_failure, index_state, error
+    return legs, guard_failure, index_state, early_result
 
 
 async def _readiness(
@@ -702,7 +702,7 @@ async def explore_relationships(  # noqa: PLR0911
         return ExplorationResult(
             status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
         )
-    types = _relation_types(schema, relation_types)
+    followed_types = _relation_types(schema, relation_types)
     try:
         resolved = await resolve_document_scope(store, scope, timeout=timeout)
     except Exception:
@@ -731,7 +731,7 @@ async def explore_relationships(  # noqa: PLR0911
             entity_id,
             schema=schema,
             resolved=resolved,
-            relation_types=types,
+            relation_types=followed_types,
             depth=depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
@@ -773,7 +773,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_FULLTEXT_TYPE,
                     label=label,
-                    props=(_NAME_PROPERTY,),
+                    properties=(_NAME_PROPERTY,),
                 )
             )
         if EvidenceSearchLeg.SEMANTIC in legs and vector_store is None:
@@ -781,7 +781,7 @@ def _index_specs(
                 IndexSpec(
                     index_type=_VECTOR_TYPE,
                     label=label,
-                    props=(_EMBEDDING_PROPERTY,),
+                    properties=(_EMBEDDING_PROPERTY,),
                 )
             )
     return specs
@@ -809,7 +809,7 @@ async def _leg_candidates(
     if leg is EvidenceSearchLeg.LEXICAL:
         terms = lucene_terms(query)
         if not terms:
-            return _Ranked(candidates=[], ceiling=False)
+            return _Ranked(candidates=[], hit_search_limit=False)
     else:
         [embedded] = await embedder.embed([query])
         vector = list(embedded)
@@ -849,7 +849,7 @@ async def _leg_candidates(
             else []
         )
         found = [_Candidate(str(row["entity_id"]), float(row["score"])) for row in rows]
-        return _ranked(found, ceiling=len(store_hits) >= count)
+        return _ranked(found, hit_search_limit=len(store_hits) >= count)
 
     async def read_label(label: str) -> Sequence[Mapping[str, Any]]:
         if leg is EvidenceSearchLeg.LEXICAL:
@@ -874,24 +874,26 @@ async def _leg_candidates(
         *(read_label(label) for label in labels), return_exceptions=True
     )
     found = []
-    ceiling = False
+    hit_search_limit = False
     for _label, result in zip(labels, label_results, strict=True):
         if isinstance(result, BaseException):
             raise result
-        ceiling = ceiling or len(result) >= count
+        hit_search_limit = hit_search_limit or len(result) >= count
         found.extend(
             _Candidate(str(row["entity_id"]), float(row["score"])) for row in result
         )
-    return _ranked(found, ceiling=ceiling)
+    return _ranked(found, hit_search_limit=hit_search_limit)
 
 
-def _ranked(candidates: list[_Candidate], *, ceiling: bool) -> _Ranked:
+def _ranked(candidates: list[_Candidate], *, hit_search_limit: bool) -> _Ranked:
     """Order the candidates best first and keep the first entry of each id."""
     candidates.sort(key=lambda candidate: (-candidate.score, candidate.entity_id))
     first_seen: dict[str, _Candidate] = {}
     for candidate in candidates:
         first_seen.setdefault(candidate.entity_id, candidate)
-    return _Ranked(candidates=list(first_seen.values()), ceiling=ceiling)
+    return _Ranked(
+        candidates=list(first_seen.values()), hit_search_limit=hit_search_limit
+    )
 
 
 async def _load_visible(
@@ -903,7 +905,7 @@ async def _load_visible(
     schema: GraphSchema,
     allowed: frozenset[str] | None = None,
     timeout: float | None = None,
-) -> dict[str, _Visible]:
+) -> dict[str, _VisibleEntity]:
     """Return visible entities that have a passage in scope, with their support.
 
     An entity with no passage in scope is left out. An entity whose leaf label
@@ -925,7 +927,7 @@ async def _load_visible(
         },
         timeout=timeout,
     )
-    visible: dict[str, _Visible] = {}
+    visible: dict[str, _VisibleEntity] = {}
     for row in rows:
         entity_id = str(row["entity_id"])
         entry = visible.get(entity_id)
@@ -941,7 +943,7 @@ async def _load_visible(
             label = schema.visible_type(leaf)
             if label is None or (allowed is not None and label not in allowed):
                 continue
-            entry = _Visible(
+            entry = _VisibleEntity(
                 name=str(entity.get("name", "")),
                 label=label,
                 properties=_properties(entity),
@@ -974,11 +976,11 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
 
 def _combine(
     rankings: Mapping[EvidenceSearchLeg, _Ranked],
-    visible: Mapping[str, _Visible],
+    visible: Mapping[str, _VisibleEntity],
     *,
     mode: EvidenceSearchMode,
     limit: int,
-    constant: int,
+    rrf_k: int,
 ) -> list[EntityHit]:
     """Fuse the legs over the visible entities, and build the best hits."""
     kept: dict[EvidenceSearchLeg, list[_Candidate]] = {
@@ -1003,7 +1005,7 @@ def _combine(
                 for leg in EvidenceSearchLeg
                 if leg in kept
             ],
-            constant=constant,
+            rrf_k=rrf_k,
         )
     else:
         scores = raw_score
@@ -1042,7 +1044,7 @@ async def _walk(
     """
     scope_ids = sorted(resolved.node_ids)
     all_documents = resolved.all_documents
-    types = list(relation_types)
+    followed_types = list(relation_types)
     visited = {start}
     frontier = [start]
     seen_relations: set[str] = set()
@@ -1054,7 +1056,7 @@ async def _walk(
             explore_edges_query(),
             {
                 "node_ids": frontier,
-                "relation_types": types,
+                "relation_types": followed_types,
                 "scope_ids": scope_ids,
                 "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,

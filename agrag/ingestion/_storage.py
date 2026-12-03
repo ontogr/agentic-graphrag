@@ -87,7 +87,7 @@ class NodeWrites:
         ]
 
 
-def upsert_stage_failures(result: UpsertResult) -> list[StageFailure]:
+def upsert_stage_failures(upsert_result: UpsertResult) -> list[StageFailure]:
     """Convert isolated graph-store failures into ingestion stage failures."""
     trace_id, span_id = stage_failure_context()
     return [
@@ -98,7 +98,7 @@ def upsert_stage_failures(result: UpsertResult) -> list[StageFailure]:
             trace_id=trace_id,
             span_id=span_id,
         )
-        for failure in result.failures
+        for failure in upsert_result.failures
     ]
 
 
@@ -139,7 +139,7 @@ async def write_nodes(
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
     """
-    chunks, structure_outcome, documents = await asyncio.gather(
+    chunk_outcome, structure_outcome, document_outcome = await asyncio.gather(
         _write_chunk_nodes(
             graph_store, chunk_records, pending_job_id, deferred, tracer
         ),
@@ -157,9 +157,9 @@ async def write_nodes(
         return_exceptions=True,
     )
     return NodeWrites(
-        chunks=_settle("chunks", chunks, error_policy),
+        chunks=_settle("chunks", chunk_outcome, error_policy),
         structure=_settle("structure", structure_outcome, error_policy),
-        documents=_settle("documents", documents, error_policy),
+        documents=_settle("documents", document_outcome, error_policy),
     )
 
 
@@ -243,7 +243,7 @@ async def write_nodes_stage(
     chunks: list[Chunk],
     documents: list[Document],
     placements: Mapping[UUID, ChunkPlacement],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     document_only: bool = False,
 ) -> NodeStageResult:
@@ -256,7 +256,7 @@ async def write_nodes_stage(
         chunks: The chunks of this batch. Empty when the batch has none.
         documents: The documents the chunks belong to.
         placements: Where each chunk sits in its document's structure.
-        ctx: The store to write to, the error policy, the job and the tracer.
+        stage_context: The store to write to, the error policy, the job and the tracer.
         document_only: Whether to write only the Document nodes. The chunks,
             structure and their edges already exist in the graph and stay as
             they are, so they are neither rewritten nor returned as records.
@@ -279,30 +279,32 @@ async def write_nodes_stage(
             if chunk.id is not None:
                 chunk_ids.add(chunk.id)
         except Exception as exc:
-            if ctx.error_policy is ErrorPolicy.RAISE:
+            if stage_context.error_policy is ErrorPolicy.RAISE:
                 raise
             record_failures.append(_failure(str(chunk.id), exc))
 
-    distinct = distinct_documents(documents)
-    document_records = [build_document_record(doc) for doc in distinct]
+    unique_documents = distinct_documents(documents)
+    document_records = [
+        build_document_record(document) for document in unique_documents
+    ]
     structure = (
         StructureRecords()
         if document_only
-        else build_document_structure(distinct, chunks, placements)
+        else build_document_structure(unique_documents, chunks, placements)
     )
     structure_relation_records = [
         *structure.relations,
         *build_next_chunk_records(written_chunks),
     ]
     node_writes = await write_nodes(
-        ctx.graph_store,
+        stage_context.graph_store,
         chunk_records=chunk_records,
         structure=structure,
         document_records=document_records,
-        error_policy=ctx.error_policy,
-        pending_job_id=ctx.job_id,
-        deferred=ctx.deferred,
-        tracer=ctx.tracer,
+        error_policy=stage_context.error_policy,
+        pending_job_id=stage_context.job_id,
+        deferred=stage_context.deferred,
+        tracer=stage_context.tracer,
     )
     return NodeStageResult(
         chunk_ids=chunk_ids,
@@ -318,14 +320,14 @@ async def write_nodes_stage(
 async def write_relations_stage(
     domain_records: list[RelationRecord],
     mentioned_in_records: list[RelationRecord],
-    ctx: StageContext,
+    stage_context: StageContext,
 ) -> WriteOutcome:
     """Write the domain relations, then the MENTIONED_IN edges, of one batch.
 
     Args:
         domain_records: The domain relations and structure edges.
         mentioned_in_records: The MENTIONED_IN edges.
-        ctx: The store to write to, the error policy, the job and the tracer.
+        stage_context: The store to write to, the error policy, the job and the tracer.
 
     Returns:
         The number of relations written and the failures of both writes.
@@ -334,24 +336,24 @@ async def write_relations_stage(
         Exception: A write failed and ``error_policy`` is ``RAISE``.
     """
     domain_outcome = await write_relations(
-        ctx.graph_store,
+        stage_context.graph_store,
         domain_records,
         item_id="relations",
         span_name="agrag.storage.upsert_relations",
-        error_policy=ctx.error_policy,
-        pending_job_id=ctx.job_id,
-        deferred=ctx.deferred,
-        tracer=ctx.tracer,
+        error_policy=stage_context.error_policy,
+        pending_job_id=stage_context.job_id,
+        deferred=stage_context.deferred,
+        tracer=stage_context.tracer,
     )
     mentioned_outcome = await write_relations(
-        ctx.graph_store,
+        stage_context.graph_store,
         mentioned_in_records,
         item_id="MENTIONED_IN",
         span_name="agrag.storage.upsert_mentioned_in",
-        error_policy=ctx.error_policy,
-        pending_job_id=ctx.job_id,
-        deferred=ctx.deferred,
-        tracer=ctx.tracer,
+        error_policy=stage_context.error_policy,
+        pending_job_id=stage_context.job_id,
+        deferred=stage_context.deferred,
+        tracer=stage_context.tracer,
     )
     return WriteOutcome(
         written=domain_outcome.written + mentioned_outcome.written,
@@ -460,15 +462,15 @@ async def _write_document_nodes(
     ) as span:
         if not document_records:
             return WriteOutcome()
-        result = await graph_store.upsert_nodes(
+        upsert_result = await graph_store.upsert_nodes(
             DOCUMENT_LABEL,
             document_records,
             pending_job_id=pending_job_id,
             deferred=deferred,
         )
-        span.set_attribute("agrag.nodes_written", result.written)
+        span.set_attribute("agrag.nodes_written", upsert_result.written)
         return WriteOutcome(
-            written=result.written, failures=upsert_stage_failures(result)
+            written=upsert_result.written, failures=upsert_stage_failures(upsert_result)
         )
 
 
@@ -483,7 +485,7 @@ async def _write_structure_labels(
     Every write finishes before this returns. A label whose write raised
     carries that exception, so the caller settles each label on its own.
     """
-    pending: list[tuple[str, list[NodeRecord]]] = [
+    label_records: list[tuple[str, list[NodeRecord]]] = [
         (label, records)
         for label, records in (
             (SECTION_LABEL, structure.sections),
@@ -496,12 +498,13 @@ async def _write_structure_labels(
     outcomes = await asyncio.gather(
         *(
             _write_label(graph_store, label, records, pending_job_id, deferred)
-            for label, records in pending
+            for label, records in label_records
         ),
         return_exceptions=True,
     )
     return [
-        (label, outcome) for (label, _), outcome in zip(pending, outcomes, strict=True)
+        (label, outcome)
+        for (label, _), outcome in zip(label_records, outcomes, strict=True)
     ]
 
 
@@ -512,7 +515,9 @@ async def _write_label(
     pending_job_id: UUID | None,
     deferred: DeferredWrites | None,
 ) -> WriteOutcome:
-    result = await graph_store.upsert_nodes(
+    upsert_result = await graph_store.upsert_nodes(
         label, records, pending_job_id=pending_job_id, deferred=deferred
     )
-    return WriteOutcome(written=result.written, failures=upsert_stage_failures(result))
+    return WriteOutcome(
+        written=upsert_result.written, failures=upsert_stage_failures(upsert_result)
+    )

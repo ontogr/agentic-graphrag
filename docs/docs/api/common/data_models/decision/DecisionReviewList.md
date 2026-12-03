@@ -11,15 +11,15 @@ A bounded project-scoped page of decisions requiring review.
 
 **Attributes:**
 
-- [**count**](#agrag-common-data_models-decision-DecisionReviewList-count) (<code>int</code>) –
-- [**decisions**](#agrag-common-data_models-decision-DecisionReviewList-decisions) (<code>list\[[Decision](Decision-ref.md)\]</code>) –
-- [**model_config**](#agrag-common-data_models-decision-DecisionReviewList-model_config) –
-- [**truncated**](#agrag-common-data_models-decision-DecisionReviewList-truncated) (<code>bool</code>) –
+- [**decisions**](#agrag-common-data_models-decision-DecisionReviewList-decisions) (<code>list\[[Decision](Decision-ref.md)\]</code>) – The decisions of this page, newest first.
+- [**decision_count**](#agrag-common-data_models-decision-DecisionReviewList-decision_count) (<code>int</code>) – The number of decisions that need review, across all pages.
+- [**truncated**](#agrag-common-data_models-decision-DecisionReviewList-truncated) (<code>bool</code>) – Whether more decisions follow this page.
+- [**next_offset**](#agrag-common-data_models-decision-DecisionReviewList-next_offset) (<code>int | None</code>) – The `offset` that fetches the next page, or None.
 
-## `count` \{#agrag-common-data_models-decision-DecisionReviewList-count}
+## `decision_count` \{#agrag-common-data_models-decision-DecisionReviewList-decision_count}
 
 ```python
-count: int = 0
+decision_count: int = 0
 ```
 
 ## `decisions` \{#agrag-common-data_models-decision-DecisionReviewList-decisions}
@@ -32,6 +32,12 @@ decisions: list[Decision] = Field(default_factory=list)
 
 ```python
 model_config = ConfigDict(frozen=True)
+```
+
+## `next_offset` \{#agrag-common-data_models-decision-DecisionReviewList-next_offset}
+
+```python
+next_offset: int | None = None
 ```
 
 ## `truncated` \{#agrag-common-data_models-decision-DecisionReviewList-truncated}

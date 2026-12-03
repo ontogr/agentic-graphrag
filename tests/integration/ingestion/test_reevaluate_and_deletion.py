@@ -31,7 +31,7 @@ from agrag.ingestion.resolve import LLMVerify
 from agrag.ingestion.resolve import resolution as resolution_module
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
-    matches_id,
+    match_id_for,
     write_matches_and_rebuild,
 )
 from agrag.ingestion.settings import ExtractionSettings
@@ -75,7 +75,7 @@ class _BandEmbedder(Embedder):
         ]
 
 
-class _FailingVerifier:
+class _CannedVerifier:
     """BAML stand-in returning a verdict, invalid output, or a failed request."""
 
     def __init__(self, answer: str) -> None:
@@ -262,7 +262,7 @@ class TestReevaluateIntegration:
         monkeypatch.setattr(
             resolution_module,
             "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_FailingVerifier("no_match"), **kwargs),
+            lambda **kwargs: LLMVerify(client=_CannedVerifier("no_match"), **kwargs),
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -283,7 +283,7 @@ class TestReevaluateIntegration:
             monkeypatch.setattr(
                 resolution_module,
                 "LLMVerify",
-                lambda **kwargs: LLMVerify(client=_FailingVerifier("match"), **kwargs),
+                lambda **kwargs: LLMVerify(client=_CannedVerifier("match"), **kwargs),
             )
 
             await graph.reevaluate([first.id, second.id])
@@ -319,7 +319,7 @@ class TestReevaluateIntegration:
         monkeypatch.setattr(
             resolution_module,
             "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_FailingVerifier("match"), **kwargs),
+            lambda **kwargs: LLMVerify(client=_CannedVerifier("match"), **kwargs),
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -349,7 +349,7 @@ class TestReevaluateIntegration:
                 schema=DEFAULT_SCHEMA,
                 members=[first, second],
             )
-            await graph.deactivate_match(matches_id(first.id, second.id))
+            await graph.deactivate_match(match_id_for(first.id, second.id))
 
             report = await graph.reevaluate([first.id, second.id])
 
@@ -400,7 +400,7 @@ class TestReevaluateIntegration:
         monkeypatch.setattr(
             resolution_module,
             "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_FailingVerifier(answer), **kwargs),
+            lambda **kwargs: LLMVerify(client=_CannedVerifier(answer), **kwargs),
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,

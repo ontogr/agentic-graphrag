@@ -44,10 +44,10 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep the working directory and the session variables free of settings."""
     monkeypatch.chdir(tmp_path)
     for name in (
-        "AGRAG_GRAPH_DIR",
+        "RELATE_GRAPH_DIR",
         "EXTRACTION_MODE",
         "EMBEDDING_CACHE_FOLDER",
-        "EMBEDDING_MODEL",
+        "EMBEDDING_MODEL_NAME",
         "RETRIEVAL_CROSS_ENCODER_MODEL",
         "RETRIEVAL_RERANK_ENABLED",
     ):
@@ -99,7 +99,7 @@ class TestProjectSettingsFile:
     ) -> None:
         """Graph.open reads the file in the graph folder and refuses the conflict."""
         graph_dir = _write_config(tmp_path / "graph")
-        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(graph_dir))
+        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
 
         with pytest.raises(ProjectSettingsConflictError, match="gliner"):
@@ -113,8 +113,8 @@ class TestProjectSettingsFile:
         (graph_dir / "config.toml").write_text(
             '[embedding]\nmodel = "test/project-model"\n', encoding="utf-8"
         )
-        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(graph_dir))
-        monkeypatch.setattr(fastembed, "TextEmbedding", _TestTextEmbedding)
+        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
+        monkeypatch.setattr(fastembed, "TextEmbedding", _ProjectModelTextEmbedding)
 
         graph = await Graph.open(
             schema="default",
@@ -126,7 +126,7 @@ class TestProjectSettingsFile:
         reopened = await Graph.open(
             schema="default",
             embedder=FastEmbedEmbedder(
-                settings=EmbeddingSettings(model="test/project-model")
+                settings=EmbeddingSettings(model_name="test/project-model")
             ),
             extractor=NoEntityExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
@@ -143,9 +143,10 @@ class TestProjectSettingsFile:
             'cross_encoder_model = "test/project-reranker"\n',
             encoding="utf-8",
         )
-        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(graph_dir))
+        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
         monkeypatch.setattr(
-            "fastembed.rerank.cross_encoder.TextCrossEncoder", _TestCrossEncoder
+            "fastembed.rerank.cross_encoder.TextCrossEncoder",
+            _ProjectRerankerCrossEncoder,
         )
         store = build_graph_store("relate")
         graph = await Graph.open(
@@ -174,7 +175,7 @@ class TestProjectSettingsFile:
         assert result.structured_content["hits"][0]["document_key"] == "second.txt"
 
 
-class _TestTextEmbedding:
+class _ProjectModelTextEmbedding:
     """Provide deterministic vectors for the project's model without downloads."""
 
     embedding_size = 4
@@ -188,7 +189,7 @@ class _TestTextEmbedding:
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
 
 
-class _TestCrossEncoder:
+class _ProjectRerankerCrossEncoder:
     """Score passages with the project's cross-encoder without downloads."""
 
     def __init__(self, model_name: str) -> None:

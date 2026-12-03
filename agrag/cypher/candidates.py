@@ -15,7 +15,7 @@ from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 
 
-def _created_tag(alias: str) -> str:
+def _pending_job_assignment(alias: str) -> str:
     return f"{alias}.{PENDING_JOB_ID_PROPERTY} = record.pending_job_id"
 
 
@@ -23,7 +23,7 @@ def _link(entity: str, edge_type: str, edge_id: str) -> str:
     return (
         f"FOREACH (_ IN CASE WHEN {entity} IS NULL THEN [] ELSE [1] END | "
         f"MERGE (c)-[{entity}_link:{edge_type} {{id: record.{edge_id}}}]->({entity}) "
-        f"ON CREATE SET {_created_tag(f'{entity}_link')}) "
+        f"ON CREATE SET {_pending_job_assignment(f'{entity}_link')}) "
     )
 
 
@@ -82,9 +82,9 @@ def upsert_candidates_query() -> str:
         "WITH record, chunk, source, target, blocked "
         "FOREACH (_ IN CASE WHEN blocked THEN [] ELSE [1] END | "
         f"MERGE (c:{CANDIDATE_LABEL} {{id: record.candidate_id}}) "
-        f"ON CREATE SET c += record.properties, {_created_tag('c')} "
+        f"ON CREATE SET c += record.properties, {_pending_job_assignment('c')} "
         f"MERGE (c)-[evidence:{EVIDENCED_BY} {{id: record.id}}]->(chunk) "
-        f"ON CREATE SET {_created_tag('evidence')} "
+        f"ON CREATE SET {_pending_job_assignment('evidence')} "
         f"{_link('source', SOURCE, 'source_edge_id')}"
         f"{_link('target', TARGET, 'target_edge_id')}"
         ") "
@@ -111,7 +111,7 @@ def list_candidates_query() -> str:
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
-        "sum(c.count) AS total, max(c.confidence) AS best "
+        "sum(c.sighting_count) AS total, max(c.confidence) AS best "
         "WHERE total >= $min_count "
         "CALL { WITH nodes UNWIND nodes AS n "
         f"OPTIONAL MATCH (n)-[e:{EVIDENCED_BY}]->(chunk:{NODE_IDENTITY_LABEL}) "
@@ -127,8 +127,8 @@ def list_candidates_query() -> str:
         "first.target_text AS target_text, first.reason AS reason, "
         "first.schema_fingerprint AS schema_fingerprint, "
         "first.source_entity_id AS source_entity_id, "
-        "first.target_entity_id AS target_entity_id, total AS count, "
-        "best AS confidence, [n IN nodes | n.id] AS ids, chunk_ids "
+        "first.target_entity_id AS target_entity_id, total AS sighting_count, "
+        "best AS confidence, [n IN nodes | n.id] AS candidate_ids, chunk_ids "
         "ORDER BY total DESC, key SKIP $skip LIMIT $limit"
     )
 

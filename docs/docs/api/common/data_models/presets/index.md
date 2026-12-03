@@ -15,3 +15,4 @@ Preset schema fragments that add entity types to a base schema.
 
 - [**LEGAL**](LEGAL.md) – Legal types: contracts and regulations.
 - [**OPERATIONS**](OPERATIONS.md) – Operations types: facilities, services and occupations.
+- [**ShippedSchemaName**](ShippedSchemaName.md) – A schema that ships with agrag. Keep in step with `OPERATIONS` and `LEGAL`.

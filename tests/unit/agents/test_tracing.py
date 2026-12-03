@@ -36,7 +36,8 @@ def _tool_spans(spans: tuple[ReadableSpan, ...]) -> dict[str, ReadableSpan]:
     return {
         span.name: span
         for span in spans
-        if span.attributes.get("openinference.span.kind") == "TOOL"
+        if span.attributes is not None
+        and span.attributes.get("openinference.span.kind") == "TOOL"
     }
 
 
@@ -218,11 +219,13 @@ class TestPrivacySwitchIsGone:
         llm_spans = [
             span
             for span in exporter.get_finished_spans()
-            if span.attributes.get("openinference.span.kind") == "LLM"
+            if span.attributes is not None
+            and span.attributes.get("openinference.span.kind") == "LLM"
         ]
         assert len(llm_spans) == 1, f"expected one LLM span, got {len(llm_spans)}"
         attributes = llm_spans[0].attributes
-        assert attributes is not None
+        if attributes is None:
+            pytest.fail("The exported LLM span has no attributes")
         return dict(attributes)
 
     async def test_hide_variables_do_not_redact_input_messages(

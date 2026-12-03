@@ -32,7 +32,7 @@ from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
     match_decision_components,
-    matches_id,
+    match_id_for,
     write_matches_and_rebuild,
 )
 from agrag.ingestion.vector_sync import VectorSync
@@ -62,9 +62,9 @@ async def all_entities_by_label(graph_store: GraphStore, label: str) -> list[Ent
         if not rows:
             break
         for row in rows:
-            ent = parse_entity_node(row.get("n"))
-            if ent is not None:
-                entities.append(ent)
+            entity = parse_entity_node(row.get("n"))
+            if entity is not None:
+                entities.append(entity)
         if len(rows) < limit:
             break
         skip += limit
@@ -387,8 +387,8 @@ async def consolidate(
             if not llm_enabled:
                 undecided_pairs.extend(
                     UnverifiedPair(
-                        a_id=all_entities[left].id,
-                        b_id=all_entities[right].id,
+                        entity_a_id=all_entities[left].id,
+                        entity_b_id=all_entities[right].id,
                         similarity=0.0,
                     )
                     for left, right in resolution_result.unresolved_pairs
@@ -521,8 +521,8 @@ async def reevaluate(  # noqa: PLR0915
                 graph_store,
                 [
                     UnverifiedPair(
-                        a_id=unique_ids[left],
-                        b_id=unique_ids[right],
+                        entity_a_id=unique_ids[left],
+                        entity_b_id=unique_ids[right],
                         similarity=0.0,
                     )
                     for left, right in resolution.unresolved_pairs
@@ -539,7 +539,9 @@ async def reevaluate(  # noqa: PLR0915
             if not isinstance(row, dict):
                 continue
             try:
-                pair = frozenset((UUID(str(row["a_id"])), UUID(str(row["b_id"]))))
+                pair = frozenset(
+                    (UUID(str(row["entity_a_id"])), UUID(str(row["entity_b_id"])))
+                )
                 match_id = UUID(str(row["match_id"]))
             except (KeyError, TypeError, ValueError):
                 continue
@@ -561,7 +563,7 @@ async def reevaluate(  # noqa: PLR0915
                 if pair not in active
                 for first, second in (sorted(pair, key=str),)
             ),
-            key=lambda d: str(matches_id(d.entity_a_id, d.entity_b_id)),
+            key=lambda d: str(match_id_for(d.entity_a_id, d.entity_b_id)),
         )
         if no_match_pairs and not decisions:
             await write_model_blocks(graph_store, no_match_pairs)

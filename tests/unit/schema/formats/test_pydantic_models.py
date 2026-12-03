@@ -5,7 +5,7 @@ from enum import Enum
 from typing import List, Literal
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from agrag.schema import SchemaLoadError
 from agrag.schema.formats import from_pydantic
@@ -178,12 +178,11 @@ class TestFromPydantic:
 
             state: str
 
-        class ActiveStatus(Status):
-            """A child holder."""
+        active_status = create_model(
+            "ActiveStatus", __base__=Status, state=(Literal["active"], ...)
+        )
 
-            state: Literal["active"]
-
-        result = from_pydantic([Status, ActiveStatus], name="t")
+        result = from_pydantic([Status, active_status], name="t")
 
         by_label = {entity.label: entity for entity in result.schema.entities}
         assert by_label["ActiveStatus"].properties["state"].enum == ["active"]

@@ -24,7 +24,7 @@ Non-destructive match persistence and resolved-entity computation.
 - [**list_match_blocks**](list_match_blocks.md) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](list_matches.md) – Return committed match records in decided-time order.
 - [**match_decision_components**](match_decision_components.md) – Group persisted match decisions by their connected raw component.
-- [**matches_id**](matches_id.md) – Return the order-independent deterministic id for an entity match.
+- [**match_id_for**](match_id_for.md) – Return the order-independent deterministic id for an entity match.
 - [**prune_orphaned_entities**](prune_orphaned_entities.md) – Delete candidates with no open-chunk evidence and rebuild clusters.
 - [**rebuild_resolved_entities**](rebuild_resolved_entities.md) – Rebuild the resolved entity of each committed component from its seeds.
 - [**write_matches_and_rebuild**](write_matches_and_rebuild.md) – Persist admitted matches and rebuild each component they change.

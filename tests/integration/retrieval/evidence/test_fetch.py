@@ -112,7 +112,7 @@ class TestExactFetch:
         assert outcome.content_hash == sha256_of(KEEP_TEXT)
         assert outcome.covered_range == (_GOLD_START, _GOLD_END)
         assert outcome.partial is False
-        assert outcome.status_of_version is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.CURRENT
 
     async def test_span_across_chunk_boundaries_is_exact(
         self, evidence_env: EvidenceEnv
@@ -121,7 +121,7 @@ class TestExactFetch:
         start, _ = locate(HARBOR_TEXT, HARBOR_SENTENCE)
         _, end = locate(HARBOR_TEXT, _SALT_SENTENCE)
         ranges = await _open_chunk_ranges(evidence_env, evidence_env.harbor)
-        crossed = [r for r in ranges if r[0] < end and start < r[1]]
+        crossed = [chunk for chunk in ranges if chunk[0] < end and start < chunk[1]]
         assert len(crossed) >= 2
 
         outcome = await _fetch_one(
@@ -183,7 +183,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT[start:end]
-        assert outcome.status_of_version is VersionStatus.SUPERSEDED
+        assert outcome.version_status is VersionStatus.SUPERSEDED
         assert outcome.content_hash == sha256_of(HARBOR_TEXT)
 
         new_sentence = "The crew replaced the brass lantern gasket on the third landing"
@@ -197,7 +197,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT_V2[start:end]
-        assert outcome.status_of_version is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.CURRENT
 
     async def test_chunk_reference_returns_the_chunk_text(
         self, evidence_env: EvidenceEnv
@@ -221,7 +221,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == chunk_text
-        assert outcome.status_of_version is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.CURRENT
 
     async def test_wrong_content_hash_is_unavailable(
         self, evidence_env: EvidenceEnv
@@ -304,7 +304,7 @@ class TestHeadedChunkSpans:
         ranges = await _open_chunk_ranges(evidence_env, key)
         golf_start = text.index(golf)
         start, end = golf_start + 20, golf_start + 250
-        crossed = [r for r in ranges if r[0] < end and start < r[1]]
+        crossed = [chunk for chunk in ranges if chunk[0] < end and start < chunk[1]]
         assert len(crossed) >= 2
 
         headed_rows = await evidence_env.store.execute_read(
@@ -348,7 +348,7 @@ class TestHeadedChunkSpans:
         await evidence_env.graph.add(documents=[document])
         start, end = text.index(intro), text.index(golf) + len(golf)
         ranges = await _open_chunk_ranges(evidence_env, key)
-        assert any(r[0] <= start and end <= r[1] for r in ranges)
+        assert any(chunk[0] <= start and end <= chunk[1] for chunk in ranges)
 
         outcome = await _fetch_one(
             evidence_env,

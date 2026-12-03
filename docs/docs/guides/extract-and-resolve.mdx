@@ -8,7 +8,7 @@ Use an extractor directly when you need to inspect extraction results, or pass e
 
 ## Before you start
 
-Extraction examples run on one chunk of text, and resolution examples run on a graph. The examples assume that you finished the [Quickstart](../get-started/quickstart.mdx). Each code block is complete and opens its own connections. The LLM examples read `LLM_BASE_URL`, `LLM_MODEL_ID`, and optionally `LLM_API_KEY` from the environment or from `.env`.
+Extraction examples run on one chunk of text, and resolution examples run on a graph. The examples assume that you finished the [Quickstart](../get-started/quickstart.mdx). Each code block is complete and opens its own connections. The LLM examples read `LLM_BASE_URL`, `LLM_MODEL_NAME`, and optionally `LLM_API_KEY` from the environment or from `.env`.
 
 ## Extract with the default schema
 
@@ -30,14 +30,14 @@ async def main() -> None:
     text = "Ada Lovelace wrote the first algorithm for the Analytical Engine."
     chunk = Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         text=text,
         provenance=TextProvenance(char_start=0, char_end=len(text)),
     )
 
     # Point at your OpenAI-compatible endpoint with environment variables:
-    #   LLM_BASE_URL, LLM_MODEL_ID, and optionally LLM_API_KEY
+    #   LLM_BASE_URL, LLM_MODEL_NAME, and optionally LLM_API_KEY
     settings = ExtractionLLMSettings.from_openai_compatible_env()
     extractor = BAMLExtractor(settings=settings)
     result = await extractor.extract(chunk, DEFAULT_SCHEMA)
@@ -110,7 +110,7 @@ See the [configuration reference](../reference/configuration.mdx#local-extractio
 
 `EXTRACTION_MODE` accepts `gliner`, `hybrid`, and `llm` (the default). `Graph.effective_mode` reports the mode selected for the graph, not the class of the extractor. Python `hybrid` and `llm` require a language model. In `hybrid`, Graph sends eligible chunks to the LLM extractor. See [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) for the modes, the budget and the run report.
 
-For LLM-only ingestion, pass `extraction_settings=ExtractionSettings(mode="llm")` and `llm_extractor=BAMLExtractor(...)` to `Graph.open`. Do not pass `extractor=` in that mode. If you omit `llm_extractor=`, `Graph` reads `EXTRACTION_LLM_CLIENTS`, or `LLM_BASE_URL` with `LLM_MODEL_ID`, to build it. `Graph.llm_model_name` reports the configured client models, or the class name of a custom LLM extractor.
+For LLM-only ingestion, pass `extraction_settings=ExtractionSettings(mode="llm")` and `llm_extractor=BAMLExtractor(...)` to `Graph.open`. Do not pass `extractor=` in that mode. If you omit `llm_extractor=`, `Graph` reads `EXTRACTION_LLM_CLIENTS`, or `LLM_BASE_URL` with `LLM_MODEL_NAME`, to build it. `Graph.llm_identity` reports the configured client models, or the class name of a custom LLM extractor.
 
 ## Extract with the local model
 
@@ -136,7 +136,7 @@ async def main() -> None:
     text = "Ada Lovelace wrote the first algorithm for the Analytical Engine."
     chunk = Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         text=text,
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -218,7 +218,7 @@ EXTRACTION_LLM_STRATEGY=single
 
 A strategy of `fallback` or `round_robin` composes more than one client.
 
-Alternatively, use `ExtractionLLMSettings.from_openai_compatible_env()` to read `LLM_BASE_URL`, `LLM_MODEL_ID`, and `LLM_API_KEY`. `LLM_API_KEY` is optional. The call raises `RuntimeError` when `LLM_BASE_URL` or `LLM_MODEL_ID` is missing.
+Alternatively, use `ExtractionLLMSettings.from_openai_compatible_env()` to read `LLM_BASE_URL`, `LLM_MODEL_NAME`, and `LLM_API_KEY`. `LLM_API_KEY` is optional. The call raises `RuntimeError` when `LLM_BASE_URL` or `LLM_MODEL_NAME` is missing.
 
 ## Resolution runs inside every write
 
@@ -343,7 +343,7 @@ There is no automatic trigger. A caller that learns something new calls `reevalu
 
 `Resolver.resolve()` also takes an optional `neighbors_by_index` map of per-entity neighboring-relationship strings, which batched `LLMVerify` calls send to the model as extra context. `Graph.add()` and `Graph.consolidate()` build one automatically from a batch's extracted relations and each persisted entity's stored graph edges.
 
-To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and embeds the replacement resolved entities. It also records a keep apart block for the pair. Call `await graph.allow_match(entity_a_id, entity_b_id)` to lift the block. Call `await graph.list_matches()` and `await graph.list_match_blocks()` to read the stored records.
+To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and embeds the replacement resolved entities. It also records a keep apart block for the pair. Call `await graph.lift_keep_apart(entity_a_id, entity_b_id)` to lift the block. Call `await graph.list_matches()` and `await graph.list_match_blocks()` to read the stored records.
 
 ## Define your own schema
 

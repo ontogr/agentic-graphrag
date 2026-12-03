@@ -11,15 +11,15 @@ def document_chunk_ids_query() -> str:
     """Build a query returning every chunk id owned by a document."""
     return (
         f"MATCH (chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_id: $document_node_id}) "
+        "{document_node_id: $document_node_id}) "
         "RETURN chunk.id AS id"
     )
 
 
 def pending_vector_ids_query() -> str:
     """Build a query returning vector-bearing node ids tagged by one job."""
-    non_vector_labels = RESERVED_ENTITY_LABELS - {NODE_IDENTITY_LABEL}
-    excluded = ", ".join(f"'{label}'" for label in sorted(non_vector_labels))
+    structural_labels = RESERVED_ENTITY_LABELS - {NODE_IDENTITY_LABEL}
+    excluded = ", ".join(f"'{label}'" for label in sorted(structural_labels))
     return (
         f"MATCH (node:{NODE_IDENTITY_LABEL} {{_pending_job_id: $job_id}}) "
         "WITH node, CASE "

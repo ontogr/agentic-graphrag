@@ -184,7 +184,7 @@ class FakeVectorStore(VectorStore):
     def inject_orphan(
         self,
         kind: VectorKind,
-        id: UUID,  # noqa: A002
+        record_id: UUID,
         vector: list[float],
     ) -> None:
         """Insert an unjoined record to exercise orphan handling in graph tests."""
@@ -195,7 +195,9 @@ class FakeVectorStore(VectorStore):
             raise ValueError(
                 f"orphan vector must have {collection.dimensions} dimensions"
             )
-        collection.records[id] = VectorRecord(id=id, vector=vector, labels=[], text="")
+        collection.records[record_id] = VectorRecord(
+            id=record_id, vector=vector, labels=[], text=""
+        )
 
     def _validate_limit(self, limit: int) -> None:
         """Reject requests above the adapter's hard result cap."""

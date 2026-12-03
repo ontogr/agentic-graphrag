@@ -170,7 +170,7 @@ class _BudgetModel(BaseChatModel):
         )
 
 
-class _ZeroEmbedder(Embedder):
+class _ConstantVectorEmbedder(Embedder):
     """Embedder used when the answer requires no document search."""
 
     model = "answer-test"
@@ -184,7 +184,7 @@ class _ZeroEmbedder(Embedder):
         return [[0.0, 1.0] for _ in texts]
 
 
-def _build(
+def _build_agent_with_model(
     monkeypatch: MonkeyPatch,
     store: GraphStore,
     project_id: str,
@@ -200,7 +200,7 @@ def _build(
     )
     return build_agent(
         graph_store=store,
-        embedder=_ZeroEmbedder(),
+        embedder=_ConstantVectorEmbedder(),
         scope=scope,
         project_id=project_id,
         agent_id="answer-test",
@@ -274,7 +274,7 @@ class TestAgentAnswerIntegration:
             cleanup.push_async_callback(traced_store.close)
             await traced_store.connect()
             cleanup.push_async_callback(_delete_project_history, env.store, project_id)
-            result = await _build(
+            result = await _build_agent_with_model(
                 monkeypatch,
                 traced_store,
                 project_id,
@@ -295,10 +295,11 @@ class TestAgentAnswerIntegration:
             assert result["citations"][0].text == text[:30]
             spans = exporter.get_finished_spans()
             tool_span_ids = {
-                span.get_span_context().span_id
+                context.span_id
                 for span in spans
                 if span.attributes
                 and span.attributes.get("openinference.span.kind") == "TOOL"
+                and (context := span.get_span_context()) is not None
             }
             assert any(
                 span.name == "agrag.graphdb.execute_read"
@@ -340,9 +341,9 @@ class TestAgentAnswerIntegration:
                     citations=[],
                 )
             )
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "What is the date?"}
-            )
+            result = await _build_agent_with_model(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "What is the date?"})
 
             assert result["status"] == "insufficient_evidence"
             assert result["answer"].startswith("I cannot establish")
@@ -362,7 +363,7 @@ class TestAgentAnswerIntegration:
         project_id = f"answer-missing-{uuid4().hex}"
         task_name = f"task-{uuid4().hex}"
         try:
-            result = await _build(
+            result = await _build_agent_with_model(
                 monkeypatch,
                 store,
                 project_id,
@@ -400,9 +401,9 @@ class TestAgentAnswerIntegration:
             ),
         )
         try:
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Answer with citations."}
-            )
+            result = await _build_agent_with_model(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Answer with citations."})
 
             assert result["status"] == "answered"
             assert result["answer"] == "I removed the unsupported citations."
@@ -428,7 +429,7 @@ class TestAgentAnswerIntegration:
             )
         )
         try:
-            result = await _build(
+            result = await _build_agent_with_model(
                 monkeypatch,
                 store,
                 project_id,

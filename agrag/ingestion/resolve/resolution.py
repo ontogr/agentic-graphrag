@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.chunk import Chunk
-from agrag.common.data_models.community import MEMBER_OF_RELATION
+from agrag.common.data_models.community import MEMBER_OF
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH, GraphSchema
@@ -58,9 +58,9 @@ from agrag.vectordb.base import VectorStore
 
 # Relationship types Graph.open() always registers. Resolution leaves them out
 # of the neighbor context it gives to the LLM.
-SYSTEM_RELATION_TYPES = [
+BUILTIN_RELATION_TYPES = [
     "MENTIONED_IN",
-    MEMBER_OF_RELATION,
+    MEMBER_OF,
     HAS_PART,
     "NEXT_CHUNK",
     HAS_CHILD,
@@ -127,7 +127,9 @@ async def _already_decided_pairs(
             record_swallowed_exception(exc)
             return decided, blocked
     for row in rows:
-        entity_pair = tuple(sorted((str(row.get("a_id")), str(row.get("b_id")))))
+        entity_pair = tuple(
+            sorted((str(row.get("entity_a_id")), str(row.get("entity_b_id"))))
+        )
         indices = indices_by_entity_pair.get(entity_pair, ())
         if row.get("kind") == "block":
             blocked.update(indices)
@@ -168,7 +170,7 @@ def _synthetic_entity_mention(entity: Entity) -> tuple[ExtractedEntity, Chunk]:
     chunk_id = uuid4()
     chunk = Chunk(
         id=chunk_id,
-        document_id=chunk_id,
+        document_node_id=chunk_id,
         content_hash=hashlib.sha256(entity.name.encode("utf-8")).hexdigest(),
         index=0,
         text=entity.name,
@@ -208,8 +210,8 @@ def _synthesize_mentions(
     """
     synthetic_mentions: list[ExtractedEntity] = []
     dummy_chunks_by_id: dict[UUID, Chunk] = {}
-    for ent in entities:
-        mention, chunk = _synthetic_entity_mention(ent)
+    for entity in entities:
+        mention, chunk = _synthetic_entity_mention(entity)
         synthetic_mentions.append(mention)
         dummy_chunks_by_id[mention.chunk_id] = chunk
     return synthetic_mentions, dummy_chunks_by_id
@@ -245,22 +247,22 @@ async def find_exact_matches(
     """
     if not mentions:
         return {}
-    grouped: dict[str, list[str]] = defaultdict(list)
-    mk_to_indices: dict[str, list[int]] = defaultdict(list)
-    for idx, mention in enumerate(mentions):
-        mk = f"{mention.label}:{normalize_text(mention.text)}"
-        grouped[mention.label].append(mk)
-        mk_to_indices[mk].append(idx)
+    merge_keys_by_label: dict[str, list[str]] = defaultdict(list)
+    indices_by_merge_key: dict[str, list[int]] = defaultdict(list)
+    for mention_index, mention in enumerate(mentions):
+        merge_key = f"{mention.label}:{normalize_text(mention.text)}"
+        merge_keys_by_label[mention.label].append(merge_key)
+        indices_by_merge_key[merge_key].append(mention_index)
 
-    result: dict[int, Entity] = {}
-    for _label, mks in grouped.items():
-        unique_mks = list(dict.fromkeys(mks))
-        if not unique_mks:
+    entity_by_mention_index: dict[int, Entity] = {}
+    for _label, merge_keys in merge_keys_by_label.items():
+        unique_merge_keys = list(dict.fromkeys(merge_keys))
+        if not unique_merge_keys:
             continue
         rows = await graph_store.execute_read(
             fetch_by_merge_keys_query(),
             {
-                "merge_keys": unique_mks,
+                "merge_keys": unique_merge_keys,
                 "job_id": str(job_id) if job_id is not None else None,
             },
         )
@@ -268,12 +270,16 @@ async def find_exact_matches(
             entity = parse_entity_node(row.get("n"))
             if entity is None:
                 continue
-            queried_mk = row.get("merge_key")
-            mk = queried_mk if isinstance(queried_mk, str) else entity.merge_key
-            for idx in mk_to_indices.get(mk, []):
-                if mentions[idx].label == entity.label:
-                    result[idx] = entity
-    return result
+            queried_merge_key = row.get("merge_key")
+            merge_key = (
+                queried_merge_key
+                if isinstance(queried_merge_key, str)
+                else entity.merge_key
+            )
+            for mention_index in indices_by_merge_key.get(merge_key, []):
+                if mentions[mention_index].label == entity.label:
+                    entity_by_mention_index[mention_index] = entity
+    return entity_by_mention_index
 
 
 async def resolve_batch(  # noqa: PLR0915
@@ -421,7 +427,7 @@ async def resolve_batch(  # noqa: PLR0915
         persisted_neighbors = await fetch_persisted_neighbors(
             list(persisted_ids.values()),
             graph_store=graph_store,
-            exclude_relation_types=SYSTEM_RELATION_TYPES,
+            exclude_relation_types=BUILTIN_RELATION_TYPES,
         )
         for candidate_index, entity_id in persisted_ids.items():
             neighbors_by_index[candidate_index] = persisted_neighbors.get(entity_id, [])
@@ -529,7 +535,7 @@ async def resolve_persisted(
     persisted_neighbors = await fetch_persisted_neighbors(
         [entity.id for entity in entities],
         graph_store=graph_store,
-        exclude_relation_types=SYSTEM_RELATION_TYPES,
+        exclude_relation_types=BUILTIN_RELATION_TYPES,
     )
     neighbors_by_index = {
         index: persisted_neighbors.get(entity.id, [])
@@ -690,7 +696,7 @@ async def resolve_created(
     persisted_neighbors = await fetch_persisted_neighbors(
         [entity.id for entity in pool],
         graph_store=graph_store,
-        exclude_relation_types=SYSTEM_RELATION_TYPES,
+        exclude_relation_types=BUILTIN_RELATION_TYPES,
     )
     resolver = _build_resolver(
         chunks_by_id,

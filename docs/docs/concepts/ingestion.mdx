@@ -94,7 +94,7 @@ The escalation budget is not part of the extraction fingerprint, so a change of 
 
 `Graph.add` applies this same table to each document whose key already has a current version. A key without a current version is added as a new document.
 
-Each change that a job commits also adds a `DocumentActivation` node to the document, linked by a `HAS_ACTIVATION` edge. The node records the verb (`add`, `update`, `delete` or `purge`), the content hash of the new version, the content hash that it replaces, the version id and the job id. The Document node counts its records in `activation_seq`, so the history of a document stays in order even when an earlier version comes back. A re-extraction in place, a date-only update and an unchanged `add` write no record.
+Each change that a job commits also adds a `DocumentActivation` node to the document, linked by a `HAS_ACTIVATION` edge. The node records the verb (`add`, `update`, `delete` or `purge`), the content hash of the new version, the content hash that it replaces, the version id and the job id. The Document node counts its records in `activation_sequence`, so the history of a document stays in order even when an earlier version comes back. A re-extraction in place, a date-only update and an unchanged `add` write no record.
 
 ## Example
 

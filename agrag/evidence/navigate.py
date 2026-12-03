@@ -167,19 +167,20 @@ async def navigate_document_tree(  # noqa: PLR0911
         )
     overflow = len(passages) > limit
     items = [
-        _item(passage.stored, passage.heading_path) for passage in passages[:limit]
+        _navigation_item(passage.stored, passage.heading_path)
+        for passage in passages[:limit]
     ]
     selected, cut = _within_budget(items, max_chars)
-    truncation_reason = None
+    truncated_by: list[TruncationReason] = []
+    if overflow:
+        truncated_by.append(TruncationReason.LIMIT)
     if cut:
-        truncation_reason = TruncationReason.CHARS
-    elif overflow:
-        truncation_reason = TruncationReason.LIMIT
+        truncated_by.append(TruncationReason.CHARS)
     return NavigationResult(
         status=NavigationStatus.OK if selected else NavigationStatus.NO_MATCH,
         items=selected,
-        truncated=truncation_reason is not None,
-        truncation_reason=truncation_reason,
+        truncated=bool(truncated_by),
+        truncated_by=truncated_by,
         version_status=_version_status(anchor),
         multi_section=len(anchor.chunk.section_ids) > 1,
     )
@@ -193,7 +194,7 @@ def _unavailable() -> NavigationResult:
 def _anchor_parameters(reference: EvidenceReference) -> dict[str, Any]:
     """Return the parameters of the query that loads the starting chunk rows."""
     parameters: dict[str, Any] = {
-        "document_id": str(reference.document_node_id),
+        "document_node_id": str(reference.document_node_id),
         "content_hash_prefix": reference.content_hash_prefix,
     }
     if reference.chunk_id is not None:
@@ -279,7 +280,7 @@ async def _passages(
         store,
         navigation_chunks_query(relation),
         _neighbor_parameters(anchor, limit),
-        anchor.chunk.document_id,
+        anchor.chunk.document_node_id,
         timeout=timeout,
     )
     if rows is None:
@@ -310,14 +311,14 @@ async def _table_context(
         store,
         table_neighbor_query(previous=True),
         parameters,
-        anchor.chunk.document_id,
+        anchor.chunk.document_node_id,
         timeout=timeout,
     )
     after_rows = await _read_rows(
         store,
         table_neighbor_query(previous=False),
         parameters,
-        anchor.chunk.document_id,
+        anchor.chunk.document_node_id,
         timeout=timeout,
     )
     if before_rows is None or after_rows is None:
@@ -341,7 +342,7 @@ async def _sections(
     """Return the sections of a parent or sibling relation with their first passage."""
     parameters = {
         "section_ids": [str(section_id) for section_id in anchor.chunk.section_ids],
-        "document_id": str(anchor.chunk.document_id),
+        "document_node_id": str(anchor.chunk.document_node_id),
         "version_id": anchor.version_id,
         "fetch": limit + 1,
     }
@@ -349,7 +350,7 @@ async def _sections(
         store,
         navigation_sections_query(relation),
         parameters,
-        anchor.chunk.document_id,
+        anchor.chunk.document_node_id,
         timeout=timeout,
     )
     if rows is None:
@@ -367,13 +368,13 @@ def _neighbor_parameters(anchor: StoredChunk, limit: int) -> dict[str, Any]:
     """Return the parameters of the chunk neighbor queries."""
     return {
         "chunk_id": str(anchor.chunk.id),
-        "document_id": str(anchor.chunk.document_id),
+        "document_node_id": str(anchor.chunk.document_node_id),
         "version_id": anchor.version_id,
         "fetch": limit + 1,
     }
 
 
-def _item(stored: StoredChunk, heading_path: list[str]) -> NavigationItem:
+def _navigation_item(stored: StoredChunk, heading_path: list[str]) -> NavigationItem:
     """Build the public item for one passage."""
     chunk = stored.chunk
     return NavigationItem(

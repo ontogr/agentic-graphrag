@@ -6,7 +6,7 @@ sidebar_label: to_json_case
 # `agrag.eval.adapter.to_json_case` \{#agrag-eval-adapter-to_json_case}
 
 ```python
-to_json_case(input:str, actual:BaseModel, expected:BaseModel) -> LLMTestCase
+to_json_case(value:str, actual:BaseModel, expected:BaseModel) -> LLMTestCase
 ```
 
 Build a test case that carries structured data as JSON.
@@ -17,6 +17,6 @@ also shows in DeepEval reports.
 
 **Parameters:**
 
-- **input** (<code>str</code>) – The input text, such as a question or a chunk.
+- **value** (<code>str</code>) – The input text, such as a question or a chunk.
 - **actual** (<code>BaseModel</code>) – The system output.
 - **expected** (<code>BaseModel</code>) – The gold data.

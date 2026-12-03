@@ -38,7 +38,7 @@ document whose units carry no offsets gives page provenance.
 - [**chunk**](#agrag-chunking-chunker-Chunker-chunk) – Split a document into chunks with their placements.
 - [**count_tokens**](#agrag-chunking-chunker-Chunker-count_tokens) – Return the number of tokens in a text, counted with `tokenizer`.
 - [**settings**](#agrag-chunking-chunker-Chunker-settings) – Return the settings as plain data.
-- [**split**](#agrag-chunking-chunker-Chunker-split) – Split a text into pieces of at most `size` tokens.
+- [**split**](#agrag-chunking-chunker-Chunker-split) – Split a text into pieces of at most `token_budget` tokens.
 
 ## `chunk` \{#agrag-chunking-chunker-Chunker-chunk}
 
@@ -111,15 +111,15 @@ size: int = DEFAULT_SIZE
 ## `split` \{#agrag-chunking-chunker-Chunker-split}
 
 ```python
-split(text:str, *, size:int | None = None) -> list[TextPiece]
+split(text:str, *, token_budget:int | None = None) -> list[TextPiece]
 ```
 
-Split a text into pieces of at most `size` tokens.
+Split a text into pieces of at most `token_budget` tokens.
 
 **Parameters:**
 
 - **text** (<code>str</code>) – The text to split.
-- **size** (<code>int | None</code>) – The token budget for this split. None uses `self.size`.
+- **token_budget** (<code>int | None</code>) – The token budget for this split. None uses `self.size`.
 
 **Returns:**
 

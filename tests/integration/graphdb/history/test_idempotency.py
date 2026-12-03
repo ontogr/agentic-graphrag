@@ -17,7 +17,8 @@ from agrag.common.data_models.graph_record import (
     RelationRecord,
     UpsertResult,
 )
-from agrag.common.data_models.task import EventKind, StepState, WriteErrorCode
+from agrag.common.data_models.task import EventKind, StepState
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.history import ConversationHistory
@@ -155,7 +156,7 @@ class TestRequestIds:
         page = await history.list_events("notes")
 
         assert second == first
-        assert [event.seq for event in page.events] == [1]
+        assert [event.sequence for event in page.events] == [1]
 
     async def test_same_request_id_with_other_arguments_is_refused(
         self, store: Neo4jGraphStore, project: str
@@ -236,8 +237,9 @@ class TestFailureInsideTransaction:
         assert raised is True
 
         before = await normal.get_task("durable")
-        assert before.view is not None
-        assert before.view.last_event_seq == 0
+        if before.view is None:
+            pytest.fail("Expected before.view to be present")
+        assert before.view.last_event_sequence == 0
         assert (await normal.list_events("durable")).events == []
 
         retried = await normal.record_event(
@@ -246,4 +248,4 @@ class TestFailureInsideTransaction:
         page = await normal.list_events("durable")
 
         assert retried.recorded is True
-        assert [event.seq for event in page.events] == [1]
+        assert [event.sequence for event in page.events] == [1]

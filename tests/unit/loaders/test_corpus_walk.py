@@ -52,12 +52,13 @@ class TestCorpusWalk:
 
     async def test_resume_record_source_skips_processed_rows(self) -> None:
         """Resume record source skips processed rows."""
-        walk = _CorpusWalk([_CSV], registry=registry, opts=ReadOptions())
+        walk = _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions())
         full = await _collect(walk)
         assert len(full) == 3
         cursor = LoaderCursor(uri=str(_CSV), record_index=len(full))
         resumed = await _collect(
-            _CorpusWalk([_CSV], registry=registry, opts=ReadOptions()), start=cursor
+            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
+            start=cursor,
         )
         assert len(resumed) == 0
 
@@ -65,13 +66,16 @@ class TestCorpusWalk:
         """Resume past record index continues."""
         cursor = LoaderCursor(uri=str(_CSV), record_index=1)
         resumed = await _collect(
-            _CorpusWalk([_CSV], registry=registry, opts=ReadOptions()), start=cursor
+            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
+            start=cursor,
         )
         assert [d.record_index for d in resumed] == [1, 2]
 
     async def test_batching_splits_one_record_source_across_batches(self) -> None:
         """A batch size smaller than one source's row count still flushes per row."""
-        walk = _CorpusWalk([_CSV], registry=registry, opts=ReadOptions(), batch_size=1)
+        walk = _CorpusWalk(
+            [_CSV], registry=registry, read_options=ReadOptions(), batch_size=1
+        )
         batches = [batch async for batch, _c, _s in walk.iter_batches()]
         non_empty = [batch for batch in batches if batch]
         assert len(non_empty) == 3
@@ -85,20 +89,20 @@ class TestCorpusWalk:
         walk = _CorpusWalk(
             [_CSV],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             batch_size=1,
             error_policy=policy,
         )
         cursors = [cursor async for _b, cursor, _s in walk.iter_batches()]
         resumed = await _collect(
-            _CorpusWalk([_CSV], registry=registry, opts=ReadOptions()),
+            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
             start=cursors[0],
         )
         assert [d.record_index for d in resumed] == [1, 2]
 
     async def test_final_cursor_preserves_last_record_index(self) -> None:
         """The final yield's cursor keeps the last source's record position."""
-        walk = _CorpusWalk([_CSV], registry=registry, opts=ReadOptions())
+        walk = _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions())
         final_cursor = None
         async for _batch, cursor, _stats in walk.iter_batches():
             final_cursor = cursor
@@ -116,7 +120,7 @@ class _RaisingLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -132,7 +136,10 @@ class TestCorpusWalkErrorPolicy:
         bad = tmp_path / "bad.txt"
         bad.write_text("x")
         walk = _CorpusWalk(
-            [bad], registry=registry, opts=ReadOptions(), loader=_RaisingLoader()
+            [bad],
+            registry=registry,
+            read_options=ReadOptions(),
+            loader=_RaisingLoader(),
         )
         with pytest.raises(DecodeError):
             await _collect(walk)
@@ -146,7 +153,7 @@ class TestCorpusWalkErrorPolicy:
         walk = _CorpusWalk(
             [bad],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             error_policy=ErrorPolicy.SKIP,
             loader=_RaisingLoader(),
         )
@@ -169,7 +176,7 @@ class _PartiallyRaisingLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -199,7 +206,7 @@ class _OverflowsBatchThenFailsLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -234,7 +241,9 @@ class TestCorpusWalkPartialSourceFailure:
         walk = _CorpusWalk(
             [source],
             registry=registry,
-            opts=ReadOptions(text_column="body", published_at_column="published"),
+            read_options=ReadOptions(
+                text_column="body", published_at_column="published"
+            ),
             error_policy=policy,
             batch_size=2,
         )
@@ -259,7 +268,7 @@ class TestCorpusWalkPartialSourceFailure:
         walk = _CorpusWalk(
             [bad],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             error_policy=ErrorPolicy.SKIP,
             loader=_OverflowsBatchThenFailsLoader(),
             batch_size=2,
@@ -281,7 +290,7 @@ class TestInMemoryWalk:
 
     async def test_single_inline_document(self) -> None:
         """Single inline document."""
-        walk = _InMemoryWalk("hello world", opts=ReadOptions())
+        walk = _InMemoryWalk("hello world", read_options=ReadOptions())
         batches = [batch async for batch, _c, _s in walk.iter_batches()]
         assert len(batches) == 1
         assert batches[0][0].text == "hello world"
@@ -289,7 +298,7 @@ class TestInMemoryWalk:
 
     async def test_inline_text_records_the_unicode_form_only(self) -> None:
         """Inline text has no bytes to decode, so only the Unicode form applies."""
-        walk = _InMemoryWalk("\ufb01\r\n", opts=ReadOptions())
+        walk = _InMemoryWalk("\ufb01\r\n", read_options=ReadOptions())
         (document,) = [d async for batch, _c, _s in walk.iter_batches() for d in batch]
 
         assert document.text == "fi\r\n"
@@ -299,8 +308,8 @@ class TestInMemoryWalk:
 
     async def test_inline_text_honors_a_none_unicode_form(self) -> None:
         """The none form leaves the text as the caller gave it."""
-        opts = ReadOptions(normalization=Normalization(unicode_form="none"))
-        walk = _InMemoryWalk("\ufb01", opts=opts)
+        read_options = ReadOptions(normalization=Normalization(unicode_form="none"))
+        walk = _InMemoryWalk("\ufb01", read_options=read_options)
         (document,) = [d async for batch, _c, _s in walk.iter_batches() for d in batch]
 
         assert document.text == "\ufb01"
@@ -316,7 +325,7 @@ class _FiveDocumentLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -335,7 +344,7 @@ class _FiveDocumentLoader(Loader):
             )
 
 
-def _stub_document(source: SourceRef, text: str, index: int) -> Document:
+def _stub_loader_document(source: SourceRef, text: str, index: int) -> Document:
     """Build a record document for a stub loader."""
     return Document(
         text=text,
@@ -368,14 +377,14 @@ class _BusyLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
         """Spin for ``busy_seconds``, then yield two documents."""
         _spin(self.busy_seconds)
         for index, text in enumerate(("first", "second")):
-            yield _stub_document(source, text, index)
+            yield _stub_loader_document(source, text, index)
 
 
 class _SpinningLoader(Loader):
@@ -394,7 +403,7 @@ class _SpinningLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -407,7 +416,7 @@ class _SpinningLoader(Loader):
         finally:
             with self._lock:
                 self.active -= 1
-        yield _stub_document(source, "spun", 0)
+        yield _stub_loader_document(source, "spun", 0)
 
 
 class _ReadingLoader(Loader):
@@ -425,7 +434,7 @@ class _ReadingLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -435,7 +444,7 @@ class _ReadingLoader(Loader):
             self.reads.append(stream.read(1))
         except ValueError as exc:
             self.errors.append(str(exc))
-        yield _stub_document(source, "read", 0)
+        yield _stub_loader_document(source, "read", 0)
 
 
 _HELD_VALUE: ContextVar[str] = ContextVar("held_value")
@@ -451,15 +460,15 @@ class _HoldingLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
         """Yield two documents with the variable set between them."""
         token = _HELD_VALUE.set("held")
-        yield _stub_document(source, "before", 0)
+        yield _stub_loader_document(source, "before", 0)
         _HELD_VALUE.reset(token)
-        yield _stub_document(source, "after", 1)
+        yield _stub_loader_document(source, "after", 1)
 
 
 class TestCorpusWalkLoopResponsiveness:
@@ -472,7 +481,10 @@ class TestCorpusWalkLoopResponsiveness:
         source = tmp_path / "busy.txt"
         source.write_text("unused", encoding="utf-8")
         walk = _CorpusWalk(
-            [source], registry=registry, opts=ReadOptions(), loader=_BusyLoader()
+            [source],
+            registry=registry,
+            read_options=ReadOptions(),
+            loader=_BusyLoader(),
         )
         ticks = 0
 
@@ -507,7 +519,9 @@ class TestCorpusWalkLoaderCalls:
         second.write_text("b", encoding="utf-8")
         loader = _SpinningLoader()
         walks = [
-            _CorpusWalk([path], registry=registry, opts=ReadOptions(), loader=loader)
+            _CorpusWalk(
+                [path], registry=registry, read_options=ReadOptions(), loader=loader
+            )
             for path in (first, second)
         ]
 
@@ -523,7 +537,7 @@ class TestCorpusWalkLoaderCalls:
         source.write_text("x", encoding="utf-8")
         loader = _ReadingLoader()
         walk = _CorpusWalk(
-            [source], registry=registry, opts=ReadOptions(), loader=loader
+            [source], registry=registry, read_options=ReadOptions(), loader=loader
         )
         task = asyncio.create_task(_collect(walk))
         await asyncio.sleep(0.05)
@@ -542,7 +556,10 @@ class TestCorpusWalkLoaderCalls:
         source = tmp_path / "held.txt"
         source.write_text("unused", encoding="utf-8")
         walk = _CorpusWalk(
-            [source], registry=registry, opts=ReadOptions(), loader=_HoldingLoader()
+            [source],
+            registry=registry,
+            read_options=ReadOptions(),
+            loader=_HoldingLoader(),
         )
 
         docs = await _collect(walk)
@@ -571,7 +588,7 @@ class TestCorpusWalkTracing:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             loader=_FiveDocumentLoader(),
             batch_size=2,
             tracer=provider.get_tracer("test"),
@@ -626,7 +643,7 @@ class TestCorpusWalkTracing:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             loader=_FiveDocumentLoader(),
             batch_size=2,
             tracer=provider.get_tracer("test"),
@@ -656,7 +673,7 @@ class TestCorpusWalkTracing:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             loader=_FiveDocumentLoader(),
             batch_size=2,
             tracer=provider.get_tracer("test"),
@@ -677,7 +694,7 @@ class TestCorpusWalkTracing:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             error_policy=ErrorPolicy.SKIP,
             loader=_PartiallyRaisingLoader(),
             tracer=provider.get_tracer("test"),
@@ -710,7 +727,7 @@ class TestCorpusWalkTracing:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             loader=_FiveDocumentLoader(),
             batch_size=2,
             tracer=provider.get_tracer("test"),
@@ -737,7 +754,7 @@ class TestCorpusWalkQuarantineCorrelation:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             error_policy=ErrorPolicy.QUARANTINE,
             loader=_PartiallyRaisingLoader(),
             tracer=provider.get_tracer("test"),
@@ -768,7 +785,7 @@ class TestCorpusWalkQuarantineCorrelation:
         walk = _CorpusWalk(
             [path],
             registry=registry,
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             error_policy=ErrorPolicy.QUARANTINE,
             tracer=provider.get_tracer("test"),
         )

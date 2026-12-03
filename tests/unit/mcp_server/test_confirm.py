@@ -113,7 +113,7 @@ class TestConfirmationStateLifetime:
                 scope=_SCOPE,
                 preview=preview,
                 confirmation_token=None,
-                deadline=5.0,
+                timeout_seconds=5.0,
                 response_limit=4000,
                 apply=_apply,
             )
@@ -165,7 +165,7 @@ class TestConfirmationStateLifetime:
                 scope=_SCOPE,
                 preview=preview,
                 confirmation_token=None,
-                deadline=5.0,
+                timeout_seconds=5.0,
                 response_limit=4000,
                 apply=_apply,
             )
@@ -211,7 +211,7 @@ class TestElicitationBinding:
                 scope=_SCOPE,
                 preview=preview,
                 confirmation_token=None,
-                deadline=5.0,
+                timeout_seconds=5.0,
                 response_limit=4000,
                 apply=_apply,
             )

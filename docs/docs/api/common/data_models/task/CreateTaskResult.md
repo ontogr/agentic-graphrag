@@ -5,7 +5,7 @@ sidebar_label: CreateTaskResult
 
 # `agrag.common.data_models.task.CreateTaskResult` \{#agrag-common-data_models-task-CreateTaskResult}
 
-Bases: <code>[WriteResult](WriteResult.md)</code>
+Bases: <code>[WriteResult](../write_result/WriteResult.md)</code>
 
 The outcome of creating or reusing a task.
 

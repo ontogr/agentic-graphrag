@@ -37,7 +37,9 @@ def _doc(*, key: str, text: str = "hello world") -> Document:
 def _chunk(document: Document, *, index: int = 0, text: str = "hello world") -> Chunk:
     return Chunk(
         id=uuid4(),
-        document_id=Document.node_id_for(document_key=document.resolved_document_key),
+        document_node_id=Document.node_id_for(
+            document_key=document.resolved_document_key
+        ),
         index=index,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),

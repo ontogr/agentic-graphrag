@@ -37,7 +37,9 @@ def build_embedder(value: str | Embedder, *, tracer: Tracer | None = None) -> Em
                 "pass it to the embedder's own constructor instead."
             )
         return value
-    return FastEmbedEmbedder(settings=EmbeddingSettings(model=value), tracer=tracer)
+    return FastEmbedEmbedder(
+        settings=EmbeddingSettings(model_name=value), tracer=tracer
+    )
 
 
 __all__ = [

@@ -110,13 +110,15 @@ class ExtractionResult(BaseModel):
     def _validate_relation_bounds(self) -> "ExtractionResult":
         """Reject relations whose endpoints index outside the entity list."""
         entity_count = len(self.entities)
-        for rel in self.relations:
-            if rel.source_index >= entity_count:
+        for relation in self.relations:
+            if relation.source_index >= entity_count:
                 raise ValueError(
-                    f"source_index {rel.source_index} >= entity count {entity_count}"
+                    f"source_index {relation.source_index} >= entity count "
+                    f"{entity_count}"
                 )
-            if rel.target_index >= entity_count:
+            if relation.target_index >= entity_count:
                 raise ValueError(
-                    f"target_index {rel.target_index} >= entity count {entity_count}"
+                    f"target_index {relation.target_index} >= entity count "
+                    f"{entity_count}"
                 )
         return self

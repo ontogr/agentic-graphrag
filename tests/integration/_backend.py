@@ -7,7 +7,7 @@ on other backends. Each test case has its own store.
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from opentelemetry.trace import Tracer
@@ -52,7 +52,7 @@ def build_test_store(*, tracer: Tracer | None = None) -> GraphStore:
 
 
 @asynccontextmanager
-async def isolated_test_store() -> AsyncIterator[tuple[GraphStore, dict[str, str]]]:
+async def isolated_test_store() -> AsyncGenerator[tuple[GraphStore, dict[str, str]]]:
     """Yield an unconnected store whose data no other test shares.
 
     The store and the variables that point a server subprocess at it come from

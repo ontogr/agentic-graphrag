@@ -69,7 +69,7 @@ def _paths(error: SchemaLoadError) -> list[str]:
 class TestSources:
     """load_schema reads every accepted source into a GraphSchema."""
 
-    def test_label_list(self):
+    def test_label_list_gives_label_only_types(self):
         """A label list gives label-only types with default name and version."""
         schema = load_schema(["Person", "Vendor"])
 
@@ -90,7 +90,7 @@ class TestSources:
 
         assert [r.label for r in schema.relations] == ["WORKS_FOR", "SELLS_TO"]
 
-    def test_dict(self):
+    def test_dict_source_keeps_name_and_stringifies_numeric_version(self):
         """A dict source keeps its name and turns a numeric version into text."""
         schema = load_schema(
             {
@@ -103,7 +103,7 @@ class TestSources:
 
         assert (schema.name, schema.version) == ("x", "7")
 
-    def test_json_text(self):
+    def test_parses_json_text_like_a_dict(self):
         """JSON text is parsed and loaded like a dict."""
         schema = load_schema(json.dumps({"entities": ["A"]}))
 
@@ -117,7 +117,7 @@ class TestSources:
         assert load_schema(path).name == "vendors"
         assert load_schema(str(path)).name == "vendors"
 
-    def test_yaml_file(self, tmp_path: Path):
+    def test_reads_hierarchy_version_and_relations_from_yaml_file(self, tmp_path: Path):
         """A YAML file reads hierarchy, version and relation strings."""
         path = tmp_path / "vendors.yaml"
         path.write_text(

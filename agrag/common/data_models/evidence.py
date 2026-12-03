@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from agrag.common.data_models.document_run import DocumentRunStatus
+from agrag.common.data_models.mcp_job import McpJobState
 from agrag.common.data_models.owner_readiness import OwnerReadinessState
 
 
@@ -220,10 +221,10 @@ class SourceStatus(BaseModel):
         document_key: Stable source key requested by the caller.
         state: Lifecycle state derived from committed rows and the latest job.
         content_hash: Hash of the committed current version, if any.
-        activation_seq: Sequence number of the latest committed activation.
+        activation_sequence: Sequence number of the latest committed activation.
         version_id: Version id on the current open ``HAS_PART`` edges.
         job_id: Id of the latest incomplete cutover job.
-        job_status: Lifecycle status of that job.
+        job_state: Lifecycle state of that job.
         lease_expires_at: Lease expiry timestamp rendered as text.
         job_age_seconds: Age of the latest incomplete job.
         job_error: Stored job error or expired-lease reason.
@@ -235,10 +236,10 @@ class SourceStatus(BaseModel):
     document_key: str
     state: SourceState
     content_hash: str | None = None
-    activation_seq: int | None = None
+    activation_sequence: int | None = None
     version_id: str | None = None
     job_id: str | None = None
-    job_status: str | None = None
+    job_state: McpJobState | None = None
     lease_expires_at: str | None = None
     job_age_seconds: float | None = None
     job_error: str | None = None
@@ -388,9 +389,9 @@ class FetchOutcome(BaseModel):
             innermost. For a span, the headings of the chunk where the range
             starts. Empty when there are none.
         content_hash: The full content hash of the version the text came from.
-        status_of_version: Whether that version is current, when text is
+        version_status: Whether that version is current, when text is
             returned.
-        observed_activation_seq: The document activation sequence observed in
+        observed_activation_sequence: The document activation sequence observed in
             the same read as the text, including for a superseded version.
         covered_range: The offsets of the returned text, when it is a text
             range. A partial range gives the covered part only.
@@ -411,8 +412,8 @@ class FetchOutcome(BaseModel):
     location: EvidenceLocation | None = None
     heading_path: list[str] = Field(default_factory=list)
     content_hash: str | None = None
-    status_of_version: VersionStatus | None = None
-    observed_activation_seq: int | None = None
+    version_status: VersionStatus | None = None
+    observed_activation_sequence: int | None = None
     covered_range: tuple[int, int] | None = None
     partial: bool = False
     detail: str | None = None
@@ -424,7 +425,7 @@ class FetchOutcome(BaseModel):
         if self.status is not FetchStatus.OK or self.partial:
             return None
         label = self.title or self.document_key or "Source"
-        if self.status_of_version is VersionStatus.SUPERSEDED:
+        if self.version_status is VersionStatus.SUPERSEDED:
             label += ", superseded version"
         return _source_reference(label, self.uri)
 
@@ -460,11 +461,11 @@ class CitationCheck(BaseModel):
     """The verdict for one cited evidence id.
 
     Attributes:
-        cited_id: The cited id, as given.
+        evidence_id: The cited evidence id, as given.
         verdict: The verdict for that id.
     """
 
-    cited_id: str
+    evidence_id: str
     verdict: CitationVerdict
 
 

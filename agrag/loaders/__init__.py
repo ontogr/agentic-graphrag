@@ -22,6 +22,7 @@ from agrag.loaders.types import ErrorPolicy, IngestResult, LoadStats, ReadOption
 
 
 registry = default_registry()
+"""The default public loader registry, built by ``default_registry()``."""
 
 
 __all__ = [

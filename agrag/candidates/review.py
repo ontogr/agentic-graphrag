@@ -31,11 +31,11 @@ from agrag.common.text import normalize_text
 from agrag.cypher.candidate_review import (
     alias_owners_query,
     approved_group_ids_query,
+    count_prunable_query,
     delete_prunable_query,
     entity_labels_query,
     list_candidates_query,
     load_candidates_query,
-    match_prunable_query,
     pending_group_candidates_query,
     relabel_candidate_records_query,
     relabel_candidates_query,
@@ -156,22 +156,22 @@ async def _resolve_group_rows(
     )
     blocked: dict[str, str] = {}
     for member in members:
-        result = resolved[member.id]
-        if isinstance(result, str):
-            blocked.setdefault(member_keys[member.id], result)
+        resolution = resolved[member.id]
+        if isinstance(resolution, str):
+            blocked.setdefault(member_keys[member.id], resolution)
     rows: list[dict[str, str | None]] = []
     skipped: dict[str, str] = {}
     for record in eligible:
-        result = resolved.get(record.id)
+        resolution = resolved.get(record.id)
         key = keys[record.id]
-        if result is None:
+        if resolution is None:
             skipped[str(record.id)] = "no longer pending"
         elif key in blocked:
             skipped[str(record.id)] = blocked[key]
-        elif isinstance(result, str):
-            skipped[str(record.id)] = result
+        elif isinstance(resolution, str):
+            skipped[str(record.id)] = resolution
         else:
-            rows.append(result)
+            rows.append(resolution)
     return rows, skipped
 
 
@@ -180,7 +180,7 @@ async def list_candidates(
     query: CandidateQuery | None = None,
     *,
     limit: int = 100,
-    skip: int = 0,
+    offset: int = 0,
     schema: GraphSchema | None = None,
     include_covered: bool = False,
     scope_ids: frozenset[str] | None = None,
@@ -195,7 +195,7 @@ async def list_candidates(
         graph_store: Store used to read candidate groups.
         query: Optional filters for kind, label, state, and sighting count.
         limit: Maximum number of groups to return.
-        skip: Number of groups to skip.
+        offset: Number of groups to skip before the page.
         schema: Schema used to identify already-covered candidates.
         include_covered: Whether to retain candidates covered by the schema.
         scope_ids: Document node ids whose evidence may be read. None allows
@@ -206,16 +206,16 @@ async def list_candidates(
         Matching candidate groups.
 
     Raises:
-        ValueError: If ``limit`` or ``skip`` is negative.
+        ValueError: If ``limit`` or ``offset`` is negative.
     """
-    if limit < 0 or skip < 0:
-        raise ValueError("limit and skip must not be negative.")
+    if limit < 0 or offset < 0:
+        raise ValueError("limit and offset must not be negative.")
     params: dict[str, object] = {
         **_filter_params(query or CandidateQuery()),
         "limit": (
             _UNBOUNDED_LIMIT if schema is not None and not include_covered else limit
         ),
-        "skip": 0 if schema is not None and not include_covered else skip,
+        "offset": 0 if schema is not None and not include_covered else offset,
     }
     if scope_ids is not None:
         params["scope_ids"] = sorted(scope_ids)
@@ -229,7 +229,7 @@ async def list_candidates(
     if schema is None or include_covered:
         return groups
     visible = [group for group in groups if not _is_covered(group, schema)]
-    return visible[skip : skip + limit]
+    return visible[offset : offset + limit]
 
 
 async def move_candidates(
@@ -390,7 +390,9 @@ async def relabel_candidates(
     if from_label == to_label:
         raise ValueError("from_label and to_label must differ")
 
-    async def work(transaction: GraphStoreTransaction) -> ReviewOutcome:
+    async def relabel_in_transaction(
+        transaction: GraphStoreTransaction,
+    ) -> ReviewOutcome:
         rows = await transaction.execute_read(
             relabel_candidate_records_query(),
             {"kind": kind, "from_label": from_label, "to_label": to_label},
@@ -401,9 +403,9 @@ async def relabel_candidates(
             record = CandidateRecord.model_validate(row["candidate"])
             records.append(record)
             stored_keys[record.id] = str(row["key"])
-        destinations: dict[str, set[str]] = {}
+        states_by_key: dict[str, set[str]] = {}
         for record in records:
-            destinations.setdefault(stored_keys[record.id], set()).add(record.state)
+            states_by_key.setdefault(stored_keys[record.id], set()).add(record.state)
 
         sources = [
             record
@@ -416,7 +418,7 @@ async def relabel_candidates(
         moving: dict[UUID, str] = {}
         for record in sources:
             new_key = record.model_copy(update={"label": to_label}).key
-            if destinations.get(new_key, set()) & {"approved", "rejected"}:
+            if states_by_key.get(new_key, set()) & {"approved", "rejected"}:
                 skipped[stored_keys[record.id]] = "destination is approved or rejected"
                 continue
             moving[record.id] = new_key
@@ -461,15 +463,15 @@ async def relabel_candidates(
             )
         return ReviewOutcome(changed=changed, skipped=skipped)
 
-    return await graph_store.run_in_transaction(work)
+    return await graph_store.run_in_transaction(relabel_in_transaction)
 
 
 async def prune_candidates(
     graph_store: GraphStore,
     *,
-    rejected: bool = False,
+    include_rejected: bool = False,
     pending_older_than_days: int | None = None,
-    pending_below_count: int | None = None,
+    below_count: int | None = None,
     apply: bool = False,
     now: datetime | None = None,
 ) -> PruneReport:
@@ -480,9 +482,9 @@ async def prune_candidates(
 
     Args:
         graph_store: Store containing candidate groups.
-        rejected: Include rejected groups.
+        include_rejected: Include rejected groups.
         pending_older_than_days: Include pending groups older than this many days.
-        pending_below_count: Include pending groups below this sighting count.
+        below_count: Include pending groups below this sighting count.
         apply: Whether to delete matching groups.
         now: Reference time, or the current UTC time when omitted.
 
@@ -493,26 +495,26 @@ async def prune_candidates(
         ValueError: If no criterion is set or a numeric threshold is below one.
     """
     if not (
-        rejected
+        include_rejected
         or pending_older_than_days is not None
-        or pending_below_count is not None
+        or below_count is not None
     ):
         raise ValueError("Give at least one prune criterion.")
     if pending_older_than_days is not None and pending_older_than_days < 1:
         raise ValueError("pending_older_than_days must be at least 1.")
-    if pending_below_count is not None and pending_below_count < 1:
-        raise ValueError("pending_below_count must be at least 1.")
+    if below_count is not None and below_count < 1:
+        raise ValueError("below_count must be at least 1.")
     current = now or datetime.now(UTC)
     params: dict[str, object] = {
-        "rejected": rejected,
+        "rejected": include_rejected,
         "older_than": (current - timedelta(days=pending_older_than_days))
         .astimezone(UTC)
         .isoformat()
         if pending_older_than_days is not None
         else None,
-        "below_count": pending_below_count,
+        "below_count": below_count,
     }
-    counted = await graph_store.execute_read(match_prunable_query(), params)
+    counted = await graph_store.execute_read(count_prunable_query(), params)
     matched = int(counted[0]["matched"]) if counted else 0
     if not apply or not matched:
         return PruneReport(matched=matched, deleted=0, applied=False)
@@ -525,7 +527,7 @@ async def approve_candidates(  # noqa: PLR0912
     graph_store: GraphStore,
     schema: GraphSchema,
     *,
-    ids: Sequence[UUID] | None = None,
+    candidate_ids: Sequence[UUID] | None = None,
     query: CandidateQuery | None = None,
     output: Path | None = None,
     overwrite: bool = False,
@@ -534,14 +536,14 @@ async def approve_candidates(  # noqa: PLR0912
 ) -> ApprovalResult:
     """Approve resolvable candidates and plan a deterministic schema patch.
 
-    Pass exactly one of ``ids`` or ``query``. Only pending candidates with
+    Pass exactly one of ``candidate_ids`` or ``query``. Only pending candidates with
     resolvable endpoints are approved. If any candidate changes state, a patch
     is built from the approved groups; ``output`` also writes it as JSON.
 
     Args:
         graph_store: Store containing candidates and endpoint entities.
         schema: Schema used to resolve endpoints and plan additions.
-        ids: Candidate ids to approve.
+        candidate_ids: Candidate ids to approve.
         query: Filters used to select candidate ids.
         output: Optional path for the patch JSON file.
         overwrite: Whether to replace an existing output file.
@@ -553,32 +555,32 @@ async def approve_candidates(  # noqa: PLR0912
         The output path is set only when the file was written.
 
     Raises:
-        ValueError: If both or neither of ``ids`` and ``query`` are supplied.
+        ValueError: If both or neither of ``candidate_ids`` and ``query`` are supplied.
         FileExistsError: If ``output`` exists and ``overwrite`` is false.
     """
-    if (ids is None) == (query is None):
-        raise ValueError("Pass exactly one of ids and query.")
-    if ids is None:
+    if (candidate_ids is None) == (query is None):
+        raise ValueError("Pass exactly one of candidate_ids and query.")
+    if candidate_ids is None:
         selected = await graph_store.execute_read(
             select_candidate_ids_query(), _filter_params(query or CandidateQuery())
         )
-        ids = [UUID(str(row["id"])) for row in selected]
-    if not ids:
+        candidate_ids = [UUID(str(row["id"])) for row in selected]
+    if not candidate_ids:
         return ApprovalResult(outcome=ReviewOutcome())
     if output is not None and output.exists() and not overwrite:
         raise FileExistsError(output)
     loaded = await graph_store.execute_read(
-        load_candidates_query(), {"ids": [str(value) for value in ids]}
+        load_candidates_query(), {"ids": [str(value) for value in candidate_ids]}
     )
-    records = {
+    records_by_id = {
         record.id: (record, str(row["stored_key"]))
         for row in loaded
         for record in [CandidateRecord.model_validate(row["candidate"])]
     }
     skipped: dict[str, str] = {}
     pending: list[CandidateRecord] = []
-    for candidate_id in ids:
-        loaded_record = records.get(candidate_id)
+    for candidate_id in candidate_ids:
+        loaded_record = records_by_id.get(candidate_id)
         if loaded_record is None:
             skipped[str(candidate_id)] = "not found"
         elif loaded_record[0].state != "pending":
@@ -604,7 +606,7 @@ async def approve_candidates(  # noqa: PLR0912
         graph_store,
         schema,
         eligible,
-        keys={record.id: records[record.id][1] for record in eligible},
+        keys={record.id: records_by_id[record.id][1] for record in eligible},
     )
     skipped.update(group_skipped)
     moved = await move_candidates(graph_store, rows, to_state="approved", now=now)
@@ -676,11 +678,11 @@ async def _resolve_endpoints(  # noqa: PLR0912
         else []
     )
     labels = {str(row["id"]): list(row["labels"]) for row in labels_rows}
-    result: dict[UUID, dict[str, str | None] | str] = {}
+    resolved: dict[UUID, dict[str, str | None] | str] = {}
     for record in records:
         row: dict[str, str | None] = {"key": keys[record.id]}
         if record.kind == "entity":
-            result[record.id] = row
+            resolved[record.id] = row
             continue
         reason: str | None = None
         sides = [("source", record.source_entity_id, record.source_text)]
@@ -709,5 +711,5 @@ async def _resolve_endpoints(  # noqa: PLR0912
             if reason:
                 break
             row[f"{side}_entity_id"] = owner
-        result[record.id] = reason or row
-    return result
+        resolved[record.id] = reason or row
+    return resolved

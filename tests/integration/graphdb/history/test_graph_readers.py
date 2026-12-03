@@ -44,9 +44,10 @@ async def _hidden_source(
         "choice",
         "the harbor log was read",
         "It was read in the source task.",
-        supports=[EventSupportInput(task_name="source", seq=1)],
+        supports=[EventSupportInput(task_name="source", sequence=1)],
     )
-    assert source.decision is not None
+    if source.decision is None:
+        pytest.fail("Expected source.decision to be present")
     return history, decisions, str(source.decision.id)
 
 
@@ -77,7 +78,8 @@ class TestGraphReaders:
             store, project_id=project, agent_id="agent", scope=frozenset({"*"})
         )
         created = await wide.create_task("scoped", "Read a document")
-        assert created.task is not None
+        if created.task is None:
+            pytest.fail("Expected created.task to be present")
 
         event = await wide.record_event(
             "scoped",
@@ -85,11 +87,12 @@ class TestGraphReaders:
             payload="read the harbor log",
             read_document_keys=[documents.harbor],
         )
-        assert event.event is not None
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
 
         assert (await narrow.get_task("scoped")).found is False
         assert (await narrow.list_events("scoped")).found is False
-        assert (await narrow.fetch_event("scoped", event.event.seq)).found is False
+        assert (await narrow.fetch_event("scoped", event.event.sequence)).found is False
         assert (await narrow.list_steps("scoped", StepState.NOT_STARTED)).steps == []
         assert (await star.get_task("scoped")).found is True
 
@@ -110,7 +113,7 @@ class TestGraphReaders:
             agent_id="agent",
             scope=frozenset({documents.keep}),
         )
-        recorded = []
+        decision_ids = []
         for task, conclusion in (
             ("harbor-one", "the harbor closes"),
             ("harbor-two", "the harbor stays open"),
@@ -127,29 +130,30 @@ class TestGraphReaders:
                 "harbor",
                 conclusion,
                 "From the harbor log.",
-                supports=[EventSupportInput(task_name=task, seq=1)],
+                supports=[EventSupportInput(task_name=task, sequence=1)],
             )
-            assert result.decision is not None
-            recorded.append(result.decision.id)
+            if result.decision is None:
+                pytest.fail("Expected result.decision to be present")
+            decision_ids.append(result.decision.id)
         await store.execute_write(
             "MATCH (d:Decision {id: $id}) SET d.review_state = 'needs_review'",
-            {"id": str(recorded[0])},
+            {"id": str(decision_ids[0])},
         )
         await await_indexes(store)
 
         assert (await wide_decisions.list_decisions("harbor-one")).found is True
         assert await wide_decisions.search_decisions("harbor")
         assert (await wide_decisions.list_conflicts()).groups
-        assert (await wide_decisions.list_decisions_for_review()).count == 1
-        assert (await wide_decisions.list_support_history(recorded[0])).supports
+        assert (await wide_decisions.list_decisions_for_review()).decision_count == 1
+        assert (await wide_decisions.list_support_history(decision_ids[0])).supports
 
-        assert (await narrow.get_decision(recorded[0])).found is False
+        assert (await narrow.get_decision(decision_ids[0])).found is False
         assert (await narrow.list_decisions("harbor-one")).found is False
         assert await narrow.search_decisions("harbor") == []
         assert (await narrow.list_conflicts()).groups == []
         review = await narrow.list_decisions_for_review()
-        assert (review.decisions, review.count) == ([], 0)
-        assert (await narrow.list_support_history(recorded[0])).supports == []
+        assert (review.decisions, review.decision_count) == ([], 0)
+        assert (await narrow.list_support_history(decision_ids[0])).supports == []
 
     async def test_narrow_scope_refuses_hidden_supports(
         self, store: GraphStore, project: str, documents
@@ -168,13 +172,13 @@ class TestGraphReaders:
 
         for support in (
             DecisionSupportInput(decision_id=source_id),
-            EventSupportInput(task_name="source", seq=1),
+            EventSupportInput(task_name="source", sequence=1),
         ):
             step = await narrow.set_step(
                 "citing",
                 "step",
                 StepState.COMPLETED,
-                result_event_seq=1,
+                result_event_sequence=1,
                 result_basis=StepResultBasis.SUPPORTED,
                 supports=[support],
             )
@@ -184,7 +188,7 @@ class TestGraphReaders:
             "choice",
             "the source stands",
             "It cites hidden work.",
-            supports=[EventSupportInput(task_name="source", seq=1)],
+            supports=[EventSupportInput(task_name="source", sequence=1)],
         )
 
         assert refused.error is WriteErrorCode.SUPPORT_EVENT_NOT_FOUND
@@ -200,7 +204,7 @@ class TestGraphReaders:
         support = (
             DecisionSupportInput(decision_id=source_id)
             if kind == "decision"
-            else EventSupportInput(task_name="source", seq=1)
+            else EventSupportInput(task_name="source", sequence=1)
         )
         await history.create_task("citing", "Cite the source")
         await history.record_event("citing", EventKind.MESSAGE, payload="a result")
@@ -209,7 +213,7 @@ class TestGraphReaders:
             "citing",
             "step",
             StepState.COMPLETED,
-            result_event_seq=1,
+            result_event_sequence=1,
             result_basis=StepResultBasis.SUPPORTED,
             supports=[support],
         )
@@ -246,7 +250,7 @@ class TestGraphReaders:
             retrieval_settings=RetrievalSettings(),
         )
         arguments = (
-            {"task_name": "source", "seq": 1}
+            {"task_name": "source", "sequence": 1}
             if tool == "fetch_event"
             else {"task_name": "source"}
             if tool == "list_events"
@@ -278,7 +282,7 @@ class TestGraphReaders:
         )
         await history.create_task("citing", "Cite old work")
         await history.record_event("citing", EventKind.MESSAGE, payload="a result")
-        support = EventSupportInput(task_name="source", seq=1)
+        support = EventSupportInput(task_name="source", sequence=1)
 
         if write == "decision":
             recorded = await decisions.record_decision(
@@ -290,7 +294,7 @@ class TestGraphReaders:
                 "citing",
                 "step",
                 StepState.COMPLETED,
-                result_event_seq=1,
+                result_event_sequence=1,
                 result_basis=StepResultBasis.SUPPORTED,
                 supports=[support],
             )
@@ -338,9 +342,10 @@ class TestGraphReaders:
             "choice",
             "the harbor log was read",
             "It was read in the source task.",
-            supports=[EventSupportInput(task_name="source", seq=1)],
+            supports=[EventSupportInput(task_name="source", sequence=1)],
         )
-        assert source.decision is not None
+        if source.decision is None:
+            pytest.fail("Expected source.decision to be present")
 
         await wide.create_task("citing", "Cite the source decision")
         citing = await decisions.record_decision(
@@ -350,7 +355,8 @@ class TestGraphReaders:
             "It cites the source task.",
             supports=[DecisionSupportInput(decision_id=str(source.decision.id))],
         )
-        assert citing.decision is not None
+        if citing.decision is None:
+            pytest.fail("Expected citing.decision to be present")
 
         assert (await narrow.get_decision(citing.decision.id)).found is False
 
@@ -360,7 +366,8 @@ class TestGraphReaders:
         """A task written without a document list is hidden under a narrow scope."""
         history = ConversationHistory(store, project_id=project, agent_id="agent")
         created = await history.create_task("legacy", "No document list")
-        assert created.task is not None
+        if created.task is None:
+            pytest.fail("Expected created.task to be present")
         await store.execute_write(
             "MATCH (t:Task {_agrag_history_record: true, id: $task_id}) "
             "REMOVE t.read_document_keys",
@@ -388,11 +395,17 @@ class TestGraphReaders:
             "graph facts", EventKind.MESSAGE, payload="hello"
         )
         step = await history.set_step(
-            "graph facts", "one step", StepState.COMPLETED, result_event_seq=1
+            "graph facts",
+            "one step",
+            StepState.COMPLETED,
+            result_event_sequence=1,
         )
-        assert task.task is not None
-        assert event.event is not None
-        assert step.step is not None
+        if task.task is None:
+            pytest.fail("Expected task.task to be present")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
+        if step.step is None:
+            pytest.fail("Expected step.step to be present")
         seeds = [str(task.task.id), str(event.event.id), str(step.step.id)]
 
         traversal, traversal_params = bfs_expand_query(depth=3, limit=50)
@@ -420,12 +433,13 @@ class TestGraphReaders:
         suffix = uuid4().hex[:8]
         history = ConversationHistory(store, project_id=project, agent_id="agent")
         task_write = await history.create_task("coexist", "Check generic labels")
-        assert task_write.task is not None
+        if task_write.task is None:
+            pytest.fail("Expected task_write.task to be present")
         event_entity = Entity(
             id=uuid4(),
             label="Event",
             name=f"knowledge event {suffix}",
-            properties={"task_id": str(task_write.task.id), "seq": 1},
+            properties={"task_id": str(task_write.task.id), "sequence": 1},
         )
         decision_entity = Entity(
             id=uuid4(),
@@ -445,12 +459,13 @@ class TestGraphReaders:
             event_write = await history.record_event(
                 "coexist",
                 EventKind.TOOL_RESULT,
-                name=f"knowledge event {suffix}",
+                tool_name=f"knowledge event {suffix}",
                 payload=f"history event {suffix}",
             )
-            assert event_write.event is not None
+            if event_write.event is None:
+                pytest.fail("Expected event_write.event to be present")
             assert event_entity.properties["task_id"] == str(event_write.event.task_id)
-            assert event_entity.properties["seq"] == event_write.event.seq
+            assert event_entity.properties["sequence"] == event_write.event.sequence
 
             decisions = DecisionTraces(store, project_id=project, agent_id="agent")
             decision_write = await decisions.record_decision(
@@ -459,10 +474,13 @@ class TestGraphReaders:
                 f"coexistence decision {suffix}",
                 f"history rationale {suffix}",
                 supports=[
-                    EventSupportInput(task_name="coexist", seq=event_write.event.seq)
+                    EventSupportInput(
+                        task_name="coexist", sequence=event_write.event.sequence
+                    )
                 ],
             )
-            assert decision_write.decision is not None
+            if decision_write.decision is None:
+                pytest.fail("Expected decision_write.decision to be present")
             await store.upsert_nodes("Decision", [decision_entity.to_node_record()])
 
             chunk_rows = await store.execute_read(

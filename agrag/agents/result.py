@@ -9,7 +9,7 @@ class AgentTaskRef(TypedDict):
     """The task identity and latest persisted event sequence."""
 
     name: str
-    last_event_seq: int
+    last_event_sequence: int
 
 
 class AgentRunResult(TypedDict):

@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -120,7 +120,7 @@ def prepare_embedding_model(
         ``ready`` once a verified snapshot is published, or ``failed`` with the
         cause of the last attempt after 3 attempts in total.
     """
-    if settings.model != GRANITE_MODEL:
+    if settings.model_name != GRANITE_MODEL:
         return ModelReadiness(state="ready")
     try:
         _ensure_snapshot(
@@ -150,7 +150,7 @@ def embedding_model_state(
         cause of the last failed preparation when a failure is recorded.
         Models without a managed artifact are always ``ready``.
     """
-    if settings.model != GRANITE_MODEL:
+    if settings.model_name != GRANITE_MODEL:
         return ModelReadiness(state="ready")
     if _is_valid_snapshot(_snapshot_dir(settings, artifact), artifact):
         return ModelReadiness(state="ready")
@@ -178,8 +178,8 @@ def embedding_model_snapshot(settings: EmbeddingSettings) -> Path:
         ModelPreparationError: All 3 attempts in total failed, or the model has
             no managed artifact.
     """
-    if settings.model != GRANITE_MODEL:
-        raise ModelPreparationError(f"no managed download for {settings.model}")
+    if settings.model_name != GRANITE_MODEL:
+        raise ModelPreparationError(f"no managed download for {settings.model_name}")
     return _ensure_snapshot(
         settings,
         artifact=GRANITE_ARTIFACT,
@@ -332,7 +332,7 @@ def _download_from_hub(artifact: ModelArtifact, destination: Path) -> None:
 
 
 @contextmanager
-def _exclusive_lock(lock_path: Path) -> Iterator[None]:
+def _exclusive_lock(lock_path: Path) -> Generator[None]:
     """Hold an exclusive OS lock on ``lock_path`` until the block exits."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:

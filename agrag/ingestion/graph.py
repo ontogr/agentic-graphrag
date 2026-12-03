@@ -146,7 +146,7 @@ from agrag.ingestion.extract import (
     load_extraction_llm_settings,
     validate_extraction,
 )
-from agrag.ingestion.match_blocks import allow_match as allow_pair_match
+from agrag.ingestion.match_blocks import lift_keep_apart
 from agrag.ingestion.reports import (
     AddResult,
     ApplyReport,
@@ -157,7 +157,7 @@ from agrag.ingestion.reports import (
     ReevaluationReport,
     UpdateResult,
 )
-from agrag.ingestion.resolve import SYSTEM_RELATION_TYPES
+from agrag.ingestion.resolve import BUILTIN_RELATION_TYPES
 from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
     MAX_LLM_PAIRS,
@@ -198,7 +198,7 @@ logger = logging.getLogger(__name__)
 
 _MSG_LLM_MISSING = (
     "Extraction mode needs an LLM, and none is configured. Set "
-    "EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_ID, or pass llm_extractor=."
+    "EXTRACTION_LLM_CLIENTS, LLM_BASE_URL and LLM_MODEL_NAME, or pass llm_extractor=."
 )
 _MSG_EXTRACTOR_IN_LLM_MODE = (
     'extractor= cannot be used with extraction mode "llm", which does not run '
@@ -607,15 +607,15 @@ class Graph:
         max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
         replace_schema: bool = False,
-        expect_absent: bool = False,
-        expect_fingerprint: str | None = None,
+        require_no_stored_schema: bool = False,
+        expected_fingerprint: str | None = None,
         close_stores_on_error: bool = True,
     ) -> "Graph":
         """Open a graph, connecting and fully provisioning graph_store.
 
         Provisioning order: connect, then register every label/relation type
         this graph will ever write (schema's own labels/types plus the fixed
-        system names CHUNK_LABEL/SYSTEM_RELATION_TYPES), then
+        system names CHUNK_LABEL/BUILTIN_RELATION_TYPES), then
         setup_constraints(), then setup_indexes(), then vector and full-text
         indexes for every schema entity label, then the full-text index on chunk
         text. A brand-new database is fully ready,
@@ -664,10 +664,10 @@ class Graph:
                 resolution call. Concurrent operations have separate limits.
             replace_schema: Accept changes that remove or tighten the stored
                 schema. False raises ``SchemaChangeError`` for such changes.
-            expect_absent: Require that no schema is stored, both when the open
-                starts and when it publishes. True makes a first-only
-                publication fail if another writer published a schema first.
-            expect_fingerprint: The fingerprint of the stored schema that the
+            require_no_stored_schema: Require that no schema is stored both
+                when the open starts and when it publishes. True makes a
+                first-only publication fail if another writer published first.
+            expected_fingerprint: The fingerprint of the stored schema that the
                 caller approved. The open fails when the store holds another
                 schema, and publication commits only while the store still holds
                 this one. None uses the schema the open observes.
@@ -690,9 +690,9 @@ class Graph:
                 produces.
             VectorPlacementError: The graph records a different embedding model
                 or probe, or holds content with no placement record.
-            StaleSchemaError: ``expect_absent`` is true but a schema is stored, or
-                the stored schema is not ``expect_fingerprint`` when the open
-                starts or when it publishes.
+            StaleSchemaError: ``require_no_stored_schema`` is true but a schema
+                is stored, or the stored schema is not
+                ``expected_fingerprint`` when the open starts or publishes.
             Exception: Whatever connect(), registration, constraint/index
                 setup, or vector-index provisioning raises. The stores are
                 closed first unless ``close_stores_on_error`` is false.
@@ -731,17 +731,19 @@ class Graph:
                 stored_fingerprint = (
                     stored_schema_fingerprint(stored) if stored is not None else None
                 )
-                if expect_absent and stored is not None:
+                if require_no_stored_schema and stored is not None:
                     raise StaleSchemaError(expected=None, current=stored_fingerprint)
                 if (
-                    expect_fingerprint is not None
-                    and stored_fingerprint != expect_fingerprint
+                    expected_fingerprint is not None
+                    and stored_fingerprint != expected_fingerprint
                 ):
                     raise StaleSchemaError(
-                        expected=expect_fingerprint, current=stored_fingerprint
+                        expected=expected_fingerprint, current=stored_fingerprint
                     )
                 expected_fingerprint = (
-                    NO_SCHEMA_FINGERPRINT if expect_absent else stored_fingerprint
+                    NO_SCHEMA_FINGERPRINT
+                    if require_no_stored_schema
+                    else stored_fingerprint
                 )
                 if stored is not None and not replace_schema:
                     changes = schema_changes(stored, schema)
@@ -779,7 +781,7 @@ class Graph:
                     ]
                 )
                 await graph_store.register_relation_types(
-                    [*relation_types, *SYSTEM_RELATION_TYPES]
+                    [*relation_types, *BUILTIN_RELATION_TYPES]
                 )
                 await graph_store.setup_constraints()
                 await graph_store.setup_indexes()
@@ -793,7 +795,7 @@ class Graph:
                     distance=distance,
                     embedding_model=embedder.model,
                     probe_vector=probe_vector,
-                    write=False,
+                    record_placement_if_missing=False,
                 )
                 if vector_store is not None:
                     await vector_store.initialize()
@@ -831,7 +833,7 @@ class Graph:
                     distance=distance,
                     embedding_model=embedder.model,
                     probe_vector=probe_vector,
-                    write=True,
+                    record_placement_if_missing=True,
                 )
                 await _await_indexes_online(graph_store)
                 await write_stored_schema(
@@ -908,8 +910,11 @@ class Graph:
         return self._llm_extractor
 
     @property
-    def llm_model_name(self) -> str | None:
-        """The model name of the LLM slot, or None when it is unset."""
+    def llm_identity(self) -> str | None:
+        """Comma-joined client models, or the extractor class name, or None.
+
+        None when the LLM slot is unset.
+        """
         slot = self._llm_extractor
         if slot is None:
             return None
@@ -919,7 +924,7 @@ class Graph:
 
     async def add(  # noqa: PLR0912,PLR0915,PLR0913
         self,
-        source: SourcesType | None = None,
+        sources: SourcesType | None = None,
         *,
         text: str | None = None,
         documents: Sequence[Document] | None = None,
@@ -931,7 +936,7 @@ class Graph:
     ) -> AddResult:
         """Add content to the graph.
 
-        Give exactly one of ``source``, ``text``, and ``documents``.
+        Give exactly one of ``sources``, ``text``, and ``documents``.
 
         A key that already has a current version is handled as ``update``
         handles it. Content that matches the stored version is skipped and
@@ -960,11 +965,11 @@ class Graph:
         ``AddResult.storage.failures``.
 
         Args:
-            source: A file path, a directory, a glob, or a list of these.
+            sources: A file path, a directory, a glob, or a list of these.
             text: Raw text to add as one document.
             documents: Already-built documents to add directly.
             loader: A loader to use instead of the registry default. It requires
-                a single-file ``source``. A directory, glob, or list of sources
+                a single-file ``sources``. A directory, glob, or list of sources
                 raises an error.
             error_policy: The action to take on a per-source error.
             on_progress: A callback the call runs after each batch and once more
@@ -1000,9 +1005,9 @@ class Graph:
                 is set.
 
         Raises:
-            ValueError: The call got zero, or more than one, of ``source``, ``text``,
+            ValueError: The call got zero, or more than one, of ``sources``, ``text``,
                 and ``documents``. Also raised when ``loader`` is set without
-                ``source``, or with a source that can match more than one file.
+                ``sources``, or with a source that can match more than one file.
             UnsupportedFormatError: No loader is registered for a source's format.
             MissingExtraError: A loader is registered for a source's format, but its
                 package extra is not installed. This error follows ``error_policy``
@@ -1017,7 +1022,7 @@ class Graph:
         """
         await self._require_current_schema()
         result = await add_documents(
-            source,
+            sources,
             text=text,
             documents=documents,
             loader=loader,
@@ -1053,7 +1058,7 @@ class Graph:
         document_key: str,
         *,
         text: str | None = None,
-        source: SourcesType | None = None,
+        sources: SourcesType | None = None,
         document: Document | None = None,
         loader: Loader | None = None,
         error_policy: ErrorPolicy = ErrorPolicy.RAISE,
@@ -1108,14 +1113,14 @@ class Graph:
 
         Args:
             document_key: The stable key of the document to replace.
-            text: Replacement text. Give exactly one of ``text``, ``source``, and
+            text: Replacement text. Give exactly one of ``text``, ``sources``, and
                 ``document``.
-            source: A single-file source, glob, or path list resolving to
+            sources: A single-file source, glob, or path list resolving to
                 exactly one document.
             document: An already-built replacement Document. It skips loading and
                 normalization, so its text and ``content_hash`` are used as given.
                 Its ``resolved_document_key`` must equal ``document_key``.
-            loader: A loader override for a single-file ``source``.
+            loader: A loader override for a single-file ``sources``.
             error_policy: RAISE propagates a stage failure. Any other
                 policy records it and continues. A same-name conflict that
                 outlasts the wait is recorded under the same rule. Candidate
@@ -1137,7 +1142,7 @@ class Graph:
                 ``parts_closed=0``.
 
         Raises:
-            ValueError: Other than exactly one of ``text``, ``source``, and
+            ValueError: Other than exactly one of ``text``, ``sources``, and
                 ``document`` is given, a loader override targets multiple sources, a
                 source resolves to any number of documents other than one, or the
                 ``document`` key differs from ``document_key``.
@@ -1157,7 +1162,7 @@ class Graph:
         result = await update_document(
             document_key,
             text=text,
-            source=source,
+            sources=sources,
             document=document,
             loader=loader,
             error_policy=error_policy,
@@ -1274,7 +1279,7 @@ class Graph:
         return await update_document(
             document.resolved_document_key,
             text=None,
-            source=None,
+            sources=None,
             document=document,
             loader=None,
             error_policy=ErrorPolicy.RAISE,
@@ -1426,7 +1431,7 @@ class Graph:
             self._schema,
             self.extraction_settings,
             effective_mode=self.effective_mode,
-            llm_model=None if client else self.llm_model_name,
+            llm_model=None if client else self.llm_identity,
             prompt_id=(CLIENT_EXTRACTION_PROMPT_ID if client else EXTRACTION_PROMPT_ID),
             llm_output=llm_output,
         )
@@ -1469,7 +1474,7 @@ class Graph:
     async def deactivate_match(self, match_id: UUID) -> list[ResolvedEntity]:
         """Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
-        The pair stays apart until :meth:`allow_match` lifts its block.
+        The pair stays apart until :meth:`lift_keep_apart` lifts its block.
 
         Raises:
             ValueError: The match does not exist or an in-flight job has not
@@ -1486,7 +1491,7 @@ class Graph:
             llm_enabled=self._llm_enabled,
         )
 
-    async def allow_match(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
+    async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
 
         Nothing is rebuilt here. The pair can match again in a later add,
@@ -1496,42 +1501,44 @@ class Graph:
             entity_a_id: One endpoint of the pair.
             entity_b_id: The other endpoint.
         """
-        await allow_pair_match(self._graph_store, entity_a_id, entity_b_id)
+        await lift_keep_apart(self._graph_store, entity_a_id, entity_b_id)
 
     async def list_matches(
         self,
         *,
         entity_id: UUID | None = None,
         limit: int = 100,
-        after: tuple[str, str] | None = None,
+        after_key: tuple[str, str] | None = None,
     ) -> list[MatchRecord]:
         """Return committed match records in decided-time order.
 
         Args:
             entity_id: When set, only matches touching this entity are read.
             limit: Maximum rows, between 1 and 500. Defaults to 100.
-            after: Keyset cursor ``(decided_at, id)`` from a previous page.
+            after_key: Keyset cursor ``(decided_at, id)`` from a previous page.
 
         Returns:
             The match records, in ascending decided-time and id order.
         """
         return await list_matches(
-            self._graph_store, entity_id=entity_id, limit=limit, after=after
+            self._graph_store, entity_id=entity_id, limit=limit, after_key=after_key
         )
 
     async def list_match_blocks(
-        self, *, limit: int = 100, after: tuple[str, str] | None = None
+        self, *, limit: int = 100, after_key: tuple[str, str] | None = None
     ) -> list[MatchBlock]:
         """Return committed keep apart blocks in creation-time order.
 
         Args:
             limit: Maximum rows, between 1 and 500. Defaults to 100.
-            after: Keyset cursor ``(created_at, id)`` from a previous page.
+            after_key: Keyset cursor ``(created_at, id)`` from a previous page.
 
         Returns:
             The keep apart blocks, in ascending creation-time and id order.
         """
-        return await list_match_blocks(self._graph_store, limit=limit, after=after)
+        return await list_match_blocks(
+            self._graph_store, limit=limit, after_key=after_key
+        )
 
     async def consolidate(self, *, apply: bool = False) -> ConsolidationReport:
         """Run non-destructive resolution against every persisted raw entity.
@@ -1908,7 +1915,7 @@ class Graph:
             chunk = Chunk.from_node(
                 {
                     "id": str(row["chunk_id"]),
-                    "document_id": str(row["document_id"]),
+                    "document_node_id": str(row["document_node_id"]),
                     "content_hash": str(row["content_hash"]),
                     "text": row["text"],
                     "provenance": row["provenance"],
@@ -2022,8 +2029,10 @@ class Graph:
         """
         if chunk.id is None:
             raise ValueError("a pending chunk must have an id")
-        local = row.get("local_result")
-        primary = stored_local_result(local if isinstance(local, str) else None)
+        local_result = row.get("local_result")
+        primary = stored_local_result(
+            local_result if isinstance(local_result, str) else None
+        )
         escalated = convert_reply(reply, chunk, self._schema)
         if primary is not None and accept_escalated(primary, escalated):
             merged = validate_extraction(
@@ -2042,7 +2051,7 @@ class Graph:
             rank_score=(
                 float(rank_score) if isinstance(rank_score, (int, float)) else None
             ),
-            local_result=local if isinstance(local, str) else None,
+            local_result=local_result if isinstance(local_result, str) else None,
             client_result=json.dumps(result.output, sort_keys=True),
             client_model=str(result.output.get("client_model") or "client"),
             client_prompt=CLIENT_EXTRACTION_PROMPT_ID,
@@ -2067,7 +2076,7 @@ class Graph:
                 raise _ResultNotAppliedError(refusal)
             if current is not None and current["llm_state"] == "applied":
                 raise _ResultNotAppliedError(None)
-            batch = await ingest_chunks(
+            batch_result = await ingest_chunks(
                 [chunk],
                 [],
                 list(merged.entities),
@@ -2089,7 +2098,7 @@ class Graph:
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )
-            return batch.add_result
+            return batch_result.add_result
 
         await run_cutover_job(
             verb="update",

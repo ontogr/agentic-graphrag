@@ -39,7 +39,7 @@ from tests.integration._backend import build_test_store
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 
 
-class _MockEmbedder(Embedder):
+class _FixedVectorEmbedder(Embedder):
     """Embedder that returns a fixed vector."""
 
     model = "fake"
@@ -70,8 +70,8 @@ class _MarkerExtractor(Extractor):
         if "FAILURE_MARKER" in chunk.text:
             raise RuntimeError("fake extraction boom")
         if "MERIDIAN_MARKER" in chunk.text:
-            base = f"Meridian Health Group {self._suffix}"
-            names = [base, base, f"{base}s"]
+            organization = f"Meridian Health Group {self._suffix}"
+            names = [organization, organization, f"{organization}s"]
             return ExtractionResult(
                 entities=[
                     ExtractedEntity(
@@ -173,14 +173,14 @@ class TestAddSpanTracing:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
+            embedder=_FixedVectorEmbedder(),
             extractor=_MarkerExtractor(suffix),
             extraction_settings=ExtractionSettings(mode="gliner"),
             tracer=provider.get_tracer("agrag-test"),
         )
         try:
             exporter.clear()
-            result = await graph.add(source=run, error_policy=ErrorPolicy.SKIP)
+            result = await graph.add(sources=run, error_policy=ErrorPolicy.SKIP)
             spans = list(exporter.get_finished_spans())
             by_name: dict[str, list[ReadableSpan]] = {}
             for span in spans:
@@ -247,12 +247,12 @@ class TestAddSpanTracing:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
+            embedder=_FixedVectorEmbedder(),
             extractor=_MarkerExtractor(suffix),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
-            result = await graph.add(source=run, error_policy=ErrorPolicy.SKIP)
+            result = await graph.add(sources=run, error_policy=ErrorPolicy.SKIP)
             (failure,) = result.extraction.failures
             assert failure.trace_id is None
         finally:

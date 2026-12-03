@@ -6,6 +6,7 @@ import signal
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -48,7 +49,7 @@ async def _interrupt_update(document_key: str) -> None:
             )
             os.kill(os.getpid(), signal.SIGKILL)
 
-        cutover.clear_job_tags = interrupt_tag_clear
+        interrupt = patch.object(cutover, "clear_job_tags", interrupt_tag_clear)
     else:
         apply_commit_steps = cutover.apply_commit_steps
 
@@ -58,9 +59,10 @@ async def _interrupt_update(document_key: str) -> None:
             os.kill(os.getpid(), signal.SIGKILL)
             raise RuntimeError("SIGKILL returned")
 
-        cutover.apply_commit_steps = interrupt_commit
+        interrupt = patch.object(cutover, "apply_commit_steps", interrupt_commit)
 
-    await graph.update(document_key, text=_REVISED)
+    with interrupt:
+        await graph.update(document_key, text=_REVISED)
     raise RuntimeError("The update returned without reaching the crash point")
 
 
@@ -105,12 +107,12 @@ class TestCutoverCommitCrash:
 
             jobs = await store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "RETURN job.id AS id, job.status AS status, "
+                "RETURN job.id AS id, job.state AS state, "
                 "coalesce(job.commit_started, false) AS commit_started",
                 {"document_key": document_key},
             )
             assert len(jobs) == 1
-            assert jobs[0]["status"] == "pending"
+            assert jobs[0]["state"] == "pending"
             assert jobs[0]["commit_started"] is (backend == "falkordb")
             job_id = str(jobs[0]["id"])
             assert (await _tagged_rows(store, job_id))[1] > 0

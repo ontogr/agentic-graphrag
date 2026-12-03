@@ -12,7 +12,7 @@ Agentic GraphRAG records operations as OpenTelemetry traces when you provide a t
 
 ## Why it exists
 
-A GraphRAG run has many steps. When an answer is wrong or slow, the trace shows which of loading, chunking, extraction, resolution, storage, search, or the LLM call spent the time. Each span records the step's duration and the inputs and outputs it received and returned. `Graph.add` opens an `agrag.ingestion.add` span that holds `agrag.ingestion.chunk_document` and `agrag.extraction.extract_chunk`, plus `agrag.ingestion.load_document` for `source=` input. The [trace spans reference](../reference/trace-spans.mdx) lists every span name.
+A GraphRAG run has many steps. When an answer is wrong or slow, the trace shows which of loading, chunking, extraction, resolution, storage, search, or the LLM call spent the time. Each span records the step's duration and the inputs and outputs it received and returned. `Graph.add` opens an `agrag.ingestion.add` span that holds `agrag.ingestion.chunk_document` and `agrag.extraction.extract_chunk`, plus `agrag.ingestion.load_document` for `sources=` input. The [trace spans reference](../reference/trace-spans.mdx) lists every span name.
 
 OpenTelemetry is a vendor-neutral standard. Any tool that reads it can show an Agentic GraphRAG trace.
 
@@ -20,7 +20,7 @@ OpenTelemetry is a vendor-neutral standard. Any tool that reads it can show an A
 
 <Diagram folder="docs" name="observability" alt="The add span holds load document, chunk document, extract chunk, and cutover job. Extract chunk holds the GLiNER or BAML extraction. The cutover job holds ingest chunks and rebuild components. Ingest chunks holds resolve tiers, merge group, and storage writes." />
 
-*The main spans of one `add` call. `load document` appears only for `source=` input. Store and embedding spans nest below the step that calls them.*
+*The main spans of one `add` call. `load document` appears only for `sources=` input. Store and embedding spans nest below the step that calls them.*
 
 1. You create a tracer with the OpenTelemetry SDK. You choose where the spans go: memory, a file, or an OTLP endpoint.
 2. You pass the tracer to `Graph.open`. You also pass it to the stores and embedders you want traced. Use one tracer for all of them so their spans nest.

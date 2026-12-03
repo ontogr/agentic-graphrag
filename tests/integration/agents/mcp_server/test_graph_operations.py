@@ -189,14 +189,14 @@ class TestMcpGraphOperations:
             )
             repaired = await run_job(client, "repair_vectors", {})
             _, applied = await confirm(client, "prune_vectors", {})
-            pruned = await finish_job(client, applied["id"])
+            pruned = await finish_job(client, applied["job_id"])
 
         assert repaired["state"] == "done"
         assert VectorKind.CHUNK.value in repaired["result"]["kinds"]
         assert pruned["state"] == "done"
         assert VectorKind.CHUNK.value in pruned["result"]["kinds"]
 
-    async def test_deactivate_match_and_allow_match_require_a_token(
+    async def test_deactivate_match_and_lift_keep_apart_require_a_token(
         self, seeded_store: GraphStore
     ) -> None:
         """A match stays active until approval, and the block lifts after approval."""
@@ -205,7 +205,7 @@ class TestMcpGraphOperations:
             preview, applied = await confirm(
                 client, "deactivate_match", {"match_id": match_id}
             )
-            job = await finish_job(client, applied["id"])
+            job = await finish_job(client, applied["job_id"])
             rows = await seeded_store.execute_read(
                 list_matches_query(),
                 {
@@ -224,10 +224,10 @@ class TestMcpGraphOperations:
             )
             lifted_preview, lifted = await confirm(
                 client,
-                "allow_match",
+                "lift_keep_apart",
                 {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
             )
-            await finish_job(client, lifted["id"])
+            await finish_job(client, lifted["job_id"])
             remaining = await seeded_store.execute_read(
                 fetch_keep_apart_query(),
                 {
@@ -238,8 +238,10 @@ class TestMcpGraphOperations:
 
         assert "match" in preview["preview"]
         # Both endpoints are left alone, so no resolved entity is rebuilt.
-        assert job["result"]["result"] == []
-        assert [row for row in rows if str(row["id"]) == match_id][0]["active"] is False
+        assert job["result"]["matches"] == []
+        assert [row for row in rows if str(row["match_id"]) == match_id][0][
+            "active"
+        ] is False
         assert blocks
         assert "block" in lifted_preview["preview"]
         assert remaining == []
@@ -267,7 +269,7 @@ class TestMcpGraphOperations:
                 "review_candidates",
                 {"keys": [record.key], "action": "reject"},
             )
-            rejected = await finish_job(client, rejected_applied["id"])
+            rejected = await finish_job(client, rejected_applied["job_id"])
             groups = await list_candidates(
                 seeded_store, CandidateQuery(state="rejected")
             )
@@ -275,9 +277,9 @@ class TestMcpGraphOperations:
                 "review_candidates", {"keys": [record.key], "action": "reject"}
             )
             _, pruned_applied = await confirm(
-                client, "prune_candidates", {"rejected": True}
+                client, "prune_candidates", {"include_rejected": True}
             )
-            pruned = await finish_job(client, pruned_applied["id"])
+            pruned = await finish_job(client, pruned_applied["job_id"])
             after = await list_candidates(seeded_store, CandidateQuery(state=None))
 
         assert rejected["result"]["changed"] == [record.key]
@@ -297,7 +299,7 @@ class TestMcpGraphOperations:
                 "review_candidates",
                 {"keys": [record.key], "action": "reject"},
             )
-            rejected = await finish_job(client, applied["id"])
+            rejected = await finish_job(client, applied["job_id"])
             groups = await list_candidates(
                 seeded_store, CandidateQuery(state="rejected")
             )
@@ -309,7 +311,7 @@ class TestMcpGraphOperations:
         "tool",
         [
             "deactivate_match",
-            "allow_match",
+            "lift_keep_apart",
             "review_candidates",
             "prune_candidates",
         ],
@@ -321,9 +323,9 @@ class TestMcpGraphOperations:
         match_id = await seed_match(seeded_store)
         arguments = {
             "deactivate_match": {"match_id": match_id},
-            "allow_match": {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+            "lift_keep_apart": {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
             "review_candidates": {"keys": ["missing"], "action": "reject"},
-            "prune_candidates": {"rejected": True},
+            "prune_candidates": {"include_rejected": True},
         }[tool]
         async with Client(graph_server(seeded_store)) as client:
             if tool == "review_candidates":
@@ -331,8 +333,8 @@ class TestMcpGraphOperations:
                 arguments = {**arguments, "keys": [record.key]}
             await seeded_store.execute_write(
                 "MATCH (lock:CutoverJob {document_key: $key}) "
-                "SET lock.status = 'pending', lock.lease_token = $token, "
-                "lock.lease_expires_at = $expires_at",
+                "SET lock.state = 'pending', lock.lease_token = $token, "
+                "lock.lease_expires_at_ms = $expires_at",
                 {
                     "key": MCP_GRAPH_SCOPE_KEY,
                     "token": str(uuid4()),
@@ -361,7 +363,7 @@ class TestMcpGraphOperations:
                 text=f"Busy {index}",
                 reason="entity_band",
                 chunk_id=uuid4(),
-                count=2,
+                sighting_count=2,
             )
             for index in range(201)
         ]
@@ -371,7 +373,7 @@ class TestMcpGraphOperations:
             text="Quiet",
             reason="entity_band",
             chunk_id=uuid4(),
-            count=1,
+            sighting_count=1,
         )
         rows = [
             {**record.model_dump(mode="json"), "key": record.key}
@@ -387,7 +389,7 @@ class TestMcpGraphOperations:
                 "review_candidates",
                 {"keys": [quiet.key], "action": "reject"},
             )
-            rejected = await finish_job(client, applied["id"])
+            rejected = await finish_job(client, applied["job_id"])
 
         assert rejected["result"]["changed"] == [quiet.key]
 
@@ -398,7 +400,7 @@ class TestMcpGraphOperations:
         await seed_near_duplicate_organizations(seeded_store)
         async with Client(graph_server(seeded_store)) as client:
             _, applied = await confirm(client, "consolidate_entities", {})
-            job = await finish_job(client, applied["id"])
+            job = await finish_job(client, applied["job_id"])
 
         assert job["state"] == "done"
         assert len(job["result"]["would_match"]) == 1
@@ -416,7 +418,9 @@ class TestMcpGraphOperations:
                 "document_key": "notes/stale.txt",
                 "verb": "add",
                 "lease_token": str(uuid4()),
-                "lease_expires_at": int((now - timedelta(hours=1)).timestamp() * 1000),
+                "lease_expires_at_ms": int(
+                    (now - timedelta(hours=1)).timestamp() * 1000
+                ),
                 "affected_entity_ids": [],
                 "created_at": now.isoformat(),
             },
@@ -424,12 +428,12 @@ class TestMcpGraphOperations:
         async with Client(graph_server(seeded_store)) as client:
             preview = await client.call_tool("consolidate_entities", {})
         jobs = await seeded_store.execute_read(
-            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS status",
+            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS state",
             {"key": "notes/stale.txt"},
         )
 
         assert preview.is_error is False, text_of(preview)
-        assert jobs == [{"status": "pending"}]
+        assert jobs == [{"state": "pending"}]
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),
@@ -450,7 +454,7 @@ class TestMcpGraphOperations:
         async with Client(graph_server(seeded_store)) as client:
             _, applied = await confirm(client, tool, arguments)
             job = await client.call_tool(
-                "get_job", {"job_id": applied["id"], "wait_seconds": 20}
+                "get_job", {"job_id": applied["job_id"], "wait_seconds": 20}
             )
 
         assert job.structured_content["state"] == "done"
@@ -468,7 +472,7 @@ class TestMcpGraphOperations:
                 client, tool, {"patch": patch.model_dump(mode="json")}
             )
             job = await client.call_tool(
-                "get_job", {"job_id": applied["id"], "wait_seconds": 20}
+                "get_job", {"job_id": applied["job_id"], "wait_seconds": 20}
             )
 
         assert job.structured_content["state"] == "done"
@@ -478,9 +482,9 @@ class TestMcpGraphOperations:
         [
             ("apply_schema_additions", {"schema": _SCHEMA}),
             ("deactivate_match", {"match_id": _ENTITY_A}),
-            ("allow_match", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
+            ("lift_keep_apart", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
             ("review_candidates", {"keys": ["missing"], "action": "reject"}),
-            ("prune_candidates", {"rejected": True}),
+            ("prune_candidates", {"include_rejected": True}),
             ("convert_candidates", {"patch": {}}),
             ("apply_communities", {}),
             ("consolidate_entities", {}),

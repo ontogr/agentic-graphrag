@@ -55,11 +55,11 @@ async def source_status(
         )
 
     row = rows[0]
-    job_status = row.get("job_status")
-    lease_expires_at = _lease_expiry_iso(row.get("lease_expires_at"))
-    if not row.get("document_exists") and job_status is None:
+    job_state = row.get("job_state")
+    lease_expires_at = _lease_expiry_iso(row.get("lease_expires_at_ms"))
+    if not row.get("document_exists") and job_state is None:
         state = SourceState.UNKNOWN
-    elif job_status is not None:
+    elif job_state is not None:
         state = (
             SourceState.FAILED
             if lease_expires_at is None or _lease_expired(row)
@@ -79,16 +79,16 @@ async def source_status(
         content_hash=(
             row.get("content_hash") if state is not SourceState.DELETED else None
         ),
-        activation_seq=row.get("activation_seq"),
+        activation_sequence=row.get("activation_sequence"),
         version_id=row.get("version_id"),
         job_id=row.get("job_id"),
-        job_status=job_status,
+        job_state=job_state,
         lease_expires_at=lease_expires_at,
         job_age_seconds=_job_age_seconds(row.get("job_created_at")),
         job_error=row.get("job_error")
         or (
             "job lease expired"
-            if state is SourceState.FAILED and job_status is not None
+            if state is SourceState.FAILED and job_state is not None
             else None
         ),
         indexes=indexes,

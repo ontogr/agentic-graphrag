@@ -6,7 +6,7 @@ sidebar_label: read_within_limit
 # `agrag.loaders.common.read_within_limit` \{#agrag-loaders-common-read_within_limit}
 
 ```python
-read_within_limit(stream:BinaryIO, source:SourceRef, opts:ReadOptions) -> bytes
+read_within_limit(stream:BinaryIO, source:SourceRef, read_options:ReadOptions) -> bytes
 ```
 
 Read a source's bytes without exceeding `max_document_bytes`.
@@ -19,7 +19,7 @@ cannot be buffered past the configured bound either.
 
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source being read.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options, for `max_document_bytes`.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options, for `max_document_bytes`.
 
 **Returns:**
 
@@ -28,4 +28,4 @@ cannot be buffered past the configured bound either.
 **Raises:**
 
 - <code>[DocumentTooLargeError](../errors/DocumentTooLargeError.md)</code> – The source is, or would be, over the limit.
-- <code>ValueError</code> – `opts.max_document_bytes` is not a positive integer.
+- <code>ValueError</code> – `read_options.max_document_bytes` is not a positive integer.

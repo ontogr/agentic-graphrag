@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from agrag.common.data_models.decision import (
-    DecisionStatus,
+    DecisionState,
     DecisionSupportInput,
     DocumentSupport,
     DocumentSupportInput,
@@ -60,7 +60,11 @@ async def test_refuses_decisions_without_project_scoped_fetched_support(
         foreign = ConversationHistory(store, project_id=other_project, agent_id="agent")
         await foreign.create_task("foreign", "goal")
         event = await foreign.record_event("foreign", EventKind.NOTE, payload="source")
-        supports = [EventSupportInput(task_name="foreign", seq=event.event.seq)]
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
+        supports = [
+            EventSupportInput(task_name="foreign", sequence=event.event.sequence)
+        ]
         fetched = []
 
     result = await decisions.record_decision(
@@ -104,6 +108,8 @@ async def test_decisions_require_fetched_documents_and_support_events(
     assert fetched.outcomes[0].status is FetchStatus.OK
     history = DecisionTraces(store, project_id=project, agent_id="agent")
 
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     recorded = await history.record_decision(
         "analysis",
         "port",
@@ -111,7 +117,7 @@ async def test_decisions_require_fetched_documents_and_support_events(
         "The log names it.",
         supports=[
             DocumentSupportInput(evidence_id=evidence_id),
-            EventSupportInput(task_name="analysis", seq=event.event.seq),
+            EventSupportInput(task_name="analysis", sequence=event.event.sequence),
         ],
         fetched_evidence=fetched.outcomes,
         assumptions=["The log is current"],
@@ -119,6 +125,8 @@ async def test_decisions_require_fetched_documents_and_support_events(
     )
 
     assert recorded.recorded
+    if recorded.decision is None:
+        pytest.fail("Expected recorded.decision to be present")
     assert recorded.decision.author == "agent"
     assert recorded.decision.assumptions == ["The log is current"]
     assert [support.kind.value for support in recorded.decision.supports] == [
@@ -128,59 +136,65 @@ async def test_decisions_require_fetched_documents_and_support_events(
     assert recorded.decision.review_state is ReviewState.CLEAR
 
 
-async def test_supersede_reject_search_conflicts_and_task_view(
-    store, project, other_project
-):
+async def test_supersede_reject_search_conflicts_and_task_view(store, project):
     """Supersession keeps history; searches expose precedents, not applicability."""
     task = ConversationHistory(store, project_id=project, agent_id="agent")
     await task.create_task("first", "choose a route")
     await task.create_task("second", "choose a route")
-    first_event = await task.record_event("first", EventKind.NOTE, payload="checked")
-    second_event = await task.record_event("second", EventKind.NOTE, payload="checked")
+    first = await task.record_event("first", EventKind.NOTE, payload="checked")
+    second = await task.record_event("second", EventKind.NOTE, payload="checked")
     history = DecisionTraces(store, project_id=project, agent_id="agent")
+    first_event = first.event or pytest.fail("The first note was not recorded")
+    second_event = second.event or pytest.fail("The second note was not recorded")
 
-    def supports(seq: int, name: str) -> list[EventSupportInput]:
-        return [EventSupportInput(task_name=name, seq=seq)]
+    def supports(sequence: int, name: str) -> list[EventSupportInput]:
+        return [EventSupportInput(task_name=name, sequence=sequence)]
 
     original = await history.record_decision(
         "first",
         "route",
         "north",
         "reason",
-        supports=supports(first_event.event.seq, "first"),
+        supports=supports(first_event.sequence, "first"),
     )
     refused = await history.record_decision(
         "first",
         "route",
         "south",
         "reason",
-        supports=supports(first_event.event.seq, "first"),
+        supports=supports(first_event.sequence, "first"),
     )
     assert refused.error is WriteErrorCode.CHOICE_EXISTS
+    original_decision = original.decision or pytest.fail(
+        "The original decision is missing"
+    )
     empty_replacement = await history.supersede_decision(
-        original.decision.id,
+        original_decision.id,
         "south",
         "new evidence",
-        explanation="route closed",
+        reason="route closed",
         supports=[],
     )
     assert empty_replacement.error is WriteErrorCode.SUPPORT_REQUIRED
-    assert (
-        await history.get_decision(original.decision.id)
-    ).decision.status.value == "active"
+    unchanged = (
+        await history.get_decision(original_decision.id)
+    ).decision or pytest.fail(
+        "The original decision disappeared after the rejected replacement"
+    )
+    assert unchanged.state is DecisionState.ACTIVE
     replacement = await history.supersede_decision(
-        original.decision.id,
+        original_decision.id,
         "south",
         "new evidence",
-        explanation="route closed",
-        supports=supports(first_event.event.seq, "first"),
+        reason="route closed",
+        supports=supports(first_event.sequence, "first"),
     )
     other = await history.record_decision(
         "second",
         "route",
         "north",
         "reason",
-        supports=supports(second_event.event.seq, "second"),
+        supports=supports(second_event.sequence, "second"),
     )
     search = await history.search_decisions('"north"')
     if not store.fulltext_uses_plain_terms:
@@ -188,22 +202,31 @@ async def test_supersede_reject_search_conflicts_and_task_view(
     conflicts = await history.list_conflicts()
     view = await task.get_task("first")
     before = datetime.now(UTC)
-    rejected = await history.reject_decision(other.decision.id, "withdrawn")
+    other_decision = other.decision or pytest.fail("The second decision is missing")
+    rejected = await history.reject_decision(other_decision.id, "withdrawn")
     after = datetime.now(UTC)
 
-    assert replacement.decision.revision == 2
-    assert (
-        await history.get_decision(original.decision.id)
-    ).decision.status.value == "superseded"
+    replacement_decision = replacement.decision or pytest.fail(
+        "The replacement is missing"
+    )
+    assert replacement_decision.revision == 2
+    superseded = (
+        await history.get_decision(original_decision.id)
+    ).decision or pytest.fail("The original decision disappeared after supersession")
+    assert superseded.state is DecisionState.SUPERSEDED
     assert {hit.decision.task_name for hit in search} == {"second"}
     assert search[0].task_goal == "choose a route"
-    assert all(hit.marker == "precedent" for hit in search)
     assert conflicts.groups[0].choice_key == "route"
-    assert [d.id for d in view.view.decisions] == [replacement.decision.id]
-    assert rejected.decision.status.value == "rejected"
-    assert rejected.decision.rejected_at is not None
-    assert before <= rejected.decision.rejected_at <= after
-    assert other_project != project
+    task_view = view.view or pytest.fail("The original task is missing")
+    assert [d.id for d in task_view.decisions] == [replacement_decision.id]
+    rejected_decision = rejected.decision or pytest.fail(
+        "The rejected decision is missing"
+    )
+    assert rejected_decision.state is DecisionState.REJECTED
+    rejected_at = rejected_decision.rejected_at or pytest.fail(
+        "The rejection time is missing"
+    )
+    assert before <= rejected_at <= after
 
 
 async def test_concurrent_same_choice_records_only_one_active_decision(store, project):
@@ -212,7 +235,9 @@ async def test_concurrent_same_choice_records_only_one_active_decision(store, pr
     await task.create_task("choice", "choose")
     event = await task.record_event("choice", EventKind.NOTE, payload="source")
     history = DecisionTraces(store, project_id=project, agent_id="agent")
-    support = [EventSupportInput(task_name="choice", seq=event.event.seq)]
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
+    support = [EventSupportInput(task_name="choice", sequence=event.event.sequence)]
 
     results = await asyncio.gather(
         history.record_decision("choice", "route", "north", "reason", supports=support),
@@ -233,8 +258,12 @@ async def test_request_replay_returns_same_record_and_rejects_changed_payload(
     await tasks.create_task("replay", "choose")
     event = await tasks.record_event("replay", EventKind.NOTE, payload="source")
     history = DecisionTraces(store, project_id=project, agent_id="agent")
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     kwargs = {
-        "supports": [EventSupportInput(task_name="replay", seq=event.event.seq)],
+        "supports": [
+            EventSupportInput(task_name="replay", sequence=event.event.sequence)
+        ],
         "request_id": "record-once",
     }
 
@@ -245,7 +274,7 @@ async def test_request_replay_returns_same_record_and_rejects_changed_payload(
     assert replay == first
     assert not changed.recorded
     assert changed.error is WriteErrorCode.REQUEST_ID_REUSED
-    assert (await history.list_decisions("replay")).page.count == 1
+    assert len((await history.list_decisions("replay")).page.decisions) == 1
 
 
 async def test_concurrent_reject_and_supersede_have_one_winner(store, project):
@@ -254,18 +283,22 @@ async def test_concurrent_reject_and_supersede_have_one_winner(store, project):
     await tasks.create_task("lifecycle", "choose")
     event = await tasks.record_event("lifecycle", EventKind.NOTE, payload="source")
     history = DecisionTraces(store, project_id=project, agent_id="agent")
-    support = [EventSupportInput(task_name="lifecycle", seq=event.event.seq)]
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
+    support = [EventSupportInput(task_name="lifecycle", sequence=event.event.sequence)]
     original = await history.record_decision(
         "lifecycle", "route", "north", "why", supports=support
     )
 
+    if original.decision is None:
+        pytest.fail("Expected original.decision to be present")
     rejected, superseded = await asyncio.gather(
         history.reject_decision(original.decision.id, "withdrawn"),
         history.supersede_decision(
             original.decision.id,
             "south",
             "new reason",
-            explanation="route changed",
+            reason="route changed",
             supports=support,
         ),
     )
@@ -273,9 +306,9 @@ async def test_concurrent_reject_and_supersede_have_one_winner(store, project):
     assert sum((rejected.recorded, superseded.recorded)) == 1
     history_page = await history.list_decisions("lifecycle")
     assert (
-        history_page.page.count == 2
+        history_page.page.decision_count == 2
         if superseded.recorded
-        else history_page.page.count == 1
+        else history_page.page.decision_count == 1
     )
 
 
@@ -286,13 +319,17 @@ async def test_rejection_refuses_a_decision_changed_after_approval(store, projec
     await tasks.create_task("consumer", "consumer work")
     event = await tasks.record_event("source", EventKind.NOTE, payload="private text")
     history = DecisionTraces(store, project_id=project, agent_id="agent")
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     recorded = await history.record_decision(
         "consumer",
         "route",
         "north",
         "why",
-        supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+        supports=[EventSupportInput(task_name="source", sequence=event.event.sequence)],
     )
+    if recorded.decision is None:
+        pytest.fail("Expected recorded.decision to be present")
     approved = decision_revision(await history.get_decision(recorded.decision.id))
     await HistoryRetention(store, project, "agent").redact_event(str(event.event.id))
 
@@ -303,7 +340,9 @@ async def test_rejection_refuses_a_decision_changed_after_approval(store, projec
 
     assert not result.recorded
     assert result.error is WriteErrorCode.REVISION_CHANGED
-    assert current.decision.status is DecisionStatus.ACTIVE
+    if current.decision is None:
+        pytest.fail("Expected current.decision to be present")
+    assert current.decision.state is DecisionState.ACTIVE
     assert current.decision.review_state is ReviewState.NEEDS_REVIEW
 
 
@@ -312,7 +351,9 @@ async def test_lists_are_capped_and_resume_keeps_older_active_decision(store, pr
     tasks = ConversationHistory(store, project_id=project, agent_id="agent")
     await tasks.create_task("bounded", "choose")
     event = await tasks.record_event("bounded", EventKind.NOTE, payload="source")
-    support = [EventSupportInput(task_name="bounded", seq=event.event.seq)]
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
+    support = [EventSupportInput(task_name="bounded", sequence=event.event.sequence)]
     history = DecisionTraces(store, project_id=project, agent_id="agent")
     first = await history.record_decision(
         "bounded", "choice-0", "v", "r", supports=support
@@ -322,6 +363,8 @@ async def test_lists_are_capped_and_resume_keeps_older_active_decision(store, pr
             "bounded", f"choice-{index}", "v", "r", supports=support
         )
         assert result.recorded
+        if result.decision is None:
+            pytest.fail("Expected result.decision to be present")
         rejected = await history.reject_decision(result.decision.id, "closed")
         assert rejected.recorded
 
@@ -329,11 +372,15 @@ async def test_lists_are_capped_and_resume_keeps_older_active_decision(store, pr
     active_page = await history.list_decisions("bounded", include_history=False)
     resumed = await tasks.get_task("bounded")
 
-    assert history_page.page.count == 21
+    assert history_page.page.decision_count == 21
     assert len(history_page.page.decisions) == 20
     assert history_page.page.truncated
-    assert active_page.page.count == 1
+    assert active_page.page.decision_count == 1
     assert not active_page.page.truncated
+    if resumed.view is None:
+        pytest.fail("Expected resumed.view to be present")
+    if first.decision is None:
+        pytest.fail("Expected first.decision to be present")
     assert [decision.id for decision in resumed.view.decisions] == [first.decision.id]
     assert resumed.view.decision_count == 1
 
@@ -374,15 +421,18 @@ async def test_changed_document_support_records_full_old_hash_and_current_activa
     )
 
     assert recorded.recorded
-    assert recorded.decision is not None
+    if recorded.decision is None:
+        pytest.fail("Expected recorded.decision to be present")
     support = recorded.decision.supports[0]
     assert isinstance(support, DocumentSupport)
     assert recorded.decision.review_state is ReviewState.NEEDS_REVIEW
+    if recorded.decision.review_reason is None:
+        pytest.fail("Expected recorded.decision.review_reason to be present")
     assert recorded.decision.review_reason.value == "source_changed_during_recording"
     assert support.content_hash == old_hash
     assert (
-        support.recorded_activation_seq
-        == fetched.outcomes[0].observed_activation_seq
+        support.recorded_activation_sequence
+        == fetched.outcomes[0].observed_activation_sequence
         == 1
     )
 
@@ -392,11 +442,15 @@ async def test_refuses_inactive_decision_as_support(store, project):
     tasks = ConversationHistory(store, project_id=project, agent_id="agent")
     await tasks.create_task("dependency", "choose")
     event = await tasks.record_event("dependency", EventKind.NOTE, payload="source")
-    support = [EventSupportInput(task_name="dependency", seq=event.event.seq)]
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
+    support = [EventSupportInput(task_name="dependency", sequence=event.event.sequence)]
     history = DecisionTraces(store, project_id=project, agent_id="agent")
     parent = await history.record_decision(
         "dependency", "parent", "north", "why", supports=support
     )
+    if parent.decision is None:
+        pytest.fail("Expected parent.decision to be present")
     await history.reject_decision(parent.decision.id, "withdrawn")
 
     child = await history.record_decision(
@@ -426,7 +480,7 @@ async def test_refuses_superseded_passage_as_support(store, project, documents):
         store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
     )
     assert stale.outcomes[0].status is FetchStatus.OK
-    assert stale.outcomes[0].status_of_version is VersionStatus.SUPERSEDED
+    assert stale.outcomes[0].version_status is VersionStatus.SUPERSEDED
 
     history = DecisionTraces(store, project_id=project, agent_id="agent")
     result = await history.record_decision(
@@ -472,7 +526,8 @@ async def test_refuses_decision_that_needs_review_as_support(store, project, doc
         supports=[DocumentSupportInput(evidence_id=evidence_id)],
         fetched_evidence=fetched.outcomes,
     )
-    assert parent.decision is not None
+    if parent.decision is None:
+        pytest.fail("Expected parent.decision to be present")
     assert parent.decision.review_state is ReviewState.NEEDS_REVIEW
 
     child = await history.record_decision(
@@ -485,3 +540,33 @@ async def test_refuses_decision_that_needs_review_as_support(store, project, doc
 
     assert not child.recorded
     assert child.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
+
+
+async def test_conflicts_page_by_next_after_choice_key(store, project):
+    """Conflict pages hold 50 groups and continue after the last choice key."""
+    keys = [f"choice-{index:02d}" for index in range(51)]
+    history = DecisionTraces(store, project_id=project, agent_id="agent")
+    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
+    for name, conclusion in (("left", "yes"), ("right", "no")):
+        await tasks.create_task(name, "choose")
+        event = await tasks.record_event(name, EventKind.NOTE, payload="source")
+        sequence = (event.event or pytest.fail("The note was not recorded")).sequence
+        for key in keys:
+            recorded = await history.record_decision(
+                name,
+                key,
+                conclusion,
+                "reason",
+                supports=[EventSupportInput(task_name=name, sequence=sequence)],
+            )
+            assert recorded.recorded
+
+    first = await history.list_conflicts()
+    second = await history.list_conflicts(after_choice_key=first.next_after_choice_key)
+
+    assert first.truncated
+    assert [group.choice_key for group in first.groups] == keys[:50]
+    assert first.next_after_choice_key == keys[49]
+    assert [group.choice_key for group in second.groups] == keys[50:]
+    assert not second.truncated
+    assert second.next_after_choice_key is None

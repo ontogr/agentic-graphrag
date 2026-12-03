@@ -54,10 +54,10 @@ _MARKDOWN = (
 _EDITED = _MARKDOWN.replace("## Moorings", "## Berths")
 
 
-class _ZeroEmbedder(Embedder):
+class _ConstantEmbedder(Embedder):
     """Embedder that returns one small vector for every text."""
 
-    model = "zero"
+    model = "constant"
 
     async def dimensions(self) -> int:
         """Return 4 dimensions."""
@@ -123,7 +123,7 @@ async def env(tmp_path: Path) -> AsyncGenerator[_Env, None]:
     graph = await Graph.open(
         schema=schema,
         graph_store=store,
-        embedder=_ZeroEmbedder(),
+        embedder=_ConstantEmbedder(),
         extractor=_NoEntityExtractor(),
         extraction_settings=ExtractionSettings(mode="gliner"),
     )
@@ -226,7 +226,7 @@ async def test_edit_versions_sections(env: _Env) -> None:
 
     (env.root / "guide.md").write_text(_EDITED)
     update = await env.graph.update(
-        str(env.root / "guide.md"), source=env.root / "guide.md"
+        str(env.root / "guide.md"), sources=env.root / "guide.md"
     )
 
     assert update.no_op is False

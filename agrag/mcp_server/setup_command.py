@@ -39,7 +39,8 @@ def main(argv: Sequence[str], *, run: CommandRunner | None = None) -> int:
         One when a step fails or the client CLI is not on PATH.
     """
     parser = argparse.ArgumentParser(
-        description="Install the server and register it with a coding client."
+        prog="agrag-mcp",
+        description="Install the server and register it with a coding client.",
     )
     parser.add_argument("command", choices=("setup",))
     parser.add_argument("client", choices=CLIENTS)
@@ -133,12 +134,12 @@ def _prepare_embedding_model() -> None:
     from agrag.embedding.settings import EmbeddingSettings  # noqa: PLC0415
 
     settings = EmbeddingSettings()
-    print(f"preparing embedding model {settings.model}", flush=True)
+    print(f"preparing embedding model {settings.model_name}", flush=True)
     readiness = prepare_embedding_model(settings)
     if readiness.state == "failed":
         print(f"embedding model preparation failed: {readiness.cause}", flush=True)
     else:
-        print(f"embedding model {settings.model} is ready", flush=True)
+        print(f"embedding model {settings.model_name} is ready", flush=True)
 
 
 def _print_portable_configuration(command: str) -> None:

@@ -32,7 +32,7 @@ class TextLoader(ProseLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -41,14 +41,14 @@ class TextLoader(ProseLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options for this call.
+            read_options: The read options for this call.
             start_at: Ignored by prose loaders.
 
         Yields:
             One Document holding the decoded text.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
         source_format = EXTENSION_FORMAT[source.extension]
         yield build_prose_document(
             source=source,
@@ -56,7 +56,7 @@ class TextLoader(ProseLoader):
             encoding=decoded.encoding,
             source_format=source_format,
             loader_name="text",
-            opts=opts,
+            read_options=read_options,
             title=source_title(source),
             sections=text_sections(decoded.text),
             source_hash=raw_source_hash(raw),
@@ -80,7 +80,7 @@ class XmlLoader(ProseLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -89,14 +89,14 @@ class XmlLoader(ProseLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options for this call.
+            read_options: The read options for this call.
             start_at: Ignored by prose loaders.
 
         Yields:
             One Document holding the element text.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
         text = HTMLParser(decoded.text).text(separator="\n", strip=True)
         yield build_prose_document(
             source=source,
@@ -104,7 +104,7 @@ class XmlLoader(ProseLoader):
             encoding=decoded.encoding,
             source_format=SourceFormat.XML,
             loader_name="xml",
-            opts=opts,
+            read_options=read_options,
             title=source_title(source),
             sections=text_sections(text),
             source_hash=raw_source_hash(raw),

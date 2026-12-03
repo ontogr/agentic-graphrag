@@ -259,7 +259,7 @@ class TestToolListing:
                 client, "list_documents", {"document_key": evidence_env.keep}
             )
 
-        keys = [document["document_key"] for document in listed["result"]]
+        keys = [document["document_key"] for document in listed["documents"]]
         assert evidence_env.keep in keys
         assert evidence_env.harbor in keys
         assert evidence_env.viber not in keys
@@ -281,7 +281,7 @@ class TestToolListing:
             result = await _structured(client, "get_schema", {})
 
         assert result is not None
-        assert result["format"] == "agrag"
+        assert result["schema_format"] == "canonical"
         assert [entity["label"] for entity in result["schema"]["entities"]] == [
             "Company"
         ]
@@ -313,7 +313,7 @@ class TestToolListing:
         assert names == [
             "add_document",
             "add_file",
-            "allow_match",
+            "lift_keep_apart",
             "apply_communities",
             "apply_schema_additions",
             "apply_schema_patch",
@@ -330,7 +330,7 @@ class TestToolListing:
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
-            "get_candidate_patch",
+            "build_candidate_patch",
             "get_decision",
             "get_job",
             "get_schema",
@@ -959,24 +959,24 @@ class TestScopeDiagnostics:
         self, evidence_env: EvidenceEnv, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Startup warns about a wrong key but still serves the valid one."""
-        wrong = evidence_env.key("missing")
+        unmatched_key = evidence_env.key("missing")
         settings = McpServerSettings(
-            scope_document_keys=f"{evidence_env.keep},{wrong}", _env_file=None
+            scope_document_keys=f"{evidence_env.keep},{unmatched_key}", _env_file=None
         )
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         with caplog.at_level(logging.WARNING):
             async with Client(server) as client:
                 await client.list_tools()
 
-        assert wrong in caplog.text
+        assert unmatched_key in caplog.text
 
     async def test_search_result_lists_unmatched_scope_entries(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """A search through the server carries the unmatched scope key."""
-        wrong = evidence_env.key("missing")
+        unmatched_key = evidence_env.key("missing")
         settings = McpServerSettings(
-            scope_document_keys=f"{evidence_env.keep},{wrong}", _env_file=None
+            scope_document_keys=f"{evidence_env.keep},{unmatched_key}", _env_file=None
         )
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
@@ -985,7 +985,7 @@ class TestScopeDiagnostics:
             )
 
         assert EvidenceSearchResult.model_validate(structured).unmatched_scope == [
-            wrong
+            unmatched_key
         ]
 
 

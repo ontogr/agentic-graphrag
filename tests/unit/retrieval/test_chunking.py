@@ -32,7 +32,7 @@ class _DriverNode:
 def _chunk_properties(**overrides: object) -> dict[str, object]:
     properties: dict[str, object] = {
         "id": CHUNK_ID,
-        "document_id": DOCUMENT_ID,
+        "document_node_id": DOCUMENT_ID,
         "index": 0,
         "text": "hello",
         "content_hash": hashlib.sha256("hello".encode("utf-8")).hexdigest(),
@@ -57,11 +57,11 @@ class TestIsChunkNode:
         assert not is_chunk_node(_DriverNode(labels=frozenset({"Entity"})))
 
     def test_property_dict_with_chunk_only_fields_is_a_chunk(self) -> None:
-        """A flat property dict with document_id and provenance is a chunk node."""
+        """A flat property dict with document_node_id and provenance is a chunk node."""
         assert is_chunk_node(_chunk_properties())
 
     def test_property_dict_without_chunk_only_fields_is_not_a_chunk(self) -> None:
-        """A dict missing document_id or provenance is not a chunk node."""
+        """A dict missing document_node_id or provenance is not a chunk node."""
         assert not is_chunk_node({"id": CHUNK_ID, "name": "Ada"})
 
     @pytest.mark.parametrize("value", [None, "Chunk", 5, ["Chunk"]])
@@ -148,7 +148,7 @@ class TestParseChunkNode:
             pytest.param({"content_kind": ["table"]}, id="content_kind_list"),
             pytest.param({"created_at": [1]}, id="created_at_list"),
             pytest.param({"created_at": object()}, id="created_at_object"),
-            pytest.param({"document_id": None}, id="document_id_none"),
+            pytest.param({"document_node_id": None}, id="document_node_id_none"),
             pytest.param({"chunker": ["x"]}, id="chunker_list"),
         ],
     )

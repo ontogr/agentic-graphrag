@@ -32,9 +32,9 @@ def average_linkage_clusters(
     from scipy.cluster.hierarchy import fcluster, linkage  # noqa: PLC0415
     from scipy.spatial.distance import squareform  # noqa: PLC0415
 
-    matrix = linkage(squareform(distances), method="average")
-    labels = fcluster(matrix, t=cut_distance, criterion="distance")
+    linkage_matrix = linkage(squareform(distances), method="average")
+    labels = fcluster(linkage_matrix, t=cut_distance, criterion="distance")
     grouped: dict[int, list[UUID]] = {}
-    for label, id_ in zip(labels, ids, strict=True):
-        grouped.setdefault(int(label), []).append(id_)
+    for label, entity_id in zip(labels, ids, strict=True):
+        grouped.setdefault(int(label), []).append(entity_id)
     return list(grouped.values())

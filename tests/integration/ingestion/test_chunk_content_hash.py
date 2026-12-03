@@ -88,7 +88,7 @@ class _Env:
         """Return the document key for a short name."""
         return f"content-hash://{self.run}/{name}"
 
-    def text(self, body: str) -> str:
+    def tagged_text(self, body: str) -> str:
         """Tag a body with the run id so its chunks are recognizable."""
         return f"{body} Reference {self.run}."
 
@@ -151,8 +151,8 @@ class TestChunkContentHash:
         self, env: _Env
     ) -> None:
         """Each chunk node carries the hash of its own document's text."""
-        first = env.text("Aspirin relieves headache.")
-        second = env.text("Ibuprofen relieves fever.")
+        first = env.tagged_text("Aspirin relieves headache.")
+        second = env.tagged_text("Ibuprofen relieves fever.")
 
         await env.graph.add(
             documents=[_document(env.key("a"), first), _document(env.key("b"), second)]
@@ -166,8 +166,8 @@ class TestChunkContentHash:
     ) -> None:
         """Closed chunks keep the old hash and the new chunks take the new one."""
         key = env.key("a")
-        old_text = env.text("Aspirin relieves headache.")
-        new_text = env.text("Naproxen relieves inflammation.")
+        old_text = env.tagged_text("Aspirin relieves headache.")
+        new_text = env.tagged_text("Naproxen relieves inflammation.")
         await env.graph.add(documents=[_document(key, old_text)])
 
         updated = await env.graph.update(key, text=new_text)

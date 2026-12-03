@@ -69,8 +69,8 @@ async def _seed_evidence(store: GraphStore, tag: str) -> None:
     ):
         await store.execute_write(
             f"CREATE (:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-            "{id: $id, document_id: $document_id})",
-            {"id": f"{tag}-{chunk}", "document_id": owner},
+            "{id: $id, document_node_id: $document_node_id})",
+            {"id": f"{tag}-{chunk}", "document_node_id": owner},
         )
     for entity in "ABCDEFGH":
         await store.execute_write(
@@ -184,7 +184,9 @@ class TestDocumentQueries:
             )
             == []
         )
-        assert await self.store.execute_write(query, params) == [{"activation_seq": 1}]
+        assert await self.store.execute_write(query, params) == [
+            {"activation_sequence": 1}
+        ]
         stored = await self.store.execute_read(
             f"MATCH (a:{NODE_IDENTITY_LABEL}:{DOCUMENT_ACTIVATION_LABEL} "
             "{id: $id}) RETURN a.activated_at AS activated_at",
@@ -204,13 +206,13 @@ class TestDocumentQueries:
         created_at = datetime.now(UTC).isoformat()
         await self.store.execute_write(
             f"CREATE (:{NODE_IDENTITY_LABEL}:Document {{id: $id, document_key: $key, "
-            "activation_seq: 1, current_content_hash: 'hash-1'})",
+            "activation_sequence: 1, current_content_hash: 'hash-1'})",
             {"id": f"{self.tag}-doc", "key": key},
         )
         await self.store.execute_write(
             f"CREATE (:{CUTOVER_JOB_LABEL} {{id: $id, document_key: $key, "
-            "status: 'pending', created_at: $created_at, "
-            "lease_expires_at: timestamp() + $offset})",
+            "state: 'pending', created_at: $created_at, "
+            "lease_expires_at_ms: timestamp() + $offset})",
             {
                 "id": f"{self.tag}-job",
                 "key": key,
@@ -224,8 +226,8 @@ class TestDocumentQueries:
         )
         assert row["document_exists"] is True
         assert row["content_hash"] == "hash-1"
-        assert row["activation_seq"] == 1
+        assert row["activation_sequence"] == 1
         assert row["lease_expired"] is expected_expired
-        assert row["job_status"] == "pending"
+        assert row["job_state"] == "pending"
         assert row["job_created_at"] == created_at
-        assert isinstance(row["lease_expires_at"], int)
+        assert isinstance(row["lease_expires_at_ms"], int)

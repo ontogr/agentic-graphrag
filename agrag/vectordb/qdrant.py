@@ -1,7 +1,7 @@
 """Qdrant indexes with dense vectors and locally computed BM25 sparse vectors."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlsplit
@@ -515,7 +515,7 @@ class QdrantVectorStore(VectorStore):
         missing_ok: bool = False,
         internal: bool = False,
         attributes: Mapping[str, AttributeValue] | None = None,
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None]:
         """Trace an operation and translate SDK failures without leaking secrets.
 
         Args:
