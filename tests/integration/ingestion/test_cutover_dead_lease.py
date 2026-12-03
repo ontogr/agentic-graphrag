@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import agrag.ingestion._ingest as ingest
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.graphdb import build_graph_store
@@ -118,13 +119,15 @@ class TestCutoverDeadLease:
                     graph = await _open_graph(store, _NoopExtractor())
                     [resumed] = await graph.list_documents()
                     assert resumed.document_key == document_key
-                    assert resumed.run is None
+                    assert resumed.run is not None
+                    assert resumed.run.state is DocumentRunState.COMPLETE
                 await graph.add(
                     documents=[_document(document_key, "A new harbor log.")]
                 )
                 [published] = await graph.list_documents()
                 assert published.document_key == document_key
-                assert published.run is None
+                assert published.run is not None
+                assert published.run.state is DocumentRunState.COMPLETE
 
     async def test_live_writer_keeps_its_lease(self) -> None:
         """A second cutover cannot enter pending writes while the first is live."""

@@ -22,8 +22,8 @@ The committed version, active job and index state for one source.
 - [**job_age_seconds**](#agrag-common-data_models-evidence-SourceStatus-job_age_seconds) (<code>float | None</code>) – Age of the latest incomplete job.
 - [**job_error**](#agrag-common-data_models-evidence-SourceStatus-job_error) (<code>str | None</code>) – Stored job error or expired-lease reason.
 - [**indexes**](#agrag-common-data_models-evidence-SourceStatus-indexes) (<code>list\[[SourceIndexStatus](SourceIndexStatus.md)\]</code>) – Full-text and vector index states used by search.
-- [**run**](#agrag-common-data_models-evidence-SourceStatus-run) (<code>[DocumentRunStatus](../document_run/DocumentRunStatus.md) | None</code>) – The unfinished run that saves the document, or None when the
-  document is complete or has no run.
+- [**run**](#agrag-common-data_models-evidence-SourceStatus-run) (<code>[DocumentRunStatus](../document_run/DocumentRunStatus.md) | None</code>) – The run that saves the document, or None when it has none. A
+  complete run keeps its chunk counts.
 
 ## `activation_seq` \{#agrag-common-data_models-evidence-SourceStatus-activation_seq}
 

@@ -48,7 +48,7 @@ from agrag.evidence._shared import (
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
-from agrag.evidence.run_status import unfinished_run_statuses
+from agrag.evidence.run_status import run_statuses
 from agrag.graphdb.base import GraphStore
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb.base import VectorStore
@@ -239,7 +239,7 @@ async def search_evidence(  # noqa: PLR0911
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
     hits = [_hit(entry) for entry in fused[:limit]]
-    runs = await unfinished_run_statuses(store, [hit.document_key for hit in hits])
+    runs = await run_statuses(store, [hit.document_key for hit in hits])
     return EvidenceSearchResult(
         status=status,
         hits=[

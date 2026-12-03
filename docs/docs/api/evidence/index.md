@@ -21,7 +21,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**navigate**](navigate/index.md) – Navigate from one evidence passage to its neighbors, within scope and bounds.
 - [**render**](render/index.md) – Render validated evidence citations without changing their fetched provenance.
 - [**rerank**](rerank/index.md) – Cross-encoder reranker for fused evidence hits.
-- [**run_status**](run_status/index.md) – Reads the unfinished document runs that search and document listings report.
+- [**run_status**](run_status/index.md) – Reads the document runs that replies and document listings report.
 - [**search**](search/index.md) – Find visible passages by full-text search, vector search, or both.
 - [**source_status**](source_status/index.md) – Read the committed lifecycle and index state of a document source.
 - [**themes**](themes/index.md) – Find themes: entity communities with the passages that mention their members.

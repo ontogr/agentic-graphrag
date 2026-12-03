@@ -16,7 +16,7 @@ from pydantic import Field
 
 from agrag.common.data_models.document import SourceFormat
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.mcp_job import McpJob
+from agrag.common.data_models.mcp_job import McpJobReply
 from agrag.common.data_models.mcp_waiting_work import (
     McpAddSnapshot,
     McpSchemaAddition,
@@ -138,7 +138,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             document_keys=keys,
             waiting=work,
         )
-        return bounded_value(settings.max_response_chars, job)
+        return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
         annotations=_WRITE,
@@ -153,7 +153,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that adds or changes one text document."""
         check_document_write(ctx, document_key)
         return await start_waitable(
@@ -174,7 +174,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     async def add_file(
         ctx: Context[Any, Any],
         path: Annotated[str, Field(min_length=1, max_length=4096)],
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that adds the text of one file under a configured root."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -199,7 +199,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         text: Annotated[str, Field(min_length=1, max_length=1_000_000)],
         force: bool = False,
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that replaces the text of one stored document."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -216,7 +216,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             return {"document_key": document_key, "no_op": result.no_op}
 
         job = await jobs.start("update_document", update, document_keys=[document_key])
-        return bounded_value(settings.max_response_chars, job)
+        return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
         annotations=_WRITE,
@@ -231,7 +231,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     async def apply_schema_additions(
         ctx: Context[Any, Any],
         schema: _PRESETS | dict[str, Any],
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that installs a schema additively."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -251,7 +251,7 @@ def register_graph_write_tools(  # noqa: PLR0915
     )
     async def repair_vectors(
         ctx: Context[Any, Any],
-    ) -> Annotated[CallToolResult, McpJob]:
+    ) -> Annotated[CallToolResult, McpJobReply]:
         """Start a job that restores missing vectors in every collection."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -270,4 +270,4 @@ def register_graph_write_tools(  # noqa: PLR0915
         job = await jobs.start(
             "repair_vectors", repair, document_keys=sorted(settings.scope)
         )
-        return bounded_value(settings.max_response_chars, job)
+        return bounded_value(settings.max_response_chars, await jobs.reply(job))

@@ -76,6 +76,74 @@ class TestMcpGraphWrites:
                 item["input"]["text"] for item in result.structured_content["items"]
             ] == ["Ada met Bob in Paris."]
 
+    async def test_add_reply_counts_run_chunks_and_results_make_source_current(
+        self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Add replies count the run's chunks, and saved results make it current."""
+        monkeypatch.delenv("EXTRACTION_MODE", raising=False)
+        monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+        monkeypatch.setenv("LLM_MODEL_ID", "unused-model")
+        key = "notes/ada.txt"
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            added = await run_job(
+                client,
+                "add_document",
+                {"document_key": key, "text": "Ada met Bob in Paris."},
+            )
+            pending = await client.call_tool(
+                "list_pending_work", {"kind": "extraction"}
+            )
+            [item] = pending.structured_content["items"]
+            submitted = await run_job(
+                client,
+                "submit_work_results",
+                {
+                    "kind": "extraction",
+                    "results": [
+                        {
+                            "item_id": item["item_id"],
+                            "content_version": item["content_version"],
+                            "output": {
+                                "entities": [{"label": "Person", "text": "Ada"}]
+                            },
+                        }
+                    ],
+                },
+            )
+            listed = await client.call_tool("list_documents", {"document_key": key})
+            found = await client.call_tool(
+                "search_evidence", {"query": "Ada", "mode": "lexical"}
+            )
+
+        [run] = added["runs"]
+        assert added["state"] == "done"
+        assert added["embedding"] == "ready"
+        assert run["document_key"] == key
+        assert run["state"] == "complete"
+        assert run["chunks_done"] == run["chunks_total"] >= 1
+        assert submitted["state"] == "done"
+        assert submitted["embedding"] == "ready"
+        assert listed.structured_content["state"] == "current"
+        assert listed.structured_content["run"]["state"] == "complete"
+        assert found.structured_content["embedding"] == "ready"
+
+    async def test_get_job_accepts_a_wait_outside_the_allowed_range(
+        self, empty_store: GraphStore
+    ) -> None:
+        """get_job clamps an oversized or negative wait instead of refusing it."""
+        async with Client(graph_server(empty_store)) as client:
+            schema = await run_job(
+                client, "apply_schema_additions", {"schema": "default"}
+            )
+            for wait in (1000, -5):
+                job = await client.call_tool(
+                    "get_job",
+                    {"job_id": schema["id"], "wait_seconds": wait},
+                )
+                assert job.is_error is False
+                assert job.structured_content["state"] == "done"
+
     async def test_valid_results_are_saved_and_the_invalid_one_is_returned(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -134,6 +202,7 @@ class TestMcpGraphWrites:
             )
 
         assert submitted["state"] == "done"
+        assert submitted["embedding"] == "ready"
         assert submitted["result"]["accepted"] == 2
         assert [error["item_id"] for error in submitted["result"]["errors"]] == [
             invalid_id

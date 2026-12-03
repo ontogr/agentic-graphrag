@@ -9,7 +9,7 @@ sidebar_label: attach_run_statuses
 attach_run_statuses(graph_store:GraphStore, summaries:Sequence[DocumentSummary]) -> list[DocumentSummary]
 ```
 
-Return the summaries with the unfinished run of each document attached.
+Return the summaries with the run of each document attached.
 
 **Parameters:**
 
@@ -19,4 +19,4 @@ Return the summaries with the unfinished run of each document attached.
 **Returns:**
 
 - <code>list\[[DocumentSummary](../../common/data_models/document/DocumentSummary.md)\]</code> – One summary per input, in the same order, with `run` set when the
-- <code>list\[[DocumentSummary](../../common/data_models/document/DocumentSummary.md)\]</code> – document's run is unfinished and None otherwise.
+- <code>list\[[DocumentSummary](../../common/data_models/document/DocumentSummary.md)\]</code> – document has a run and None otherwise.

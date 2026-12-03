@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from agrag.common.data_models.document_run import DocumentRunStatus
+from agrag.common.data_models.owner_readiness import OwnerReadinessState
 
 
 CONTENT_HASH_PREFIX_LENGTH = 16
@@ -227,8 +228,8 @@ class SourceStatus(BaseModel):
         job_age_seconds: Age of the latest incomplete job.
         job_error: Stored job error or expired-lease reason.
         indexes: Full-text and vector index states used by search.
-        run: The unfinished run that saves the document, or None when the
-            document is complete or has no run.
+        run: The run that saves the document, or None when it has none. A
+            complete run keeps its chunk counts.
     """
 
     document_key: str
@@ -264,9 +265,9 @@ class EvidenceSearchHit(BaseModel):
             passage supports a claim. Its scale depends on the legs that found
             the passage.
         legs: The legs that found the passage.
-        run: The unfinished run that saves the document, or None when the
-            document is complete. The status gives the chunks done, left and
-            failed, so a reader can tell that the document is still being saved.
+        run: The run that saves the document, or None when it has none. The
+            status gives the chunks done, left and failed, so a reader can tell
+            whether the document is still being saved.
     """
 
     evidence_id: str
@@ -320,6 +321,16 @@ class EvidenceSearchResult(BaseModel):
     failures: list[LegFailure] = Field(default_factory=list)
     reranked: bool = False
     unmatched_scope: list[str] = Field(default_factory=list)
+
+
+class EvidenceSearchReply(EvidenceSearchResult):
+    """A search result as a tool reply, with the owner's embedding readiness.
+
+    Attributes:
+        embedding: The embedding readiness of the owner that ran the search.
+    """
+
+    embedding: OwnerReadinessState
 
 
 class FetchStatus(StrEnum):

@@ -26,9 +26,9 @@ One visible passage found by search.
   passage supports a claim. Its scale depends on the legs that found
   the passage.
 - [**legs**](#agrag-common-data_models-evidence-EvidenceSearchHit-legs) (<code>list\[[EvidenceSearchLeg](EvidenceSearchLeg.md)\]</code>) – The legs that found the passage.
-- [**run**](#agrag-common-data_models-evidence-EvidenceSearchHit-run) (<code>[DocumentRunStatus](../document_run/DocumentRunStatus.md) | None</code>) – The unfinished run that saves the document, or None when the
-  document is complete. The status gives the chunks done, left and
-  failed, so a reader can tell that the document is still being saved.
+- [**run**](#agrag-common-data_models-evidence-EvidenceSearchHit-run) (<code>[DocumentRunStatus](../document_run/DocumentRunStatus.md) | None</code>) – The run that saves the document, or None when it has none. The
+  status gives the chunks done, left and failed, so a reader can tell
+  whether the document is still being saved.
 
 ## `content_hash` \{#agrag-common-data_models-evidence-EvidenceSearchHit-content_hash}
 
