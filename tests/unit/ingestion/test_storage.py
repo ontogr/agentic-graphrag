@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import (
     DOCUMENT_LABEL,
@@ -25,13 +26,15 @@ from agrag.common.data_models.graph_record import (
     UpsertFailure,
     UpsertResult,
 )
+from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.structure import (
     FIGURE_LABEL,
     SECTION_LABEL,
     TABLE_LABEL,
 )
 from agrag.ingestion._ingest_pipeline import ingest_chunks
-from agrag.ingestion._storage import write_nodes, write_relations
+from agrag.ingestion._stage_context import StageContext
+from agrag.ingestion._storage import write_nodes, write_nodes_stage, write_relations
 from agrag.ingestion._structure import StructureRecords
 from agrag.ingestion.stats import IngestStats
 from agrag.loaders.types import ErrorPolicy
@@ -165,6 +168,68 @@ class TestWriteStructureLabels:
         labels = [call.args[0] for call in store.upsert_nodes.await_args_list]
         assert TABLE_LABEL in labels
         assert FIGURE_LABEL in labels
+
+
+class TestNextChunkWrites:
+    """NEXT_CHUNK edges only reference chunk nodes that the batch wrote."""
+
+    @pytest.mark.parametrize("whole_write_fails", [False, True])
+    async def test_skips_edges_to_chunks_the_store_did_not_confirm(
+        self, whole_write_fails: bool
+    ) -> None:
+        """Rejected or uncertain chunk writes do not leave dangling edges."""
+        document_id = uuid4()
+
+        def chunk(index: int) -> Chunk:
+            return Chunk(
+                id=uuid4(),
+                document_id=document_id,
+                index=index,
+                text=f"chunk {index}",
+                content_hash="a" * 64,
+                provenance=TextProvenance(char_start=index, char_end=index + 1),
+            )
+
+        previous, failed, written, next_chunk = [chunk(index) for index in range(4)]
+        store = AsyncMock()
+        if whole_write_fails:
+            store.upsert_nodes.side_effect = RuntimeError("chunk write failed")
+        else:
+            store.upsert_nodes.return_value = UpsertResult(
+                written=1,
+                failures=[
+                    UpsertFailure(
+                        id=str(failed.id),
+                        error_type="WriteError",
+                        error_message="failed",
+                    )
+                ],
+            )
+        context = StageContext(
+            graph_store=store,
+            embedder=AsyncMock(),
+            error_policy=ErrorPolicy.SKIP,
+            tracer=get_tracer(None),
+            job_id=None,
+            deferred=None,
+        )
+
+        result = await write_nodes_stage(
+            [failed, written],
+            [],
+            {},
+            context,
+            previous_chunk=previous,
+            next_chunk=next_chunk,
+        )
+
+        next_records = [
+            record
+            for record in result.structure_relation_records
+            if record.type == "NEXT_CHUNK"
+        ]
+        expected = [] if whole_write_fails else [(written.id, next_chunk.id)]
+        assert [(record.start_id, record.end_id) for record in next_records] == expected
 
 
 class TestWriteRelations:

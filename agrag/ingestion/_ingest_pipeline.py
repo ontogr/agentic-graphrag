@@ -752,6 +752,8 @@ async def ingest_chunks(
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
+    previous_chunk: Chunk | None = None,
+    next_chunk: Chunk | None = None,
 ) -> BatchResult:
     """Resolve, merge, write and embed one batch of extracted chunks.
 
@@ -794,6 +796,10 @@ async def ingest_chunks(
         reuse_chunks: Whether the chunks already exist in the graph and keep
             their current nodes. The chunk and structure nodes are not written
             and the chunks are not embedded.
+        previous_chunk: The chunk before ``chunks`` in reading order, committed
+            by an earlier job. It gets a NEXT_CHUNK edge to the first chunk.
+        next_chunk: The chunk after ``chunks`` in reading order, committed by an
+            earlier job. The last chunk gets a NEXT_CHUNK edge to it.
 
     Returns:
         The stats of every stage, the chunks when ``return_chunks`` is set, the
@@ -831,7 +837,13 @@ async def ingest_chunks(
             llm_enabled=llm_enabled,
         )
         nodes = await write_nodes_stage(
-            chunks, documents, placements, ctx, document_only=reuse_chunks
+            chunks,
+            documents,
+            placements,
+            ctx,
+            document_only=reuse_chunks,
+            previous_chunk=previous_chunk,
+            next_chunk=next_chunk,
         )
         if reuse_chunks:
             chunk_embeds = EmbedStageResult(failures=[])
