@@ -81,17 +81,17 @@ The Cutover Job takes a lease on each document it changes. The lease length come
 Another live job holds the lease for document '<key>'.
 ```
 
-Wait for the TTL to pass after the killed job stopped, then run the call again.
+If the killed job ran on the same host, the next writer for the document finds that the holder process has exited and releases the lease at once. Run the call again. A lease held by a process on another host, or written by agentic-graphrag 0.0.9, has no holder this host can check. Wait for the TTL to pass after the killed job stopped, then run the call again.
 
 Lower `CUTOVER_JOB_LEASE_TTL_SECONDS` only if a crashed job blocks a document for too long. A live worker that stalls longer than the TTL loses its lease, and the job then fails with `Job <id> lost its lease during renewal.`
 
 ## Fix a no-schema refusal
 
-A graph needs a stored schema before it accepts writes or serves schema-dependent reads. The server refuses these calls until the schema exists, and the refusal names the tool that fixes it.
+`add_document` and `add_file` publish the `default` schema when the graph has none. Other writes and schema-dependent reads need a stored schema. The server refuses these calls until the schema exists, and the refusal names the tool that fixes it.
 
 | You see | Cause | Fix |
 | --- | --- | --- |
-| `the graph has no schema yet; call apply_schema_additions first` | A tool that reads or writes the graph runs before any schema is stored. | Call `apply_schema_additions` with a shipped preset name or an inline schema object, then check the job with `get_job`. |
+| `the graph has no schema yet; call apply_schema_additions first` | `update_document`, `repair_vectors`, `list_pending_work` or `submit_work_results` runs before any schema is stored. | Call `apply_schema_additions` with a shipped preset name or an inline schema object, or add a document to publish the `default` schema. Then check the job with `get_job`. |
 | `the graph has no schema to replace; call apply_schema_additions first` | A destructive tool runs on a graph that has no stored schema. | Call `apply_schema_additions` first. Use `replace_schema` only to change a schema that already exists. |
 | `The graph has no stored schema. Open it with Graph.open, or use a schema tool to set one before reading.` | A schema-dependent read runs before any schema is stored. | Call `apply_schema_additions` first. |
 | `the server scope must be '*' to change the schema` | The server starts with a scope other than `*`. | Start the server with scope `*` to add or replace a schema. |

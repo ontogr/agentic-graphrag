@@ -27,6 +27,7 @@ const sidebars = {
     section('Getting started', [
       'get-started/introduction',
       'get-started/installation',
+      'guides/upgrade-from-0-0-9',
       'get-started/quickstart',
       'get-started/features',
     ]),
