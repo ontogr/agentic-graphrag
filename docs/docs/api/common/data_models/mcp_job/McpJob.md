@@ -14,9 +14,9 @@ Durable state of one long-running MCP operation.
 - [**cancellation_requested**](#agrag-common-data_models-mcp_job-McpJob-cancellation_requested) (<code>bool</code>) –
 - [**document_keys**](#agrag-common-data_models-mcp_job-McpJob-document_keys) (<code>list\[str\]</code>) –
 - [**error**](#agrag-common-data_models-mcp_job-McpJob-error) (<code>str | None</code>) –
-- [**id**](#agrag-common-data_models-mcp_job-McpJob-id) (<code>str</code>) –
+- [**job_id**](#agrag-common-data_models-mcp_job-McpJob-job_id) (<code>str</code>) –
 - [**kind**](#agrag-common-data_models-mcp_job-McpJob-kind) (<code>str</code>) –
-- [**lease_expires_at**](#agrag-common-data_models-mcp_job-McpJob-lease_expires_at) (<code>int</code>) –
+- [**lease_expires_at_ms**](#agrag-common-data_models-mcp_job-McpJob-lease_expires_at_ms) (<code>int</code>) –
 - [**model_config**](#agrag-common-data_models-mcp_job-McpJob-model_config) –
 - [**progress**](#agrag-common-data_models-mcp_job-McpJob-progress) (<code>str</code>) –
 - [**result**](#agrag-common-data_models-mcp_job-McpJob-result) (<code>dict\[str, Any\] | None</code>) –
@@ -40,10 +40,10 @@ document_keys: list[str]
 error: str | None = None
 ```
 
-## `id` \{#agrag-common-data_models-mcp_job-McpJob-id}
+## `job_id` \{#agrag-common-data_models-mcp_job-McpJob-job_id}
 
 ```python
-id: str
+job_id: str
 ```
 
 ## `kind` \{#agrag-common-data_models-mcp_job-McpJob-kind}
@@ -52,10 +52,10 @@ id: str
 kind: str
 ```
 
-## `lease_expires_at` \{#agrag-common-data_models-mcp_job-McpJob-lease_expires_at}
+## `lease_expires_at_ms` \{#agrag-common-data_models-mcp_job-McpJob-lease_expires_at_ms}
 
 ```python
-lease_expires_at: int = Field(default=0, ge=0)
+lease_expires_at_ms: int = Field(default=0, ge=0)
 ```
 
 ## `model_config` \{#agrag-common-data_models-mcp_job-McpJob-model_config}

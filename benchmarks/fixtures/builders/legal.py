@@ -14,7 +14,9 @@ import hashlib
 import json
 import random
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 import tiktoken
 from huggingface_hub import hf_hub_download
@@ -34,6 +36,24 @@ from benchmarks.models import (
     CorpusManifest,
     Mode,
 )
+
+
+class _GoldSnippet(TypedDict):
+    """One labeled span in the pinned upstream corpus."""
+
+    file_path: str
+    span: list[int]
+    answer: str
+
+
+class _UpstreamQuestion(TypedDict):
+    """One upstream query and its gold snippets."""
+
+    query: str
+    snippets: list[_GoldSnippet]
+
+
+_QuestionWithSource = tuple[str, _UpstreamQuestion]
 
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "legal"
@@ -95,9 +115,9 @@ def nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def question_id(source: str, test: dict) -> str:
+def question_id(source: str, question: _UpstreamQuestion) -> str:
     """Return ``<source>:<sha1[:8]>`` of the query and its gold spans."""
-    key = json.dumps([test["query"], [s["span"] for s in test["snippets"]]])
+    key = json.dumps([question["query"], [s["span"] for s in question["snippets"]]])
     return f"{source}:{hashlib.sha1(key.encode()).hexdigest()[:8]}"  # noqa: S324
 
 
@@ -105,23 +125,23 @@ def _hub(filename: str) -> Path:
     return Path(hf_hub_download(REPO, filename, repo_type="dataset", revision=REVISION))
 
 
-def _load_mini() -> dict[str, list[dict]]:
+def _load_mini() -> dict[str, list[_UpstreamQuestion]]:
     """Return the mini sample: up to 194 questions of each source."""
-    mini = {}
+    questions_by_source: dict[str, list[_UpstreamQuestion]] = {}
     for source in SOURCES:
-        tests = json.loads(_hub(f"benchmarks/{source}.json").read_text("utf-8"))[
-            "tests"
-        ]
-        if len(tests) > MINI_PER_SOURCE:
-            tests = sorted(
-                tests,
-                key=lambda t: (
-                    random.seed(t["snippets"][0]["file_path"]),
+        questions: list[_UpstreamQuestion] = json.loads(
+            _hub(f"benchmarks/{source}.json").read_text("utf-8")
+        )["tests"]
+        if len(questions) > MINI_PER_SOURCE:
+            questions = sorted(
+                questions,
+                key=lambda question: (
+                    random.seed(question["snippets"][0]["file_path"]),
                     random.random(),
                 )[1],
             )[:MINI_PER_SOURCE]
-        mini[source] = tests
-    return mini
+        questions_by_source[source] = questions
+    return questions_by_source
 
 
 def _check_benchmark_files() -> None:
@@ -132,85 +152,119 @@ def _check_benchmark_files() -> None:
         raise SystemExit(f"benchmark files differ: {digest.hexdigest()}")
 
 
-def _select(mini: dict[str, list[dict]], text) -> tuple[list, list]:
-    """Return the lite and full picks as ``(source, test)`` pairs."""
+def _select(
+    questions_by_source: dict[str, list[_UpstreamQuestion]],
+    document_text: Callable[[str], str],
+) -> tuple[list[_QuestionWithSource], list[_QuestionWithSource]]:
+    """Return the lite and full picks as ``(source, question)`` pairs."""
 
-    def pick(wanted: list[tuple[str, str, str]]) -> list[tuple[str, dict]]:
-        picks: list[tuple[str, dict]] = []
+    def select_questions(
+        wanted: list[tuple[str, str, str]],
+    ) -> list[_QuestionWithSource]:
+        selected_questions: list[_QuestionWithSource] = []
         for source, document, needle in wanted:
             hits = [
-                t
-                for t in mini[source]
-                if document in t["snippets"][0]["file_path"] and needle in t["query"]
+                question
+                for question in questions_by_source[source]
+                if document in question["snippets"][0]["file_path"]
+                and needle in question["query"]
             ]
             if not hits:
                 raise SystemExit(f"no question for {(source, document, needle)}")
-            picks.append((source, hits[0]))
-        return picks
+            selected_questions.append((source, hits[0]))
+        return selected_questions
 
-    lite = pick(LITE)
-    forced_ids = {question_id(s, t) for s, t in pick(FULL_FORCED)}
+    lite = select_questions(LITE)
+    forced_ids = {
+        question_id(source, question)
+        for source, question in select_questions(FULL_FORCED)
+    }
 
-    full: list[tuple[str, dict]] = []
-    for source, tests in mini.items():
-        per_document = collections.Counter(t["snippets"][0]["file_path"] for t in tests)
+    full: list[_QuestionWithSource] = []
+    for source, questions in questions_by_source.items():
+        per_document = collections.Counter(
+            question["snippets"][0]["file_path"] for question in questions
+        )
         if source == "maud":
-            ordered = sorted(per_document, key=lambda d: (len(text(d)), d))
+            ordered = sorted(
+                per_document, key=lambda path: (len(document_text(path)), path)
+            )
         else:
-            ordered = sorted(per_document, key=lambda d: (-per_document[d], d))
+            ordered = sorted(per_document, key=lambda path: (-per_document[path], path))
         keep = set(ordered[: FULL_DOCUMENTS[source]])
         seen: set[str] = set()
         pool = []
-        for test in tests:
-            if test["snippets"][0]["file_path"] in keep and test["query"] not in seen:
-                seen.add(test["query"])
-                pool.append(test)
-        forced = [t for t in pool if question_id(source, t) in forced_ids]
-        rest = [t for t in pool if question_id(source, t) not in forced_ids]
+        for question in questions:
+            if (
+                question["snippets"][0]["file_path"] in keep
+                and question["query"] not in seen
+            ):
+                seen.add(question["query"])
+                pool.append(question)
+        forced = [
+            question for question in pool if question_id(source, question) in forced_ids
+        ]
+        rest = [
+            question
+            for question in pool
+            if question_id(source, question) not in forced_ids
+        ]
         random.Random(42).shuffle(rest)
         chosen = (forced + rest)[:FULL_PER_SOURCE]
         if len(chosen) != FULL_PER_SOURCE:
             raise SystemExit(f"{source}: only {len(chosen)} questions")
-        full += [(source, t) for t in chosen]
-    if not {question_id(s, t) for s, t in lite} <= {question_id(s, t) for s, t in full}:
+        full += [(source, question) for question in chosen]
+    if not {question_id(source, question) for source, question in lite} <= {
+        question_id(source, question) for source, question in full
+    }:
         raise SystemExit("lite is not a subset of full")
     return lite, full
 
 
 def _manifest(
-    mode: Mode, picks: list, sums: dict[str, str], text, encoder
+    mode: Mode,
+    selected_questions: list[_QuestionWithSource],
+    corpus_sha256s: dict[str, str],
+    document_text: Callable[[str], str],
+    encoder: tiktoken.Encoding,
 ) -> CorpusManifest:
-    paths = sorted({nfc(t["snippets"][0]["file_path"]) for _, t in picks})
+    paths = sorted(
+        {
+            nfc(question["snippets"][0]["file_path"])
+            for _, question in selected_questions
+        }
+    )
     documents = [
         CorpusDocument(
             id=path,
             uri=path,
-            sha256=sums[f"corpus/{path}"],
+            sha256=corpus_sha256s[f"corpus/{path}"],
             source=document_source(path),
         )
         for path in paths
     ]
     n_tokens = sum(
-        len(encoder.encode(text(path), disallowed_special=())) for path in paths
+        len(encoder.encode(document_text(path), disallowed_special=()))
+        for path in paths
     )
     questions = [
         BenchmarkQuestion(
-            id=question_id(source, test),
+            id=question_id(source, question),
             corpus_id=f"legal-{mode}",
-            messages=[{"role": "user", "content": test["query"]}],
+            messages=[{"role": "user", "content": question["query"]}],
             group=source,
             reference={
                 "snippets": [
                     {
-                        "uri": nfc(s["file_path"]),
-                        "span": s["span"],
-                        "answer": s["answer"],
+                        "uri": nfc(snippet["file_path"]),
+                        "span": snippet["span"],
+                        "answer": snippet["answer"],
                     }
-                    for s in test["snippets"]
+                    for snippet in question["snippets"]
                 ]
             },
         )
-        for source, test in picks
+        for source, question in selected_questions
     ]
     return CorpusManifest(
         name=DATASET_NAME,
@@ -237,30 +291,36 @@ def _manifest(
 def main() -> None:
     """Write both fixtures."""
     _check_benchmark_files()
-    sums = {}
+    corpus_sha256s = {}
     for line in _hub("SHA256SUMS").read_text("utf-8").splitlines():
         digest, _, name = line.partition("  ")
-        sums[nfc(name)] = digest
+        corpus_sha256s[nfc(name)] = digest
     texts: dict[str, str] = {}
 
-    def text(path: str) -> str:
+    def document_text(path: str) -> str:
         path = nfc(path)
         if path not in texts:
             texts[path] = _hub(f"corpus/{path}").read_text(encoding="utf-8")
         return texts[path]
 
-    mini = _load_mini()
-    for tests in mini.values():
-        for test in tests:
-            for snippet in test["snippets"]:
+    questions_by_source = _load_mini()
+    for questions in questions_by_source.values():
+        for question in questions:
+            for snippet in question["snippets"]:
                 start, end = snippet["span"]
-                if text(snippet["file_path"])[start:end] != snippet["answer"]:
-                    raise SystemExit(f"span does not read back: {test['query']}")
-    lite, full = _select(mini, text)
+                if document_text(snippet["file_path"])[start:end] != snippet["answer"]:
+                    raise SystemExit(f"span does not read back: {question['query']}")
+    lite, full = _select(questions_by_source, document_text)
     encoder = tiktoken.get_encoding("cl100k_base")
     FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
-    for mode, picks in (("lite", lite), ("full", full)):
-        manifest = _manifest(mode, picks, sums, text, encoder)  # type: ignore[arg-type]
+    selections: tuple[tuple[Mode, list[_QuestionWithSource]], ...] = (
+        ("lite", lite),
+        ("full", full),
+    )
+    for mode, selected_questions in selections:
+        manifest = _manifest(
+            mode, selected_questions, corpus_sha256s, document_text, encoder
+        )
         path = FIXTURE_DIR / f"{mode}.json"
         path.write_text(
             json.dumps(manifest.model_dump(mode="json"), indent=1, ensure_ascii=False)

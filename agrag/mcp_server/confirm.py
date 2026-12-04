@@ -34,8 +34,12 @@ from mcp.types import (
     ElicitRequestFormParams,
     ElicitResult,
 )
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
+from agrag.common.data_models.decision import Decision
+from agrag.common.data_models.document_run import DocumentRunStatus
+from agrag.common.data_models.mcp_job import McpJobState
+from agrag.common.data_models.owner_readiness import OwnerReadinessState
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.sessions import SessionState
 
@@ -56,8 +60,35 @@ class ConfirmAction(BaseModel):
 class PreviewOnly(BaseModel):
     """A preview returned to a client that cannot answer a form prompt."""
 
-    token: str
+    confirmation_token: str
     preview: str
+
+
+class DestructiveOutcome(BaseModel):
+    """The reply of a destructive tool, whichever of its outcomes occurred.
+
+    A preview sets ``kind``, ``preview`` and ``confirmation_token``. A decline
+    sets ``kind`` and ``declined``. A write sets ``recorded`` and ``error``.
+    A started job sets the job fields, and ``kind`` names the job's kind.
+    """
+
+    kind: str | None = None
+    preview: str | None = None
+    confirmation_token: str | None = None
+    declined: bool | None = None
+    recorded: bool | None = None
+    error: str | None = None
+    decision: Decision | None = None
+    affected_decision_ids: list[str] = Field(default_factory=list)
+    job_id: str | None = None
+    document_keys: list[str] | None = None
+    state: McpJobState | None = None
+    progress: str | None = None
+    cancellation_requested: bool | None = None
+    result: dict[str, Any] | None = None
+    lease_expires_at_ms: int | None = None
+    embedding: OwnerReadinessState | None = None
+    runs: list[DocumentRunStatus] | None = None
 
 
 ConfirmationResult = (
@@ -188,7 +219,7 @@ async def gate_confirmation(
     token = secrets.token_urlsafe(24)
     _remember(state, token, approval)
     _remember(state, approval.digest, approval)
-    return PreviewOnly(token=token, preview=text)
+    return PreviewOnly(confirmation_token=token, preview=text)
 
 
 async def run_destructive(
@@ -201,7 +232,7 @@ async def run_destructive(
     scope: frozenset[str],
     preview: Callable[[], Awaitable[tuple[str, str]]],
     confirmation_token: str | None,
-    deadline: float,
+    timeout_seconds: float,
     response_limit: int,
     apply: Callable[[str], Awaitable[Any]],
 ) -> CallToolResult:
@@ -228,19 +259,19 @@ async def run_destructive(
         state.confirmations.pop(approval.digest, None)
         state.consumed_states[digest] = approval.expires_at
         _prune(state)
-        return await bounded_result(deadline, response_limit, apply(revision))
+        return await bounded_result(timeout_seconds, response_limit, apply(revision))
 
     if isinstance(outcome, (DeclinedElicitation, CancelledElicitation)):
-        return bounded_value(response_limit, {"operation": operation, "declined": True})
+        return bounded_value(response_limit, {"kind": operation, "declined": True})
     if isinstance(outcome, AcceptedElicitation) and isinstance(
         outcome.data, PreviewOnly
     ):
         return bounded_value(
             response_limit,
             {
-                "operation": operation,
+                "kind": operation,
                 "preview": outcome.data.preview,
-                "confirmation_token": outcome.data.token,
+                "confirmation_token": outcome.data.confirmation_token,
             },
         )
     if (
@@ -263,6 +294,6 @@ async def run_destructive(
             del state.confirmations[digest]
         state.consumed_states[digest] = approval.expires_at
         _prune(state)
-        return await bounded_result(deadline, response_limit, apply(revision))
+        return await bounded_result(timeout_seconds, response_limit, apply(revision))
 
-    return bounded_value(response_limit, {"operation": operation, "declined": True})
+    return bounded_value(response_limit, {"kind": operation, "declined": True})

@@ -53,7 +53,7 @@ class TestParseRelation:
 class TestParsePattern:
     """Pattern strings expand alternatives into source-target pairs."""
 
-    def test_reads_alternatives(self):
+    def test_expands_bar_alternatives_to_each_endpoint_pair(self):
         """A bar on either side expands to the product of endpoints."""
         assert parse_pattern("A|B->C") == [["A", "C"], ["B", "C"]]
 
@@ -65,7 +65,7 @@ class TestParsePattern:
 class TestReadEntities:
     """Entity shorthand reads every accepted form into canonical drafts."""
 
-    def test_label_list(self):
+    def test_label_list_gives_label_only_types_with_empty_parents(self):
         """A plain list gives label-only types with empty parents."""
         issues = Issues()
 
@@ -127,7 +127,9 @@ class TestReadEntities:
             ([{"name": "born", "type": "integer"}], {"born": {"type": "integer"}}),
         ],
     )
-    def test_property_forms(self, properties, expected):
+    def test_every_property_form_reads_to_same_canonical_dict(
+        self, properties, expected
+    ):
         """Every property shorthand reads into the same canonical dict."""
         issues = Issues()
 
@@ -215,7 +217,7 @@ class TestReadRelations:
         assert not issues
         assert drafts[0].body["patterns"] == [["Person", "Software"]]
 
-    def test_pair_patterns(self):
+    def test_accepts_source_target_pairs_as_written(self):
         """A list of [source, target] pairs is accepted as written."""
         issues = Issues()
 
@@ -265,10 +267,10 @@ class TestSplitList:
         """Labels and arrow strings or triples go to separate keys."""
         issues = Issues()
 
-        data = split_list(["A", "B", "A-R->B", ("B", "S", "A")], issues)
+        split_result = split_list(["A", "B", "A-R->B", ("B", "S", "A")], issues)
 
         assert not issues
-        assert data == {
+        assert split_result == {
             "entities": ["A", "B"],
             "relations": ["A-R->B", ("B", "S", "A")],
         }

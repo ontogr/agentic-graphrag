@@ -185,11 +185,13 @@ class TestHistoryRetention:
             "revision", EventKind.NOTE, payload="private text", request_id="revision-1"
         )
 
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         result = await HistoryRetention(store, project, "agent").redact_event(
             str(event.event.id), expected_revision='{"stale": true}'
         )
         rows = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.payload AS payload",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.payload AS payload",
             {"id": str(event.event.id)},
         )
 
@@ -206,13 +208,17 @@ class TestHistoryRetention:
         event = await tasks.record_event(
             "notes", EventKind.NOTE, payload="private text", request_id="event-1"
         )
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         await tasks.set_step(
             "notes",
             "use tool output",
             StepState.COMPLETED,
-            result_event_seq=event.event.seq,
+            result_event_sequence=event.event.sequence,
             result_basis=StepResultBasis.SUPPORTED,
-            supports=[EventSupportInput(task_name="notes", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="notes", sequence=event.event.sequence)
+            ],
         )
         decision = await DecisionTraces(
             store, project_id=project, agent_id="agent"
@@ -221,7 +227,9 @@ class TestHistoryRetention:
             "private-event",
             "use the tool output",
             "event support",
-            supports=[EventSupportInput(task_name="notes", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="notes", sequence=event.event.sequence)
+            ],
         )
         assert decision.recorded
         retention = HistoryRetention(store, project, "agent")
@@ -237,8 +245,8 @@ class TestHistoryRetention:
             str(event.event.id)
         )
         rows = await store.execute_read(
-            "MATCH (t:Task {project_id: $project_id})-[:HAS_EVENT]->"
-            "(e:Event {id: $event_id}) RETURN e AS event",
+            "MATCH (t:HistoryTask {project_id: $project_id})-[:HAS_EVENT]->"
+            "(e:HistoryEvent {id: $event_id}) RETURN e AS event",
             {"project_id": project, "event_id": str(event.event.id)},
         )
 
@@ -249,24 +257,35 @@ class TestHistoryRetention:
         assert rows[0]["event"]["payload"] == "[REDACTED]"
         assert rows[0]["event"]["payload_sha256"] == event.event.payload_sha256
         assert rows[0]["event"]["id"] == str(event.event.id)
-        assert rows[0]["event"]["seq"] == event.event.seq
+        assert rows[0]["event"]["sequence"] == event.event.sequence
         assert rows[0]["event"]["kind"] == event.event.kind.value
-        assert rows[0]["event"]["redacted_at"] is not None
-        exact = await tasks.fetch_event("notes", event.event.seq)
-        assert exact.event is not None
-        assert exact.event.redacted_at is not None
+        if rows[0]["event"]["redacted_at"] is None:
+            pytest.fail("Expected value to be present")
+        exact = await tasks.fetch_event("notes", event.event.sequence)
+        if exact.event is None:
+            pytest.fail("Expected exact.event to be present")
+        if exact.event.redacted_at is None:
+            pytest.fail("Expected exact.event.redacted_at to be present")
         assert exact.event.payload == "[REDACTED]"
         replayed_event = await tasks.record_event(
             "notes", EventKind.NOTE, payload="private text", request_id="event-1"
         )
+        if replayed_event.event is None:
+            pytest.fail("Expected replayed_event.event to be present")
         assert replayed_event.event.payload == "[REDACTED]"
         assert replayed_event.event.redacted_at == exact.event.redacted_at
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         assert str(decision.decision.id) in result.affected_decision_ids
         current = await DecisionTraces(
             store, project_id=project, agent_id="agent"
         ).get_decision(decision.decision.id)
+        if current.decision is None:
+            pytest.fail("Expected current.decision to be present")
         assert current.decision.review_state.value == "needs_review"
         view = await tasks.get_task("notes")
+        if view.view is None:
+            pytest.fail("Expected view.view to be present")
         completed = view.view.steps[StepState.COMPLETED][0]
         assert completed.state is StepState.COMPLETED
         assert completed.result_validity is StepResultValidity.UNAVAILABLE
@@ -283,17 +302,23 @@ class TestHistoryRetention:
             "consumer", EventKind.NOTE, payload="consumer"
         )
         decisions = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         decision = await decisions.record_decision(
             "consumer",
             "choice",
             "keep",
             "based on source",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
 
         result = await HistoryRetention(store, project, "agent").delete_task("source")
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         decision_rows = await store.execute_read(
-            "MATCH (t:Task {project_id: $project_id})-[:MADE]->"
+            "MATCH (t:HistoryTask {project_id: $project_id})-[:MADE]->"
             "(d:Decision {id: $id}) "
             "RETURN d.review_state AS review_state, "
             "d.review_reason AS review_reason",
@@ -308,6 +333,8 @@ class TestHistoryRetention:
             {"review_state": "needs_review", "review_reason": "source_removed"}
         ]
         assert not task_after.found
+        if consumer_event.event is None:
+            pytest.fail("Expected consumer_event.event to be present")
         assert consumer_after.events[0].id == consumer_event.event.id
 
     async def test_redaction_blanks_decisions_that_rest_on_the_event(
@@ -321,6 +348,8 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="PRIVATE-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         direct = await history.record_decision(
             "consumer",
             "direct",
@@ -328,13 +357,17 @@ class TestHistoryRetention:
             "DIRECT-RATIONALE",
             assumptions=["DIRECT-ASSUMPTION"],
             open_questions=["DIRECT-QUESTION"],
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
+        if direct.decision is None:
+            pytest.fail("Expected direct.decision to be present")
         dependent = await history.supersede_decision(
             direct.decision.id,
             "DEPENDENT-CONCLUSION",
             "DEPENDENT-RATIONALE",
-            explanation="DEPENDENT-EXPLANATION",
+            reason="DEPENDENT-REASON",
             supports=[
                 DecisionSupportInput(decision_id=str(direct.decision.id)),
             ],
@@ -345,10 +378,11 @@ class TestHistoryRetention:
             str(event.event.id)
         )
         direct_after = await history.get_decision(direct.decision.id)
+        if dependent.decision is None:
+            pytest.fail("Expected dependent.decision to be present")
         dependent_after = await history.get_decision(dependent.decision.id)
-        explanation_rows = await store.execute_read(
-            "MATCH (d:Decision {id: $id}) "
-            "RETURN d.supersession_explanation AS explanation",
+        reason_rows = await store.execute_read(
+            "MATCH (d:Decision {id: $id}) RETURN d.supersession_reason AS reason",
             {"id": str(dependent.decision.id)},
         )
 
@@ -357,13 +391,14 @@ class TestHistoryRetention:
             result.affected_decision_ids
         )
         for decision in (direct_after.decision, dependent_after.decision):
-            assert decision is not None
+            if decision is None:
+                pytest.fail("Expected decision to be present")
             assert decision.conclusion == ""
             assert decision.rationale == ""
             assert decision.assumptions == []
             assert decision.open_questions == []
             assert decision.review_state is ReviewState.NEEDS_REVIEW
-        assert explanation_rows[0]["explanation"] is None
+        assert reason_rows[0]["reason"] is None
 
     @pytest.mark.parametrize("legacy_request", [False, True])
     async def test_stored_request_results_hold_no_removed_text(
@@ -378,7 +413,11 @@ class TestHistoryRetention:
         event = await tasks.record_event(
             "source", EventKind.NOTE, payload=payload, request_id="ev-req"
         )
-        supports = [EventSupportInput(task_name="source", seq=event.event.seq)]
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
+        supports = [
+            EventSupportInput(task_name="source", sequence=event.event.sequence)
+        ]
         history = DecisionTraces(store, project_id=project, agent_id="agent")
         decision = await history.record_decision(
             "consumer",
@@ -391,7 +430,7 @@ class TestHistoryRetention:
         assert decision.recorded
         if legacy_request:
             await store.execute_write(
-                "MATCH (r:Request {project_id: $project_id}) "
+                "MATCH (r:HistoryRequest {project_id: $project_id}) "
                 "REMOVE r.event_id, r.decision_id, r.task_id",
                 {"project_id": project},
             )
@@ -410,13 +449,15 @@ class TestHistoryRetention:
             request_id="dec-req",
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
-        assert replayed_event.event is not None
+        if replayed_event.event is None:
+            pytest.fail("Expected replayed_event.event to be present")
         assert replayed_event.event.payload == "[REDACTED]"
-        assert replayed_decision.decision is not None
+        if replayed_decision.decision is None:
+            pytest.fail("Expected replayed_decision.decision to be present")
         assert replayed_decision.decision.conclusion == ""
         assert all(
             payload not in (row["result_json"] or "")
@@ -426,7 +467,7 @@ class TestHistoryRetention:
 
         deleted = await retention.delete_task("consumer", request_id="del-req")
         remaining = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.request_id AS request_id",
             {"project_id": project},
         )
@@ -448,7 +489,11 @@ class TestHistoryRetention:
         event = await tasks.record_event(
             "source", EventKind.NOTE, payload="INTERRUPT-PAYLOAD", request_id="ev-req"
         )
-        supports = [EventSupportInput(task_name="source", seq=event.event.seq)]
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
+        supports = [
+            EventSupportInput(task_name="source", sequence=event.event.sequence)
+        ]
         history = DecisionTraces(store, project_id=project, agent_id="agent")
         decision = await history.record_decision(
             "consumer",
@@ -462,32 +507,39 @@ class TestHistoryRetention:
 
         with pytest.raises(RuntimeError):
             async with _failing_writes(store, fail_on_write=4):
+                if event.event is None:
+                    pytest.fail("Expected event.event to be present")
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.redaction_pending AS pending",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.redaction_pending AS pending",
             {"id": str(event.event.id)},
         )
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         partial = await history.get_decision(decision.decision.id)
         replayed = await tasks.record_event(
             "source", EventKind.NOTE, payload="INTERRUPT-PAYLOAD", request_id="ev-req"
         )
         assert pending[0]["pending"] is True
-        assert partial.decision is not None
+        if partial.decision is None:
+            pytest.fail("Expected partial.decision to be present")
         assert partial.decision.conclusion == ""
-        assert replayed.event is not None
+        if replayed.event is None:
+            pytest.fail("Expected replayed.event to be present")
         assert replayed.event.payload == "[REDACTED]"
 
         resumed = await retention.redact_event(str(event.event.id))
         final = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.redaction_pending AS pending",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.redaction_pending AS pending",
             {"id": str(event.event.id)},
         )
         flagged = await history.get_decision(decision.decision.id)
 
         assert resumed.recorded
         assert final[0]["pending"] is None
-        assert flagged.decision is not None
+        if flagged.decision is None:
+            pytest.fail("Expected flagged.decision to be present")
         assert flagged.decision.review_state is ReviewState.NEEDS_REVIEW
 
     @pytest.mark.skipif(
@@ -505,20 +557,28 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="INTERRUPT-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         decision = await history.record_decision(
             "consumer",
             "choice",
             "INTERRUPT-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
         assert decision.recorded
         retention = HistoryRetention(store, project, "agent")
 
         with pytest.raises(RuntimeError):
             async with _failing_writes(store, fail_on_write=4):
+                if event.event is None:
+                    pytest.fail("Expected event.event to be present")
                 await retention.redact_event(str(event.event.id))
 
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         partial = await history.get_decision(decision.decision.id)
         dependent = await history.record_decision(
             "consumer",
@@ -528,7 +588,8 @@ class TestHistoryRetention:
             supports=[DecisionSupportInput(decision_id=str(decision.decision.id))],
         )
 
-        assert partial.decision is not None
+        if partial.decision is None:
+            pytest.fail("Expected partial.decision to be present")
         assert partial.decision.conclusion == ""
         assert partial.decision.review_state is ReviewState.NEEDS_REVIEW
         assert not dependent.recorded
@@ -546,13 +607,19 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="RETAINED-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         kept = await history.record_decision(
             "kept-owner",
             "kept",
             "RETAINED-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
+        if kept.decision is None:
+            pytest.fail("Expected kept.decision to be present")
         dependent = await history.record_decision(
             "downstream",
             "later",
@@ -569,6 +636,8 @@ class TestHistoryRetention:
             "MATCH (d:Decision {id: $id}) RETURN d.conclusion AS conclusion",
             {"id": str(kept.decision.id)},
         )
+        if dependent.decision is None:
+            pytest.fail("Expected dependent.decision to be present")
         dependent_after = await history.get_decision(dependent.decision.id)
 
         assert deleted.recorded
@@ -577,7 +646,8 @@ class TestHistoryRetention:
             result.affected_decision_ids
         )
         assert kept_rows[0]["conclusion"] == ""
-        assert dependent_after.decision is not None
+        if dependent_after.decision is None:
+            pytest.fail("Expected dependent_after.decision to be present")
         assert dependent_after.decision.conclusion == ""
 
     async def test_rejection_racing_a_redaction_replays_without_removed_text(
@@ -591,12 +661,16 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="RACE-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         decision = await history.record_decision(
             "consumer",
             "choice",
             "RACE-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
         assert decision.recorded
         reached = asyncio.Event()
@@ -609,30 +683,37 @@ class TestHistoryRetention:
                 lambda tx: _PausedTransaction(tx, reached=reached, release=release),
             ),
         ):
+            if event.event is None:
+                pytest.fail("Expected event.event to be present")
             redaction = asyncio.create_task(
                 HistoryRetention(redaction_store, project, "agent").redact_event(
                     str(event.event.id)
                 )
             )
             await reached.wait()
+            if decision.decision is None:
+                pytest.fail("Expected decision.decision to be present")
             rejected = await history.reject_decision(
                 decision.decision.id, "withdrawn", request_id="reject-1"
             )
             release.set()
             result = await redaction
 
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         replayed = await history.reject_decision(
             decision.decision.id, "withdrawn", request_id="reject-1"
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
 
         assert rejected.recorded
         assert result.recorded
-        assert replayed.decision is not None
+        if replayed.decision is None:
+            pytest.fail("Expected replayed.decision to be present")
         assert replayed.decision.conclusion == ""
         assert all("RACE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
 
@@ -648,19 +729,26 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="LATE-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         decision = await history.record_decision(
             "consumer",
             "choice",
             "LATE-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
         assert decision.recorded
+        if decision.decision is None:
+            pytest.fail("Expected decision.decision to be present")
         await history.reject_decision(
             decision.decision.id, "withdrawn", request_id="reject-1"
         )
         stored = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+            "'reject-1'}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -671,13 +759,15 @@ class TestHistoryRetention:
         # A writer that stored its result before the redaction can leave this
         # copy behind; the replay must not return the old text from it.
         await store.execute_write(
-            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+            "'reject-1'}) "
             "SET r.result_json = $result_json",
             {"project_id": project, "result_json": stored[0]["result_json"]},
         )
         if legacy_request:
             await store.execute_write(
-                "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+                "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+                "'reject-1'}) "
                 "REMOVE r.decision_id, r.task_id",
                 {"project_id": project},
             )
@@ -685,7 +775,8 @@ class TestHistoryRetention:
             decision.decision.id, "withdrawn", request_id="reject-1"
         )
 
-        assert replayed.decision is not None
+        if replayed.decision is None:
+            pytest.fail("Expected replayed.decision to be present")
         assert replayed.decision.conclusion == ""
 
     async def test_decision_recorded_during_redaction_loses_its_text(
@@ -709,6 +800,8 @@ class TestHistoryRetention:
                 lambda tx: _PausedTransaction(tx, reached=reached, release=release),
             ),
         ):
+            if event.event is None:
+                pytest.fail("Expected event.event to be present")
             redaction = asyncio.create_task(
                 HistoryRetention(redaction_store, project, "agent").redact_event(
                     str(event.event.id)
@@ -720,23 +813,31 @@ class TestHistoryRetention:
                 "late",
                 "LATE-CONCLUSION",
                 "reason",
-                supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+                supports=[
+                    EventSupportInput(task_name="source", sequence=event.event.sequence)
+                ],
                 request_id="late-decision",
             )
             release.set()
             result = await redaction
 
+        if added.decision is None:
+            pytest.fail("Expected added.decision to be present")
         after = await history.get_decision(added.decision.id)
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         replayed = await history.record_decision(
             "consumer",
             "late",
             "LATE-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
             request_id="late-decision",
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -744,9 +845,11 @@ class TestHistoryRetention:
         assert added.recorded
         assert result.recorded
         assert str(added.decision.id) in result.affected_decision_ids
-        assert after.decision is not None
+        if after.decision is None:
+            pytest.fail("Expected after.decision to be present")
         assert after.decision.conclusion == ""
-        assert replayed.decision is not None
+        if replayed.decision is None:
+            pytest.fail("Expected replayed.decision to be present")
         assert replayed.decision.conclusion == ""
         assert all("LATE-CONCLUSION" not in (row["result_json"] or "") for row in rows)
 
@@ -777,7 +880,9 @@ class TestHistoryRetention:
                 ),
             ),
         ):
-            pending = asyncio.create_task(
+            if event.event is None:
+                pytest.fail("Expected event.event to be present")
+            recording = asyncio.create_task(
                 DecisionTraces(
                     decision_store, project_id=project, agent_id="agent"
                 ).record_decision(
@@ -786,7 +891,9 @@ class TestHistoryRetention:
                     "HELD-CONCLUSION",
                     "reason",
                     supports=[
-                        EventSupportInput(task_name="source", seq=event.event.seq)
+                        EventSupportInput(
+                            task_name="source", sequence=event.event.sequence
+                        )
                     ],
                     request_id="held-decision",
                 )
@@ -801,24 +908,32 @@ class TestHistoryRetention:
             # once that wait is visible, so an unlocked writer stays behind.
             await asyncio.wait({redaction}, timeout=2.0)
             release.set()
-            added = await pending
+            added = await recording
             result = await redaction
 
+        if added.decision is None:
+            pytest.fail("Expected added.decision to be present")
         after = await history.get_decision(added.decision.id)
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         replayed = await history.record_decision(
             "consumer",
             "held",
             "HELD-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
             request_id="held-decision",
         )
 
         assert added.recorded
         assert result.recorded
-        assert after.decision is not None
+        if after.decision is None:
+            pytest.fail("Expected after.decision to be present")
         assert after.decision.conclusion == ""
-        assert replayed.decision is not None
+        if replayed.decision is None:
+            pytest.fail("Expected replayed.decision to be present")
         assert replayed.decision.conclusion == ""
 
     @pytest.mark.neo4j_only
@@ -833,14 +948,19 @@ class TestHistoryRetention:
             "source", EventKind.NOTE, payload="PARENT-PAYLOAD"
         )
         history = DecisionTraces(store, project_id=project, agent_id="agent")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         parent = await history.record_decision(
             "consumer",
             "parent",
             "PARENT-CONCLUSION",
             "reason",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
-        assert parent.decision is not None
+        if parent.decision is None:
+            pytest.fail("Expected parent.decision to be present")
         reached = asyncio.Event()
         release = asyncio.Event()
 
@@ -856,6 +976,8 @@ class TestHistoryRetention:
                 ),
             ),
         ):
+            if event.event is None:
+                pytest.fail("Expected event.event to be present")
             redaction = asyncio.create_task(
                 HistoryRetention(redaction_store, project, "agent").redact_event(
                     str(event.event.id)
@@ -887,7 +1009,7 @@ class TestHistoryRetention:
             {"project_id": project},
         )
         request_rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -966,7 +1088,7 @@ class TestHistoryRetention:
             timeout=30,
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -976,6 +1098,8 @@ class TestHistoryRetention:
             # The append waits on the task lock and then finds the node deleted.
             assert "EntityNotFound" in str(added)
         else:
+            if isinstance(added, Exception):
+                raise added
             assert added.recorded
         assert not replayed.recorded
         assert replayed.error == WriteErrorCode.TASK_NOT_FOUND

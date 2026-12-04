@@ -72,7 +72,7 @@ def _chunk(text: str) -> Chunk:
     """Build a minimal Chunk."""
     return Chunk(
         id=uuid4(),
-        document_id=_DOC_ID,
+        document_node_id=_DOC_ID,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -251,7 +251,7 @@ class TestExtraction:
         monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", local.url("extract"))
         monkeypatch.setenv("LLM_API_KEY", SECRET)
-        monkeypatch.setenv("LLM_MODEL_ID", "local-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "local-model")
 
         result = await BAMLExtractor().extract(
             _chunk("Meridian Health Group opened a clinic."), DEFAULT_SCHEMA
@@ -299,7 +299,7 @@ class TestMerge:
         monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", local.url("merge"))
         monkeypatch.setenv("LLM_API_KEY", SECRET)
-        monkeypatch.setenv("LLM_MODEL_ID", "local-merge")
+        monkeypatch.setenv("LLM_MODEL_NAME", "local-merge")
 
         value, conflicted, failure = await resolve_description(["first", "second"])
 
@@ -347,8 +347,10 @@ class TestCommunity:
         env_for(local, monkeypatch, "ok")
         ids = [uuid4(), uuid4()]
         entities = {
-            each: Entity(id=each, label="Person", name=f"N{index}", properties={})
-            for index, each in enumerate(ids)
+            entity_id: Entity(
+                id=entity_id, label="Person", name=f"N{index}", properties={}
+            )
+            for index, entity_id in enumerate(ids)
         }
         community = Community(
             id=uuid4(),
@@ -382,7 +384,7 @@ class TestCommunity:
     ) -> None:
         """EXTRACTION_LLM_CLIENTS alone sends reports to its configured endpoint."""
         monkeypatch.delenv("LLM_BASE_URL", raising=False)
-        monkeypatch.delenv("LLM_MODEL_ID", raising=False)
+        monkeypatch.delenv("LLM_MODEL_NAME", raising=False)
         monkeypatch.delenv("LLM_API_KEY", raising=False)
         monkeypatch.setenv(
             "EXTRACTION_LLM_CLIENTS",
@@ -400,8 +402,10 @@ class TestCommunity:
         )
         ids = [uuid4(), uuid4()]
         entities = {
-            each: Entity(id=each, label="Person", name=f"N{index}", properties={})
-            for index, each in enumerate(ids)
+            entity_id: Entity(
+                id=entity_id, label="Person", name=f"N{index}", properties={}
+            )
+            for index, entity_id in enumerate(ids)
         }
         community = Community(
             id=uuid4(),

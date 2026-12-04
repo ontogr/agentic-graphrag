@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 from mcp import Client
-from mcp.types import ElicitResult
+from mcp.types import ElicitResult, TextContent
 
 import agrag.mcp_server.confirm as confirm_module
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
@@ -52,17 +52,17 @@ async def history_identity(
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
             "DETACH DELETE child, t",
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r",
+            "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r",
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
 
@@ -105,10 +105,10 @@ class TestMcpHistoryTools:
                 {"query": "lighthouse", "mode": "lexical", "limit": 1},
             )
             evidence_id = found.structured_content["hits"][0]["evidence_id"]
-            read = await client.call_tool(
+            fetch_reply = await client.call_tool(
                 "fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 10}
             )
-            outcome = read.structured_content["outcomes"][0]
+            outcome = fetch_reply.structured_content["outcomes"][0]
             assert outcome["status"] == "truncated"
             assert outcome["text"]
             arguments = {
@@ -122,7 +122,7 @@ class TestMcpHistoryTools:
                 "supports": [
                     {
                         "task_name": "harbor",
-                        "seq": event.structured_content["event"]["seq"],
+                        "sequence": event.structured_content["event"]["sequence"],
                     }
                 ],
             }
@@ -181,8 +181,14 @@ class TestMcpHistoryTools:
             )
             assert "fetched_evidence" not in decision_schema["properties"]
             tool_by_name = {tool.name: tool for tool in tool_list.tools}
-            assert tool_by_name["create_task"].annotations.read_only_hint is False
-            assert tool_by_name["get_task"].annotations.read_only_hint is True
+            create_annotations = tool_by_name["create_task"].annotations
+            if create_annotations is None:
+                pytest.fail("create_task must expose its tool annotations")
+            read_annotations = tool_by_name["get_task"].annotations
+            if read_annotations is None:
+                pytest.fail("get_task must expose its tool annotations")
+            assert create_annotations.read_only_hint is False
+            assert read_annotations.read_only_hint is True
             assert {
                 "create_task",
                 "record_event",
@@ -222,7 +228,7 @@ class TestMcpHistoryTools:
             first = await client.call_tool("record_event", event_arguments)
             retry = await client.call_tool("record_event", event_arguments)
             event = first.structured_content["event"]
-            assert event["seq"] == 1
+            assert event["sequence"] == 1
             assert event["payload"] == "event from the MCP host"
             assert retry.structured_content == first.structured_content
             reused_request = await client.call_tool(
@@ -239,7 +245,7 @@ class TestMcpHistoryTools:
                     "kind": "tool_result",
                     "payload": long_payload,
                     "request_id": "long-event-once",
-                    "name": "search",
+                    "tool_name": "search",
                 },
             )
             assert long_event.structured_content["event"]["truncated"] is True
@@ -253,28 +259,26 @@ class TestMcpHistoryTools:
                     "kind": "tool_call",
                     "payload": "search for the recorded event",
                     "request_id": "tool-call-once",
-                    "name": "search",
+                    "tool_name": "search",
                 },
             )
             assert tool_call.structured_content["event"]["kind"] == "tool_call"
             listed = await client.call_tool(
                 "list_events", {"task_name": "mcp task", "limit": 5}
             )
-            assert [item["seq"] for item in listed.structured_content["events"]] == [
-                1,
-                2,
-                3,
-            ]
+            assert [
+                item["sequence"] for item in listed.structured_content["events"]
+            ] == [1, 2, 3]
             fetched = await client.call_tool(
-                "fetch_event", {"task_name": "mcp task", "seq": 1}
+                "fetch_event", {"task_name": "mcp task", "sequence": 1}
             )
             assert fetched.structured_content["event"]["payload"] == (
                 "event from the MCP host"
             )
             exact_event = await client.call_tool(
-                "fetch_event", {"task_name": "mcp task", "seq": 2}
+                "fetch_event", {"task_name": "mcp task", "sequence": 2}
             )
-            assert exact_event.structured_content["event"]["seq"] == 2
+            assert exact_event.structured_content["event"]["sequence"] == 2
             assert exact_event.structured_content["event"]["kind"] == "tool_result"
             evidence_search = await client.call_tool(
                 "search_evidence",
@@ -310,7 +314,7 @@ class TestMcpHistoryTools:
                     "task_name": "mcp task",
                     "name": "capture event",
                     "state": "completed",
-                    "result_event_seq": 1,
+                    "result_event_sequence": 1,
                     "result_basis": "supported",
                     "supports": [{"evidence_id": evidence_id}],
                     "request_id": "step-once",
@@ -331,7 +335,7 @@ class TestMcpHistoryTools:
                     "conclusion": "Keep the event",
                     "rationale": "The recorded event supports this choice.",
                     "supports": [
-                        {"task_name": "mcp task", "seq": 1},
+                        {"task_name": "mcp task", "sequence": 1},
                         {"evidence_id": evidence_id},
                     ],
                     "assumptions": [],
@@ -346,8 +350,8 @@ class TestMcpHistoryTools:
                     "decision_id": decision_id,
                     "conclusion": "Keep the event after review",
                     "rationale": "The event remains relevant.",
-                    "explanation": "Clarified the decision.",
-                    "supports": [{"task_name": "mcp task", "seq": 1}],
+                    "reason": "Clarified the decision.",
+                    "supports": [{"task_name": "mcp task", "sequence": 1}],
                     "assumptions": [],
                     "open_questions": [],
                     "request_id": "decision-replacement",
@@ -357,12 +361,12 @@ class TestMcpHistoryTools:
             original = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert original.structured_content["decision"]["status"] == "superseded"
+            assert original.structured_content["decision"]["state"] == "superseded"
             decision_id = replacement.structured_content["decision"]["id"]
             history = await client.call_tool(
                 "list_decisions", {"task_name": "mcp task"}
             )
-            assert history.structured_content["page"]["count"] == 2
+            assert history.structured_content["page"]["decision_count"] == 2
             review_list = await client.call_tool("list_decisions_for_review", {})
             assert (
                 review_list.structured_content["decisions"][0]["review_state"]
@@ -403,13 +407,13 @@ class TestMcpHistoryTools:
                 {
                     "decision_id": reaffirm_id,
                     "evidence_ids": [evidence_id],
-                    "explanation": "The current source still supports it.",
+                    "reason": "The current source still supports it.",
                     "request_id": "reaffirm-once",
                 },
             )
             assert reaffirmed.structured_content["recorded"] is True
             assert reaffirmed.structured_content["decision"]["review_state"] == "clear"
-            other_task = await client.call_tool(
+            other_task_created = await client.call_tool(
                 "create_task",
                 {
                     "task_name": "another task",
@@ -417,7 +421,7 @@ class TestMcpHistoryTools:
                     "request_id": "other-task-once",
                 },
             )
-            assert other_task.structured_content["recorded"] is True
+            assert other_task_created.structured_content["recorded"] is True
             conflict_decision = await client.call_tool(
                 "record_decision",
                 {
@@ -425,7 +429,7 @@ class TestMcpHistoryTools:
                     "choice_key": "store-event",
                     "conclusion": "Do not keep the event",
                     "rationale": "The contrary decision is a precedent.",
-                    "supports": [{"task_name": "mcp task", "seq": 1}],
+                    "supports": [{"task_name": "mcp task", "sequence": 1}],
                     "assumptions": [],
                     "open_questions": [],
                     "request_id": "conflict-decision-once",
@@ -439,7 +443,7 @@ class TestMcpHistoryTools:
             precedents = await client.call_tool(
                 "search_decisions", {"query": "Keep", "limit": 5}
             )
-            assert precedents.structured_content["result"]
+            assert precedents.structured_content["hits"]
             preview_reject = await client.call_tool(
                 "reject_decision",
                 {
@@ -452,7 +456,7 @@ class TestMcpHistoryTools:
             still_active = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert still_active.structured_content["decision"]["status"] == "active"
+            assert still_active.structured_content["decision"]["state"] == "active"
 
         read_only = base.model_copy(update={"read_only": True})
         async with Client(
@@ -499,14 +503,12 @@ class TestMcpHistoryTools:
             build_server(evidence_env.store, BagOfWordsEmbedder(), base)
         ) as client:
             reject_tools = await client.list_tools()
-            assert (
-                next(
-                    tool
-                    for tool in reject_tools.tools
-                    if tool.name == "reject_decision"
-                ).annotations.destructive_hint
-                is True
-            )
+            annotations = next(
+                tool for tool in reject_tools.tools if tool.name == "reject_decision"
+            ).annotations
+            if annotations is None:
+                pytest.fail("reject_decision must expose its tool annotations")
+            assert annotations.destructive_hint is True
             arguments = {
                 "decision_id": decision_id,
                 "reason": "The decision is no longer accepted.",
@@ -521,7 +523,7 @@ class TestMcpHistoryTools:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "rejected"
+            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_mcp_refuses_the_supports_the_agent_refuses(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -563,7 +565,7 @@ class TestMcpHistoryTools:
                 "fetch_evidence", {"evidence_ids": [old_id], "max_chars": 500}
             )
             assert (
-                stale.structured_content["outcomes"][0]["status_of_version"]
+                stale.structured_content["outcomes"][0]["version_status"]
                 == VersionStatus.SUPERSEDED.value
             )
             refused = await client.call_tool(
@@ -676,7 +678,7 @@ class TestMcpScopeAttribution:
     ) -> None:
         """A task that read an out-of-scope document is hidden by a second server."""
         project_id, agent_id = history_identity
-        common = {
+        shared_settings = {
             "project_id": project_id,
             "agent_id": agent_id,
             "read_only": False,
@@ -686,13 +688,13 @@ class TestMcpScopeAttribution:
             BagOfWordsEmbedder(),
             McpServerSettings(
                 scope_document_keys=f"{evidence_env.keep},{evidence_env.harbor}",
-                **common,
+                **shared_settings,
             ),
         )
         narrow = build_server(
             evidence_env.store,
             BagOfWordsEmbedder(),
-            McpServerSettings(scope_document_keys=evidence_env.keep, **common),
+            McpServerSettings(scope_document_keys=evidence_env.keep, **shared_settings),
         )
         async with Client(wide) as client:
             created = await client.call_tool(
@@ -760,7 +762,7 @@ class TestMcpReadOnlyAttribution:
                     "choice_key": "reader-choice",
                     "conclusion": "Keep the log.",
                     "rationale": "The note says so.",
-                    "supports": [{"task_name": "reader", "seq": 1}],
+                    "supports": [{"task_name": "reader", "sequence": 1}],
                     "assumptions": [],
                     "open_questions": [],
                     "request_id": "reader-decision",
@@ -775,7 +777,8 @@ class TestMcpReadOnlyAttribution:
 
         assert listed.structured_content["page"]["decisions"]
         saved = await evidence_env.store.execute_read(
-            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, project_id: "
+            "$project_id, "
             "name: 'reader'}) RETURN t.read_decision_ids AS ids",
             {"project_id": project_id},
         )
@@ -817,7 +820,7 @@ class TestMcpDestructiveConfirmation:
                 "supports": [
                     {
                         "task_name": task_name,
-                        "seq": event.structured_content["event"]["seq"],
+                        "sequence": event.structured_content["event"]["sequence"],
                     }
                 ],
             },
@@ -847,7 +850,7 @@ class TestMcpDestructiveConfirmation:
             unchanged = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert unchanged.structured_content["decision"]["status"] == "active"
+            assert unchanged.structured_content["decision"]["state"] == "active"
 
             rejected = await client.call_tool(
                 "reject_decision", {**arguments, "confirmation_token": token}
@@ -856,7 +859,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "rejected"
+            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_token_is_single_use(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -887,7 +890,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "rejected"
+            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_token_is_bound_to_the_arguments(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -919,7 +922,7 @@ class TestMcpDestructiveConfirmation:
             still_active = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert still_active.structured_content["decision"]["status"] == "active"
+            assert still_active.structured_content["decision"]["state"] == "active"
 
     async def test_token_is_refused_after_ten_minutes(
         self,
@@ -953,7 +956,7 @@ class TestMcpDestructiveConfirmation:
             assert expired.is_error is True
             assert (
                 await client.call_tool("get_decision", {"decision_id": decision_id})
-            ).structured_content["decision"]["status"] == "active"
+            ).structured_content["decision"]["state"] == "active"
 
     async def test_elicitation_accept_performs_the_action(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -1007,7 +1010,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "active"
+            assert persisted.structured_content["decision"]["state"] == "active"
 
     async def test_elicitation_answer_cannot_confirm_a_later_revision(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -1064,7 +1067,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "active"
+            assert persisted.structured_content["decision"]["state"] == "active"
 
             release_second_prompt.set()
             await asyncio.wait_for(second_call, timeout=30)
@@ -1096,7 +1099,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "rejected"
+            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_token_is_refused_when_previewed_state_changes(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -1122,8 +1125,8 @@ class TestMcpDestructiveConfirmation:
                     "decision_id": decision_id,
                     "conclusion": "Keep the note after review",
                     "rationale": "The note remains relevant.",
-                    "explanation": "Clarified the decision.",
-                    "supports": [{"task_name": "changed-reject", "seq": 1}],
+                    "reason": "Clarified the decision.",
+                    "supports": [{"task_name": "changed-reject", "sequence": 1}],
                     "assumptions": [],
                     "open_questions": [],
                     "request_id": "supersede-before-reject",
@@ -1137,7 +1140,7 @@ class TestMcpDestructiveConfirmation:
             persisted = await client.call_tool(
                 "get_decision", {"decision_id": decision_id}
             )
-            assert persisted.structured_content["decision"]["status"] == "superseded"
+            assert persisted.structured_content["decision"]["state"] == "superseded"
 
 
 class TestMcpRetentionTools:
@@ -1170,16 +1173,16 @@ class TestMcpRetentionTools:
                     "request_id": "redact-event",
                 },
             )
-            seq = event.structured_content["event"]["seq"]
+            sequence = event.structured_content["event"]["sequence"]
             arguments = {
                 "task_name": "redact-target",
-                "seq": seq,
+                "sequence": sequence,
                 "request_id": "redact-once",
             }
             preview = await client.call_tool("redact_event", arguments)
             token = preview.structured_content["confirmation_token"]
             before = await client.call_tool(
-                "fetch_event", {"task_name": "redact-target", "seq": seq}
+                "fetch_event", {"task_name": "redact-target", "sequence": sequence}
             )
             assert before.structured_content["event"]["payload"] == "A secret to remove"
 
@@ -1188,7 +1191,7 @@ class TestMcpRetentionTools:
             )
             assert applied.structured_content["recorded"] is True
             after = await client.call_tool(
-                "fetch_event", {"task_name": "redact-target", "seq": seq}
+                "fetch_event", {"task_name": "redact-target", "sequence": sequence}
             )
             assert after.structured_content["event"]["payload"] == "[REDACTED]"
 
@@ -1302,7 +1305,9 @@ class TestClientWorkTools:
         async with Client(server) as client:
             result = await client.call_tool("list_pending_work", {"kind": "not_a_kind"})
         assert result.is_error is True
-        text = " ".join(str(block.text) for block in result.content if block)
+        text = " ".join(
+            block.text for block in result.content if isinstance(block, TextContent)
+        )
         assert "extraction" in text
         assert "community_report" in text
 
@@ -1322,7 +1327,9 @@ class TestClientWorkTools:
                 "submit_work_results", {"kind": "extraction", "results": results}
             )
         assert result.is_error is True
-        text = " ".join(str(block.text) for block in result.content if block)
+        text = " ".join(
+            block.text for block in result.content if isinstance(block, TextContent)
+        )
         assert "20" in text
 
     async def test_delete_task_token_does_not_delete_a_recreated_task(

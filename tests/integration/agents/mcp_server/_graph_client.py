@@ -55,4 +55,4 @@ async def run_job(
     """Start a background job through a tool and wait for it to finish."""
     started = await client.call_tool(tool, arguments)
     assert started.is_error is False, text_of(started)
-    return await finish_job(client, started.structured_content["id"])
+    return await finish_job(client, started.structured_content["job_id"])

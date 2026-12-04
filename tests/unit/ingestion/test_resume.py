@@ -46,7 +46,7 @@ class _FakeResumeStore:
 
         Args:
             jobs: Each row as find_incomplete_jobs_query would shape it:
-                id, status, affected_entity_ids, lease_expired, and an
+                id, state, affected_entity_ids, lease_expired, and an
                 optional lease_token (generated when omitted).
         """
         self.jobs = {
@@ -69,7 +69,7 @@ class _FakeResumeStore:
         return [
             dict(job)
             for job in self.jobs.values()
-            if job["status"] in {"pending", "rolling_back", "committed", "cleaning"}
+            if job["state"] in {"pending", "rolling_back", "committed", "cleaning"}
         ]
 
     async def run_in_transaction(self, work: Any) -> Any:
@@ -106,12 +106,12 @@ class _FakeResumeStore:
     def _claim(self, job_id: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Claim one committed or cleaning job for recovery."""
         job = self.jobs.get(job_id)
-        if job is None or job["status"] not in ("committed", "cleaning"):
+        if job is None or job["state"] not in ("committed", "cleaning"):
             return []
-        job["status"] = "cleaning"
+        job["state"] = "cleaning"
         job["lease_token"] = str(params["lease_token"])
-        job["lease_expires_at"] = params["lease_expires_at"]
-        return [{"status": job["status"]}]
+        job["lease_expires_at_ms"] = params["lease_expires_at"]
+        return [{"state": job["state"]}]
 
     def _claim_pending(
         self, job_id: str, params: dict[str, Any]
@@ -123,14 +123,14 @@ class _FakeResumeStore:
         if self.renew_before_pending_claim:
             job["lease_expired"] = False
         if (
-            job["status"] not in ("pending", "rolling_back")
+            job["state"] not in ("pending", "rolling_back")
             or not job["lease_expired"]
             or job["lease_token"] != str(params["expected_lease_token"])
         ):
             return []
-        job["status"] = "rolling_back"
+        job["state"] = "rolling_back"
         job["lease_token"] = str(params["lease_token"])
-        job["lease_expires_at"] = params["lease_expires_at"]
+        job["lease_expires_at_ms"] = params["lease_expires_at"]
         job["lease_expired"] = False
         return [{"id": job_id}]
 
@@ -141,7 +141,7 @@ class _FakeResumeStore:
         job = self.jobs.get(job_id)
         if (
             job is None
-            or job["status"] != "rolling_back"
+            or job["state"] != "rolling_back"
             or job["lease_token"] != str(params["lease_token"])
         ):
             return []
@@ -154,7 +154,7 @@ class _FakeResumeStore:
         job = self.jobs.get(job_id)
         if (
             job is None
-            or job["status"] != "rolling_back"
+            or job["state"] != "rolling_back"
             or job["lease_token"] != str(params["lease_token"])
         ):
             return []
@@ -169,11 +169,11 @@ class _FakeResumeStore:
         if (
             job is None
             or job["lease_token"] != str(params["lease_token"])
-            or job["status"] not in ("pending", "committed", "cleaning")
-            or job["lease_expires_at"] < _epoch_millis(datetime.now(UTC))
+            or job["state"] not in ("pending", "committed", "cleaning")
+            or job["lease_expires_at_ms"] < _epoch_millis(datetime.now(UTC))
         ):
             return []
-        job["lease_expires_at"] = params["lease_expires_at"]
+        job["lease_expires_at_ms"] = params["lease_expires_at"]
         self.renewal_count += 1
         return [{"id": job_id}]
 
@@ -184,15 +184,15 @@ class _FakeResumeStore:
             job is None
             or not self.finish_allowed
             or job["lease_token"] != str(params["lease_token"])
-            or job["lease_expires_at"] < _epoch_millis(datetime.now(UTC))
+            or job["lease_expires_at_ms"] < _epoch_millis(datetime.now(UTC))
         ):
             return []
-        job["status"] = "done"
+        job["state"] = "done"
         return [{"id": job_id}]
 
 
 class TestResumeIncompleteJobs:
-    """resume_incomplete_jobs rolls back or forward, per job status."""
+    """resume_incomplete_jobs rolls back or forward, per job state."""
 
     @staticmethod
     async def test_uses_current_cutover_settings_when_called(monkeypatch) -> None:
@@ -202,7 +202,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "lease_expired": True,
                 }
@@ -215,10 +215,10 @@ class TestResumeIncompleteJobs:
         finished = datetime.now(UTC)
 
         assert handled == [job_id]
-        assert store.jobs[job_id]["status"] == "done"
+        assert store.jobs[job_id]["state"] == "done"
         assert (
             _epoch_millis(started + timedelta(seconds=23))
-            <= store.jobs[job_id]["lease_expires_at"]
+            <= store.jobs[job_id]["lease_expires_at_ms"]
             <= _epoch_millis(finished + timedelta(seconds=23))
         )
 
@@ -229,7 +229,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "pending",
+                    "state": "pending",
                     "affected_entity_ids": [],
                     "lease_expired": True,
                 }
@@ -240,7 +240,7 @@ class TestResumeIncompleteJobs:
         handled = await resume_incomplete_jobs(store)
 
         assert handled == []
-        assert store.jobs[job_id]["status"] == "pending"
+        assert store.jobs[job_id]["state"] == "pending"
         assert store.rollback_count == 0
 
     async def test_finishes_a_rolling_back_job(self) -> None:
@@ -250,7 +250,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "rolling_back",
+                    "state": "rolling_back",
                     "affected_entity_ids": [],
                     "lease_expired": True,
                 }
@@ -273,7 +273,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [str(affected)],
                     "component_seed_ids": [str(seed), "not-a-uuid"],
                     "created_entity_ids": [str(created)],
@@ -296,7 +296,7 @@ class TestResumeIncompleteJobs:
 
         assert handled == [job_id]
         assert calls == [([affected], [seed], [created])]
-        assert store.jobs[job_id]["status"] == "done"
+        assert store.jobs[job_id]["state"] == "done"
 
     async def test_roll_forward_failure_leaves_job_cleaning(self) -> None:
         """A cleanup that returns a failure is retried, not marked done."""
@@ -305,7 +305,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "component_seed_ids": [str(uuid4())],
                     "created_entity_ids": [],
@@ -330,7 +330,7 @@ class TestResumeIncompleteJobs:
 
         await resume_incomplete_jobs(store, roll_forward=_fail)
 
-        assert store.jobs[job_id]["status"] == "cleaning"
+        assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_add_job_with_only_seeds_still_runs_cleanup(self) -> None:
         """A job with no affected entities replays when it recorded components.
@@ -344,7 +344,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "component_seed_ids": [str(seed)],
                     "lease_expired": True,
@@ -373,7 +373,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "component_seed_ids": [str(uuid4())],
                     "lease_expired": True,
@@ -392,7 +392,7 @@ class TestResumeIncompleteJobs:
         handled = await resume_incomplete_jobs(store, roll_forward=_failing)
 
         assert handled == []
-        assert store.jobs[job_id]["status"] == "cleaning"
+        assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_job_with_seeds_is_not_finished_without_cleanup(self) -> None:
         """Without a cleanup callable, a job that has work left stays cleaning."""
@@ -401,7 +401,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "component_seed_ids": [str(uuid4())],
                     "lease_expired": True,
@@ -412,7 +412,7 @@ class TestResumeIncompleteJobs:
         handled = await resume_incomplete_jobs(store)
 
         assert handled == []
-        assert store.jobs[job_id]["status"] == "cleaning"
+        assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_job_without_work_skips_cleanup(self) -> None:
         """A job that recorded neither list finishes without calling cleanup."""
@@ -421,7 +421,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "component_seed_ids": [],
                     "lease_expired": True,
@@ -454,7 +454,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [str(uuid4())],
                     "lease_expired": True,
                 }
@@ -472,7 +472,7 @@ class TestResumeIncompleteJobs:
         handled = await resume_incomplete_jobs(store, roll_forward=_failing_prune)
 
         assert handled == []
-        assert store.jobs[job_id]["status"] == "cleaning"
+        assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_committed_job_renews_while_pruning(self) -> None:
         """Recovery keeps its lease live until slow cleanup reaches done."""
@@ -481,7 +481,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [str(uuid4())],
                     "lease_expired": True,
                 }
@@ -501,7 +501,7 @@ class TestResumeIncompleteJobs:
         )
 
         assert handled == [job_id]
-        assert store.jobs[job_id]["status"] == "done"
+        assert store.jobs[job_id]["state"] == "done"
         assert store.renewal_count > 0
 
     async def test_done_transition_does_not_cancel_recovery(self) -> None:
@@ -511,7 +511,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "lease_expired": True,
                 }
@@ -524,7 +524,7 @@ class TestResumeIncompleteJobs:
         )
 
         assert handled == [job_id]
-        assert store.jobs[job_id]["status"] == "done"
+        assert store.jobs[job_id]["state"] == "done"
 
     async def test_failed_finish_is_not_reported_recovered(self) -> None:
         """A claim whose terminal write fails remains eligible for another open."""
@@ -533,7 +533,7 @@ class TestResumeIncompleteJobs:
             [
                 {
                     "id": job_id,
-                    "status": "committed",
+                    "state": "committed",
                     "affected_entity_ids": [],
                     "lease_expired": True,
                 }
@@ -544,4 +544,4 @@ class TestResumeIncompleteJobs:
         handled = await resume_incomplete_jobs(store)
 
         assert handled == []
-        assert store.jobs[job_id]["status"] == "cleaning"
+        assert store.jobs[job_id]["state"] == "cleaning"

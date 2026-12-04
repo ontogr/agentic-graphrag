@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import relate
 
@@ -82,8 +83,12 @@ async def _add(graph_dir: Path, text: str) -> None:
     store = RelateGraphStore(settings=RelateSettings(graph_dir=graph_dir))
     await store.connect()
     graph = await open_graph(store)
-    relate.Connection.commit = _stop_before_document_commit(relate.Connection.commit)
-    await graph.add(text=text)
+    with patch.object(
+        relate.Connection,
+        "commit",
+        _stop_before_document_commit(relate.Connection.commit),
+    ):
+        await graph.add(text=text)
 
 
 def main() -> None:

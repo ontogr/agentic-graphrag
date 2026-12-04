@@ -13,8 +13,8 @@ A bounded resume view of one task. It never includes event bodies.
 
 - [**task_name**](#agrag-common-data_models-task-TaskView-task_name) (<code>str</code>) – Task name.
 - [**goal**](#agrag-common-data_models-task-TaskView-goal) (<code>str</code>) – The task goal.
-- [**status**](#agrag-common-data_models-task-TaskView-status) (<code>[TaskStatus](TaskStatus.md)</code>) – Lifecycle state.
-- [**last_event_seq**](#agrag-common-data_models-task-TaskView-last_event_seq) (<code>int</code>) – The sequence number of the last event, or 0.
+- [**state**](#agrag-common-data_models-task-TaskView-state) (<code>[TaskState](TaskState.md)</code>) – Lifecycle state.
+- [**last_event_sequence**](#agrag-common-data_models-task-TaskView-last_event_sequence) (<code>int</code>) – The sequence number of the last event, or 0.
 - [**steps**](#agrag-common-data_models-task-TaskView-steps) (<code>dict\[[StepState](StepState.md), list\[[StepSummary](StepSummary.md)\]\]</code>) – Shown steps grouped by state. Every state is a key, in the
   order of `STEP_STATE_ORDER`. The shown steps are capped across
   all states.
@@ -73,10 +73,10 @@ decisions_truncated: bool = False
 goal: str
 ```
 
-## `last_event_seq` \{#agrag-common-data_models-task-TaskView-last_event_seq}
+## `last_event_sequence` \{#agrag-common-data_models-task-TaskView-last_event_sequence}
 
 ```python
-last_event_seq: int
+last_event_sequence: int
 ```
 
 ## `model_config` \{#agrag-common-data_models-task-TaskView-model_config}
@@ -91,10 +91,10 @@ model_config = ConfigDict(frozen=True)
 review_decisions: list[Decision] = Field(default_factory=list)
 ```
 
-## `status` \{#agrag-common-data_models-task-TaskView-status}
+## `state` \{#agrag-common-data_models-task-TaskView-state}
 
 ```python
-status: TaskStatus
+state: TaskState
 ```
 
 ## `step_counts` \{#agrag-common-data_models-task-TaskView-step_counts}

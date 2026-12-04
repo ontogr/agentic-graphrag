@@ -8,6 +8,7 @@ from agrag.common.data_models.decision import (
     DecisionLookup,
     DecisionPageLookup,
     DecisionReviewList,
+    DecisionSearchResult,
 )
 from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
 from agrag.common.data_models.evidence import EvidenceSearchResult, FetchResult
@@ -73,7 +74,7 @@ async def attribute_read(
     """
     if history is None or not task_name or not document_keys:
         return
-    await history.record_read_keys(task_name, document_keys)
+    await history.record_document_reads(task_name, document_keys)
 
 
 def delivered_decision_ids(result: object) -> list[str]:
@@ -96,6 +97,8 @@ def delivered_decision_ids(result: object) -> list[str]:
     elif isinstance(result, (DecisionHit, DecisionLookup)):
         if result.decision is not None:
             ids.add(str(result.decision.id))
+    elif isinstance(result, DecisionSearchResult):
+        ids.update(delivered_decision_ids(result.hits))
     elif isinstance(result, DecisionPageLookup):
         ids.update(str(decision.id) for decision in result.page.decisions)
     elif isinstance(result, DecisionReviewList):

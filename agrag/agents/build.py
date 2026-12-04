@@ -267,12 +267,12 @@ class _TaskAgent:
                 self._graph_store, citations, fetched_ids, scope=self._scope
             )
             invalid = [
-                check.cited_id
+                check.evidence_id
                 for check in citation_result.checks
                 if check.verdict.value != "valid"
             ]
             valid_citations = [
-                check.cited_id
+                check.evidence_id
                 for check in citation_result.checks
                 if check.verdict.value == "valid"
             ]
@@ -325,12 +325,12 @@ class _TaskAgent:
                             scope=self._scope,
                         )
                         invalid = [
-                            check.cited_id
+                            check.evidence_id
                             for check in citation_result.checks
                             if check.verdict.value != "valid"
                         ] + malformed
                         valid_citations = [
-                            check.cited_id
+                            check.evidence_id
                             for check in citation_result.checks
                             if check.verdict.value == "valid"
                         ]
@@ -348,7 +348,9 @@ class _TaskAgent:
         elif support_status == "supported":
             status = "answered"
         current_task = await self._history.get_task(task_name)
-        last_seq = current_task.view.last_event_seq if current_task.view else 0
+        last_sequence = (
+            current_task.view.last_event_sequence if current_task.view else 0
+        )
         answer, sources = render_citations(
             answer, valid_citations, list(run_state.fetches.values())
         )
@@ -357,7 +359,7 @@ class _TaskAgent:
             status=status,
             citations=sources,
             invalid_citations=invalid,
-            task={"name": task_name, "last_event_seq": last_seq},
+            task={"name": task_name, "last_event_sequence": last_sequence},
             recording_failures=run_state.recording_failures,
             decisions_read=list(run_state.decisions_read),
             messages=messages_out,
@@ -425,10 +427,12 @@ async def _completed_results(
                 lines.append(line)
                 used += cost
                 continue
-            if step.result_event_seq is None:
+            if step.result_event_sequence is None:
                 text = "(no stored result)"
             else:
-                lookup = await history.fetch_event(task_name, step.result_event_seq)
+                lookup = await history.fetch_event(
+                    task_name, step.result_event_sequence
+                )
                 event = lookup.event if lookup.found else None
                 text = event.payload if event is not None else "(stored result missing)"
                 if event is not None and event.redacted_at:
@@ -458,7 +462,7 @@ def _support_reference(
     if isinstance(support, DocumentSupport):
         return support.evidence_id
     if isinstance(support, EventSupport):
-        return f"{support.task_name} event {support.seq}"
+        return f"{support.task_name} event {support.sequence}"
     return f"decision {support.decision_id}"
 
 

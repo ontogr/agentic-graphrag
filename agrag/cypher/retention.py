@@ -41,10 +41,11 @@ def event_in_project_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_HAS_EVENT}]->"
         f"(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, id: $event_id}}) "
-        "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
-        "e.role AS role, e.name AS name, e.payload AS payload, "
+        "RETURN e.id AS id, e.task_id AS task_id, e.sequence AS sequence, "
+        "e.kind AS kind, e.role AS role, e.tool_name AS tool_name, "
+        "e.payload AS payload, "
         "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
-        "e.author AS author, e.at AS at, e.redacted_at AS redacted_at"
+        "e.author AS author, e.recorded_at AS recorded_at, e.redacted_at AS redacted_at"
     )
 
 
@@ -106,7 +107,7 @@ def begin_redaction_query(*, copy_set: str = "") -> str:
         "project_id: $project_id}) "
         "WHERE d.id IN $decision_ids "
         "SET d.conclusion = '', d.rationale = '', d.assumptions = [], "
-        "d.open_questions = [], d.supersession_explanation = null, "
+        "d.open_questions = [], d.supersession_reason = null, "
         "d.rejection_reason = null, d.redaction_pending = true, "
         "d.redacted_at = coalesce(d.redacted_at, $redacted_at), "
         "d.review_state = 'needs_review', d.review_reason = 'source_removed', "

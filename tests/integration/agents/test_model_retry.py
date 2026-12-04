@@ -20,7 +20,7 @@ from tests.integration.llm._local_llm import SECRET, LocalLLM
 
 
 @pytest.fixture
-def local() -> Any:
+def rate_limited_llm() -> Any:
     """A running fake endpoint that rate-limits its first requests."""
     server = LocalLLM()
     yield server
@@ -43,23 +43,23 @@ class TestModelRetry:
     """Agent model calls retry HTTP 429 responses up to max_retries."""
 
     async def test_call_succeeds_once_retries_outlast_the_rate_limit(
-        self, local: LocalLLM
+        self, rate_limited_llm: LocalLLM
     ) -> None:
         """Three rate-limited attempts are retried when max_retries is three."""
-        model = _agent_model(local, max_retries=3)
+        model = _agent_model(rate_limited_llm, max_retries=3)
 
         reply = await model.ainvoke([HumanMessage(content="Reply with OK.")])
 
         assert reply.content == "served after retries"
-        assert len(local.received) == 4
+        assert len(rate_limited_llm.received) == 4
 
     async def test_rate_limit_reaches_the_caller_without_retries(
-        self, local: LocalLLM
+        self, rate_limited_llm: LocalLLM
     ) -> None:
         """With max_retries set to zero, the first HTTP 429 raises."""
-        model = _agent_model(local, max_retries=0)
+        model = _agent_model(rate_limited_llm, max_retries=0)
 
         with pytest.raises(openai.RateLimitError):
             await model.ainvoke([HumanMessage(content="Reply with OK.")])
 
-        assert len(local.received) == 1
+        assert len(rate_limited_llm.received) == 1

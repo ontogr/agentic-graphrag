@@ -5,7 +5,7 @@ sidebar_label: SetStepResult
 
 # `agrag.common.data_models.task.SetStepResult` \{#agrag-common-data_models-task-SetStepResult}
 
-Bases: <code>[WriteResult](WriteResult.md)</code>
+Bases: <code>[WriteResult](../write_result/WriteResult.md)</code>
 
 The outcome of creating or updating a step.
 

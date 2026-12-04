@@ -25,10 +25,8 @@ Models for durable task state: tasks, raw events, steps and resume views.
 - [**StepSummary**](StepSummary.md) – The fields of a step that a resume view shows.
 - [**Task**](Task-ref.md) – A named unit of work inside one project.
 - [**TaskLookup**](TaskLookup.md) – The result of reading a task view by name.
-- [**TaskStatus**](TaskStatus.md) – Lifecycle state of a task.
+- [**TaskState**](TaskState.md) – Lifecycle state of a task.
 - [**TaskView**](TaskView.md) – A bounded resume view of one task. It never includes event bodies.
-- [**WriteErrorCode**](WriteErrorCode.md) – Fixed error codes returned by conversation history writes.
-- [**WriteResult**](WriteResult.md) – Base outcome of a conversation history write.
 
 **Attributes:**
 

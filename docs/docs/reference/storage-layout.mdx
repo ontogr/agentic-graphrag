@@ -9,7 +9,7 @@ Relate keeps a project's graph in a directory named `.agrag`. Relate is the defa
 
 ## Graph directory
 
-Relate resolves the graph directory when the store connects. When `AGRAG_GRAPH_DIR` is set, Relate expands `~` in that path, resolves it to an absolute path, and uses it. The discovery steps below apply only when the variable is unset.
+Relate resolves the graph directory when the store connects. When `RELATE_GRAPH_DIR` is set, Relate expands `~` in that path, resolves it to an absolute path, and uses it. The discovery steps below apply only when the variable is unset.
 
 1. Raise `ValueError` with `cannot create a graph in the home directory` when the working directory is the home directory.
 2. Raise `ValueError` with `cannot create a graph in a plugin directory` when the working directory or one of its ancestors contains a `.codex-plugin` directory or a `plugin.json` file.
@@ -35,7 +35,7 @@ When `relate-version` names an older stable version than the installed engine, a
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGRAG_GRAPH_DIR` | Discovered from the working directory | The graph directory that Relate uses. Setting it skips discovery. Set it in the process environment when you run the MCP server. |
+| `RELATE_GRAPH_DIR` | Discovered from the working directory | The graph directory that Relate uses. Setting it skips discovery. Set it in the process environment when you run the MCP server. |
 | `RELATE_DURABILITY_MODE` | Unset | Must be unset or `full`. The store sets it to `full` while it opens the database and restores the previous value afterward. Any other value makes the open fail with `GraphStoreError`. |
 
 ## config.toml {/* #config-toml */}
@@ -60,7 +60,7 @@ Every key is optional. Unknown tables and keys are rejected.
 | Key | Type | Default when omitted | Environment variable | Effect |
 | --- | --- | --- | --- | --- |
 | `[extraction] mode` | `"gliner"`, `"hybrid"`, or `"llm"` | `llm` | `EXTRACTION_MODE` | Sets the extraction mode when `Graph.open` builds the extraction settings. This happens only when the call passes no `extractor`. |
-| `[embedding] model` | String | `ibm-granite/granite-embedding-small-english-r2` | `EMBEDDING_MODEL` | Checked against the session value. The file does not select the embedder. |
+| `[embedding] model` | String | `ibm-granite/granite-embedding-small-english-r2` | `EMBEDDING_MODEL_NAME` | Checked against the session value. The file does not select the embedder. |
 | `[embedding] cache_folder` | String | None, which uses the model cache path | `EMBEDDING_CACHE_FOLDER` | Checked against the session value. The file does not change the cache folder. |
 | `[retrieval] rerank_enabled` | Boolean | `false` | `RETRIEVAL_RERANK_ENABLED` | Checked against the session value. The file does not change reranking. |
 | `[retrieval] cross_encoder_model` | String | `awinml/ettin-reranker-17m-v1-ONNX` | `RETRIEVAL_CROSS_ENCODER_MODEL` | Checked against the session value. The file does not select the reranker. |
@@ -91,7 +91,7 @@ Pass a backend name to `Graph.open(graph_store=...)` or to `build_graph_store()`
 
 | Name | Store class | Settings class | Connection |
 | --- | --- | --- | --- |
-| `relate` | `RelateGraphStore` | `RelateSettings` | The graph directory from `AGRAG_GRAPH_DIR`, or the discovered directory |
+| `relate` | `RelateGraphStore` | `RelateSettings` | The graph directory from `RELATE_GRAPH_DIR`, or the discovered directory |
 | `neo4j` | `Neo4jGraphStore` | `Neo4jSettings` | A Bolt server, configured with `NEO4J_*` variables |
 | `falkordb` | `FalkorDBGraphStore` | `FalkorDBSettings` | A Redis-protocol server, configured with `FALKORDB_*` variables |
 
@@ -106,7 +106,7 @@ Switching backends connects to a different database. It does not move a graph th
 | `GraphStoreError`, `Relate upgrades require stable engine versions` | `relate-version` or the installed engine version is not in the `X.Y.Z` form. | Use a stable release of `relate-db`. |
 | `GraphStoreError`, `could not verify backup of <path>` | A copied file does not match the original during the pre-upgrade backup. | Retry the open after checking that the graph folder is writable and has free space. |
 | `GraphStoreError`, `RELATE_DURABILITY_MODE must be full` | The variable is set to a value other than `full`. | Unset the variable or set it to `full`. |
-| `ValueError`, `cannot create a graph in the home directory` or `... in a plugin directory` | Discovery found a location that agrag does not use for graphs. | Run from the project directory, or set `AGRAG_GRAPH_DIR`. |
+| `ValueError`, `cannot create a graph in the home directory` or `... in a plugin directory` | Discovery found a location that agrag does not use for graphs. | Run from the project directory, or set `RELATE_GRAPH_DIR`. |
 
 ## Related
 

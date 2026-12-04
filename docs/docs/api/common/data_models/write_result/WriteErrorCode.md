@@ -16,15 +16,17 @@ Fixed error codes returned by decision trace writes.
 - [**DECISION_NOT_ACTIVE**](#agrag-common-data_models-write_result-WriteErrorCode-DECISION_NOT_ACTIVE) –
 - [**DECISION_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-DECISION_NOT_FOUND) –
 - [**EVENT_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-EVENT_NOT_FOUND) –
-- [**EXPLANATION_REQUIRED**](#agrag-common-data_models-write_result-WriteErrorCode-EXPLANATION_REQUIRED) –
 - [**INVALID_REQUEST_ID**](#agrag-common-data_models-write_result-WriteErrorCode-INVALID_REQUEST_ID) –
+- [**REASON_REQUIRED**](#agrag-common-data_models-write_result-WriteErrorCode-REASON_REQUIRED) –
 - [**REQUEST_ID_REUSED**](#agrag-common-data_models-write_result-WriteErrorCode-REQUEST_ID_REUSED) –
+- [**RESULT_REQUIRED**](#agrag-common-data_models-write_result-WriteErrorCode-RESULT_REQUIRED) –
 - [**REVISION_CHANGED**](#agrag-common-data_models-write_result-WriteErrorCode-REVISION_CHANGED) –
 - [**SUPERSEDE_TARGET_INVALID**](#agrag-common-data_models-write_result-WriteErrorCode-SUPERSEDE_TARGET_INVALID) –
 - [**SUPPORT_DECISION_NOT_ACTIVE**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DECISION_NOT_ACTIVE) –
 - [**SUPPORT_DECISION_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DECISION_NOT_FOUND) –
 - [**SUPPORT_DOCUMENT_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_DOCUMENT_NOT_FOUND) –
 - [**SUPPORT_EVENT_NOT_FOUND**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_EVENT_NOT_FOUND) –
+- [**SUPPORT_INVALID**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_INVALID) –
 - [**SUPPORT_MALFORMED**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_MALFORMED) –
 - [**SUPPORT_NEEDS_REVIEW**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NEEDS_REVIEW) –
 - [**SUPPORT_NOT_CURRENT**](#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_NOT_CURRENT) –
@@ -63,22 +65,28 @@ DECISION_NOT_FOUND = 'decision_not_found'
 EVENT_NOT_FOUND = 'event_not_found'
 ```
 
-## `EXPLANATION_REQUIRED` \{#agrag-common-data_models-write_result-WriteErrorCode-EXPLANATION_REQUIRED}
-
-```python
-EXPLANATION_REQUIRED = 'explanation_required'
-```
-
 ## `INVALID_REQUEST_ID` \{#agrag-common-data_models-write_result-WriteErrorCode-INVALID_REQUEST_ID}
 
 ```python
 INVALID_REQUEST_ID = 'invalid_request_id'
 ```
 
+## `REASON_REQUIRED` \{#agrag-common-data_models-write_result-WriteErrorCode-REASON_REQUIRED}
+
+```python
+REASON_REQUIRED = 'reason_required'
+```
+
 ## `REQUEST_ID_REUSED` \{#agrag-common-data_models-write_result-WriteErrorCode-REQUEST_ID_REUSED}
 
 ```python
 REQUEST_ID_REUSED = 'request_id_reused'
+```
+
+## `RESULT_REQUIRED` \{#agrag-common-data_models-write_result-WriteErrorCode-RESULT_REQUIRED}
+
+```python
+RESULT_REQUIRED = 'result_required'
 ```
 
 ## `REVISION_CHANGED` \{#agrag-common-data_models-write_result-WriteErrorCode-REVISION_CHANGED}
@@ -115,6 +123,12 @@ SUPPORT_DOCUMENT_NOT_FOUND = 'support_document_not_found'
 
 ```python
 SUPPORT_EVENT_NOT_FOUND = 'support_event_not_found'
+```
+
+## `SUPPORT_INVALID` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_INVALID}
+
+```python
+SUPPORT_INVALID = 'support_invalid'
 ```
 
 ## `SUPPORT_MALFORMED` \{#agrag-common-data_models-write_result-WriteErrorCode-SUPPORT_MALFORMED}

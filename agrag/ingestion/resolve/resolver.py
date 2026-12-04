@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from time import monotonic
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from opentelemetry.trace import Tracer
@@ -38,6 +39,9 @@ from agrag.observability import get_tracer, record_swallowed_exception
 
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from agrag.llm.baml_client.runtime import BamlCallOptions
 
 
 class ResolutionGroup(BaseModel):
@@ -129,33 +133,33 @@ class Comparator(ABC):
 
     @abstractmethod
     async def compare(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonVerdict:
         """Compare two entities.
 
         Args:
-            a: The first entity.
-            b: The second entity.
+            left: The first entity.
+            right: The second entity.
 
         Returns:
             This comparator's verdict. UNCERTAIN defers to the next comparator.
         """
 
     async def compare_with_evidence(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonResult:
         """Compare two entities and retain any available decision evidence."""
-        return ComparisonResult(verdict=await self.compare(a, b))
+        return ComparisonResult(verdict=await self.compare(left, right))
 
 
 class ExactMatch(Comparator):
     """Matches when normalized text is identical. Never returns NO_MATCH."""
 
     async def compare(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonVerdict:
         """Return MATCH on identical normalized text, else UNCERTAIN."""
-        if _normalize(a.text) == _normalize(b.text):
+        if _normalize(left.text) == _normalize(right.text):
             return ComparisonVerdict.MATCH
         return ComparisonVerdict.UNCERTAIN
 
@@ -175,18 +179,20 @@ class FuzzyMatch(Comparator):
         self.match_above = match_above
 
     async def compare(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonVerdict:
         """Return a verdict from token-sort-ratio similarity."""
-        return (await self.compare_with_evidence(a, b)).verdict
+        return (await self.compare_with_evidence(left, right)).verdict
 
     async def compare_with_evidence(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonResult:
         """Compare two entities and include their token-sort similarity."""
         from rapidfuzz import fuzz  # noqa: PLC0415
 
-        score = fuzz.token_sort_ratio(_normalize(a.text), _normalize(b.text)) / 100
+        score = (
+            fuzz.token_sort_ratio(_normalize(left.text), _normalize(right.text)) / 100
+        )
         if score >= self.match_above:
             verdict = ComparisonVerdict.MATCH
         else:
@@ -257,14 +263,14 @@ class LLMVerify(Comparator):
         self.enabled = enabled
 
     async def compare(
-        self, a: ExtractedEntity, b: ExtractedEntity
+        self, left: ExtractedEntity, right: ExtractedEntity
     ) -> ComparisonVerdict:
         """Return the LLM's verdict for one pair, or UNCERTAIN when it gave none.
 
         Runs through compare_batch so the single-pair path shares the
         batch validation and fail-safe behavior.
         """
-        results, _ = await self.compare_batch_detailed([(0, 0, a, b)])
+        results, _ = await self.compare_batch_detailed([(0, 0, left, right)])
         return results[(0, 0)].verdict
 
     async def compare_batch(
@@ -346,7 +352,7 @@ class LLMVerify(Comparator):
             try:
                 if self._client is not None:
                     client = self._client
-                    baml_options: dict = {}
+                    baml_options: BamlCallOptions = {}
                     retry = NO_RETRY
                 else:
                     from agrag.llm import client_registry  # noqa: PLC0415
@@ -365,7 +371,7 @@ class LLMVerify(Comparator):
                     baml_options = {"client_registry": registry}
                     retry = settings.retry
                 pair_ids = [f"{left}:{right}" for left, right, _, _ in pairs]
-                known = similarities or {}
+                known_similarities = similarities or {}
                 inputs = [
                     {
                         "pair_id": pair_id,
@@ -377,7 +383,7 @@ class LLMVerify(Comparator):
                         "label_b": self._effective_type(second.label),
                         "context_b": self._context_for(second),
                         "neighbors_b": (neighbors_by_index or {}).get(right, []),
-                        "similarity": known.get((left, right), 0.0),
+                        "similarity": known_similarities.get((left, right), 0.0),
                     }
                     for pair_id, (left, right, first, second) in zip(
                         pair_ids, pairs, strict=True
@@ -394,7 +400,7 @@ class LLMVerify(Comparator):
                     else []
                 )
                 results = await call_with_retry(
-                    lambda options: client.VerifyEntityMatches(  # ty: ignore[unresolved-attribute]
+                    lambda options: client.VerifyEntityMatches(  # ty: ignore[missing-attribute]
                         inputs, type_descriptions, options
                     ),
                     retry,
@@ -416,7 +422,7 @@ class LLMVerify(Comparator):
                 verdict.verdict is ComparisonVerdict.UNCERTAIN
                 for verdict in verdicts.values()
             )
-            final = {
+            comparison_by_pair = {
                 (left, right): verdicts[pair_id]
                 for pair_id, (left, right, _, _) in zip(pair_ids, pairs, strict=True)
             }
@@ -424,12 +430,12 @@ class LLMVerify(Comparator):
                 "agrag.match_count",
                 sum(
                     result.verdict is ComparisonVerdict.MATCH
-                    for result in final.values()
+                    for result in comparison_by_pair.values()
                 ),
             )
             span.set_attribute("agrag.uncertain_count", uncertain)
             span.set_attribute("agrag.request_failed", False)
-            return final, uncertain
+            return comparison_by_pair, uncertain
 
     def _default_client(self) -> object:
         """Return the default generated BAML client."""
@@ -446,7 +452,7 @@ class LLMVerify(Comparator):
         self._resolved_settings = load_extraction_llm_settings()
         if self._resolved_settings is None:
             self.unavailable_reason = (
-                "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_ID"
+                "set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_NAME"
             )
         return self._resolved_settings
 
@@ -740,7 +746,7 @@ class Resolver:
                     counts[reason] += 1
                     gated.add((left, right))
             gated.update(blocked_pairs or ())
-            chunks = (
+            source_chunks_by_index = (
                 chunk_ids_by_index
                 if chunk_ids_by_index is not None
                 else {index: {entity.chunk_id} for index, entity in enumerate(entities)}
@@ -748,7 +754,10 @@ class Resolver:
             span.set_attribute(
                 "agrag.same_chunk_pairs",
                 sum(
-                    bool(chunks.get(left, set()) & chunks.get(right, set()))
+                    bool(
+                        source_chunks_by_index.get(left, set())
+                        & source_chunks_by_index.get(right, set())
+                    )
                     for left, right in pairs
                 ),
             )

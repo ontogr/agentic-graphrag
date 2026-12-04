@@ -91,9 +91,13 @@ class TestWeaviateVectorStore:
         )
         await weaviate_store.close()
         await weaviate_store.initialize()
-        info = await weaviate_store.collection_info(VectorKind.CHUNK)
-        assert info is not None
-        assert (info.dimensions, info.distance, info.count) == (3, Distance.COSINE, 0)
+        collection_details = await weaviate_store.collection_info(VectorKind.CHUNK)
+        assert collection_details is not None
+        assert (
+            collection_details.dimensions,
+            collection_details.distance,
+            collection_details.count,
+        ) == (3, Distance.COSINE, 0)
         with pytest.raises(CollectionMismatchError):
             await weaviate_store.ensure_collection(
                 VectorKind.CHUNK,
@@ -116,9 +120,9 @@ class TestWeaviateVectorStore:
             VectorKind.ENTITY,
             [
                 VectorRecord(
-                    id=id_, vector=[0.4, 0.8], labels=["Entity"], text="record"
+                    id=record_id, vector=[0.4, 0.8], labels=["Entity"], text="record"
                 )
-                for id_ in reversed(ids)
+                for record_id in reversed(ids)
             ],
         )
         page = await weaviate_store.list_ids(
@@ -150,9 +154,9 @@ class TestWeaviateVectorStore:
             VectorKind.ENTITY,
             [
                 VectorRecord(
-                    id=id_, vector=[0.4, 0.8], labels=["Entity"], text="record"
+                    id=record_id, vector=[0.4, 0.8], labels=["Entity"], text="record"
                 )
-                for id_ in ids
+                for record_id in ids
             ],
         )
         client = await weaviate_store._connected_client()
@@ -160,15 +164,15 @@ class TestWeaviateVectorStore:
             weaviate_store.collection_name(VectorKind.ENTITY)
         ).query
         objects_read = 0
-        original = type(query).fetch_objects
+        original_fetch_objects = type(query).fetch_objects
 
-        async def counting_fetch(self, *args, **kwargs):
+        async def counting_fetch_objects(self, *args, **kwargs):
             nonlocal objects_read
-            response = await original(self, *args, **kwargs)
+            response = await original_fetch_objects(self, *args, **kwargs)
             objects_read += len(response.objects)
             return response
 
-        monkeypatch.setattr(type(query), "fetch_objects", counting_fetch)
+        monkeypatch.setattr(type(query), "fetch_objects", counting_fetch_objects)
 
         seen: list[UUID] = []
         after: UUID | None = None

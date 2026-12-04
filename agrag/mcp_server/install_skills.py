@@ -37,7 +37,7 @@ class SkillFileChange:
 def install_skills(
     project_dir: Path,
     *,
-    source: Path = SKILLS_ROOT,
+    source_dir: Path = SKILLS_ROOT,
     force: bool = False,
 ) -> list[SkillFileChange]:
     """Write the packaged skills into both client folders of a project.
@@ -52,7 +52,7 @@ def install_skills(
 
     Args:
         project_dir: Project that receives the skill folders.
-        source: Directory whose child folders hold the packaged skills.
+        source_dir: Directory whose child folders hold the packaged skills.
         force: Replace files the user edited.
 
     Returns:
@@ -69,7 +69,7 @@ def install_skills(
         roots.setdefault(_require_inside(project_dir, target), project_dir / target)
     plans: list[tuple[Path, _FileAction, bytes | None]] = []
     records: dict[Path, dict[str, str]] = {}
-    for folder in sorted(source.iterdir()):
+    for folder in sorted(source_dir.iterdir()):
         if not folder.is_dir():
             continue
         for root in roots.values():

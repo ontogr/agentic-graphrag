@@ -13,7 +13,7 @@ import os
 import secrets
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -54,7 +54,7 @@ def _container_name_prefix() -> str:
     return f"{_CONTAINER_PREFIX}{safe}-" if safe else _CONTAINER_PREFIX
 
 
-def _build_vector_store(name: str, prefix: str) -> VectorStore:
+def _unregistered_vector_store(name: str, prefix: str) -> VectorStore:
     """Build an unregistered client used only to delete a test's collections."""
     if name == "qdrant":
         return QdrantVectorStore(settings=QdrantSettings(collection_prefix=prefix))
@@ -99,7 +99,7 @@ class GraphContainer:
 @contextmanager
 def _provision_container(
     backend: str, image: str, port: int, environment: dict[str, str]
-) -> Iterator[GraphContainer]:
+) -> Generator[GraphContainer]:
     """Start a graph container and capture its logs if setup fails."""
     name = f"{_container_name_prefix()}{backend}-{uuid4().hex[:12]}"
     command = ["docker", "run", "-d", "--name", name]
@@ -345,7 +345,7 @@ class TestIsolation:
         """Reserve a graph directory for this case and its subprocesses."""
         if self.relate_dir is None:
             self.relate_dir = TemporaryDirectory(prefix="agrag-relate-test-")
-            self.patch.setenv("AGRAG_GRAPH_DIR", self.relate_dir.name)
+            self.patch.setenv("RELATE_GRAPH_DIR", self.relate_dir.name)
         return self.relate_dir.name
 
     def build_relate_store(self, tracer: Tracer | None = None) -> GraphStore:
@@ -365,7 +365,7 @@ class TestIsolation:
         environment = {"AGRAG_TEST_RUN_ID": self.run_id}
         if self.backend == "relate":
             environment.update(
-                MCP_GRAPH_STORE="relate", AGRAG_GRAPH_DIR=self.relate_directory()
+                MCP_GRAPH_STORE="relate", RELATE_GRAPH_DIR=self.relate_directory()
             )
         elif self.backend == "neo4j":
             neo4j = self.neo4j_settings()
@@ -405,7 +405,7 @@ class TestIsolation:
         errors: list[str] = []
         for name, prefix in self.vector_names:
             try:
-                store = _build_vector_store(name, prefix)
+                store = _unregistered_vector_store(name, prefix)
                 await store.initialize()
                 try:
                     for kind in VectorKind:

@@ -69,7 +69,7 @@ class TestCandidateConversionIntegration:
             description_candidate_id,
         ) = (uuid4() for _ in range(6))
         chunk_id, property_chunk_id, owner_id = uuid4(), uuid4(), uuid4()
-        patch = SchemaPatch(
+        schema_patch = SchemaPatch(
             patch_id=uuid4().hex[:16],
             created_at=datetime.now(UTC),
             base_schema=PatchBase(name=schema.name, version="1", fingerprint="old"),
@@ -99,7 +99,7 @@ class TestCandidateConversionIntegration:
                     "merge_key": f"{person}:existing",
                 },
             )
-            for candidate_id_value, name, key in (
+            for node_id, name, key in (
                 (candidate_id, "New Person", f"{person}:new person"),
                 (fold_id, "Existing", f"{person}:existing"),
             ):
@@ -111,7 +111,7 @@ class TestCandidateConversionIntegration:
                     "WITH c MATCH (chunk:_Node {id: $chunk}) "
                     "CREATE (c)-[:EVIDENCED_BY]->(chunk)",
                     {
-                        "id": str(candidate_id_value),
+                        "id": str(node_id),
                         "label": person,
                         "name": name,
                         "key": key,
@@ -166,11 +166,11 @@ class TestCandidateConversionIntegration:
             graph = Graph(
                 schema=schema,
                 graph_store=store,
-                embedder=_IntegrationEmbedder(),
-                extractor=_IntegrationExtractor(),
+                embedder=_UnitVectorEmbedder(),
+                extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
-            report = await graph.convert_candidates(patch)
+            report = await graph.convert_candidates(schema_patch)
             assert report.converted_entities == 1
             assert report.folded == 1
             assert report.created_relations == 1
@@ -189,10 +189,12 @@ class TestCandidateConversionIntegration:
             assert len(converted) == 1
             assert person in converted[0]["labels"]
             assert converted[0]["embedding"] == [1.0, 0.0, 0.0, 0.0]
-            call = await store.fulltext_search_call(label=person, properties=["name"])
+            fulltext_call = await store.fulltext_search_call(
+                label=person, properties=["name"]
+            )
             found = await store.execute_read(
-                f"{call.text} RETURN node.id AS id",
-                {**call.params, "fulltext_terms": "new person", "k": 5},
+                f"{fulltext_call.text} RETURN node.id AS id",
+                {**fulltext_call.params, "fulltext_terms": "new person", "k": 5},
             )
             assert [row["id"] for row in found] == [str(candidate_id)]
             candidate_edges = await store.execute_read(
@@ -205,12 +207,12 @@ class TestCandidateConversionIntegration:
                 "MATCH (:Candidate {id: $id}) RETURN count(*) AS count",
                 {"id": str(candidate_id)},
             ) == [{"count": 0}]
-            mention = await store.execute_read(
+            mention_rows = await store.execute_read(
                 "MATCH (c:_Node {id: $chunk})-[:MENTIONED_IN]->"
                 "(e:_Node {id: $entity}) RETURN count(*) AS count",
                 {"chunk": str(chunk_id), "entity": str(candidate_id)},
             )
-            assert mention[0]["count"] == 1
+            assert mention_rows[0]["count"] == 1
             folded_owner = await store.execute_read(
                 f"MATCH (chunk:_Node {{id: $chunk}})-[:MENTIONED_IN]->"
                 f"(owner:{person} {{id: $owner}}) "
@@ -255,7 +257,7 @@ class TestCandidateConversionIntegration:
                 str(property_chunk_id),
             }
 
-            repeated = await graph.convert_candidates(patch)
+            repeated = await graph.convert_candidates(schema_patch)
             assert repeated.converted_entities == 0
             assert repeated.folded == 0
             assert repeated.skipped[str(candidate_id)] == "not approved"
@@ -304,8 +306,8 @@ class TestCandidateConversionIntegration:
                 await cleanup_store.close()
 
 
-class _IntegrationEmbedder(Embedder):
-    """Supply deterministic vectors without an external embedding service."""
+class _UnitVectorEmbedder(Embedder):
+    """Embed every text as the same unit vector along the first axis."""
 
     model = "candidate-conversion-test"
 
@@ -316,8 +318,8 @@ class _IntegrationEmbedder(Embedder):
         return [[1.0, *([0.0] * (FAKE_EMBEDDING_DIMENSIONS - 1))] for _ in texts]
 
 
-class _IntegrationExtractor(Extractor):
-    """A placeholder extractor; conversion does not invoke extraction."""
+class _EmptyExtractor(Extractor):
+    """Return no entities or relations; conversion does not invoke extraction."""
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
         return ExtractionResult(entities=[], relations=[], extractor_name="test")

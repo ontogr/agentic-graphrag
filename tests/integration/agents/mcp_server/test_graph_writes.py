@@ -29,7 +29,7 @@ from tests.integration.retrieval.evidence._corpus import (
 )
 
 
-_EXPLICIT = {
+_INLINE_SCHEMA = {
     "name": "mcp-operations",
     "version": "1",
     "entities": [],
@@ -53,7 +53,7 @@ class TestMcpGraphWrites:
         """The default mode queues every chunk without a local extractor."""
         monkeypatch.delenv("EXTRACTION_MODE", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
-        monkeypatch.setenv("LLM_MODEL_ID", "unused-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "unused-model")
         server = build_server(
             empty_store,
             BagOfWordsEmbedder(),
@@ -82,7 +82,7 @@ class TestMcpGraphWrites:
         """Add replies count the run's chunks, and saved results make it current."""
         monkeypatch.delenv("EXTRACTION_MODE", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
-        monkeypatch.setenv("LLM_MODEL_ID", "unused-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "unused-model")
         key = "notes/ada.txt"
         async with Client(graph_server(empty_store)) as client:
             await run_job(client, "apply_schema_additions", {"schema": "default"})
@@ -139,7 +139,7 @@ class TestMcpGraphWrites:
             for wait in (1000, -5):
                 job = await client.call_tool(
                     "get_job",
-                    {"job_id": schema["id"], "wait_seconds": wait},
+                    {"job_id": schema["job_id"], "wait_seconds": wait},
                 )
                 assert job.is_error is False
                 assert job.structured_content["state"] == "done"
@@ -168,7 +168,7 @@ class TestMcpGraphWrites:
             }
             invalid_id = items[texts["notes/paris.txt"]]["item_id"]
 
-            def result(text: str, output: dict[str, Any]) -> dict[str, Any]:
+            def extraction_result(text: str, output: dict[str, Any]) -> dict[str, Any]:
                 item = items[text]
                 return {
                     "item_id": item["item_id"],
@@ -182,15 +182,15 @@ class TestMcpGraphWrites:
                 {
                     "kind": "extraction",
                     "results": [
-                        result(
+                        extraction_result(
                             texts["notes/ada.txt"],
                             {"entities": [{"label": "Person", "text": "Ada"}]},
                         ),
-                        result(
+                        extraction_result(
                             texts["notes/bob.txt"],
                             {"entities": [{"label": "Person", "text": "Bob"}]},
                         ),
-                        result(
+                        extraction_result(
                             texts["notes/paris.txt"],
                             {"entities": [{"label": "Person", "text": "Atlantis"}]},
                         ),
@@ -330,7 +330,7 @@ class TestMcpGraphWrites:
         default_name = load_schema("default").name
         async with Client(graph_server(empty_store)) as client:
             setup, added = await asyncio.gather(
-                client.call_tool("apply_schema_additions", {"schema": _EXPLICIT}),
+                client.call_tool("apply_schema_additions", {"schema": _INLINE_SCHEMA}),
                 client.call_tool(
                     "add_document",
                     {
@@ -342,20 +342,20 @@ class TestMcpGraphWrites:
             setup_job = (
                 None
                 if setup.is_error
-                else await finish_job(client, setup.structured_content["id"])
+                else await finish_job(client, setup.structured_content["job_id"])
             )
             add_job = (
                 None
                 if added.is_error
-                else await finish_job(client, added.structured_content["id"])
+                else await finish_job(client, added.structured_content["job_id"])
             )
             stored = await client.call_tool("get_schema", {})
 
         stored_name = stored.structured_content["schema"]["name"]
-        assert stored_name in {_EXPLICIT["name"], default_name}
+        assert stored_name in {_INLINE_SCHEMA["name"], default_name}
         assert setup_job is not None or add_job is not None
         if setup_job is not None and setup_job["state"] == "done":
-            assert stored_name == _EXPLICIT["name"]
+            assert stored_name == _INLINE_SCHEMA["name"]
         if add_job is not None and add_job["state"] == "done":
             assert add_job["result"]["schema"] == stored_name
 
@@ -378,7 +378,7 @@ class TestMcpGraphWrites:
             assert added["state"] == "done"
             listed = await client.call_tool("list_documents", {})
             assert [
-                row["document_key"] for row in listed.structured_content["result"]
+                row["document_key"] for row in listed.structured_content["documents"]
             ] == [key]
             found = await client.call_tool(
                 "search_evidence", {"query": "lighthouse", "mode": "lexical"}
@@ -429,7 +429,7 @@ class TestMcpGraphWrites:
 
         assert result.is_error is True
         assert reason in text_of(result)
-        assert listed.structured_content["result"] == []
+        assert listed.structured_content["documents"] == []
 
     async def test_refuses_a_schema_that_names_an_external_base(
         self, empty_store: GraphStore

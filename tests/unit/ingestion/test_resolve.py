@@ -44,8 +44,8 @@ from agrag.ingestion.resolve import (
     GraphCandidateSource,
     LLMVerify,
     Resolver,
-    _group_matches,
 )
+from agrag.ingestion.resolve.resolver import _group_matches
 from agrag.llm.client_config import LLMClientConfig, RetryConfig
 
 
@@ -79,7 +79,7 @@ def _chunk(text: str = "context") -> Chunk:
     """Build a minimal Chunk."""
     return Chunk(
         id=uuid4(),
-        document_id=_DOC_ID,
+        document_node_id=_DOC_ID,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -87,10 +87,10 @@ def _chunk(text: str = "context") -> Chunk:
 
 
 @pytest.fixture
-def _mock_match_client_cls() -> type:
+def _match_verdict_client_cls() -> type:
     """Fixture providing a BAML client that always returns a match verdict."""
 
-    class MockClient:
+    class MatchVerdictClient:
         async def VerifyEntityMatches(  # noqa: N802
             self, pairs, type_descriptions, options
         ):
@@ -102,14 +102,14 @@ def _mock_match_client_cls() -> type:
                 }
             ]
 
-    return MockClient
+    return MatchVerdictClient
 
 
 @pytest.fixture
-def _fake_settings_no_config_cls() -> type:
+def _failing_settings_cls() -> type:
     """Fixture providing an ExtractionLLMSettings that always fails to construct."""
     return type(
-        "FakeSettings",
+        "FailingSettings",
         (),
         {
             "__init__": lambda self, **_: (_ for _ in ()).throw(
@@ -229,7 +229,7 @@ class TestLLMVerify:
     async def test_injected_client_works_without_settings(self) -> None:
         """An injected client works without EXTRACTION_LLM_CLIENTS env vars."""
 
-        class MockClient:
+        class MatchVerdictClient:
             async def VerifyEntityMatches(  # noqa: N802
                 self, pairs, type_descriptions, options
             ):
@@ -247,7 +247,7 @@ class TestLLMVerify:
         b = _entity("Ada", chunk_id=chunk_id)
         verifier = LLMVerify(
             chunks_by_id={chunk_id: chunk},
-            client=MockClient(),
+            client=MatchVerdictClient(),
         )
         assert verifier.settings is None
         verdict = await verifier.compare(a, b)
@@ -305,14 +305,14 @@ class TestLLMVerify:
         assert verdict is ComparisonVerdict.MATCH
 
     async def test_falls_back_to_global_llm_when_extraction_config_missing(
-        self, monkeypatch, _mock_match_client_cls
+        self, monkeypatch, _match_verdict_client_cls
     ) -> None:
         """No EXTRACTION_LLM_* falls back to LLM_* via from_openai_compatible_env."""
         monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
         monkeypatch.delenv("EXTRACTION_LLM_BASE_URL", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", "https://example.com/v1")
         monkeypatch.setenv("LLM_API_KEY", "test-key")
-        monkeypatch.setenv("LLM_MODEL_ID", "test-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
         # Ensure the fallback reads the monkeypatched env, not a stale .env
         monkeypatch.setattr(
             "agrag.llm.client_registry.build_client_registry",
@@ -322,7 +322,7 @@ class TestLLMVerify:
         chunk = _chunk("context text")
         chunk_id = uuid4()
         verifier = LLMVerify(chunks_by_id={chunk_id: chunk}, settings=None)
-        monkeypatch.setattr(verifier, "_default_client", _mock_match_client_cls)
+        monkeypatch.setattr(verifier, "_default_client", _match_verdict_client_cls)
         a = _entity("Ada", chunk_id=chunk_id)
         b = _entity("Charles", chunk_id=chunk_id)
 
@@ -331,19 +331,19 @@ class TestLLMVerify:
         assert verdict is ComparisonVerdict.MATCH
 
     async def test_returns_uncertain_and_records_reason_when_no_llm_config(
-        self, monkeypatch, _fake_settings_no_config_cls
+        self, monkeypatch, _failing_settings_cls
     ) -> None:
         """Missing settings returns UNCERTAIN and records unavailable variables."""
         monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
         monkeypatch.delenv("LLM_BASE_URL", raising=False)
-        monkeypatch.delenv("LLM_MODEL_ID", raising=False)
+        monkeypatch.delenv("LLM_MODEL_NAME", raising=False)
         monkeypatch.setenv("LLM_BASE_URL", "")
-        monkeypatch.setenv("LLM_MODEL_ID", "")
+        monkeypatch.setenv("LLM_MODEL_NAME", "")
 
         # Force both settings constructors to fail even if .env exists
         monkeypatch.setattr(
             "agrag.ingestion.resolve.resolver.ExtractionLLMSettings",
-            _fake_settings_no_config_cls,
+            _failing_settings_cls,
         )
 
         chunk = _chunk("context text")
@@ -367,13 +367,13 @@ class TestLLMVerify:
 class TestGroupMatches:
     """_group_matches clusters transitively connected indices."""
 
-    def test_transitive_closure(self) -> None:
+    def test_transitive_matches_join_into_one_group(self) -> None:
         """A~B and B~C implies one group of three, even without A~C edge."""
         groups = _group_matches(3, [(0, 1), (1, 2)])
         assert len(groups) == 1
         assert sorted(groups[0]) == [0, 1, 2]
 
-    def test_two_clusters(self) -> None:
+    def test_disconnected_subgraphs_form_separate_groups(self) -> None:
         """Disconnected subgraphs form separate groups."""
         groups = _group_matches(5, [(0, 1), (3, 4)])
         # Group containing 0,1 and group containing 3,4 and singleton 2
@@ -711,7 +711,7 @@ class TestZoneRouting:
         """A raising LLM client leaves the pair undecided and counts the failure."""
         chunk = _llm_chunk()
 
-        class _FakeRaisingClient:
+        class _RaisingVerifyClient:
             async def VerifyEntityMatches(  # noqa: N802
                 self, pairs, type_descriptions, options
             ):
@@ -721,7 +721,9 @@ class TestZoneRouting:
             comparators=[
                 ExactMatch(),
                 FuzzyMatch(),
-                LLMVerify(chunks_by_id={chunk.id: chunk}, client=_FakeRaisingClient()),
+                LLMVerify(
+                    chunks_by_id={chunk.id: chunk}, client=_RaisingVerifyClient()
+                ),
             ],
             candidate_source=_candidate_source(),
         )

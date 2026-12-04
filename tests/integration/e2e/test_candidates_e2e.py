@@ -231,7 +231,7 @@ class _Env:
             "OPTIONAL MATCH (c)-[:EVIDENCED_BY]->(chunk) "
             "OPTIONAL MATCH (c)-[:SOURCE]->(source) "
             "OPTIONAL MATCH (c)-[:TARGET]->(target) "
-            "RETURN c.state AS state, c.count AS count, c.reason AS reason, "
+            "RETURN c.state AS state, c.sighting_count AS count, c.reason AS reason, "
             "chunk.text AS chunk_text, source.name AS source, "
             "target.name AS target ORDER BY c.state, chunk_text",
             {"label": self.relation},
@@ -312,7 +312,9 @@ class TestCandidatesE2E:
             finally:
                 await store.close()
 
-    async def test_candidate_lifecycle(self, env: _Env) -> None:
+    async def test_replace_pending_candidates_does_not_revive_reviewed_ones(
+        self, env: _Env
+    ) -> None:
         """Replace pending candidates without reviving reviewed candidates."""
         artifact: dict[str, Any] = {}
         original = env.text("Alice works at Acme.")
@@ -790,7 +792,7 @@ class TestCandidatesE2E:
         approval = await approve_candidates(
             env.store,
             env.schema,
-            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            candidate_ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
             type_descriptions=_PART_TYPES,
         )
         assert approval.patch is not None
@@ -850,7 +852,7 @@ class TestCandidatesE2E:
         approval = await approve_candidates(
             env.store,
             env.schema,
-            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            candidate_ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
             type_descriptions=_PART_TYPES,
         )
         assert approval.patch is not None
@@ -870,12 +872,12 @@ class TestCandidatesE2E:
 
         stored = await read_stored_schema(env.store)
         assert stored is not None
-        other = await self._llm_graph(
+        stale_graph = await self._llm_graph(
             env,
             _llm_reply(proposed_entities=[("Gasket", "Seal")]),
             schema=stored,
         )
-        await other.add(
+        await stale_graph.add(
             documents=[
                 _document(
                     f"candidates://{env.run}/second",
@@ -886,13 +888,13 @@ class TestCandidatesE2E:
         gasket = await approve_candidates(
             env.store,
             env.schema,
-            ids=await self._proposal_ids(env, ["Gasket"]),
+            candidate_ids=await self._proposal_ids(env, ["Gasket"]),
             type_descriptions={"entity": {"Gasket": "A seal."}},
         )
         assert gasket.patch is not None
 
         with pytest.raises(ValueError, match="different schema"):
-            await other.apply_patch(gasket.patch)
+            await stale_graph.apply_patch(gasket.patch)
         current = await read_stored_schema(env.store)
         assert current is not None
         assert current.version == "2"
@@ -906,7 +908,7 @@ class TestCandidatesE2E:
         approval = await approve_candidates(
             env.store,
             env.schema,
-            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            candidate_ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
             type_descriptions=_PART_TYPES,
         )
         assert approval.patch is not None
@@ -944,7 +946,7 @@ class TestCandidatesE2E:
         approval = await approve_candidates(
             env.store,
             alpha,
-            ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
+            candidate_ids=await self._proposal_ids(env, ["Component", "SUPPLIES_PART"]),
             type_descriptions=_PART_TYPES,
         )
         assert approval.patch is not None

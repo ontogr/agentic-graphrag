@@ -252,7 +252,7 @@ class TestPendingVisibility:
                 f"CREATE (s:{NODE_IDENTITY_LABEL} {{id: $seed, probe: $tag}}) "
                 f"CREATE (t:{NODE_IDENTITY_LABEL} {{id: $target, probe: $tag}}) "
                 f"CREATE (c:{NODE_IDENTITY_LABEL}:Chunk "
-                "{id: $chunk, probe: $tag, document_id: 'doc-pending', "
+                "{id: $chunk, probe: $tag, document_node_id: 'doc-pending', "
                 "_pending_job_id: $chunk_job}) "
                 "CREATE (s)-[:KNOWS]->(t) "
                 "CREATE (c)-[:MENTIONED_IN {_pending_job_id: $mention_job}]->(t)",

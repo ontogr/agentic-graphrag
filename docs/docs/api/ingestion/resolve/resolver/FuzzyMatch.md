@@ -28,7 +28,7 @@ this comparator lacks.
 ## `compare` \{#agrag-ingestion-resolve-resolver-FuzzyMatch-compare}
 
 ```python
-compare(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonVerdict
+compare(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonVerdict
 ```
 
 Return a verdict from token-sort-ratio similarity.
@@ -36,7 +36,7 @@ Return a verdict from token-sort-ratio similarity.
 ## `compare_with_evidence` \{#agrag-ingestion-resolve-resolver-FuzzyMatch-compare_with_evidence}
 
 ```python
-compare_with_evidence(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonResult
+compare_with_evidence(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonResult
 ```
 
 Compare two entities and include their token-sort similarity.

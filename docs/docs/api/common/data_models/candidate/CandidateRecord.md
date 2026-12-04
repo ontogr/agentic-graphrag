@@ -29,7 +29,7 @@ text. Relation endpoints need an entity id or unresolved text.
 - [**source_label**](#agrag-common-data_models-candidate-CandidateRecord-source_label) (<code>str | None</code>) – Source endpoint or property holder type, when known.
 - [**target_label**](#agrag-common-data_models-candidate-CandidateRecord-target_label) (<code>str | None</code>) – Target endpoint type, when known.
 - [**state**](#agrag-common-data_models-candidate-CandidateRecord-state) (<code>[CandidateState](CandidateState.md)</code>) – Review state, initially pending.
-- [**count**](#agrag-common-data_models-candidate-CandidateRecord-count) (<code>int</code>) – Sightings represented by this node, fixed on creation.
+- [**sighting_count**](#agrag-common-data_models-candidate-CandidateRecord-sighting_count) (<code>int</code>) – Sightings represented by this node, fixed on creation.
 - [**schema_fingerprint**](#agrag-common-data_models-candidate-CandidateRecord-schema_fingerprint) (<code>str</code>) – Schema used to extract the item, empty if unknown.
 
 ## `chunk_id` \{#agrag-common-data_models-candidate-CandidateRecord-chunk_id}
@@ -42,12 +42,6 @@ chunk_id: UUID
 
 ```python
 confidence: float | None = Field(default=None, ge=0.0, le=1.0)
-```
-
-## `count` \{#agrag-common-data_models-candidate-CandidateRecord-count}
-
-```python
-count: int = Field(default=1, ge=1)
 ```
 
 ## `evidence_edge_id` \{#agrag-common-data_models-candidate-CandidateRecord-evidence_edge_id}
@@ -94,6 +88,12 @@ reason: CandidateReason
 
 ```python
 schema_fingerprint: str = ''
+```
+
+## `sighting_count` \{#agrag-common-data_models-candidate-CandidateRecord-sighting_count}
+
+```python
+sighting_count: int = Field(default=1, ge=1)
 ```
 
 ## `source_edge_id` \{#agrag-common-data_models-candidate-CandidateRecord-source_edge_id}

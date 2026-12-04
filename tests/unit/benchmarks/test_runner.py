@@ -315,6 +315,8 @@ class TestRunner:
         with gzip.open(trace, "rt") as handle:
             batches = [json.loads(line) for line in handle]
         assert batches
+        if record.trace is None:
+            pytest.fail("Successful runs must reference their trace")
         assert record.trace.path == "trace.jsonl.gz"
 
     async def test_runs_started_in_the_same_minute_keep_separate_records(
@@ -360,7 +362,9 @@ class TestFullMode:
 
         def upload(path, *, repo, run_id):
             uploads.append((repo, run_id, path.exists()))
-            return upload_trace(path, repo=repo, run_id=run_id, api=_FakeApi())
+            return upload_trace(
+                path, repo=repo, run_id=run_id, api=_FixedRevisionHfApi()
+            )
 
         env, _ = make_environment(
             tmp_path, Behaviour(), trace_repo="me/traces", upload=upload
@@ -369,6 +373,8 @@ class TestFullMode:
         record, path = await run("fake", DOMAIN, "full", options(yes=True), env)
 
         assert uploads == [("me/traces", record.run_id, True)]
+        if record.trace is None:
+            pytest.fail("Successful runs must reference their uploaded trace")
         assert record.trace.repo == "me/traces"
         assert record.trace.revision == "rev1"
         assert not (path.parent / "trace.jsonl.gz").exists()
@@ -390,7 +396,7 @@ class TestFullMode:
         assert list((tmp_path / "reports").rglob("trace.jsonl.gz"))
 
 
-class _FakeApi:
+class _FixedRevisionHfApi:
     """A stand-in for ``HfApi`` that records nothing and returns a revision."""
 
     def create_repo(self, *args, **kwargs) -> None:

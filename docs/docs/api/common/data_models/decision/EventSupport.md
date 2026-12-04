@@ -14,7 +14,7 @@ A stored event support.
 - [**kind**](#agrag-common-data_models-decision-EventSupport-kind) (<code>Literal\[[EVENT](SupportKind.md#agrag-common-data_models-decision-SupportKind-EVENT)\]</code>) – Always `event`.
 - [**event_id**](#agrag-common-data_models-decision-EventSupport-event_id) (<code>UUID</code>) – The id of the event node.
 - [**task_name**](#agrag-common-data_models-decision-EventSupport-task_name) (<code>str</code>) – The task that holds the event.
-- [**seq**](#agrag-common-data_models-decision-EventSupport-seq) (<code>int</code>) – The sequence number of the event in that task.
+- [**sequence**](#agrag-common-data_models-decision-EventSupport-sequence) (<code>int</code>) – The sequence number of the event in that task.
 
 ## `current` \{#agrag-common-data_models-decision-EventSupport-current}
 
@@ -58,10 +58,10 @@ reviewed_at: datetime | None = None
 reviewed_by: str | None = None
 ```
 
-## `seq` \{#agrag-common-data_models-decision-EventSupport-seq}
+## `sequence` \{#agrag-common-data_models-decision-EventSupport-sequence}
 
 ```python
-seq: int
+sequence: int
 ```
 
 ## `task_name` \{#agrag-common-data_models-decision-EventSupport-task_name}

@@ -70,7 +70,7 @@ class _ScriptedModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
-class _ZeroEmbedder(Embedder):
+class _ConstantVectorEmbedder(Embedder):
     """Embedder for runs that do not search evidence."""
 
     model = "resume-test"
@@ -112,7 +112,7 @@ def _text(messages: list[BaseMessage]) -> str:
     return "\n".join(str(message.content) for message in messages)
 
 
-def _build(
+def _build_resume_agent(
     monkeypatch: MonkeyPatch,
     store: GraphStore,
     project_id: str,
@@ -124,7 +124,7 @@ def _build(
     )
     return build_agent(
         graph_store=store,
-        embedder=_ZeroEmbedder(),
+        embedder=_ConstantVectorEmbedder(),
         scope=frozenset(),
         project_id=project_id,
         agent_id="resume-test",
@@ -141,16 +141,16 @@ async def _delete_project_history(store: GraphStore, project_id: str) -> None:
     """Delete all task history nodes belonging to a project."""
     params = {"project_id": project_id}
     await store.execute_write(
-        "MATCH (t:Task {project_id: $project_id}) "
+        "MATCH (t:HistoryTask {project_id: $project_id}) "
         "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
         "DETACH DELETE child, t",
         params,
     )
     await store.execute_write(
-        "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r", params
+        "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r", params
     )
     await store.execute_write(
-        "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p", params
+        "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p", params
     )
 
 
@@ -174,17 +174,19 @@ class TestAgentResumeIntegration:
             model = _ScriptedModel(
                 replies=[_call("get_task", {}), _answer("Task inspected.")]
             )
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Inspect the task."}
-            )
+            result = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Inspect the task."})
             assert result["status"] == "answered"
             events = await history.list_events(task_name)
             saved = next(
                 event for event in events.events if event.kind is EventKind.TOOL_RESULT
             )
             context = _text(model.seen[1])
-            assert f'"task_name": "{task_name}", "seq": {saved.seq}' in context
-            lookup = await history.fetch_event(task_name, saved.seq)
+            assert (
+                f'"task_name": "{task_name}", "sequence": {saved.sequence}' in context
+            )
+            lookup = await history.fetch_event(task_name, saved.sequence)
             assert lookup.event is not None
             content = json.loads(lookup.event.payload)["content"]
             assert json.loads(content)["found"] is True
@@ -211,7 +213,7 @@ class TestAgentResumeIntegration:
             event = await history.record_event(
                 task_name,
                 EventKind.NOTE,
-                name="private-result",
+                tool_name="private-result",
                 payload="unknown-basis-payload",
             )
             assert event.event is not None
@@ -220,14 +222,14 @@ class TestAgentResumeIntegration:
                     task_name,
                     "uncertain review",
                     StepState.COMPLETED,
-                    result_event_seq=event.event.seq,
+                    result_event_sequence=event.event.sequence,
                 )
             ).recorded
 
             model = _ScriptedModel(replies=[_answer("I reviewed the current inputs.")])
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Review current inputs."}
-            )
+            result = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Review current inputs."})
 
             assert result["status"] == "answered"
             context = _text(model.seen[0])
@@ -255,14 +257,14 @@ class TestAgentResumeIntegration:
             source = await history.record_event(
                 task_name,
                 EventKind.NOTE,
-                name="source",
+                tool_name="source",
                 payload="private-source-payload",
             )
             assert source.event is not None
             result_event = await history.record_event(
                 task_name,
                 EventKind.NOTE,
-                name="result:source review",
+                tool_name="result:source review",
                 payload=result_text,
             )
             assert result_event.event is not None
@@ -271,10 +273,12 @@ class TestAgentResumeIntegration:
                     task_name,
                     "source review",
                     StepState.COMPLETED,
-                    result_event_seq=result_event.event.seq,
+                    result_event_sequence=result_event.event.sequence,
                     result_basis=StepResultBasis.SUPPORTED,
                     supports=[
-                        EventSupportInput(task_name=task_name, seq=source.event.seq)
+                        EventSupportInput(
+                            task_name=task_name, sequence=source.event.sequence
+                        )
                     ],
                 )
             ).recorded
@@ -291,9 +295,9 @@ class TestAgentResumeIntegration:
             assert completed.result_validity is StepResultValidity.UNAVAILABLE
 
             model = _ScriptedModel(replies=[_answer("I will review the source again.")])
-            response = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Review the source."}
-            )
+            response = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Review the source."})
 
             assert response["status"] == "answered"
             context = _text(model.seen[0])
@@ -324,14 +328,14 @@ class TestAgentResumeIntegration:
                     await history.record_event(
                         task_name,
                         EventKind.NOTE,
-                        name=f"later-{index}",
+                        tool_name=f"later-{index}",
                         payload="later",
                     )
                 ).recorded
             saved = await history.record_event(
                 task_name,
                 EventKind.NOTE,
-                name="result:filing review",
+                tool_name="result:filing review",
                 payload=result_text,
             )
             assert saved.event is not None
@@ -340,15 +344,15 @@ class TestAgentResumeIntegration:
                     task_name,
                     "filing review",
                     StepState.COMPLETED,
-                    result_event_seq=saved.event.seq,
+                    result_event_sequence=saved.event.sequence,
                     result_basis=StepResultBasis.INDEPENDENT,
                 )
             ).recorded
 
             model = _ScriptedModel(replies=[_answer("The memo is finished.")])
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Finish the memo."}
-            )
+            result = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Finish the memo."})
 
             assert result["status"] == "answered"
             assert model.calls == 1
@@ -381,7 +385,7 @@ class TestAgentResumeIntegration:
                 event = await history.record_event(
                     task_name,
                     EventKind.NOTE,
-                    name=f"result:{name}",
+                    tool_name=f"result:{name}",
                     payload=f"stored-{name}",
                 )
                 assert event.event is not None
@@ -390,7 +394,7 @@ class TestAgentResumeIntegration:
                         task_name,
                         name,
                         StepState.COMPLETED,
-                        result_event_seq=event.event.seq,
+                        result_event_sequence=event.event.sequence,
                         result_basis=StepResultBasis.INDEPENDENT,
                     )
                 ).recorded
@@ -416,9 +420,9 @@ class TestAgentResumeIntegration:
                     _answer("The long task is finished."),
                 ]
             )
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Finish the long task."}
-            )
+            result = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Finish the long task."})
 
             assert result["status"] == "answered"
             assert model.calls == 2
@@ -463,9 +467,9 @@ class TestAgentResumeIntegration:
                     _answer("I recovered and completed the task."),
                 ]
             )
-            result = await _build(monkeypatch, store, project_id, model).ainvoke(
-                {"task_name": task_name, "question": "Complete this task."}
-            )
+            result = await _build_resume_agent(
+                monkeypatch, store, project_id, model
+            ).ainvoke({"task_name": task_name, "question": "Complete this task."})
 
             assert result["status"] == "answered"
             assert model.calls == 3
@@ -485,12 +489,12 @@ class TestAgentResumeIntegration:
             assert persisted.view.step_counts[StepState.FAILED] == 1
             failed_step = persisted.view.steps[StepState.FAILED][0]
             assert failed_step.name == "failing step"
-            assert failed_step.result_event_seq is not None
+            assert failed_step.result_event_sequence is not None
             events = await history.list_events(task_name, limit=200)
             error_result = next(
                 event
                 for event in events.events
-                if event.seq == failed_step.result_event_seq
+                if event.sequence == failed_step.result_event_sequence
             )
             assert "search unavailable" in error_result.payload
         finally:

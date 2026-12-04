@@ -26,16 +26,18 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 _DOCLING_INSTALLED = find_spec("docling") is not None
 
 
-def _sha256(data: bytes | str) -> str:
-    if isinstance(data, str):
-        data = data.encode("utf-8")
-    return hashlib.sha256(data).hexdigest()
+def _sha256(content: bytes | str) -> str:
+    if isinstance(content, str):
+        content = content.encode("utf-8")
+    return hashlib.sha256(content).hexdigest()
 
 
-def _read(loader, name: str, extension: str, opts: ReadOptions) -> list[Document]:
+def _read(
+    loader, name: str, extension: str, read_options: ReadOptions
+) -> list[Document]:
     raw = (_FIXTURES / name).read_bytes()
     source = SourceRef(uri=name, extension=extension, byte_size=len(raw))
-    return list(loader.load(source, BytesIO(raw), opts))
+    return list(loader.load(source, BytesIO(raw), read_options))
 
 
 class TestInlineTextHash:
@@ -49,7 +51,7 @@ class TestInlineTextHash:
             encoding="utf-8",
             source_format=SourceFormat.TXT,
             loader_name="inline",
-            opts=ReadOptions(),
+            read_options=ReadOptions(),
             title="inline",
         )
 
@@ -86,14 +88,16 @@ _FILE_CASES = [
 class TestFileDocumentHashes:
     """Each file document hashes its text and its raw source bytes."""
 
-    @pytest.mark.parametrize(("loader", "name", "extension", "opts"), _FILE_CASES)
+    @pytest.mark.parametrize(
+        ("loader", "name", "extension", "read_options"), _FILE_CASES
+    )
     def test_hashes_cover_document_text_and_source_bytes(
-        self, loader, name: str, extension: str, opts: ReadOptions
+        self, loader, name: str, extension: str, read_options: ReadOptions
     ) -> None:
         """Each document hashes its text and the original file bytes."""
         raw = (_FIXTURES / name).read_bytes()
 
-        documents = _read(loader, name, extension, opts)
+        documents = _read(loader, name, extension, read_options)
 
         assert documents
         for document in documents:

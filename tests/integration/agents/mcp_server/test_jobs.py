@@ -26,9 +26,9 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _INSERT_JOB = (
-    "CREATE (job:McpJob {id: $id, kind: 'add_document', "
+    "CREATE (job:McpJob {job_id: $id, kind: 'add_document', "
     "document_keys: $document_keys, state: $state, progress: 'working', "
-    "cancellation_requested: false, lease_expires_at: $lease_expires_at})"
+    "cancellation_requested: false, lease_expires_at_ms: $lease_expires_at})"
 )
 _FAR_FUTURE_MILLIS = 9_999_999_999_999
 
@@ -64,9 +64,9 @@ class TestJobLeases:
         dead_token = uuid4().hex
         await store.execute_write(
             "MERGE (lock:CutoverJob {document_key: $scope_key}) "
-            "ON CREATE SET lock.id = $id, lock.status = 'pending', "
+            "ON CREATE SET lock.id = $id, lock.state = 'pending', "
             "lock.verb = $verb, lock.lease_token = $token, "
-            "lock.lease_expires_at = $expired, lock.affected_entity_ids = [], "
+            "lock.lease_expires_at_ms = $expired, lock.affected_entity_ids = [], "
             "lock.created_at = $created",
             {
                 "scope_key": MCP_GRAPH_SCOPE_KEY,
@@ -98,7 +98,7 @@ class TestJobLeases:
         )
 
         assert started.state is McpJobState.PENDING
-        assert lock[0]["id"] == started.id
+        assert lock[0]["id"] == started.job_id
         assert lock[0]["token"] != dead_token
 
     async def test_renewal_extends_the_job_lease_with_the_lock(
@@ -143,7 +143,7 @@ class TestJobLeases:
             },
         )
         rows = await store.execute_read(mcp_job_get_query(), {"id": job_id})
-        assert rows[0]["lease_expires_at"] == renewed
+        assert rows[0]["lease_expires_at_ms"] == renewed
 
     async def test_lost_lease_stops_the_running_write_and_fails_the_job(
         self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
@@ -180,7 +180,9 @@ class TestJobLeases:
                 "SET lock.lease_token = $token",
                 {"scope_key": MCP_GRAPH_SCOPE_KEY, "token": uuid4().hex},
             )
-            outcome = await asyncio.wait_for(wait_for_outcome(started.id), timeout=10)
+            outcome = await asyncio.wait_for(
+                wait_for_outcome(started.job_id), timeout=10
+            )
 
         assert outcome.state is McpJobState.FAILED
         assert outcome.error is not None
@@ -289,7 +291,7 @@ class TestJobResults:
             jobs.task_group = group
             started = await jobs.start("probe", operation, document_keys=["*"])
 
-        finished = await jobs.get(started.id, _settings())
+        finished = await jobs.get(started.job_id, _settings())
 
         assert finished is not None
         assert finished.state is McpJobState.DONE

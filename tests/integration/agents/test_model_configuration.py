@@ -12,8 +12,8 @@ def test_agent_requires_a_configured_model(
 ) -> None:
     """A missing model is reported before an agent can contact a provider."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AGENT_LLM_MODEL_ID", raising=False)
-    monkeypatch.delenv("LLM_MODEL_ID", raising=False)
+    monkeypatch.delenv("AGENT_LLM_MODEL_NAME", raising=False)
+    monkeypatch.delenv("LLM_MODEL_NAME", raising=False)
 
-    with pytest.raises(ValueError, match="AGENT_LLM_MODEL_ID.*LLM_MODEL_ID"):
+    with pytest.raises(ValueError, match="AGENT_LLM_MODEL_NAME.*LLM_MODEL_NAME"):
         AgentLLMSettings.from_openai_compatible_env()

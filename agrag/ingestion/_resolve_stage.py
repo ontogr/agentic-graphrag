@@ -39,7 +39,7 @@ async def resolve_stage(
     entities: list[ExtractedEntity],
     relations: list[ExtractedRelation],
     chunks: list[Chunk],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
     max_llm_pairs: int,
@@ -53,7 +53,7 @@ async def resolve_stage(
         entities: The mentions extracted from this batch's chunks.
         relations: The relations extracted from this batch's chunks.
         chunks: The chunks of this batch, used as context for the resolver.
-        ctx: The store that holds persisted candidates, the embedder, the
+        stage_context: The store that holds persisted candidates, the embedder, the
             error policy, the job and the tracer.
         graph_schema: The schema whose entity labels scope the resolver.
         max_llm_pairs: The cap on LLM verifications for this batch.
@@ -86,37 +86,43 @@ async def resolve_stage(
         entities,
         relations,
         chunks_by_id,
-        graph_store=ctx.graph_store,
-        embedder=ctx.embedder,
-        vector_store=ctx.vector_store,
+        graph_store=stage_context.graph_store,
+        embedder=stage_context.embedder,
+        vector_store=stage_context.vector_store,
         entity_labels=[entity.label for entity in graph_schema.entities],
         schema=graph_schema,
-        tracer=ctx.tracer,
+        tracer=stage_context.tracer,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
-        error_policy=ctx.error_policy,
-        job_id=ctx.job_id,
+        error_policy=stage_context.error_policy,
+        job_id=stage_context.job_id,
         on_progress=_report_progress,
         llm_enabled=llm_enabled,
     )
-    result = batch.result
+    resolver_result = batch.result
     in_batch_groups = (
         sum(
             1
-            for group in result.groups
+            for group in resolver_result.groups
             if sum(index < len(entities) for index in group.entity_indices) >= 2
         )
-        if result is not None
+        if resolver_result is not None
         else 0
     )
     stats = ResolutionStats(
         exact_match_hits=len(batch.exact_matches),
         in_batch_groups=in_batch_groups,
-        ambiguous_count=result.ambiguous_count if result is not None else 0,
-        failed_llm_requests=result.failed_llm_requests if result is not None else 0,
-        cap_truncated_pairs=result.cap_truncated_pairs if result is not None else 0,
+        ambiguous_count=resolver_result.ambiguous_count
+        if resolver_result is not None
+        else 0,
+        failed_llm_requests=resolver_result.failed_llm_requests
+        if resolver_result is not None
+        else 0,
+        cap_truncated_pairs=resolver_result.cap_truncated_pairs
+        if resolver_result is not None
+        else 0,
         llm_unavailable_pairs=(
-            result.llm_unavailable_pairs if result is not None else 0
+            resolver_result.llm_unavailable_pairs if resolver_result is not None else 0
         ),
         batches_done=progress.batches_done,
         batches_total=progress.batches_total,

@@ -35,7 +35,7 @@ The test case must come from `answer_case`, which puts the evidence under
 - [**judge**](#agrag-eval-answer-CitationAccuracyMetric-judge) – The judge model.
 - [**threshold**](#agrag-eval-answer-CitationAccuracyMetric-threshold) – The minimum score that counts as success, and the minimum
   support score for one sentence.
-- [**score_breakdown**](#agrag-eval-answer-CitationAccuracyMetric-score_breakdown) (<code>[CitationScoreBreakdown](CitationScoreBreakdown.md)</code>) – Precision, recall, and sentence counts for the score.
+- **score_breakdown** – Precision, recall, and sentence counts for the score.
 
 **Functions:**
 
@@ -83,12 +83,6 @@ Judge the cited sentences one after the other.
 **Returns:**
 
 - <code>float</code> – The citation accuracy score.
-
-## `score_breakdown` \{#agrag-eval-answer-CitationAccuracyMetric-score_breakdown}
-
-```python
-score_breakdown: CitationScoreBreakdown
-```
 
 ## `threshold` \{#agrag-eval-answer-CitationAccuracyMetric-threshold}
 

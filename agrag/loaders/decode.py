@@ -25,15 +25,16 @@ def _had_bom(raw: bytes) -> bool:
     return raw.startswith(_UTF8_BOM) or raw[:2] in _UTF16_BOMS or raw[:4] in _UTF32_BOMS
 
 
-def decode_text(raw: bytes, opts: ReadOptions) -> DecodedText:
+def decode_text(raw: bytes, read_options: ReadOptions) -> DecodedText:
     """Decode raw source bytes into normalized text.
 
-    This function detects the encoding, applies ``opts.normalization`` and hashes the
-    result. It raises ``DecodeError`` instead of returning garbled text.
+    This function detects the encoding, applies ``read_options.normalization`` and
+    hashes the result. It raises ``DecodeError`` instead of returning garbled text.
 
     Args:
         raw: The raw source bytes.
-        opts: The read options. ``opts.encoding`` forces a specific codec when set.
+        read_options: The read options. ``read_options.encoding`` forces a specific
+            codec when set.
 
     Returns:
         The decoded text with its encoding and hash.
@@ -44,14 +45,14 @@ def decode_text(raw: bytes, opts: ReadOptions) -> DecodedText:
     """
     had_bom = _had_bom(raw)
 
-    if opts.encoding is not None:
+    if read_options.encoding is not None:
         try:
-            text = raw.decode(opts.encoding)
+            text = raw.decode(read_options.encoding)
         except (UnicodeDecodeError, LookupError) as exc:
             raise DecodeError(
-                f"Could not decode source as {opts.encoding!r}: {exc}"
+                f"Could not decode source as {read_options.encoding!r}: {exc}"
             ) from exc
-        encoding = opts.encoding
+        encoding = read_options.encoding
     else:
         match = from_bytes(raw).best()
         if match is None:
@@ -64,7 +65,7 @@ def decode_text(raw: bytes, opts: ReadOptions) -> DecodedText:
             text = str(match)
             encoding = match.encoding
 
-    normalization = opts.normalization
+    normalization = read_options.normalization
     if normalization.bom == "strip":
         text = text.removeprefix("\ufeff")
     elif had_bom and not text.startswith("\ufeff"):

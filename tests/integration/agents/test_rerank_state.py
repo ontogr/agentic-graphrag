@@ -8,12 +8,15 @@ import asyncio
 from collections.abc import Sequence
 from uuid import uuid4
 
+from langchain_core.tools import BaseTool
+
 from agrag.agents.middleware import RunState
 from agrag.agents.tools.core import make_core_tools
 from agrag.chunking import Chunker
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.decisions import DecisionTraces
 from agrag.evidence.rerank import Reranker
+from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -41,8 +44,8 @@ class _SlowReranker:
 
 
 async def _tools_with_state(
-    store, harbor_key: str, reranker: Reranker | None
-) -> tuple[dict[str, object], RunState]:
+    store: GraphStore, harbor_key: str, reranker: Reranker | None
+) -> tuple[dict[str, BaseTool], RunState]:
     """Build the core tools over one harbor document and return them by name."""
     history = ConversationHistory(store, project_id="rerank-state", agent_id="test")
     decisions = DecisionTraces(store, project_id="rerank-state", agent_id="test")

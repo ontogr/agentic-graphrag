@@ -53,4 +53,4 @@ The docling loaders live in `agrag.loaders.docling`. PDF and image files need th
 
 **Attributes:**
 
-- [**registry**](registry.md) –
+- [**registry**](registry.md) – The default public loader registry, built by `default_registry()`.

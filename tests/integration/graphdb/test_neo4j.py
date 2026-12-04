@@ -29,6 +29,7 @@ from agrag.cypher.entities import (
     validate_identifier,
 )
 from agrag.cypher.schema import (
+    node_id_constraint_name,
     node_id_constraint_query,
     vector_index_name,
     vector_index_query,
@@ -63,7 +64,7 @@ class TestNeo4jGraphStoreIntegration:
         store = build_test_store()
         await store.connect()
         tag, first_id, second_id = uuid4().hex, str(uuid4()), str(uuid4())
-        ready = 0
+        first_write_count = 0
         both_first_writes_done = asyncio.Event()
         try:
             await store.execute_write(
@@ -76,7 +77,7 @@ class TestNeo4jGraphStoreIntegration:
                 attempts = 0
 
                 async def work(txn: GraphStoreTransaction) -> str:
-                    nonlocal attempts, ready
+                    nonlocal attempts, first_write_count
                     attempts += 1
                     for index, node_id in enumerate((first, second)):
                         await txn.execute_write(
@@ -85,8 +86,8 @@ class TestNeo4jGraphStoreIntegration:
                             {"id": node_id},
                         )
                         if attempts == 1 and index == 0:
-                            ready += 1
-                            if ready == 2:
+                            first_write_count += 1
+                            if first_write_count == 2:
                                 both_first_writes_done.set()
                             await both_first_writes_done.wait()
                     return first
@@ -473,12 +474,12 @@ class TestNeo4jGraphStoreIntegration:
         fresh = build_test_store()
         await fresh.connect()
         try:
-            assert label not in fresh._known_labels
+            parameters = {"name": node_id_constraint_name(label)}
+            query = "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN name"
+            rows = await fresh.execute_read(query, parameters)
+            assert rows == []
             await fresh.setup_constraints()
-            rows = await fresh.execute_read(
-                "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN name",
-                {"name": node_id_constraint_query(label).split()[2]},
-            )
+            rows = await fresh.execute_read(query, parameters)
             assert len(rows) == 1
         finally:
             await fresh.execute_write(f"MATCH (n:{label}) DETACH DELETE n")

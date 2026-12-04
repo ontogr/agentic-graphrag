@@ -14,4 +14,4 @@ The Community model: a Leiden-detected entity cluster with an LLM report.
 **Attributes:**
 
 - [**COMMUNITY_LABEL**](COMMUNITY_LABEL.md) –
-- [**MEMBER_OF_RELATION**](MEMBER_OF_RELATION.md) –
+- [**MEMBER_OF**](MEMBER_OF.md) –

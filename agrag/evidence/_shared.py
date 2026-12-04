@@ -102,10 +102,12 @@ async def embedding_matches(
             return True
         stored_dimensions = info.dimensions
     else:
-        current = next((index for index in indexes if index.name == index_name), None)
-        if current is None:
+        matching_index = next(
+            (index for index in indexes if index.name == index_name), None
+        )
+        if matching_index is None:
             return True
-        stored_dimensions = current.dimensions
+        stored_dimensions = matching_index.dimensions
     return stored_dimensions == await embedder.dimensions()
 
 
@@ -270,14 +272,14 @@ def chunk_reference(chunk: Chunk) -> EvidenceReference:
     if bounds is not None and bounds[0] < bounds[1]:
         return EvidenceReference(
             kind=EvidenceKind.SPAN,
-            document_node_id=chunk.document_id,
+            document_node_id=chunk.document_node_id,
             content_hash_prefix=prefix,
             char_start=bounds[0],
             char_end=bounds[1],
         )
     return EvidenceReference(
         kind=EvidenceKind.CHUNK,
-        document_node_id=chunk.document_id,
+        document_node_id=chunk.document_node_id,
         content_hash_prefix=prefix,
         chunk_id=chunk.id,
     )
@@ -304,7 +306,7 @@ class StoredChunk:
     closed_at: str | None
     document_key: str
     current_content_hash: str | None
-    activation_seq: int | None = None
+    activation_sequence: int | None = None
     title: str | None = None
     uri: str | None = None
 
@@ -325,7 +327,7 @@ def stored_chunk(row: Mapping[str, Any]) -> StoredChunk:
         closed_at=row["closed_at"],
         document_key=row["document_key"],
         current_content_hash=row["current_content_hash"],
-        activation_seq=row.get("activation_seq"),
+        activation_sequence=row.get("activation_sequence"),
         title=row.get("title"),
         uri=row.get("uri"),
     )
@@ -401,12 +403,12 @@ class IndexSpec:
     Attributes:
         index_type: ``FULLTEXT`` or ``VECTOR``, as Neo4j reports it.
         label: The node label the index covers.
-        props: The indexed properties, in the order the search call uses them.
+        properties: The indexed properties, in the order the search call uses them.
     """
 
     index_type: str
     label: str
-    props: tuple[str, ...]
+    properties: tuple[str, ...]
 
 
 async def indexes_ready(
@@ -437,11 +439,11 @@ async def indexes_ready(
     for spec in specs:
         search_call = (
             await store.fulltext_search_call(
-                label=spec.label, properties=list(spec.props)
+                label=spec.label, properties=list(spec.properties)
             )
             if spec.index_type == "FULLTEXT"
             else await store.vector_search_call(
-                label=spec.label, vector_property=spec.props[0]
+                label=spec.label, vector_property=spec.properties[0]
             )
         )
         expected_name = search_call.params.get("index")
@@ -450,7 +452,7 @@ async def indexes_ready(
                 index.state == INDEX_STATE_ONLINE
                 and index.type == spec.index_type
                 and index.labels == [spec.label]
-                and index.properties == list(spec.props)
+                and index.properties == list(spec.properties)
                 and index.name == expected_name
                 for index in indexes
             )
@@ -463,7 +465,7 @@ async def indexes_ready(
                     and prop in index.properties
                     for index in indexes
                 )
-                for prop in spec.props
+                for prop in spec.properties
             )
         if not ready:
             return IndexState.NOT_READY

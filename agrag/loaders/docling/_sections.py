@@ -52,7 +52,7 @@ class _FloatingScopes:
     def open(self, level: int) -> None:
         self._levels.append(level)
 
-    def contains(self, level: int) -> bool:
+    def is_inside_after_closing(self, level: int) -> bool:
         """Pop ended scopes; report whether ``level`` is inside one."""
         while self._levels and level <= self._levels[-1]:
             self._levels.pop()
@@ -69,7 +69,7 @@ def read_body(doc: DoclingDocument) -> DocumentBody:
     for item, level in doc.iterate_items(
         with_groups=False, included_content_layers={ContentLayer.BODY}
     ):
-        if floating.contains(level):
+        if floating.is_inside_after_closing(level):
             members.add(item.self_ref)
         items.append(item)
         if isinstance(item, FloatingItem):

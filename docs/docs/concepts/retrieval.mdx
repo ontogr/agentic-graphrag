@@ -170,7 +170,7 @@ Theme search matches the query against the embeddings of community reports, whic
 
 ### How fetch evidence reads text
 
-Fetch evidence reads the stored text for each id, either the text of a chunk or the characters of a span, and returns the results in the order of the ids. The agent and the MCP server accept up to 20 ids in one call. Each text is cut at `max_chars`, which defaults to 4000 characters, and the outcome says when a cut happened. An id from an earlier version of a document still returns its text, labeled `superseded` in `status_of_version`, and only status `ok` makes an id citable. A missing id and an id outside the scope both return `unavailable`. [Fetch evidence](../tools/fetch-evidence.mdx) lists the statuses and result fields.
+Fetch evidence reads the stored text for each id, either the text of a chunk or the characters of a span, and returns the results in the order of the ids. The agent and the MCP server accept up to 20 ids in one call. Each text is cut at `max_chars`, which defaults to 4000 characters, and the outcome says when a cut happened. An id from an earlier version of a document still returns its text, labeled `superseded` in `version_status`, and only status `ok` makes an id citable. A missing id and an id outside the scope both return `unavailable`. [Fetch evidence](../tools/fetch-evidence.mdx) lists the statuses and result fields.
 
 ### How document tree navigation reads
 

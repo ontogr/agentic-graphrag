@@ -90,7 +90,7 @@ class TestAgragSystem:
             ],
             "invalid_citations": [],
             "decisions_read": ["id-1"],
-            "task": {"name": "q", "last_event_seq": 0},
+            "task": {"name": "q", "last_event_sequence": 0},
             "messages": [],
         }
         agent, seen = _agent_returning(run)
@@ -125,7 +125,7 @@ class TestAgragSystem:
                 "citations": [],
                 "invalid_citations": [],
                 "decisions_read": [],
-                "task": {"name": "q", "last_event_seq": 0},
+                "task": {"name": "q", "last_event_sequence": 0},
                 "messages": [],
             },
             {
@@ -134,7 +134,7 @@ class TestAgragSystem:
                 "citations": [],
                 "invalid_citations": [],
                 "decisions_read": [],
-                "task": {"name": "q", "last_event_seq": 0},
+                "task": {"name": "q", "last_event_sequence": 0},
                 "messages": [],
             },
         ):

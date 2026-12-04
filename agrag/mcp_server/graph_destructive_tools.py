@@ -18,7 +18,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import Field, ValidationError
 
 from agrag.candidates.review import list_candidates as list_candidate_groups
 from agrag.candidates.review import (
@@ -36,7 +36,7 @@ from agrag.common.data_models.candidate_review import (
     states_that_reach,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.mcp_job import McpJobState
+from agrag.common.data_models.presets import ShippedSchemaName
 from agrag.cypher.community_read import community_count_query
 from agrag.cypher.match_blocks import fetch_keep_apart_query
 from agrag.cypher.resolution_read import (
@@ -48,6 +48,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from agrag.mcp_server.confirm import (
     ConfirmationResult,
+    DestructiveOutcome,
     gate_confirmation,
     run_destructive,
 )
@@ -69,29 +70,10 @@ _DESTRUCTIVE = ToolAnnotations(
     idempotent_hint=False,
     open_world_hint=False,
 )
-_PRESETS = Literal["default", "operations", "legal"]
 _STALE = "the state changed after the preview; preview the change again"
 _NO_SCHEMA = "the graph has no schema to replace; call apply_schema_additions first"
 
 Preview = Callable[[], Awaitable[tuple[str, str]]]
-
-
-class GraphDestructiveOutcome(BaseModel):
-    """A preview, a decline, or the job started by a confirmed graph change."""
-
-    operation: str | None = None
-    preview: str | None = None
-    confirmation_token: str | None = None
-    declined: bool | None = None
-    id: str | None = None
-    kind: str | None = None
-    document_keys: list[str] | None = None
-    state: McpJobState | None = None
-    progress: str | None = None
-    cancellation_requested: bool | None = None
-    result: Any = None
-    error: str | None = None
-    lease_expires_at: int | None = None
 
 
 def _digest(*parts: str) -> str:
@@ -99,7 +81,7 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
-def _load(schema: _PRESETS | dict[str, Any]) -> GraphSchema:
+def _load(schema: ShippedSchemaName | dict[str, Any]) -> GraphSchema:
     """Load a shipped preset or an inline schema object without reading files."""
     if isinstance(schema, dict) and "extends" in schema:
         raise ToolError("external schema sources are not accepted")
@@ -137,7 +119,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def delete_preview(document_key: str) -> tuple[str, str]:
         status = await source_status(store, document_key)
         text = status.model_dump_json()
-        volatile = {"job_age_seconds", "lease_expires_at"}
+        volatile = {"job_age_seconds", "lease_expires_at_ms"}
         return text, _digest(status.model_dump_json(exclude=volatile))
 
     async def replace_preview(schema: GraphSchema) -> tuple[str, str]:
@@ -231,14 +213,13 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         rows = await store.execute_read(
             fetch_keep_apart_query(), {"entity_ids": ids, "pending_job_id": None}
         )
-        state = _digest(
+        revision = _digest(
             *(
-                f"{row['first_entity_id']}:{row['second_entity_id']}:"
-                f"{row.get('source') or ''}"
+                f"{row['entity_a_id']}:{row['entity_b_id']}:{row.get('source') or ''}"
                 for row in sorted(rows, key=str)
             )
         )
-        return f"Lift the keep apart block between {ids[0]} and {ids[1]}.", state
+        return f"Lift the keep apart block between {ids[0]} and {ids[1]}.", revision
 
     async def review_groups(
         keys: list[str], to_state: CandidateState
@@ -260,11 +241,11 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         keys: list[str], action: str
     ) -> list[dict[str, str | None]]:
         """Resolve candidate keys to the groups that the action can review."""
-        to_state: CandidateState = "approved" if action == "move" else "rejected"
-        visible = {group.key: group for group in await review_groups(keys, to_state)}
+        to_state: CandidateState = "approved" if action == "approve" else "rejected"
+        reviewable = {group.key: group for group in await review_groups(keys, to_state)}
         rows: list[dict[str, str | None]] = []
         for key in keys:
-            group = visible.get(key)
+            group = reviewable.get(key)
             if group is None:
                 raise ToolError(
                     "the candidate key does not exist or cannot take this action"
@@ -279,8 +260,8 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         await require_writable(ctx)
         await require_graph_scope(ctx)
         rows = await candidate_rows(keys, action)
-        state = _digest(*(f"{row['key']}:{row['state']}" for row in rows))
-        return f"{action} {len(rows)} candidate group(s).", state
+        revision = _digest(*(f"{row['key']}:{row['state']}" for row in rows))
+        return f"{action} {len(rows)} candidate group(s).", revision
 
     async def patch_preview(
         ctx: Context[Any, Any], patch: SchemaPatch
@@ -351,7 +332,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
     async def prune_candidates_preview(
         ctx: Context[Any, Any],
-        rejected: bool,
+        include_rejected: bool,
         older_than_days: int | None,
         below_count: int | None,
     ) -> tuple[str, str]:
@@ -360,9 +341,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         await require_schema()
         report = await prune_candidate_groups(
             store,
-            rejected=rejected,
+            include_rejected=include_rejected,
             pending_older_than_days=older_than_days,
-            pending_below_count=below_count,
+            below_count=below_count,
             apply=False,
         )
         text = report.model_dump_json()
@@ -406,7 +387,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         document_key: Annotated[str, Field(min_length=1, max_length=1000)],
         purge: bool = False,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Start the approved removal after the client confirms it."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -441,14 +422,14 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
 
     async def replace_gate(
         ctx: Context[Any, Any],
-        schema: _PRESETS | dict[str, Any],
+        schema: ShippedSchemaName | dict[str, Any],
         confirmation_token: str | None = None,
     ) -> Any:
         """Preview a schema replacement and ask the client for consent."""
@@ -471,16 +452,16 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         annotations=_DESTRUCTIVE,
         description=(
             "Replace the stored schema, as a background job. The preview lists "
-            "removals and tightening. Pass a shipped preset name or an inline "
+            "removals and tightening. Pass a shipped schema name or an inline "
             "schema object. External schema sources are not accepted."
         ),
     )
     async def replace_schema(  # noqa: PLR0917
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(replace_gate)],
-        schema: _PRESETS | dict[str, Any],
+        schema: ShippedSchemaName | dict[str, Any],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Start the approved schema replacement after the client confirms it."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -513,7 +494,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -551,7 +532,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         confirmation: Annotated[ConfirmationResult, Resolve(deactivate_gate)],
         match_id: UUID,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Deactivate a match after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -562,7 +543,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         async def apply(revision: str) -> Any:
             async def deactivate(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 entities = await graph.deactivate_match(match_id)
-                return {"result": [item.model_dump(mode="json") for item in entities]}
+                return {"matches": [item.model_dump(mode="json") for item in entities]}
 
             return await confirmed_job(
                 "deactivate_match",
@@ -582,7 +563,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -600,7 +581,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         return await gate_confirmation(
             ctx,
             state=state,
-            operation="allow_match",
+            operation="lift_keep_apart",
             arguments={
                 "entity_a_id": str(entity_a_id),
                 "entity_b_id": str(entity_b_id),
@@ -619,13 +600,13 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             "make after the preview is not caught by the approval check."
         ),
     )
-    async def allow_match(  # noqa: PLR0917
+    async def lift_keep_apart(  # noqa: PLR0917
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(allow_gate)],
         entity_a_id: UUID,
         entity_b_id: UUID,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Lift a block after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -635,11 +616,11 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
         async def apply(revision: str) -> Any:
             async def allow(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
-                await graph.allow_match(entity_a_id, entity_b_id)
-                return {"result": {"allowed": True}}
+                await graph.lift_keep_apart(entity_a_id, entity_b_id)
+                return {"allowed": True}
 
             return await confirmed_job(
-                "allow_match",
+                "lift_keep_apart",
                 "lifting keep apart block",
                 preview,
                 revision,
@@ -651,7 +632,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             ctx,
             confirmation,
             state=state,
-            operation="allow_match",
+            operation="lift_keep_apart",
             arguments={
                 "entity_a_id": str(entity_a_id),
                 "entity_b_id": str(entity_b_id),
@@ -659,7 +640,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -667,7 +648,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def review_gate(
         ctx: Context[Any, Any],
         keys: list[str],
-        action: Literal["move", "reject"],
+        action: Literal["approve", "reject"],
         confirmation_token: str | None = None,
     ) -> Any:
         """Preview a candidate review and ask the client for consent."""
@@ -687,7 +668,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     @server.tool(
         annotations=_DESTRUCTIVE,
         description=(
-            "Approve or reject candidate groups as a background job. move "
+            "Approve or reject candidate groups as a background job. approve "
             "approves the groups; reject keeps them as suppression records. "
             "Requires the server "
             "scope '*', because a group can rest on documents outside a narrower "
@@ -700,9 +681,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(review_gate)],
         keys: Annotated[list[str], Field(min_length=1, max_length=200)],
-        action: Literal["move", "reject"],
+        action: Literal["approve", "reject"],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Review in-scope candidates after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -713,7 +694,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         async def apply(revision: str) -> Any:
             async def review(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 rows = await candidate_rows(keys, action)
-                if action == "move":
+                if action == "approve":
                     outcome = await move_candidates(store, rows, to_state="approved")
                 else:
                     outcome = await reject_candidates(
@@ -739,16 +720,16 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
 
     async def prune_candidates_gate(
         ctx: Context[Any, Any],
-        rejected: bool,
+        include_rejected: bool,
         pending_older_than_days: int | None,
-        pending_below_count: int | None,
+        below_count: int | None,
         confirmation_token: str | None = None,
     ) -> Any:
         """Preview a candidate prune and ask the client for consent."""
@@ -760,13 +741,13 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             state=state,
             operation="prune_candidates",
             arguments={
-                "rejected": rejected,
+                "include_rejected": include_rejected,
                 "pending_older_than_days": pending_older_than_days,
-                "pending_below_count": pending_below_count,
+                "below_count": below_count,
             },
             scope=settings.scope,
             preview=lambda: prune_candidates_preview(
-                ctx, rejected, pending_older_than_days, pending_below_count
+                ctx, include_rejected, pending_older_than_days, below_count
             ),
             confirmation_token=confirmation_token,
         )
@@ -783,27 +764,27 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def prune_candidates(  # noqa: PLR0917
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(prune_candidates_gate)],
-        rejected: bool = False,
+        include_rejected: bool = False,
         pending_older_than_days: Annotated[int | None, Field(ge=1)] = None,
-        pending_below_count: Annotated[int | None, Field(ge=1)] = None,
+        below_count: Annotated[int | None, Field(ge=1)] = None,
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Delete prunable candidates after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
 
         async def preview() -> tuple[str, str]:
             return await prune_candidates_preview(
-                ctx, rejected, pending_older_than_days, pending_below_count
+                ctx, include_rejected, pending_older_than_days, below_count
             )
 
         async def apply(revision: str) -> Any:
             async def prune(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
                 report = await prune_candidate_groups(
                     store,
-                    rejected=rejected,
+                    include_rejected=include_rejected,
                     pending_older_than_days=pending_older_than_days,
-                    pending_below_count=pending_below_count,
+                    below_count=below_count,
                     apply=True,
                 )
                 return report.model_dump(mode="json")
@@ -823,14 +804,14 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             state=state,
             operation="prune_candidates",
             arguments={
-                "rejected": rejected,
+                "include_rejected": include_rejected,
                 "pending_older_than_days": pending_older_than_days,
-                "pending_below_count": pending_below_count,
+                "below_count": below_count,
             },
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -858,7 +839,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         annotations=_DESTRUCTIVE,
         description=(
             "Convert approved candidates under an applied patch, as a "
-            "background job. Pass the patch returned by get_candidate_patch."
+            "background job. Pass the patch returned by build_candidate_patch."
             " Pause other graph writers until the job finishes; a change they "
             "make after the preview is not caught by the approval check."
         ),
@@ -868,7 +849,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         confirmation: Annotated[ConfirmationResult, Resolve(convert_gate)],
         patch: dict[str, Any],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Convert approved candidates after the client confirms the patch."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -900,7 +881,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -935,7 +916,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(communities_gate)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Write communities after the client confirms the recomputation."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -963,7 +944,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=lambda: communities_preview(ctx),
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -998,7 +979,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(consolidate_gate)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Consolidate entities after the client confirms the dry run."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -1026,7 +1007,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=lambda: consolidation_preview(ctx),
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -1064,7 +1045,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         confirmation: Annotated[ConfirmationResult, Resolve(reevaluate_gate)],
         entity_ids: Annotated[list[UUID], Field(max_length=200)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Reevaluate matches after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -1095,7 +1076,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -1130,7 +1111,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(prune_vectors_gate)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Prune vectors after the client confirms the change."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -1158,7 +1139,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=lambda: prune_vectors_preview(ctx),
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -1186,7 +1167,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         annotations=_DESTRUCTIVE,
         description=(
             "Publish an approved schema patch and convert its candidates, as "
-            "a background job. Pass the patch returned by get_candidate_patch."
+            "a background job. Pass the patch returned by build_candidate_patch."
             " Pause other graph writers until the job finishes; a change they "
             "make after the preview is not caught by the approval check."
         ),
@@ -1196,7 +1177,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         confirmation: Annotated[ConfirmationResult, Resolve(schema_patch_gate)],
         patch: dict[str, Any],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, GraphDestructiveOutcome]:
+    ) -> Annotated[CallToolResult, DestructiveOutcome]:
         """Apply a schema patch after the client confirms it."""
         state = sessions.state(ctx)
         settings = state.settings
@@ -1228,7 +1209,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )

@@ -4,7 +4,7 @@ title: OWL and RDFS Turtle import
 
 # OWL and RDFS Turtle import
 
-`load_owl(source)` reads a local Turtle file and returns an `ImportResult`. `loads_owl(text)` reads Turtle text. Each result contains a `GraphSchema` and an ordered list of `FormatWarning` values. Both functions accept optional `name` and `version` arguments.
+`load_owl(owl_source)` reads a local Turtle file and returns an `ImportResult`. `loads_owl(text)` reads Turtle text. Each result contains a `GraphSchema` and an ordered list of `FormatWarning` values. Both functions accept optional `name` and `version` arguments.
 
 `load_schema("ontology.ttl")` also reads Turtle and returns a `GraphSchema`. It logs each import warning at warning level. A `.ttl` file can also be used as the `extends` source.
 

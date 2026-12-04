@@ -189,13 +189,13 @@ def plan_escalation(
         is_weak = weakest is not None and weakest < settings.escalation_threshold
         has_properties = any(entity.label in property_labels for entity in kept)
         if is_weak or has_properties:
-            group = 0 if len(kept) >= 2 and not result.relations else 1
-            entries.append((group, _UNSCORED if weakest is None else weakest, position))
+            tier = 0 if len(kept) >= 2 and not result.relations else 1
+            entries.append((tier, _UNSCORED if weakest is None else weakest, position))
             scores[position] = weakest
     entries.sort()
     ranked = [position for _, _, position in entries]
-    zero_relation = sum(1 for group, _, _ in entries if group == 0)
-    rank = {position: (group, score) for group, score, position in entries}
+    zero_relation = sum(1 for tier, _, _ in entries if tier == 0)
+    rank = {position: (tier, score) for tier, score, position in entries}
     limit = budget_limit(len(chunks), len(ranked), settings.escalation_budget)
     return EscalationPlan(
         ranked=ranked,

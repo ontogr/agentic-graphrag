@@ -110,7 +110,7 @@ asyncio.run(main())
         "-c",
         script,
         cwd=tmp_path,
-        env={**os.environ, "AGRAG_GRAPH_DIR": str(tmp_path / ".agrag")},
+        env={**os.environ, "RELATE_GRAPH_DIR": str(tmp_path / ".agrag")},
         stdout=asyncio.subprocess.PIPE,
     )
     store = RelateGraphStore(settings=RelateSettings(graph_dir=tmp_path / ".agrag"))

@@ -108,7 +108,7 @@ class TestFetchAllRelationsQueryIntegration:
                         id=chunk_id,
                         labels=[CHUNK_LABEL],
                         properties={
-                            "document_id": str(uuid4()),
+                            "document_node_id": str(uuid4()),
                             "index": 0,
                             "text": "chunk text",
                             "content_hash": hashlib.sha256(

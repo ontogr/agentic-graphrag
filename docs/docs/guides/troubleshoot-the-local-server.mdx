@@ -31,7 +31,7 @@ After three failed attempts, the owner reports the failure in place of the wait 
 embedding model preparation failed: onnx-community/granite-embedding-small-english-r2-ONNX at 1dc7835ba0cb9c76a3618d0bf0c427c97671b3c8 failed after 3 attempts: <cause>
 ```
 
-Restore the network access or free the disk space, then start a new owner. The failure does not stop later attempts. A new owner tries the download again. To start one, wait for the current owner to exit after `AGRAG_OWNER_IDLE_SECONDS`, which defaults to 300, or stop it as described in the next section.
+Restore the network access or free the disk space, then start a new owner. The failure does not stop later attempts. A new owner tries the download again. To start one, wait for the current owner to exit after `MCP_OWNER_IDLE_SECONDS`, which defaults to 300, or stop it as described in the next section.
 
 ## Recover after the owner process dies
 

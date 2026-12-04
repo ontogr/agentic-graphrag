@@ -89,24 +89,26 @@ class TestNormalizationSetting:
     @pytest.mark.parametrize("encoding", [None, "utf-8"], ids=["detected", "forced"])
     def test_bom_keep_leaves_the_mark_at_index_zero(self, encoding: str | None) -> None:
         """The mark stays under both detected and forced decoding."""
-        opts = ReadOptions(encoding=encoding, normalization=Normalization(bom="keep"))
+        read_options = ReadOptions(
+            encoding=encoding, normalization=Normalization(bom="keep")
+        )
 
-        decoded = decode_text(b"\xef\xbb\xbfhello world text", opts)
+        decoded = decode_text(b"\xef\xbb\xbfhello world text", read_options)
 
         assert decoded.text[0] == "﻿"
         assert decoded.text[1:] == "hello world text"
 
     def test_bom_keep_adds_nothing_to_a_file_without_a_mark(self) -> None:
         """A file with no mark does not gain one."""
-        opts = ReadOptions(normalization=Normalization(bom="keep"))
+        read_options = ReadOptions(normalization=Normalization(bom="keep"))
 
-        assert decode_text(b"hello world text", opts).text == "hello world text"
+        assert decode_text(b"hello world text", read_options).text == "hello world text"
 
     def test_newline_keep_leaves_crlf_and_cr(self) -> None:
         """Line endings are not rewritten."""
-        opts = ReadOptions(normalization=Normalization(newline="keep"))
+        read_options = ReadOptions(normalization=Normalization(newline="keep"))
 
-        assert decode_text(b"a\r\nb\rc", opts).text == "a\r\nb\rc"
+        assert decode_text(b"a\r\nb\rc", read_options).text == "a\r\nb\rc"
 
     @pytest.mark.parametrize(
         ("form", "expected"),
@@ -121,11 +123,11 @@ class TestNormalizationSetting:
     def test_unicode_form_is_applied(self, form: str, expected: str) -> None:
         """Each form rewrites a ligature and an accent as its rules say."""
         raw = "ﬁ é".encode()
-        opts = ReadOptions(
+        read_options = ReadOptions(
             encoding="utf-8", normalization=Normalization(unicode_form=form)
         )
 
-        assert decode_text(raw, opts).text == expected
+        assert decode_text(raw, read_options).text == expected
 
     def test_content_hash_depends_on_the_setting(self) -> None:
         """The hash covers the normalized text, so settings give different hashes."""
@@ -144,11 +146,11 @@ class TestNormalizationSetting:
     def test_raw_settings_keep_offsets_into_the_file(self) -> None:
         """With none, keep and keep, text equals the decoded file byte for byte."""
         source = "a\r\nb ﬁ é\r\n"
-        opts = ReadOptions(
+        read_options = ReadOptions(
             encoding="utf-8",
             normalization=Normalization(
                 bom="keep", newline="keep", unicode_form="none"
             ),
         )
 
-        assert decode_text(source.encode(), opts).text == source
+        assert decode_text(source.encode(), read_options).text == source

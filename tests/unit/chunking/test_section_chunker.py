@@ -384,7 +384,7 @@ class TestMerging:
         result = _chunker().chunk(sectioned_document(sections))
 
         assert len(result.chunks) == 1
-        assert result.placements[0].parent_node_id == result.chunks[0].document_id
+        assert result.placements[0].parent_node_id == result.chunks[0].document_node_id
 
 
 class TestPageSources:

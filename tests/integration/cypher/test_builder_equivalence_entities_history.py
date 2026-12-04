@@ -62,20 +62,25 @@ OLD_LOAD_CHUNKS = (
     "(n._pending_job_id IS NULL OR n._pending_job_id = $job_id) RETURN n"
 )
 OLD_CREATE_DECISION = (
-    "MATCH (t:Task {id: $task_id, project_id: $project_id}) CREATE "
+    f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
+    "id: $task_id, project_id: $project_id}) CREATE "
     "(t)-[:MADE]->(d:Decision $decision) "
     f"SET d.{HISTORY_RECORD_PROPERTY} = true WITH d UNWIND $supports AS "
     "item CREATE (d)-[:HAS_SUPPORT]->(s:DecisionSupport) SET s = item "
     f"SET s.{HISTORY_RECORD_PROPERTY} = true WITH d, "
-    "s, item OPTIONAL MATCH (target:Decision {id: "
+    f"s, item OPTIONAL MATCH (target:{DECISION_LABEL} "
+    f"{{{HISTORY_RECORD_PROPERTY}: true, id: "
     "item.target_decision_id}) FOREACH (_ IN CASE WHEN "
     "item.target_decision_id IS NULL THEN [] ELSE [1] END | CREATE "
     "(d)-[:DEPENDS_ON]->(target)) RETURN d.id AS id"
 )
 OLD_EXPAND_REVIEW = (
-    "MATCH (p:Project {project_id: $project_id}) MATCH (t:Task "
-    "{project_id: $project_id})-[:MADE]->(parent:Decision {id: "
-    "$decision_id}) CALL (parent, p) { MATCH (child:Decision {status: "
+    f"MATCH (p:{PROJECT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
+    "project_id: $project_id}) "
+    f"MATCH (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
+    "project_id: $project_id})-[:MADE]->"
+    f"(parent:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, id: "
+    "$decision_id}) CALL (parent, p) { MATCH (child:Decision {state: "
     "'active'})-[:DEPENDS_ON]->(parent) WHERE child.id > "
     "coalesce(parent.review_cursor, '') AND coalesce(child.review_epoch, -1) "
     "<> p.review_epoch WITH child ORDER BY child.id LIMIT $page_limit RETURN "
@@ -189,17 +194,17 @@ class TestEntitiesHistoryBuilderEquivalence:
             {"ids": ids, "exclude_types": ["EXCLUDED_REL"], "limit": 10},
             {"ids": ids, "exclude_types": [], "limit": 1},
         ]
-        full_old = await self.store.execute_read(OLD_FETCH_ENTITY_NEIGHBORS, cases[0])
-        full_new = await self.store.execute_read(
+        sample_old = await self.store.execute_read(OLD_FETCH_ENTITY_NEIGHBORS, cases[0])
+        sample_new = await self.store.execute_read(
             fetch_entity_neighbors_query(), cases[0]
         )
         as_tuples = sorted(
             (row["entity_id"], row["rel_type"], row["neighbor_name"])
-            for row in full_new
+            for row in sample_new
         )
         assert as_tuples == sorted(
             (row["entity_id"], row["rel_type"], row["neighbor_name"])
-            for row in full_old
+            for row in sample_old
         )
         assert as_tuples == [
             (f"{tag}-a", "KNOWS", f"{tag}-b"),
@@ -305,7 +310,7 @@ class TestEntitiesHistoryBuilderEquivalence:
                     "decision": {
                         "id": decision_id,
                         "project_id": tag,
-                        "status": "active",
+                        "state": "active",
                         "choice": "use a",
                         "created_at": "2026-01-01T00:00:00+00:00",
                     },
@@ -374,7 +379,7 @@ class TestEntitiesHistoryBuilderEquivalence:
                 "project_id: $project}) "
                 f"CREATE (t)-[:{MADE}]->(:{DECISION_LABEL} "
                 f"{{{HISTORY_RECORD_PROPERTY}: true, id: $parent, "
-                "project_id: $project, status: 'active'})",
+                "project_id: $project, state: 'active'})",
                 {"project": project, "parent": f"{tag}-parent"},
             )
             children = {
@@ -390,13 +395,13 @@ class TestEntitiesHistoryBuilderEquivalence:
                     f"MATCH (parent:{DECISION_LABEL} {{id: $parent}}) "
                     f"CREATE (child:{DECISION_LABEL} "
                     f"{{{HISTORY_RECORD_PROPERTY}: true, id: $child, "
-                    "project_id: $project, status: $status, review_epoch: $epoch}) "
+                    "project_id: $project, state: $state, review_epoch: $epoch}) "
                     f"CREATE (child)-[:{DEPENDS_ON}]->(parent)",
                     {
                         "parent": f"{tag}-parent",
                         "child": f"{tag}-{name}",
                         "project": project,
-                        "status": status,
+                        "state": status,
                         "epoch": epoch,
                     },
                 )

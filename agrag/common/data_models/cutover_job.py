@@ -4,10 +4,10 @@ from enum import StrEnum
 
 
 CUTOVER_JOB_LABEL = "CutoverJob"
-CUTOVER_JOB_STATUS_INDEX = "cutover_job_status_index"
+CUTOVER_JOB_STATE_INDEX = "cutover_job_state_index"
 
 
-class CutoverJobStatus(StrEnum):
+class CutoverJobState(StrEnum):
     """Lifecycle phase of a Cutover Job."""
 
     PENDING = "pending"

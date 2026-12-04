@@ -62,7 +62,7 @@ chunks_by_id = chunks_by_id
 ## `compare` \{#agrag-ingestion-resolve-resolver-LLMVerify-compare}
 
 ```python
-compare(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonVerdict
+compare(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonVerdict
 ```
 
 Return the LLM's verdict for one pair, or UNCERTAIN when it gave none.
@@ -118,7 +118,7 @@ Verify pairs and count how many verdicts came back uncertain.
 ## `compare_with_evidence` \{#agrag-ingestion-resolve-resolver-LLMVerify-compare_with_evidence}
 
 ```python
-compare_with_evidence(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonResult
+compare_with_evidence(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonResult
 ```
 
 Compare two entities and retain any available decision evidence.

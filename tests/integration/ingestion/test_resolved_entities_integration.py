@@ -25,7 +25,7 @@ from agrag.ingestion._merge_stage import merge_stage
 from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion.match_blocks import (
     acquire_match_write_lock,
-    allow_match,
+    lift_keep_apart,
     write_keep_apart_blocks,
 )
 from agrag.ingestion.resolve.resolution import BatchResolution
@@ -34,7 +34,7 @@ from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
     list_match_blocks,
-    matches_id,
+    match_id_for,
     write_matches_and_rebuild,
 )
 from agrag.loaders.types import ErrorPolicy
@@ -193,7 +193,7 @@ class TestMatchRebuildIntegration:
             rows = await store.execute_read(
                 "MATCH ()-[match:MATCHES {id: $match_id}]->() "
                 "RETURN match.similarity AS similarity, match.batch_id AS batch_id",
-                {"match_id": str(matches_id(first.id, second.id))},
+                {"match_id": str(match_id_for(first.id, second.id))},
             )
             assert rows == [{"similarity": 0.91, "batch_id": str(batch_id)}]
 
@@ -201,7 +201,7 @@ class TestMatchRebuildIntegration:
                 fetch_decided_pairs_query(),
                 {"pairs": [[str(first.id), str(second.id)]], "job_id": None},
             )
-            assert {(row["a_id"], row["b_id"]) for row in decided} == {
+            assert {(row["entity_a_id"], row["entity_b_id"]) for row in decided} == {
                 (str(first.id), str(second.id)),
             }
 
@@ -221,7 +221,7 @@ class TestMatchRebuildIntegration:
             unset_rows = await store.execute_read(
                 "MATCH ()-[match:MATCHES {id: $match_id}]->() "
                 "RETURN match.similarity AS similarity, match.batch_id AS batch_id",
-                {"match_id": str(matches_id(first.id, second.id))},
+                {"match_id": str(match_id_for(first.id, second.id))},
             )
             assert unset_rows == [{"similarity": None, "batch_id": None}]
         finally:
@@ -336,7 +336,7 @@ class TestMatchRebuildIntegration:
             )
 
             result = await deactivate_match_and_rebuild(
-                matches_id(second.id, third.id), graph_store=store, schema=schema
+                match_id_for(second.id, third.id), graph_store=store, schema=schema
             )
 
             assert len(result.resolved_entities) == 1
@@ -352,7 +352,7 @@ class TestMatchRebuildIntegration:
             edges = await store.execute_read(
                 "MATCH ()-[edge:MATCHES {id: $match_id}]->() "
                 "RETURN edge.active AS active",
-                {"match_id": str(matches_id(second.id, third.id))},
+                {"match_id": str(match_id_for(second.id, third.id))},
             )
             assert memberships == [{"memberships": 0}]
             assert edges == [{"active": False}]
@@ -396,7 +396,7 @@ class TestMatchRebuildIntegration:
                 [decision], graph_store=store, schema=schema, members=[first, second]
             )
             await deactivate_match_and_rebuild(
-                matches_id(first.id, second.id),
+                match_id_for(first.id, second.id),
                 graph_store=store,
                 schema=schema,
                 block_source=BlockSource.USER,
@@ -455,7 +455,7 @@ class TestMatchRebuildIntegration:
             await write_keep_apart_blocks(
                 transaction,
                 [(first.id, second.id)],
-                source=BlockSource.USER,
+                block_source=BlockSource.USER,
                 pending_job_id=None,
             )
 
@@ -466,7 +466,7 @@ class TestMatchRebuildIntegration:
             await store.run_in_transaction(block)
             holder = asyncio.create_task(store.run_in_transaction(hold_match_lock))
             await locked.wait()
-            lift = asyncio.create_task(allow_match(store, first.id, second.id))
+            lift = asyncio.create_task(lift_keep_apart(store, first.id, second.id))
 
             done, _ = await asyncio.wait({lift}, timeout=1.0)
             assert done == set()
@@ -506,12 +506,12 @@ class TestMatchRebuildIntegration:
                 [decision], graph_store=store, schema=schema, members=[first, second]
             )
             await deactivate_match_and_rebuild(
-                matches_id(first.id, second.id),
+                match_id_for(first.id, second.id),
                 graph_store=store,
                 schema=schema,
                 block_source=BlockSource.USER,
             )
-            assert await allow_match(store, first.id, second.id) is True
+            assert await lift_keep_apart(store, first.id, second.id) is True
 
             rebuild = await write_matches_and_rebuild(
                 [decision], graph_store=store, schema=schema, members=[first, second]
@@ -560,20 +560,29 @@ class TestMatchRebuildIntegration:
             )
             for _ in range(5):
                 suffix = "".join(char for char in uuid4().hex if char.isalpha())
-                x = Entity(id=uuid4(), label=label, name=f"Race X {suffix}")
-                y = Entity(id=uuid4(), label=label, name=f"Race Y {suffix}")
-                z = Entity(id=uuid4(), label=label, name=f"Race Z {suffix}")
-                ids = [str(x.id), str(y.id), str(z.id)]
+                first_entity = Entity(id=uuid4(), label=label, name=f"Race X {suffix}")
+                second_entity = Entity(id=uuid4(), label=label, name=f"Race Y {suffix}")
+                third_entity = Entity(id=uuid4(), label=label, name=f"Race Z {suffix}")
+                ids = [
+                    str(first_entity.id),
+                    str(second_entity.id),
+                    str(third_entity.id),
+                ]
                 all_ids.extend(ids)
                 await store.upsert_nodes(
-                    label, [x.to_node_record(), y.to_node_record(), z.to_node_record()]
+                    label,
+                    [
+                        first_entity.to_node_record(),
+                        second_entity.to_node_record(),
+                        third_entity.to_node_record(),
+                    ],
                 )
 
-                async def block(txn, x_id=x.id, y_id=y.id):  # noqa: ANN001
+                async def block(txn, x_id=first_entity.id, y_id=second_entity.id):  # noqa: ANN001
                     await write_keep_apart_blocks(
                         txn,
                         [(x_id, y_id)],
-                        source=BlockSource.USER,
+                        block_source=BlockSource.USER,
                         pending_job_id=None,
                     )
 
@@ -583,28 +592,28 @@ class TestMatchRebuildIntegration:
                     write_matches_and_rebuild(
                         [
                             MatchDecision(
-                                entity_a_id=x.id,
-                                entity_b_id=z.id,
+                                entity_a_id=first_entity.id,
+                                entity_b_id=third_entity.id,
                                 comparator="FuzzyMatch",
                                 decided_at=now,
                             )
                         ],
                         graph_store=store,
                         schema=schema,
-                        members=[x, z],
+                        members=[first_entity, third_entity],
                     ),
                     write_matches_and_rebuild(
                         [
                             MatchDecision(
-                                entity_a_id=z.id,
-                                entity_b_id=y.id,
+                                entity_a_id=third_entity.id,
+                                entity_b_id=second_entity.id,
                                 comparator="FuzzyMatch",
                                 decided_at=now,
                             )
                         ],
                         graph_store=store,
                         schema=schema,
-                        members=[z, y],
+                        members=[third_entity, second_entity],
                     ),
                 )
 
@@ -651,7 +660,7 @@ class TestMatchRebuildIntegration:
                 await write_keep_apart_blocks(
                     txn,
                     [(first.id, third.id)],
-                    source=BlockSource.USER,
+                    block_source=BlockSource.USER,
                     pending_job_id=None,
                 )
 
@@ -755,7 +764,7 @@ class TestMergeStageRejections:
             groups=groups,
             result=ResolutionResult(groups=groups, matches=[], no_match_pairs=[(0, 1)]),
         )
-        ctx = StageContext(
+        stage_context = StageContext(
             graph_store=store,
             embedder=_FixedEmbedder(),
             error_policy=ErrorPolicy.RAISE,
@@ -768,7 +777,7 @@ class TestMergeStageRejections:
                 mentions,
                 [],
                 batch,
-                ctx,
+                stage_context,
                 graph_schema=schema,
                 rebuilt_components=None,
             )
@@ -777,8 +786,7 @@ class TestMergeStageRejections:
                 (outcome.mention_to_entity[0], outcome.mention_to_entity[1])
             )
             pairs = {
-                frozenset((block.first_entity_id, block.second_entity_id))
-                for block in blocks
+                frozenset((block.entity_a_id, block.entity_b_id)) for block in blocks
             }
             assert expected in pairs
             assert {block.source for block in blocks} == {BlockSource.MODEL}

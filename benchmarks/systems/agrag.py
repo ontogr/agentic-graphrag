@@ -133,7 +133,7 @@ class AgragSystem:
     @staticmethod
     def default_embedder_model() -> str:
         """Return the embedder model id that a run without overrides uses."""
-        return EmbeddingSettings().model
+        return EmbeddingSettings().model_name
 
     async def ingest(self) -> None:
         """Extract and store the documents, then resolve entities."""

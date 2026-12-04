@@ -247,15 +247,15 @@ def loader_document(uri: str, text: str) -> Document:
 
     This follows ``Graph.update(text=...)`` in ``agrag/ingestion/_ingest.py``.
     """
-    opts = ReadOptions()
-    normalized, normalization = normalize_inline_text(text, opts)
+    read_options = ReadOptions()
+    normalized, normalization = normalize_inline_text(text, read_options)
     document = build_prose_document(
         source=SourceRef(uri=uri, extension=".txt"),
         text=normalized,
         encoding="utf-8",
         source_format=SourceFormat.TXT,
         loader_name="inline",
-        opts=opts,
+        read_options=read_options,
         title="inline",
         sections=text_sections(normalized),
     )

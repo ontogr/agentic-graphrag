@@ -69,8 +69,8 @@ async def _hold_in_subprocess(document_key: str, mode: str) -> None:
         await asyncio.Event().wait()
 
     if mode == "open":
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(ingest, "ingest_chunks", hold)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(ingest, "ingest_chunks", hold)
             await graph.add(documents=[_document(document_key, "A new harbor log.")])
     else:
         await _write_under_lease(store, document_key, hold)

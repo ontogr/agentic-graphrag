@@ -6,7 +6,7 @@ gates.
 """
 
 import logging
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -127,7 +127,7 @@ def _store_lifespan(
     """
 
     @asynccontextmanager
-    async def lifespan(_server: MCPServer) -> AsyncIterator[_ServerState]:
+    async def lifespan(_server: MCPServer) -> AsyncGenerator[_ServerState]:
         try:
             await store.connect()
         except GraphStoreBusyError as exc:
@@ -441,7 +441,7 @@ def build_server(  # noqa: PLR0915
         )
         state.consulted_evidence.update(
             {
-                (outcome.evidence_id, outcome.observed_activation_seq): outcome
+                (outcome.evidence_id, outcome.observed_activation_sequence): outcome
                 for outcome in kept
                 if outcome.text is not None
             }

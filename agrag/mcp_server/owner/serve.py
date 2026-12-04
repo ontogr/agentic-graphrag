@@ -24,7 +24,7 @@ from agrag.embedding.base import Embedder
 from agrag.embedding.readiness import ModelPreparationError, ModelReadiness
 from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb import build_graph_store
-from agrag.graphdb.location import resolve_graph_dir
+from agrag.graphdb.location import ensure_graph_dir
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import execute_graph_write
 from agrag.mcp_server.jobs import JobHandle, JobManager
@@ -64,7 +64,7 @@ def run_owner_process(
     protocol_version: int = OWNER_PROTOCOL_VERSION,
     on_idle: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
-    """Run the owner for the graph in ``AGRAG_GRAPH_DIR`` until it goes idle.
+    """Run the owner for the graph in ``RELATE_GRAPH_DIR`` until it goes idle.
 
     Logs go to stderr. Once the owner publishes its discovery record, it writes
     one ``READY`` line to stdout and then discards everything else on stdout,
@@ -149,7 +149,7 @@ async def run_owner(
     Raises:
         SystemExit: Another owner already holds the graph.
     """
-    graph_dir = resolve_graph_dir()
+    graph_dir = ensure_graph_dir()
     layout = owner_layout(graph_dir)
     with file_lock(layout.owner_lock, blocking=False) as acquired:
         if not acquired:
@@ -242,7 +242,7 @@ async def _serve_graph(
                 distance=embedder.distance,
                 embedding_model=embedder.model,
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
-                write=False,
+                record_placement_if_missing=False,
             )
             if reranker is not None:
                 try:

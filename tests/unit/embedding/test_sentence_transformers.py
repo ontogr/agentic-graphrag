@@ -1,6 +1,6 @@
 """Tests for SentenceTransformerEmbedder in agrag.embedding.sentence_transformers.
 
-Uses a MockSentenceTransformer (records which thread ``encode`` ran on and
+Uses a RecordingSentenceTransformer (records which thread ``encode`` ran on and
 the texts it received) injected via the ``model`` parameter, and a
 _RecordingCache implementing EmbeddingCache, so no real model is downloaded.
 Covers lazy model loading, that embedding without the ``sentence_transformers``
@@ -36,7 +36,7 @@ from agrag.embedding.sentence_transformers import SentenceTransformerEmbedder
 from agrag.embedding.settings import EmbeddingSettings
 
 
-class MockSentenceTransformer:
+class RecordingSentenceTransformer:
     """A stand-in for a sentence-transformers model in tests.
 
     Records the thread each ``encode`` runs on, and the texts it received,
@@ -108,7 +108,9 @@ class TestSentenceTransformerEmbedderConstruction:
 
     async def test_dimensions_from_injected_model(self) -> None:
         """Dimensions reflects the injected model's dimension."""
-        embedder = SentenceTransformerEmbedder(model=MockSentenceTransformer(dim=7))
+        embedder = SentenceTransformerEmbedder(
+            model=RecordingSentenceTransformer(dim=7)
+        )
         assert await embedder.dimensions() == 7
 
 
@@ -145,7 +147,7 @@ class TestEmbedEventLoop:
         ``encode`` runs on the loop thread and this assertion fails.
         """
         loop_thread = threading.current_thread()
-        model = MockSentenceTransformer()
+        model = RecordingSentenceTransformer()
         embedder = SentenceTransformerEmbedder(model=model)
         await embedder.embed(["a", "b"])
         assert model.encode_thread is not None
@@ -166,12 +168,14 @@ class TestConcurrentModelLoad:
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: SentenceTransformerEmbedder) -> MockSentenceTransformer:
+        def slow_build(
+            _self: SentenceTransformerEmbedder,
+        ) -> RecordingSentenceTransformer:
             nonlocal build_calls
             build_calls += 1
             entered.set()
             release.wait(timeout=5)
-            return MockSentenceTransformer()
+            return RecordingSentenceTransformer()
 
         embedder = SentenceTransformerEmbedder()
         with mock.patch.object(
@@ -201,12 +205,14 @@ class TestConcurrentModelLoad:
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: SentenceTransformerEmbedder) -> MockSentenceTransformer:
+        def slow_build(
+            _self: SentenceTransformerEmbedder,
+        ) -> RecordingSentenceTransformer:
             nonlocal build_calls
             build_calls += 1
             entered.set()
             release.wait(timeout=5)
-            return MockSentenceTransformer()
+            return RecordingSentenceTransformer()
 
         embedder = SentenceTransformerEmbedder()
         with mock.patch.object(
@@ -239,7 +245,7 @@ class TestConcurrentModelLoad:
             await embedder.embed(["a"])
         assert embedder._model is None
 
-        model = MockSentenceTransformer()
+        model = RecordingSentenceTransformer()
         with mock.patch.object(
             SentenceTransformerEmbedder, "_build_model", return_value=model
         ):
@@ -252,7 +258,7 @@ class TestEmbedCaching:
 
     async def test_miss_then_hit_uses_cache(self) -> None:
         """A second identical embed hits the cache and re-encodes nothing."""
-        model = MockSentenceTransformer()
+        model = RecordingSentenceTransformer()
         cache = _RecordingCache()
         embedder = SentenceTransformerEmbedder(model=model, cache=cache)
         out1 = await embedder.embed(["a", "b"])
@@ -264,7 +270,7 @@ class TestEmbedCaching:
 
     async def test_partial_miss_batches_only_misses(self) -> None:
         """A partial miss encodes only the missing texts in one call."""
-        model = MockSentenceTransformer()
+        model = RecordingSentenceTransformer()
         cache = _RecordingCache()
         embedder = SentenceTransformerEmbedder(model=model, cache=cache)
         await embedder.embed(["a", "b"])
@@ -275,7 +281,7 @@ class TestEmbedCaching:
         self,
     ) -> None:
         """Embedders differing only in normalize stay isolated in one cache."""
-        model = MockSentenceTransformer(vary_by_normalize=True)
+        model = RecordingSentenceTransformer(vary_by_normalize=True)
         cache = _RecordingCache()
         normalized = SentenceTransformerEmbedder(
             model=model, cache=cache, settings=EmbeddingSettings(normalize=True)
@@ -309,12 +315,14 @@ class TestSentenceTransformerTracing:
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: SentenceTransformerEmbedder) -> MockSentenceTransformer:
+        def slow_build(
+            _self: SentenceTransformerEmbedder,
+        ) -> RecordingSentenceTransformer:
             nonlocal build_calls
             build_calls += 1
             entered.set()
             release.wait(timeout=5)
-            return MockSentenceTransformer()
+            return RecordingSentenceTransformer()
 
         embedder = SentenceTransformerEmbedder(tracer=provider.get_tracer("test"))
         with mock.patch.object(
@@ -342,15 +350,15 @@ class TestSentenceTransformerTracing:
     async def test_full_cache_hit_exports_embed_span_without_encode(self) -> None:
         """A fully cached embed re-encodes nothing but still opens one span."""
         provider, exporter = _tracing_provider()
-        model = MockSentenceTransformer()
+        model = RecordingSentenceTransformer()
         cache = _RecordingCache()
         embedder = SentenceTransformerEmbedder(
             model=model, cache=cache, tracer=provider.get_tracer("test")
         )
         await embedder.embed(["a", "b"])
         exporter.clear()
-        out = await embedder.embed(["a", "b"])
-        assert len(out) == 2
+        vectors = await embedder.embed(["a", "b"])
+        assert len(vectors) == 2
         assert model.encode_calls == [["a", "b"]]
         spans = exporter.get_finished_spans()
         assert [s for s in spans if s.name == "agrag.embedding.encode"] == []

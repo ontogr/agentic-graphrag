@@ -120,7 +120,7 @@ def _split_labels(text: str) -> list[str]:
     return [part.strip() for part in text.split("|") if part.strip()]
 
 
-def _cross(sources: list[str], targets: list[str]) -> list[list[str]]:
+def _cross_pairs(sources: list[str], targets: list[str]) -> list[list[str]]:
     return [[source, target] for source in sources for target in targets]
 
 
@@ -147,7 +147,7 @@ def parse_relation(text: str) -> tuple[str, list[list[str]]] | None:
     targets = _split_labels(match["target"])
     if not sources or not targets:
         return None
-    return match["label"], _cross(sources, targets)
+    return match["label"], _cross_pairs(sources, targets)
 
 
 def parse_pattern(text: str) -> list[list[str]] | None:
@@ -163,7 +163,7 @@ def parse_pattern(text: str) -> list[list[str]] | None:
     targets = _split_labels(match["target"])
     if not sources or not targets:
         return None
-    return _cross(sources, targets)
+    return _cross_pairs(sources, targets)
 
 
 def _description(value: object, path: str, issues: Issues) -> str:
@@ -517,7 +517,7 @@ def _relation_from_list(
         sources, targets = _split_labels(item[0]), _split_labels(item[2])
         if label is not None and sources and targets:
             _add_shorthand(
-                drafts, shorthand, label, _cross(sources, targets), item_path
+                drafts, shorthand, label, _cross_pairs(sources, targets), item_path
             )
         elif label is not None and (not sources or not targets):
             side = "source" if not sources else "target"

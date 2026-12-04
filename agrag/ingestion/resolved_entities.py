@@ -17,7 +17,7 @@ from agrag.common.data_models.graph_record import (
 )
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import (
-    RESOLVED_AS_RELATION,
+    RESOLVED_AS,
     RESOLVED_ENTITY_LABEL,
     BlockSource,
     MatchBlock,
@@ -203,7 +203,7 @@ def decisions_by_component(
         right_id = mention_to_entity.get(match.right_index)
         if left_id is None or right_id is None or left_id == right_id:
             continue
-        match_id = matches_id(left_id, right_id)
+        match_id = match_id_for(left_id, right_id)
         if match_id in seen_match_ids:
             continue
         seen_match_ids.add(match_id)
@@ -256,14 +256,14 @@ def match_decision_components(
         sorted(
             component,
             key=lambda decision: str(
-                matches_id(decision.entity_a_id, decision.entity_b_id)
+                match_id_for(decision.entity_a_id, decision.entity_b_id)
             ),
         )
         for component in ordered_components
     ]
 
 
-def matches_id(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
+def match_id_for(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
     """Return the order-independent deterministic id for an entity match."""
     first, second = sorted((entity_a_id, entity_b_id), key=str)
     return uuid5(NAMESPACE_OID, f"MATCHES:{first}:{second}")
@@ -389,7 +389,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             "Every match decision must reference a supplied component member"
         )
 
-    await graph_store.register_relation_types([RESOLVED_AS_RELATION])
+    await graph_store.register_relation_types([RESOLVED_AS])
     decided_at = max(decision.decided_at for decision in decisions)
 
     async def prepare(  # noqa: PLR0912
@@ -408,7 +408,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             await write_keep_apart_blocks(
                 transaction,
                 model_blocks,
-                source=BlockSource.MODEL,
+                block_source=BlockSource.MODEL,
                 pending_job_id=pending_job_id,
             )
         seed_ids = list(
@@ -453,7 +453,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             match_params = {
                 "entity_a_id": str(first_id),
                 "entity_b_id": str(second_id),
-                "match_id": str(matches_id(first_id, second_id)),
+                "match_id": str(match_id_for(first_id, second_id)),
                 "comparator": decision.comparator,
                 "score": decision.score,
                 "reasoning": decision.reasoning,
@@ -684,7 +684,7 @@ async def rebuild_resolved_entities(
                 members,
             )
 
-        await graph_store.register_relation_types([RESOLVED_AS_RELATION])
+        await graph_store.register_relation_types([RESOLVED_AS])
         result, members = await graph_store.run_in_transaction(rebuild)
         if result is not None:
             results.append(result)
@@ -747,7 +747,7 @@ async def _write_resolved_entity(
             [
                 RelationRecord(
                     id=uuid5(NAMESPACE_OID, f"RESOLVED_AS:{member.id}:{resolved.id}"),
-                    type=RESOLVED_AS_RELATION,
+                    type=RESOLVED_AS,
                     start_id=member.id,
                     end_id=resolved.id,
                     properties=(
@@ -818,7 +818,7 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
             await write_keep_apart_blocks(
                 transaction,
                 [(first, second)],
-                source=block_source,
+                block_source=block_source,
                 pending_job_id=None,
             )
         component_rows = await fetch_active_component_members(
@@ -880,7 +880,7 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
                                 NAMESPACE_OID,
                                 f"RESOLVED_AS:{member.id}:{resolved.id}",
                             ),
-                            type=RESOLVED_AS_RELATION,
+                            type=RESOLVED_AS,
                             start_id=member.id,
                             end_id=resolved.id,
                             properties={},
@@ -913,7 +913,7 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
             still_connected_pairs=still_connected_pairs,
         )
 
-    await graph_store.register_relation_types([RESOLVED_AS_RELATION])
+    await graph_store.register_relation_types([RESOLVED_AS])
     result = await graph_store.run_in_transaction(deactivate)
     if vector_sync is not None:
         await vector_sync.delete_absent(
@@ -1049,7 +1049,7 @@ async def prune_orphaned_entities(
                                     NAMESPACE_OID,
                                     f"RESOLVED_AS:{member.id}:{resolved.id}",
                                 ),
-                                type=RESOLVED_AS_RELATION,
+                                type=RESOLVED_AS,
                                 start_id=member.id,
                                 end_id=resolved.id,
                                 properties={},
@@ -1062,7 +1062,7 @@ async def prune_orphaned_entities(
                 )
                 return removed_ids, resolved
 
-            await graph_store.register_relation_types([RESOLVED_AS_RELATION])
+            await graph_store.register_relation_types([RESOLVED_AS])
             removed_ids, resolved = await graph_store.run_in_transaction(
                 rebuild_cluster
             )
@@ -1118,7 +1118,7 @@ async def list_matches(
     *,
     entity_id: UUID | None = None,
     limit: int = PAGE_SIZE_DEFAULT,
-    after: tuple[str, str] | None = None,
+    after_key: tuple[str, str] | None = None,
 ) -> list[MatchRecord]:
     """Return committed match records in decided-time order.
 
@@ -1126,7 +1126,7 @@ async def list_matches(
         graph_store: The graph holding the match edges.
         entity_id: When set, only matches touching this entity are returned.
         limit: Maximum rows, between 1 and 500. Defaults to 100.
-        after: Keyset cursor ``(decided_at, id)`` from the last row of a
+        after_key: Keyset cursor ``(decided_at, id)`` from the last row of a
             previous page, or None for the first page.
 
     Returns:
@@ -1134,8 +1134,8 @@ async def list_matches(
     """
     params: dict[str, object] = {
         "entity_id": str(entity_id) if entity_id is not None else None,
-        "after_decided_at": after[0] if after is not None else None,
-        "after_id": after[1] if after is not None else None,
+        "after_decided_at": after_key[0] if after_key is not None else None,
+        "after_id": after_key[1] if after_key is not None else None,
         "limit": _page_size(limit),
     }
     rows = await graph_store.execute_read(list_matches_query(), params)
@@ -1146,22 +1146,22 @@ async def list_match_blocks(
     graph_store: GraphStore,
     *,
     limit: int = PAGE_SIZE_DEFAULT,
-    after: tuple[str, str] | None = None,
+    after_key: tuple[str, str] | None = None,
 ) -> list[MatchBlock]:
     """Return committed keep apart blocks in creation-time order.
 
     Args:
         graph_store: The graph holding the blocks.
         limit: Maximum rows, between 1 and 500. Defaults to 100.
-        after: Keyset cursor ``(created_at, id)`` from the last row of a
+        after_key: Keyset cursor ``(created_at, id)`` from the last row of a
             previous page, or None for the first page.
 
     Returns:
         The keep apart blocks, in ascending creation-time and id order.
     """
     params: dict[str, object] = {
-        "after_created_at": after[0] if after is not None else None,
-        "after_id": after[1] if after is not None else None,
+        "after_created_at": after_key[0] if after_key is not None else None,
+        "after_id": after_key[1] if after_key is not None else None,
         "limit": _page_size(limit),
     }
     rows = await graph_store.execute_read(list_keep_apart_query(), params)

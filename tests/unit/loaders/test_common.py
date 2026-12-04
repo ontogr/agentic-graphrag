@@ -101,17 +101,17 @@ class TestReadWithinLimit:
 
     def test_rejects_a_negative_limit_instead_of_reading_unbounded(self) -> None:
         """A negative limit must not fall through to an unbounded stream read."""
-        opts = ReadOptions(max_document_bytes=-2)
+        read_options = ReadOptions(max_document_bytes=-2)
         stream = BytesIO(b"x" * 10)
         with pytest.raises(ValueError, match="max_document_bytes"):
-            read_within_limit(stream, _ref(".txt"), opts)
+            read_within_limit(stream, _ref(".txt"), read_options)
 
     def test_rejects_a_zero_limit(self) -> None:
         """A limit of zero is degenerate and must not silently pass through."""
-        opts = ReadOptions(max_document_bytes=0)
+        read_options = ReadOptions(max_document_bytes=0)
         stream = BytesIO(b"x")
         with pytest.raises(ValueError, match="max_document_bytes"):
-            read_within_limit(stream, _ref(".txt"), opts)
+            read_within_limit(stream, _ref(".txt"), read_options)
 
 
 class TestResolveTextColumn:
@@ -151,13 +151,13 @@ class TestBuildHelpers:
 
     def test_build_record_document_normalizes_null_text_to_empty_string(self) -> None:
         """A null field value becomes an empty string, not the literal ``"None"``."""
-        opts = ReadOptions()
+        read_options = ReadOptions()
         doc = build_record_document(
             source=_ref(".csv"),
             decoded=_decoded("row"),
             source_format=SourceFormat.CSV,
             loader_name="csv",
-            opts=opts,
+            read_options=read_options,
             record_index=0,
             record={"body": None},
             source_hash="s",
@@ -167,13 +167,13 @@ class TestBuildHelpers:
 
     def test_build_record_document_falls_back_when_title_column_missing(self) -> None:
         """A missing title column value falls back to the caller's title."""
-        opts = ReadOptions(title_column="name")
+        read_options = ReadOptions(title_column="name")
         doc = build_record_document(
             source=_ref(".csv"),
             decoded=_decoded("row"),
             source_format=SourceFormat.CSV,
             loader_name="csv",
-            opts=opts,
+            read_options=read_options,
             record_index=0,
             record={"body": "text"},
             source_hash="s",
@@ -183,14 +183,14 @@ class TestBuildHelpers:
 
     def test_build_record_document_rejects_missing_id_column_value(self) -> None:
         """A configured id column that is absent from the record raises."""
-        opts = ReadOptions(id_column="id")
+        read_options = ReadOptions(id_column="id")
         try:
             build_record_document(
                 source=_ref(".csv"),
                 decoded=_decoded("row"),
                 source_format=SourceFormat.CSV,
                 loader_name="csv",
-                opts=opts,
+                read_options=read_options,
                 record_index=0,
                 record={"body": "text"},
                 source_hash="s",
@@ -202,14 +202,14 @@ class TestBuildHelpers:
 
     def test_build_record_document_rejects_null_id_column_value(self) -> None:
         """A configured id column with a null value raises, instead of colliding IDs."""
-        opts = ReadOptions(id_column="id")
+        read_options = ReadOptions(id_column="id")
         try:
             build_record_document(
                 source=_ref(".csv"),
                 decoded=_decoded("row"),
                 source_format=SourceFormat.CSV,
                 loader_name="csv",
-                opts=opts,
+                read_options=read_options,
                 record_index=0,
                 record={"id": None, "body": "text"},
                 source_hash="s",

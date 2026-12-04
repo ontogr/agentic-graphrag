@@ -19,7 +19,7 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites, NodeRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.resolved_entity import (
-    RESOLVED_AS_RELATION,
+    RESOLVED_AS,
     RESOLVED_ENTITY_LABEL,
     ResolvedEntity,
 )
@@ -61,7 +61,7 @@ def _epoch_millis(moment: datetime) -> int:
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 
 
-class _FakeRenewBeforePendingClaimStore:
+class _PromotePendingJobStore:
     """Makes a scanned pending job live just before recovery claims it."""
 
     def __init__(self, store: Any, job_id: str) -> None:
@@ -84,7 +84,7 @@ class _FakeRenewBeforePendingClaimStore:
             self.renewed = True
             await self.store.execute_write(
                 "MATCH (job:CutoverJob {id: $job_id}) "
-                "SET job.lease_expires_at = $lease_expires_at",
+                "SET job.lease_expires_at_ms = $lease_expires_at",
                 {
                     "job_id": self.job_id,
                     "lease_expires_at": _epoch_millis(
@@ -95,7 +95,7 @@ class _FakeRenewBeforePendingClaimStore:
         return await self.store.execute_write(query, parameters)
 
 
-class _FakeFailFirstRenewalStore:
+class _FailFirstRenewalStore:
     """Raises a connection error on the first lease renewal, then delegates."""
 
     def __init__(self, store: Any) -> None:
@@ -219,7 +219,7 @@ class TestCutoverJobLeaseLifetime:
             await store.close()
 
     @pytest.mark.parametrize(
-        ("status", "transition"),
+        ("state", "transition"),
         [
             ("pending", commit_job_query()),
             ("committed", start_cleaning_query()),
@@ -227,7 +227,7 @@ class TestCutoverJobLeaseLifetime:
         ],
     )
     async def test_expired_lease_cannot_advance_phase(
-        self, status: str, transition: str
+        self, state: str, transition: str
     ) -> None:
         """A worker cannot advance any phase after its lease expires."""
         store = build_test_store()
@@ -254,8 +254,8 @@ class TestCutoverJobLeaseLifetime:
                 },
             )
             await store.execute_write(
-                "MATCH (job:CutoverJob {id: $job_id}) SET job.status = $status",
-                {"job_id": job_id, "status": status},
+                "MATCH (job:CutoverJob {id: $job_id}) SET job.state = $state",
+                {"job_id": job_id, "state": state},
             )
 
             transitioned = await store.execute_write(
@@ -314,7 +314,7 @@ class TestCutoverJobLeaseLifetime:
             )
             await store.execute_write(
                 "MATCH (job:CutoverJob {id: $job_id}) "
-                "SET job.lease_expires_at = $lease_expires_at",
+                "SET job.lease_expires_at_ms = $lease_expires_at",
                 {
                     "job_id": job_id,
                     "lease_expires_at": _epoch_millis(
@@ -337,14 +337,14 @@ class TestCutoverJobLeaseLifetime:
                 store, roll_forward=slow_prune, lease_ttl_seconds=1
             )
             rows = await store.execute_read(
-                "MATCH (job:CutoverJob {id: $job_id}) RETURN job.status AS status, "
+                "MATCH (job:CutoverJob {id: $job_id}) RETURN job.state AS state, "
                 "job.lease_token AS lease_token, "
-                "job.lease_expires_at AS lease_expires_at, timestamp() AS now",
+                "job.lease_expires_at_ms AS lease_expires_at_ms, timestamp() AS now",
                 {"job_id": job_id},
             )
 
             assert recovered == [job_id], {"prune_ran": prune_ran, "job": rows}
-            assert [row["status"] for row in rows] == ["done"]
+            assert [row["state"] for row in rows] == ["done"]
             assert prune_ran
         finally:
             await store.execute_write(
@@ -384,11 +384,11 @@ class TestCutoverJobLeaseLifetime:
                 "CREATE (:TestCutoverPending {_pending_job_id: $job_id})",
                 {"job_id": job_id},
             )
-            recovering_store = _FakeRenewBeforePendingClaimStore(store, job_id)
+            recovering_store = _PromotePendingJobStore(store, job_id)
 
             recovered = await resume_incomplete_jobs(recovering_store)
             job_rows = await store.execute_read(
-                "MATCH (job:CutoverJob {id: $job_id}) RETURN job.status AS status",
+                "MATCH (job:CutoverJob {id: $job_id}) RETURN job.state AS state",
                 {"job_id": job_id},
             )
             pending_rows = await store.execute_read(
@@ -399,7 +399,7 @@ class TestCutoverJobLeaseLifetime:
 
             assert recovering_store.renewed
             assert recovered == []
-            assert job_rows == [{"status": "pending"}]
+            assert job_rows == [{"state": "pending"}]
             assert pending_rows == [{"count": 1}]
         finally:
             await store.execute_write(
@@ -455,7 +455,7 @@ class TestCutoverJobLeaseLifetime:
 
             rows = await store.execute_read(find_incomplete_jobs_query())
             [row] = [r for r in rows if r["id"] == job_id]
-            assert row["status"] == "cleaning"
+            assert row["state"] == "cleaning"
             assert row["component_seed_ids"] == [seed_id]
             assert row["lease_expired"] is False
         finally:
@@ -501,7 +501,7 @@ class TestCutoverJobLeaseLifetime:
             )
             assert seen["job_id"] not in resumed
             rows = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS s",
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
                 {"key": key},
             )
             assert rows == [{"s": "done"}]
@@ -593,12 +593,12 @@ class TestCutoverJobLeaseLifetime:
             )
 
             jobs = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS s",
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
                 {"key": key},
             )
             resolved = await store.execute_read(
                 f"MATCH (:{NODE_IDENTITY_LABEL} {{id: $id}})"
-                f"-[:{RESOLVED_AS_RELATION}]->(r:{RESOLVED_ENTITY_LABEL}) "
+                f"-[:{RESOLVED_AS}]->(r:{RESOLVED_ENTITY_LABEL}) "
                 "RETURN r._pending_job_id AS pending",
                 {"id": str(first.id)},
             )
@@ -607,7 +607,7 @@ class TestCutoverJobLeaseLifetime:
         finally:
             await store.execute_write(
                 f"MATCH (:{NODE_IDENTITY_LABEL} {{probe: $tag}})"
-                f"-[:{RESOLVED_AS_RELATION}]->(r:{RESOLVED_ENTITY_LABEL}) "
+                f"-[:{RESOLVED_AS}]->(r:{RESOLVED_ENTITY_LABEL}) "
                 "DETACH DELETE r",
                 {"tag": tag},
             )
@@ -634,7 +634,7 @@ class TestCutoverJobLeaseLifetime:
         """
         store = build_test_store()
         await store.connect()
-        flaky = _FakeFailFirstRenewalStore(store)
+        flaky = _FailFirstRenewalStore(store)
         key = f"cutover-renewal-retry-{uuid4().hex}"
         ttl_seconds = 3
 
@@ -665,7 +665,7 @@ class TestCutoverJobLeaseLifetime:
             )
 
             rows = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS s",
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
                 {"key": key},
             )
             assert flaky.renewal_failed
@@ -887,7 +887,7 @@ class TestRollbackJobRowsAgainstRealNeo4j:
         try:
             await store.execute_write(
                 f"CREATE (job:{CUTOVER_JOB_LABEL} {{id: $job_id, document_key: $key, "
-                "status: 'pending', lease_token: $token}) "
+                "state: 'pending', lease_token: $token}) "
                 "CREATE (a:TestCutoverPending {name: 'a', _pending_job_id: $job_id})",
                 {
                     "job_id": job_id,
@@ -929,8 +929,8 @@ class TestRollbackJobRowsAgainstRealNeo4j:
         try:
             await store.execute_write(
                 f"CREATE (job:{CUTOVER_JOB_LABEL} {{"
-                "id: $job_id, document_key: $key, status: 'pending', "
-                "lease_token: $token, lease_expires_at: $lease_expires_at})",
+                "id: $job_id, document_key: $key, state: 'pending', "
+                "lease_token: $token, lease_expires_at_ms: $lease_expires_at})",
                 {
                     "job_id": job_id,
                     "key": f"rollback-empty-test-{job_id}",

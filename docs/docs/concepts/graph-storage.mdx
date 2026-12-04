@@ -22,7 +22,7 @@ All three backends support document ingestion and updates, entity resolution, co
 | --- | --- | --- | --- |
 | Server | Embedded | Neo4j 5.23 or later, self-hosted or Aura | FalkorDB 4.22.2 or later, with `RESULTSET_SIZE -1` |
 | Python extra | None | `neo4j` | `falkordb` |
-| Connection | Graph directory, `AGRAG_GRAPH_DIR` | Bolt protocol, `NEO4J_*` settings | Redis protocol, `FALKORDB_*` settings |
+| Connection | Graph directory, `RELATE_GRAPH_DIR` | Bolt protocol, `NEO4J_*` settings | Redis protocol, `FALKORDB_*` settings |
 | Multi-statement writes | `run_in_transaction` commits or rolls back the callback's writes together | `run_in_transaction` commits or rolls back the callback's writes together | Statements run in order, with no rollback of earlier statements |
 | Lexical ranking | Native full-text index | Neo4j's native full-text index scores matches | Native TF-IDF score plus `1.0`, preserving the native ranking |
 | Vector metrics | Cosine and euclidean | Cosine and euclidean | Cosine and euclidean |

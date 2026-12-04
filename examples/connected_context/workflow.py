@@ -28,6 +28,7 @@ from agrag.decisions import DecisionTraces
 from agrag.embedding import build_embedder
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb import build_graph_store
+from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.ingestion import Graph
 from benchmarks.datasets.base import text_document
@@ -114,7 +115,7 @@ def _require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-async def _fixture_support(store: Any, support: dict[str, Any]) -> FetchOutcome:
+async def _fixture_support(store: GraphStore, support: dict[str, Any]) -> FetchOutcome:
     """Fetch a pinned passage for deterministic checkpoint and review setup."""
     key = support["document"]
     evidence_id = (
@@ -122,9 +123,8 @@ async def _fixture_support(store: Any, support: dict[str, Any]) -> FetchOutcome:
         f"{DOCS[key]['content_sha256'][:16]}:"
         f"{support['char_start']}-{support['char_end']}"
     )
-    [outcome] = await fetch_evidence(
-        store, [evidence_id], scope=SCOPE, max_chars=12_000
-    )
+    fetched = await fetch_evidence(store, [evidence_id], scope=SCOPE, max_chars=12_000)
+    [outcome] = fetched.outcomes
     _require(outcome.status.value == "ok", f"fixture passage unavailable: {key}")
     return outcome
 
@@ -275,7 +275,7 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
                     "A",
                     StepState.COMPLETED,
                     kind=StepKind.READ,
-                    result_event_seq=checkpoint.event.seq,
+                    result_event_sequence=checkpoint.event.sequence,
                     result_basis=StepResultBasis.SUPPORTED,
                     supports=[
                         DocumentSupportInput(evidence_id=checkpoint_support.evidence_id)
@@ -342,13 +342,14 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
             store, [support.evidence_id], scope=SCOPE, max_chars=12_000
         )
         _require(
-            bool(current) and current[0].status_of_version is VersionStatus.SUPERSEDED,
+            bool(current.outcomes)
+            and current.outcomes[0].version_status is VersionStatus.SUPERSEDED,
             "old evidence was not marked superseded after M1",
         )
         stale_reaffirm = await decisions.reaffirm_decision(
             original.id,
             [DocumentSupportInput(evidence_id=support.evidence_id)],
-            fetched_evidence=current,
+            fetched_evidence=current.outcomes,
         )
         _require(not stale_reaffirm.recorded, "stale support was accepted after M1")
         search = await search_evidence(
@@ -369,7 +370,7 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         current_support = next(
             (
                 item
-                for item in current_fetches
+                for item in current_fetches.outcomes
                 if item.status.value == "ok"
                 and item.text is not None
                 and "advertising partners" in item.text
@@ -389,7 +390,7 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         source_change = await decisions.get_decision(original.id)
         _require(
             source_change.decision is not None
-            and source_change.decision.status.value == "superseded",
+            and source_change.decision.state.value == "superseded",
             "agent did not supersede the outdated decision",
         )
         history = await decisions.list_support_history(original.id)
@@ -546,7 +547,7 @@ async def mcp() -> dict[str, Any]:
             {
                 "decision_id": decision_id,
                 "evidence_ids": [hit_fetch["evidence_id"]],
-                "explanation": "Rechecked the currently fetched source passage.",
+                "reason": "Rechecked the currently fetched source passage.",
                 "request_id": "connected-context-mcp-reaffirm",
             },
         )

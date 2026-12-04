@@ -32,7 +32,7 @@ from agrag.schema.loader import load_schema
 
 
 @dataclass
-class _Pairs:
+class _EndpointPairs:
     pairs: set[tuple[str, str]] = field(default_factory=set)
 
 
@@ -107,8 +107,8 @@ def plan_patch(
     relation_labels = {relation.label for relation in schema.relations}
     evidence: dict[str, int] = {}
     entities: set[str] = set()
-    new_relations: dict[str, _Pairs] = {}
-    widened: dict[str, _Pairs] = {}
+    new_relations: dict[str, _EndpointPairs] = {}
+    widened: dict[str, _EndpointPairs] = {}
     properties: dict[tuple[str, str], PatchProperty] = {}
     planned: list[str] = []
     descriptions = {
@@ -129,7 +129,7 @@ def plan_patch(
         if record.kind == "entity":
             if record.label not in entity_labels:
                 entities.add(record.label)
-                add_evidence(f"entity:{record.label}", record.count)
+                add_evidence(f"entity:{record.label}", record.sighting_count)
             planned.append(str(record.id))
             continue
         source = (
@@ -147,7 +147,7 @@ def plan_patch(
                     (source, record.label),
                     PatchProperty(entity=source, name=record.label),
                 )
-                add_evidence(f"property:{source}.{record.label}", record.count)
+                add_evidence(f"property:{source}.{record.label}", record.sighting_count)
             planned.append(str(record.id))
             continue
         target = (
@@ -161,12 +161,16 @@ def plan_patch(
             continue
         planned.append(str(record.id))
         if record.label not in relation_labels:
-            new_relations.setdefault(record.label, _Pairs()).pairs.add((source, target))
+            new_relations.setdefault(record.label, _EndpointPairs()).pairs.add(
+                (source, target)
+            )
         elif not schema.allows(record.label, source, target):
-            widened.setdefault(record.label, _Pairs()).pairs.add((source, target))
+            widened.setdefault(record.label, _EndpointPairs()).pairs.add(
+                (source, target)
+            )
         else:
             continue
-        add_evidence(f"relation:{record.label}", record.count)
+        add_evidence(f"relation:{record.label}", record.sighting_count)
 
     ids = sorted(planned)
     payload = json.dumps({"base": base.fingerprint, "ids": ids}, sort_keys=True)
@@ -229,9 +233,9 @@ def schema_with_patch(
     if not version.strip() or version == schema.version:
         raise ValueError("The new schema version must differ from the current version.")
 
-    data = dump_schema(schema)
-    entities = {entity["label"]: entity for entity in data["entities"]}
-    relations = {relation["label"]: relation for relation in data["relations"]}
+    schema_data = dump_schema(schema)
+    entities = {entity["label"]: entity for entity in schema_data["entities"]}
+    relations = {relation["label"]: relation for relation in schema_data["relations"]}
     for entity in patch.additions.get("entities", []):
         entities.setdefault(
             entity["label"], {"parents": [], "properties": {}, **entity}
@@ -254,7 +258,7 @@ def schema_with_patch(
         entities[prop.entity]["properties"].setdefault(prop.name, prop.spec)
     return load_schema(
         {
-            **data,
+            **schema_data,
             "entities": list(entities.values()),
             "relations": list(relations.values()),
             "version": version,
@@ -379,11 +383,11 @@ async def candidate_patch(
         if entity_ids
         else []
     )
-    labels = {str(row["id"]): list(row["labels"]) for row in label_rows}
+    labels_by_entity = {str(row["id"]): list(row["labels"]) for row in label_rows}
     return plan_patch(
         records,
         schema=schema,
-        labels_by_entity=labels,
+        labels_by_entity=labels_by_entity,
         base=PatchBase(
             name=schema.name,
             version=schema.version,

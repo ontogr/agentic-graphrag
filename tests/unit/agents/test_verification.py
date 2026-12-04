@@ -62,12 +62,12 @@ class TestVerificationResult:
 
     def test_invalid_status_rejected(self) -> None:
         """A value outside the three literals is a validation error."""
-        data: dict[str, Any] = {
+        payload: dict[str, Any] = {
             "reasoning": "checked",
             "status": "MAYBE",
         }
         with pytest.raises(ValidationError):
-            VerificationResult(**data)
+            VerificationResult(**payload)
 
 
 class TestVerifyFindings:

@@ -48,4 +48,4 @@ Entity resolution public API.
 
 **Attributes:**
 
-- [**SYSTEM_RELATION_TYPES**](resolution/SYSTEM_RELATION_TYPES.md) –
+- [**BUILTIN_RELATION_TYPES**](resolution/BUILTIN_RELATION_TYPES.md) –

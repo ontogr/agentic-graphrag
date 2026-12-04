@@ -55,7 +55,7 @@ class ExtractionGold(BaseModel):
     gold: ExtractionResult
 
 
-class Scores(BaseModel):
+class PrecisionRecallF1(BaseModel):
     """Precision, recall and F1.
 
     Attributes:
@@ -79,10 +79,10 @@ class MicroScores(BaseModel):
         relations_relaxed: Relation triple scores over relaxed entity alignment.
     """
 
-    entities_exact: Scores
-    entities_relaxed: Scores
-    relations_exact: Scores
-    relations_relaxed: Scores
+    entities_exact: PrecisionRecallF1
+    entities_relaxed: PrecisionRecallF1
+    relations_exact: PrecisionRecallF1
+    relations_relaxed: PrecisionRecallF1
 
 
 class TypeScores(BaseModel):
@@ -177,10 +177,10 @@ async def run_extractor(
         raise ValueError(f"concurrency must be at least 1, got {concurrency}")
     semaphore = asyncio.Semaphore(concurrency)
 
-    async def run(item: ExtractionGold) -> LLMTestCase:
+    async def extract_item(item: ExtractionGold) -> LLMTestCase:
         chunk = Chunk(
             id=uuid5(NAMESPACE_URL, item.id),
-            document_id=uuid5(NAMESPACE_URL, f"{item.id}#document"),
+            document_node_id=uuid5(NAMESPACE_URL, f"{item.id}#document"),
             content_hash=hashlib.sha256(item.text.encode("utf-8")).hexdigest(),
             text=item.text,
             provenance=TextProvenance(char_start=0, char_end=len(item.text)),
@@ -189,7 +189,7 @@ async def run_extractor(
             predicted = await extractor.extract(chunk, schema)
         return extraction_case(item.text, predicted, item.gold)
 
-    return list(await asyncio.gather(*(run(item) for item in items)))
+    return list(await asyncio.gather(*(extract_item(item) for item in items)))
 
 
 def entity_quality_metric(*, threshold: float = 0.0) -> ScoreMetric:
@@ -354,14 +354,16 @@ def _encode(
     return y_true, y_pred
 
 
-def _scores(y_true: list[int], y_pred: list[int]) -> Scores:
+def _scores(y_true: list[int], y_pred: list[int]) -> PrecisionRecallF1:
     """Score label lists. No gold and no predictions is a perfect score."""
     if not y_true:
-        return Scores(precision=1.0, recall=1.0, f1=1.0)
+        return PrecisionRecallF1(precision=1.0, recall=1.0, f1=1.0)
     precision, recall, f1, _ = precision_recall_fscore_support(
         y_true, y_pred, average="binary", zero_division=0
     )
-    return Scores(precision=float(precision), recall=float(recall), f1=float(f1))
+    return PrecisionRecallF1(
+        precision=float(precision), recall=float(recall), f1=float(f1)
+    )
 
 
 def _triple(

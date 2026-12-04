@@ -11,6 +11,7 @@ import pytest
 
 from agrag.chunking import Chunker
 from agrag.common.data_models.document import Document, UnitKind
+from agrag.common.data_models.provenance import PageProvenance
 from agrag.loaders.docling.loader import DoclingPdfLoader
 from agrag.loaders.types import ReadOptions, SourceRef
 
@@ -52,4 +53,7 @@ def test_bookmarked_pdf_keeps_structure_and_page_provenance() -> None:
 
     chunks = Chunker().chunk(document).chunks
     assert chunks
-    assert all(chunk.provenance.page_spans for chunk in chunks)
+    assert all(
+        isinstance(chunk.provenance, PageProvenance) and chunk.provenance.page_spans
+        for chunk in chunks
+    )

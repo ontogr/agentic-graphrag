@@ -5,15 +5,17 @@ database, which stands in for a fresh process. It must never include event
 bodies.
 """
 
-from agrag.common.data_models.decision import DocumentSupportInput
+import pytest
+
+from agrag.common.data_models.decision import DocumentSupport, DocumentSupportInput
 from agrag.common.data_models.task import (
     EventKind,
     StepKind,
     StepResultBasis,
     StepResultValidity,
     StepState,
-    WriteErrorCode,
 )
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.evidence import fetch_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
@@ -41,11 +43,13 @@ class TestTaskView:
         fetched = await fetch_evidence(
             store, [evidence_id], scope=frozenset({documents.keep}), max_chars=2000
         )
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         recorded = await history.set_step(
             "source-result",
             "analyze",
             StepState.COMPLETED,
-            result_event_seq=event.event.seq,
+            result_event_sequence=event.event.sequence,
             result_basis=StepResultBasis.SUPPORTED,
             supports=[DocumentSupportInput(evidence_id=evidence_id)],
             fetched_evidence=fetched.outcomes,
@@ -66,7 +70,10 @@ class TestTaskView:
         changed = await history.list_steps("source-result", StepState.COMPLETED)
         assert changed.steps[0].state is StepState.COMPLETED
         assert changed.steps[0].result_validity is StepResultValidity.NEEDS_REVIEW
-        assert changed.steps[0].result_supports[0].evidence_id == evidence_id
+        [support] = changed.steps[0].result_supports
+        if not isinstance(support, DocumentSupport):
+            pytest.fail("The completed step must retain its document support")
+        assert support.evidence_id == evidence_id
 
     async def test_keeps_all_five_step_states_for_a_new_instance(
         self, store: GraphStore, project: str
@@ -75,10 +82,10 @@ class TestTaskView:
         history = ConversationHistory(store, project_id=project, agent_id="agent-a")
         await history.create_task("audit", "Audit the vendor list")
         await history.record_event(
-            "audit", EventKind.TOOL_RESULT, name="fetch", payload="vendor rows"
+            "audit", EventKind.TOOL_RESULT, tool_name="fetch", payload="vendor rows"
         )
         await history.set_step(
-            "audit", "fetch vendors", StepState.COMPLETED, result_event_seq=1
+            "audit", "fetch vendors", StepState.COMPLETED, result_event_sequence=1
         )
         await history.set_step("audit", "match names", StepState.IN_PROGRESS)
         await history.set_step("audit", "check tax ids", StepState.FAILED)
@@ -89,13 +96,14 @@ class TestTaskView:
         lookup = await fresh.get_task("audit")
 
         assert lookup.found is True
-        assert lookup.view is not None
+        if lookup.view is None:
+            pytest.fail("Expected lookup.view to be present")
         view = lookup.view
         assert view.goal == "Audit the vendor list"
-        assert view.last_event_seq == 1
+        assert view.last_event_sequence == 1
         assert view.step_counts == dict.fromkeys(StepState, 1)
         assert [s.name for s in view.steps[StepState.COMPLETED]] == ["fetch vendors"]
-        assert view.steps[StepState.COMPLETED][0].result_event_seq == 1
+        assert view.steps[StepState.COMPLETED][0].result_event_sequence == 1
         assert [s.name for s in view.steps[StepState.UNKNOWN]] == ["confirm address"]
         assert view.steps_truncated is False
 
@@ -113,18 +121,21 @@ class TestTaskView:
                 "bulk", f"open-{index:02d}", StepState.IN_PROGRESS, kind=StepKind.READ
             )
         for index in range(50):
+            if result_event.event is None:
+                pytest.fail("Expected result_event.event to be present")
             await history.set_step(
                 "bulk",
                 f"done-{index:02d}",
                 StepState.COMPLETED,
-                result_event_seq=result_event.event.seq,
+                result_event_sequence=result_event.event.sequence,
             )
 
         fresh = ConversationHistory(store, project_id=project, agent_id="agent-b")
         first = await fresh.get_task("bulk")
         second = await fresh.get_task("bulk")
 
-        assert first.view is not None
+        if first.view is None:
+            pytest.fail("Expected first.view to be present")
         assert first.view == second.view
         view = first.view
         shown = [step for group in view.steps.values() for step in group]
@@ -149,7 +160,8 @@ class TestTaskView:
 
         lookup = await history.get_task("private")
 
-        assert lookup.view is not None
+        if lookup.view is None:
+            pytest.fail("Expected lookup.view to be present")
         assert "BODY-SENTINEL-7f3a" not in lookup.view.model_dump_json()
 
     async def test_unknown_task_gives_a_not_found_result(
@@ -173,11 +185,13 @@ class TestTaskView:
             "paged", EventKind.NOTE, payload="work finished"
         )
         for name in ("step-a", "step-b", "step-c"):
+            if result_event.event is None:
+                pytest.fail("Expected result_event.event to be present")
             await history.set_step(
                 "paged",
                 name,
                 StepState.COMPLETED,
-                result_event_seq=result_event.event.seq,
+                result_event_sequence=result_event.event.sequence,
             )
 
         first = await history.list_steps("paged", StepState.COMPLETED, limit=2)
@@ -205,7 +219,7 @@ class TestTaskView:
             "independent",
             "calculate",
             StepState.COMPLETED,
-            result_event_seq=1,
+            result_event_sequence=1,
             result_basis=StepResultBasis.INDEPENDENT,
         )
         await history.record_event("independent", EventKind.NOTE, payload="unrelated")
@@ -225,11 +239,13 @@ class TestTaskView:
             "unsupported",
             "analyze",
             StepState.COMPLETED,
-            result_event_seq=1,
+            result_event_sequence=1,
             result_basis=StepResultBasis.SUPPORTED,
         )
 
         assert result.recorded is False
+        if result.error is None:
+            pytest.fail("Expected result.error to be present")
         assert result.error.value == "support_required"
 
     async def test_completed_step_needs_a_result_event(

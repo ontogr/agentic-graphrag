@@ -218,7 +218,11 @@ def _load_rows(names: dict[UUID, str]) -> list[dict[str, Any]]:
 
 def _edge_row(match_id: UUID, first: UUID, second: UUID) -> dict[str, Any]:
     """Build one active-match edge row."""
-    return {"match_id": str(match_id), "a_id": str(first), "b_id": str(second)}
+    return {
+        "match_id": str(match_id),
+        "entity_a_id": str(first),
+        "entity_b_id": str(second),
+    }
 
 
 def _graph(store: _ScriptedStore) -> Graph:

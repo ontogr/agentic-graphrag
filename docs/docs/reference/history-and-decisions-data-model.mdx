@@ -19,8 +19,8 @@ Each task records the keys of the documents it read. A task that read a document
 | `project_id` | `str` | The project that owns the task. |
 | `name` | `str` | The task name, unique within the project. |
 | `goal` | `str` | The goal given when the task was created. |
-| `status` | `TaskStatus` | The lifecycle state. |
-| `event_seq` | `int` | The sequence number of the last event, or 0. |
+| `state` | `TaskState` | The lifecycle state. |
+| `event_sequence` | `int` | The sequence number of the last event, or 0. |
 | `author` | `str` | The agent that created the task. |
 | `created_at` | `datetime` | When the task was created. |
 
@@ -30,15 +30,15 @@ Each task records the keys of the documents it read. A task that read a document
 | --- | --- | --- | --- |
 | `id` | `UUID` | none | Derived from the task id and the sequence number. |
 | `task_id` | `UUID` | none | The task the event belongs to. |
-| `seq` | `int` | none | Position in the task, from 1 with no gaps. |
+| `sequence` | `int` | none | Position in the task, from 1 with no gaps. |
 | `kind` | `EventKind` | none | The kind of event. |
 | `role` | `str \| None` | none | The speaker role of a message, or `None`. |
-| `name` | `str \| None` | none | The tool or source name for a tool event, or `None`. |
+| `tool_name` | `str \| None` | none | The tool or source name for a tool event, or `None`. |
 | `payload` | `str` | none | The stored text. Cut to 32,000 characters when `truncated` is `True`. Replaced by `[REDACTED]` after a redaction. |
 | `payload_sha256` | `str` | none | SHA-256 of the full text, encoded as UTF-8, before any cut. |
 | `truncated` | `bool` | none | Whether the stored payload is shorter than the full text. |
 | `author` | `str` | none | The agent that recorded the event. |
-| `at` | `datetime` | none | When the event was recorded. |
+| `recorded_at` | `datetime` | none | When the event was recorded. |
 | `redacted_at` | `datetime \| None` | `None` | When the payload was redacted. |
 
 ### Step
@@ -50,8 +50,8 @@ Each task records the keys of the documents it read. A task that read a document
 | `name` | `str` | none | The step name, unique within the task. |
 | `kind` | `StepKind` | none | The broad category of the step. |
 | `state` | `StepState` | none | The current state. |
-| `result_event_seq` | `int \| None` | none | The sequence number of the event that holds the result. |
-| `updated_seq` | `int` | none | The task's event sequence number when the step was last set. |
+| `result_event_sequence` | `int \| None` | none | The sequence number of the event that holds the result. |
+| `updated_sequence` | `int` | none | The task's event sequence number when the step was last set. |
 | `result_basis` | `StepResultBasis` | `unknown` | Whether the result depends on evidence. |
 | `result_supports` | `list[Support]` | `[]` | The supports of the result. |
 
@@ -64,7 +64,7 @@ The step fields that a resume view shows.
 | `name` | `str` | none | The step name. |
 | `kind` | `StepKind` | none | The broad category. |
 | `state` | `StepState` | none | The current state. |
-| `result_event_seq` | `int \| None` | none | The sequence number of the result event. |
+| `result_event_sequence` | `int \| None` | none | The sequence number of the result event. |
 | `result_basis` | `StepResultBasis` | `unknown` | Whether the result depends on evidence. |
 | `result_validity` | `StepResultValidity` | `unknown` | Whether a completed result can be reused. |
 | `result_supports` | `list[Support]` | `[]` | The supports of the result. |
@@ -85,8 +85,8 @@ The bounded resume view. It never includes event bodies.
 | --- | --- | --- | --- |
 | `task_name` | `str` | none | The task name. |
 | `goal` | `str` | none | The task goal. |
-| `status` | `TaskStatus` | none | The lifecycle state. |
-| `last_event_seq` | `int` | none | The sequence number of the last event, or 0. |
+| `state` | `TaskState` | none | The lifecycle state. |
+| `last_event_sequence` | `int` | none | The sequence number of the last event, or 0. |
 | `steps` | `dict[StepState, list[StepSummary]]` | none | Shown steps grouped by state. Every state is a key. |
 | `step_counts` | `dict[StepState, int]` | none | Steps in each state, including hidden steps. Every state is a key. |
 | `steps_truncated` | `bool` | none | Whether some steps are hidden. |
@@ -102,7 +102,7 @@ The bounded resume view. It never includes event bodies.
 | Model | Fields | Meaning |
 | --- | --- | --- |
 | `TaskLookup` | `found: bool`, `view: TaskView \| None`, `task_id: str \| None`, `created_at: datetime \| None` | The result of `get_task`. `view`, `task_id`, and `created_at` are `None` when `found` is `False`. `delete_task` approval is tied to `task_id` and `created_at`, so a task deleted and recreated under the same name needs a new preview. |
-| `EventPage` | `found: bool`, `events: list[Event]`, `truncated: bool`, `next_after_seq: int \| None` | One page of events in sequence order. |
+| `EventPage` | `found: bool`, `events: list[Event]`, `truncated: bool`, `next_after_sequence: int \| None` | One page of events in sequence order. |
 | `EventLookup` | `found: bool`, `event: Event \| None` | The result of `fetch_event`. |
 
 ### Write results
@@ -131,7 +131,7 @@ Every history write returns one of these models. Each one has `recorded: bool` a
 | `assumptions` | `list[str]` | none | The assumptions the decision relies on. |
 | `open_questions` | `list[str]` | none | The questions left open. |
 | `author` | `str` | none | The agent that recorded the decision. |
-| `status` | `DecisionStatus` | none | The lifecycle state. |
+| `state` | `DecisionState` | none | The lifecycle state. |
 | `review_state` | `ReviewState` | none | Whether the supports still hold. |
 | `review_reason` | `ReviewReason \| None` | `None` | Why the decision needs review. |
 | `rejection_reason` | `str \| None` | `None` | The reason given when the decision was rejected. |
@@ -158,7 +158,7 @@ A stored support is one of three models. The `kind` field selects the model.
 | `char_start` | `int \| None` | `None` | Start offset of a span, or `None` for a chunk. |
 | `char_end` | `int \| None` | `None` | End offset of a span, or `None` for a chunk. |
 | `chunk_id` | `UUID \| None` | `None` | The chunk id of a chunk reference, or `None` for a span. |
-| `recorded_activation_seq` | `int \| None` | `None` | The document's activation sequence when the decision was recorded. |
+| `recorded_activation_sequence` | `int \| None` | `None` | The document's activation sequence when the decision was recorded. |
 | `current` | `bool` | `True` | Whether the support is the current one. |
 | `reviewed_by` | `str \| None` | `None` | Who reviewed the support. |
 | `reviewed_at` | `datetime \| None` | `None` | When the support was reviewed. |
@@ -171,7 +171,7 @@ A stored support is one of three models. The `kind` field selects the model.
 | `kind` | `"event"` | none | Always `event`. |
 | `event_id` | `UUID` | none | The id of the event node. |
 | `task_name` | `str` | none | The task that holds the event. |
-| `seq` | `int` | none | The sequence number of the event in that task. |
+| `sequence` | `int` | none | The sequence number of the event in that task. |
 | `current`, `reviewed_by`, `reviewed_at`, `review_explanation` | as in DocumentSupport | `True`, `None`, `None`, `None` | Review fields. |
 
 #### DecisionSupport
@@ -189,19 +189,19 @@ These models are the arguments that a write accepts.
 | Model | Fields | Meaning |
 | --- | --- | --- |
 | `DocumentSupportInput` | `evidence_id: str` | A passage fetched in full with status `ok`. |
-| `EventSupportInput` | `task_name: str`, `seq: int` | An existing event in the project. |
+| `EventSupportInput` | `task_name: str`, `sequence: int` | An existing event in the project. |
 | `DecisionSupportInput` | `decision_id: str` | An active decision in the project. |
 
 ### Pages and lookups
 
 | Model | Fields | Meaning |
 | --- | --- | --- |
-| `DecisionPage` | `decisions: list[Decision]`, `count: int`, `truncated: bool` | Decisions of a list call. `count` includes hidden decisions. |
+| `DecisionPage` | `decisions: list[Decision]`, `decision_count: int`, `truncated: bool` | Decisions of a list call. `decision_count` includes hidden decisions. |
 | `DecisionPageLookup` | `found: bool`, `page: DecisionPage` | The result of `list_decisions`. |
 | `DecisionLookup` | `found: bool`, `decision: Decision \| None` | The result of `get_decision`. |
-| `DecisionReviewList` | `decisions: list[Decision]`, `count: int`, `truncated: bool` | The result of `list_decisions_for_review`. |
+| `DecisionReviewList` | `decisions: list[Decision]`, `decision_count: int`, `truncated: bool`, `next_offset: int \| None` | The result of `list_decisions_for_review`. |
 | `SupportHistoryPage` | `supports: list[Support]`, `truncated: bool`, `next_after_ordinal: int \| None` | The result of `list_support_history`. |
-| `DecisionHit` | `decision: Decision`, `task_goal: str`, `marker: "precedent"` | One result of `search_decisions`. |
+| `DecisionHit` | `decision: Decision`, `task_goal: str` | One result of `search_decisions`. |
 | `ConflictGroup` | `choice_key: str`, `decisions: list[Decision]`, `truncated: bool` | Active decisions of one choice that disagree across tasks. |
 | `ConflictList` | `groups: list[ConflictGroup]`, `truncated: bool` | The result of `list_conflicts`. |
 
@@ -225,17 +225,17 @@ Each method clamps its page size to the maximum shown.
 
 | Method | Parameter | Default | Limit |
 | --- | --- | --- | --- |
-| `ConversationHistory.list_events` | `after_seq`, `limit` | `0`, `50` | `limit` is 1 to 200. |
+| `ConversationHistory.list_events` | `after_sequence`, `limit` | `None`, `50` | `limit` is 1 to 200. |
 | `ConversationHistory.list_steps` | `after_name`, `limit` | `None`, `50` | `limit` is 1 to 200. |
 | `ConversationHistory.record_event` | `payload` | none | At most 32,000 characters are stored. Longer text is cut. |
 | `ConversationHistory.get_task` | none | none | Shows at most 50 steps, 20 active decisions, 20 review decisions, and 10 conflict groups. |
 | `DecisionTraces.record_decision` | `supports` | none | At least 1 support and at most 20. |
-| `DecisionTraces.supersede_decision` | `explanation` | none | Must not be blank. |
-| `DecisionTraces.reaffirm_decision` | `explanation` | `"Reaffirmed after review."` | Stored with the review. |
+| `DecisionTraces.supersede_decision` | `reason` | none | Must not be blank. |
+| `DecisionTraces.reaffirm_decision` | `reason` | `"Reaffirmed after review."` | Stored with the review. |
 | `DecisionTraces.list_decisions` | `include_history` | `True` | At most 20 decisions per call. |
-| `DecisionTraces.list_decisions_for_review` | `task_name`, `limit` | `None`, `20` | At most 20 decisions per call. |
+| `DecisionTraces.list_decisions_for_review` | `task_name`, `limit`, `offset` | `None`, `20`, `0` | At most 20 decisions per call. |
 | `DecisionTraces.search_decisions` | `task_name`, `limit` | `None`, `20` | At most 100 results. |
-| `DecisionTraces.list_support_history` | `after_ordinal`, `limit` | `-1`, `20` | At most 100 per call. |
+| `DecisionTraces.list_support_history` | `after_ordinal`, `limit` | `None`, `20` | At most 100 per call. |
 | `DecisionTraces.continue_decision_review` | `limit` | `100` | At most 100 queued decisions per call. |
 | `DecisionTraces.list_conflicts` | none | none | At most 50 groups, with at most 50 decisions shown per group. |
 | `HistoryRetention.delete_task` | `include_decisions` | `True` | none |
@@ -249,11 +249,11 @@ Each value is the string that is stored and returned.
 
 | Enum | Value | Meaning |
 | --- | --- | --- |
-| `TaskStatus` | `open` | The task was created. Every task starts in this state. |
-| `TaskStatus` | `done` | Defined in the model. No method in this version sets it. |
+| `TaskState` | `open` | The task was created. Every task starts in this state. |
+| `TaskState` | `done` | Defined in the model. No method in this version sets it. |
 | `EventKind` | `message` | A message from a speaker. Set `role` to name the speaker. |
-| `EventKind` | `tool_call` | A call to a tool. Set `name` to the tool. |
-| `EventKind` | `tool_result` | The result of a tool call. Set `name` to the tool. |
+| `EventKind` | `tool_call` | A call to a tool. Set `tool_name` to the tool. |
+| `EventKind` | `tool_result` | The result of a tool call. Set `tool_name` to the tool. |
 | `EventKind` | `note` | A free-form note from the agent. |
 | `StepState` | `not_started` | The step is planned and has not begun. |
 | `StepState` | `in_progress` | The step has begun, and no outcome is recorded yet. |
@@ -275,9 +275,9 @@ Each value is the string that is stored and returned.
 
 | Enum | Value | Meaning |
 | --- | --- | --- |
-| `DecisionStatus` | `active` | The decision is the current one for its choice. Only active decisions are reused. |
-| `DecisionStatus` | `rejected` | A reviewer rejected the decision. The record and its supports are kept. |
-| `DecisionStatus` | `superseded` | A later revision of the same choice replaced the decision. |
+| `DecisionState` | `active` | The decision is the current one for its choice. Only active decisions are reused. |
+| `DecisionState` | `rejected` | A reviewer rejected the decision. The record and its supports are kept. |
+| `DecisionState` | `superseded` | A later revision of the same choice replaced the decision. |
 | `ReviewState` | `clear` | The supports still hold. |
 | `ReviewState` | `needs_review` | A support changed or was removed, or a decision it depends on is flagged. A flag does not mean the decision is false. |
 | `ReviewState` | `unknown` | The state could not be established, for example while review is incomplete. The decision is treated as needing review. |
@@ -344,7 +344,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | --- | --- |
 | `task_exists` | The task name is used with a different goal. |
 | `task_not_found` | The task does not exist in the project. |
-| `event_not_found` | `result_event_seq` names no event in the task. |
+| `event_not_found` | `result_event_sequence` names no event in the task. |
 | `support_required` | A supported result has no supports. |
 | `support_invalid` | A support does not match an event or document in the project. |
 | `result_required` | A completed step has no result event. |
@@ -364,7 +364,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `invalid_request_id` | The request id is empty or longer than 64 characters. |
 | `choice_exists` | The choice already has a decision. Use `supersede_decision`. |
 | `supersede_target_invalid` | The decision to supersede does not exist or is not active. |
-| `explanation_required` | `supersede_decision` received a blank explanation. |
+| `reason_required` | `supersede_decision` received a blank reason. |
 | `support_required` | The write has no supports, or more than 20. |
 | `support_malformed` | A support or evidence id does not decode or has an invalid form. |
 | `support_not_fetched` | A document support has no fetch outcome with status `ok`. |

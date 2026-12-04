@@ -38,12 +38,12 @@ class _FixedEmbedder(Embedder):
         """Return deterministic vectors based on text hash."""
         vectors: list[list[float]] = []
         for text in texts:
-            h = hash(text) % 1000
+            text_hash = hash(text) % 1000
             vectors.append(
                 [
-                    float(h % 10) / 10.0,
-                    float((h // 10) % 10) / 10.0,
-                    float((h // 100) % 10) / 10.0,
+                    float(text_hash % 10) / 10.0,
+                    float((text_hash // 10) % 10) / 10.0,
+                    float((text_hash // 100) % 10) / 10.0,
                     0.5,
                 ]
             )
@@ -132,7 +132,7 @@ class TestVectorSearchGraphStorePath:
         scores = [h.score for h in hits]
         assert scores == sorted(scores, reverse=True)
 
-    async def test_limit_respected(self) -> None:
+    async def test_limit_caps_result_count(self) -> None:
         """The limit parameter caps the number of results."""
         await self._seed_entities(
             [

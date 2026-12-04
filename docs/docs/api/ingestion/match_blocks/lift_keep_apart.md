@@ -1,12 +1,12 @@
 ---
-title: agrag.ingestion.match_blocks.allow_match
-sidebar_label: allow_match
+title: agrag.ingestion.match_blocks.lift_keep_apart
+sidebar_label: lift_keep_apart
 ---
 
-# `agrag.ingestion.match_blocks.allow_match` \{#agrag-ingestion-match_blocks-allow_match}
+# `agrag.ingestion.match_blocks.lift_keep_apart` \{#agrag-ingestion-match_blocks-lift_keep_apart}
 
 ```python
-allow_match(graph_store:GraphStore, entity_a_id:UUID, entity_b_id:UUID) -> bool
+lift_keep_apart(graph_store:GraphStore, entity_a_id:UUID, entity_b_id:UUID) -> bool
 ```
 
 Delete the block on a pair so a later call may match it again.

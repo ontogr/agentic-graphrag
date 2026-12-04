@@ -21,9 +21,9 @@ from agrag.cypher.cutover_job_write import (
     commit_job_query,
     delete_pending_nodes_query,
     finish_cleaning_query,
-    job_status_query,
+    job_state_query,
     lock_rolling_back_job_query,
-    record_parts_closed_query,
+    record_docs_applied_query,
     record_replay_progress_query,
     rollback_job_query,
     start_cleaning_query,
@@ -112,8 +112,8 @@ class CutoverJobLeaseFake:
             finish_cleaning_query(): lambda p: self._transition(p, "cleaning", "done"),
             claim_job_query(): self._claim,
             begin_rollback_query(): self._begin_rollback,
-            job_status_query(): self._job_status,
-            record_parts_closed_query(): lambda p: [],
+            job_state_query(): self._job_state,
+            record_docs_applied_query(): lambda p: [],
             record_replay_progress_query(): lambda p: [],
             lock_rolling_back_job_query(): self._lock_rolling_back,
             rollback_job_query(): self._rollback,
@@ -249,24 +249,24 @@ class CutoverJobLeaseFake:
         if job is None:
             job = {
                 "id": str(params["job_id"]),
-                "status": "pending",
+                "state": "pending",
                 "verb": params["verb"],
                 "lease_token": str(params["lease_token"]),
-                "lease_expires_at": params["lease_expires_at"],
+                "lease_expires_at_ms": params["lease_expires_at"],
             }
             self._cutover_jobs[key] = job
-        return [{"lease_token": job["lease_token"], "status": job["status"]}]
+        return [{"lease_token": job["lease_token"], "state": job["state"]}]
 
     def _claim(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Take a committed or cleaning job over for roll-forward."""
         for job in self._cutover_jobs.values():
-            if job["id"] == str(params["job_id"]) and job["status"] in (
+            if job["id"] == str(params["job_id"]) and job["state"] in (
                 "committed",
                 "cleaning",
             ):
-                job["status"] = "cleaning"
+                job["state"] = "cleaning"
                 job["lease_token"] = str(params["lease_token"])
-                return [{"status": "cleaning"}]
+                return [{"state": "cleaning"}]
         return []
 
     def _clear_tags(self, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -284,7 +284,7 @@ class CutoverJobLeaseFake:
         for job in self._cutover_jobs.values():
             if (
                 job["id"] == str(params["job_id"])
-                and job["status"] == "rolling_back"
+                and job["state"] == "rolling_back"
                 and job["lease_token"] == str(params["lease_token"])
             ):
                 return job
@@ -300,7 +300,7 @@ class CutoverJobLeaseFake:
         job = self._rolling_back_job(params)
         if job is None:
             return []
-        job["status"] = "rolled_back"
+        job["state"] = "rolled_back"
         return [{"id": job["id"]}]
 
     def _begin_rollback(self, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -308,18 +308,18 @@ class CutoverJobLeaseFake:
         for job in self._cutover_jobs.values():
             if (
                 job["id"] == str(params["job_id"])
-                and job["status"] == "pending"
+                and job["state"] == "pending"
                 and job["lease_token"] == str(params["lease_token"])
             ):
-                job["status"] = "rolling_back"
+                job["state"] = "rolling_back"
                 return [{"id": job["id"]}]
         return []
 
-    def _job_status(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+    def _job_state(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Return the durable commit result for the requested job."""
         return [
             {
-                "status": job["status"],
+                "state": job["state"],
                 "lease_token": job["lease_token"],
                 "parts_closed": job.get("parts_closed"),
             }
@@ -360,12 +360,12 @@ class CutoverJobLeaseFake:
         job = self._cutover_jobs.get(str(params["document_key"]))
         if job is None:
             return []
-        if job["status"] in ("done", "rolled_back"):
+        if job["state"] in ("done", "rolled_back"):
             job["id"] = str(params["job_id"])
-            job["status"] = "pending"
+            job["state"] = "pending"
             job["verb"] = params["verb"]
             job["lease_token"] = str(params["lease_token"])
-            job["lease_expires_at"] = params["lease_expires_at"]
+            job["lease_expires_at_ms"] = params["lease_expires_at"]
             job["parts_closed"] = None
             return [{"lease_token": job["lease_token"]}]
         return []
@@ -378,8 +378,8 @@ class CutoverJobLeaseFake:
             if (
                 job["id"] == str(params["job_id"])
                 and job["lease_token"] == str(params["lease_token"])
-                and job["status"] == expected
+                and job["state"] == expected
             ):
-                job["status"] = nxt
+                job["state"] = nxt
                 return [{"id": job["id"]}]
         return []

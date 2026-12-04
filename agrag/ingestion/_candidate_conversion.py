@@ -41,20 +41,20 @@ from agrag.observability import record_stage_failure
 
 _TRUE = {"true", "yes", "1"}
 _FALSE = {"false", "no", "0"}
-_Item = tuple[CandidateRecord, list[str]]
+_ApprovedCandidate = tuple[CandidateRecord, list[str]]
 
 
 def check_patch_applied(schema: GraphSchema, patch: SchemaPatch) -> None:
     """Raise when the active schema does not include the patch additions."""
-    entities = {entity.label for entity in schema.entities}
-    relations = {relation.label for relation in schema.relations}
+    entity_labels = {entity.label for entity in schema.entities}
+    relation_labels = {relation.label for relation in schema.relations}
     missing: list[str] = []
     for entity in patch.additions.get("entities", []):
-        if entity["label"] not in entities:
+        if entity["label"] not in entity_labels:
             missing.append(f"entity type {entity['label']}")
     for relation in patch.additions.get("relations", []):
         label = relation["label"]
-        if label not in relations:
+        if label not in relation_labels:
             missing.append(f"relation {label}")
         for source, target in [
             *relation.get("patterns", []),
@@ -140,7 +140,7 @@ async def convert_candidates(
         rows = await graph_store.execute_read(
             approved_evidence_query(), {"ids": [str(i) for i in patch.candidate_ids]}
         )
-        approved: dict[UUID, _Item] = {}
+        approved: dict[UUID, _ApprovedCandidate] = {}
         for row in rows:
             record = CandidateRecord.model_validate(row["candidate"])
             approved[record.id] = (record, [str(value) for value in row["chunk_ids"]])
@@ -148,7 +148,7 @@ async def convert_candidates(
             if candidate_id not in approved:
                 report.skipped[str(candidate_id)] = "not approved"
 
-        entities = [item for item in approved.values() if item[0].kind == "entity"]
+        entity_items = [item for item in approved.values() if item[0].kind == "entity"]
         relation_items = [
             item for item in approved.values() if item[0].kind == "relation"
         ]
@@ -159,7 +159,7 @@ async def convert_candidates(
             graph_store,
             schema,
             embedder,
-            entities,
+            entity_items,
             report,
             now=now,
             with_embedding=vector_sync is None,
@@ -193,11 +193,11 @@ async def convert_candidates(
             graph_store, schema, property_items, report, owner_by_key
         )
 
-        async def write(
+        async def apply_conversion(
             transaction: GraphStoreTransaction,
         ) -> tuple[set[str], set[str], int, int, int]:
             """Apply writes and return the candidate ids actually handled."""
-            return await _write(
+            return await _write_conversion_changes(
                 transaction,
                 converts=converts,
                 folds=folds,
@@ -214,7 +214,7 @@ async def convert_candidates(
             folded_count,
             relation_count,
             property_count,
-        ) = await graph_store.run_in_transaction(write)
+        ) = await graph_store.run_in_transaction(apply_conversion)
         report.converted_entities += len(converted_ids)
         report.folded += folded_count
         report.created_relations += relation_count
@@ -222,7 +222,7 @@ async def convert_candidates(
         for candidate_id in (*relation_candidates, *property_candidates):
             if candidate_id not in handled:
                 report.skipped.setdefault(candidate_id, "endpoint_missing")
-        for record, _ in entities:
+        for record, _ in entity_items:
             candidate_id = str(record.id)
             if candidate_id not in handled and candidate_id not in report.skipped:
                 report.skipped[candidate_id] = "not approved"
@@ -255,7 +255,7 @@ async def _plan_entities(
     graph_store: GraphStore,
     schema: GraphSchema,
     embedder: Embedder,
-    items: list[_Item],
+    items: list[_ApprovedCandidate],
     report: ConversionReport,
     *,
     now: str,
@@ -310,7 +310,7 @@ async def _plan_entities(
             {
                 "id": str(record.id),
                 "owner_id": owner_id,
-                "count": record.count,
+                "sighting_count": record.sighting_count,
                 "chunk_ids": chunks,
             }
             for record, chunks in fold_group
@@ -328,7 +328,7 @@ async def _plan_entities(
             "text": record.text,
             "merge_key": key,
             "chunk_ids": chunks,
-            "count": record.count,
+            "sighting_count": record.sighting_count,
             "now": now,
         }
         if with_embedding:
@@ -340,7 +340,7 @@ async def _plan_entities(
 async def _plan_relations(
     graph_store: GraphStore,
     schema: GraphSchema,
-    items: list[_Item],
+    items: list[_ApprovedCandidate],
     report: ConversionReport,
     now: str,
     *,
@@ -398,7 +398,7 @@ async def _plan_relations(
 async def _plan_properties(
     graph_store: GraphStore,
     schema: GraphSchema,
-    items: list[_Item],
+    items: list[_ApprovedCandidate],
     report: ConversionReport,
     owner_by_key: Mapping[str, str],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
@@ -472,7 +472,7 @@ async def _entity_labels(
     return {str(row["id"]): list(row["labels"]) for row in rows}
 
 
-async def _write(
+async def _write_conversion_changes(
     transaction: GraphStoreTransaction,
     *,
     converts: dict[tuple[str, ...], list[dict[str, Any]]],
@@ -500,19 +500,19 @@ async def _write(
             ),
             {"rows": rows},
         )
-        won = {str(row["id"]) for row in returned}
-        handled.update(won)
+        applied_ids = {str(row["id"]) for row in returned}
+        handled.update(applied_ids)
         converted = {str(row["id"]) for row in returned if row["converted"]}
         converted_ids.extend(converted)
-        folded_count += len(won - converted)
+        folded_count += len(applied_ids - converted)
         mentions.extend(
-            _mention(chunk, row["id"], now)
+            _mentioned_in_record(chunk, row["id"], now)
             for row in rows
             if row["id"] in converted
             for chunk in row["chunk_ids"]
         )
         mentions.extend(
-            _mention(chunk, row["owner_id"], now)
+            _mentioned_in_record(chunk, row["owner_id"], now)
             for row in returned
             if not row["converted"]
             for source in rows
@@ -527,13 +527,13 @@ async def _write(
         returned = await transaction.execute_write(
             fold_entity_candidates_query(), {"rows": folds}
         )
-        won = {str(row["id"]) for row in returned}
-        handled.update(won)
-        folded_count += len(won)
+        applied_ids = {str(row["id"]) for row in returned}
+        handled.update(applied_ids)
+        folded_count += len(applied_ids)
         mentions.extend(
-            _mention(chunk, fold["owner_id"], now)
+            _mentioned_in_record(chunk, fold["owner_id"], now)
             for fold in folds
-            if fold["id"] in won
+            if fold["id"] in applied_ids
             for chunk in fold["chunk_ids"]
         )
     if mentions:
@@ -543,17 +543,17 @@ async def _write(
         returned = await transaction.execute_write(
             upsert_candidate_relations_query(rel_type), {"records": rows}
         )
-        won = {str(row["candidate_id"]) for row in returned}
-        handled.update(won)
+        applied_ids = {str(row["candidate_id"]) for row in returned}
+        handled.update(applied_ids)
         relation_ids.update(str(row["id"]) for row in returned)
         relation_count = len(relation_ids)
     for name, rows in properties.items():
         returned = await transaction.execute_write(
             set_candidate_property_query(name), {"rows": rows}
         )
-        won = {str(row["candidate_id"]) for row in returned}
-        handled.update(won)
-        property_count += len(won)
+        applied_ids = {str(row["candidate_id"]) for row in returned}
+        handled.update(applied_ids)
+        property_count += len(applied_ids)
     if handled:
         await transaction.execute_write(
             delete_candidates_query(), {"ids": sorted(handled)}
@@ -561,7 +561,7 @@ async def _write(
     return handled, set(converted_ids), folded_count, relation_count, property_count
 
 
-def _mention(chunk_id: str, entity_id: str, now: str) -> RelationRecord:
+def _mentioned_in_record(chunk_id: str, entity_id: str, now: str) -> RelationRecord:
     """Build the deterministic MENTIONED_IN relation record."""
     chunk, entity = UUID(chunk_id), UUID(entity_id)
     return RelationRecord(

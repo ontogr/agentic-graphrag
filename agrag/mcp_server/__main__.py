@@ -21,7 +21,7 @@ commands:
   setup codex|claude   install the server and register it with a coding client
   install-skills       write the workflow guides into the project folders
 
-The server reads its settings from the MCP_* and AGRAG_* environment variables.
+The server reads its settings from the MCP_* and RELATE_* environment variables.
 """
 
 

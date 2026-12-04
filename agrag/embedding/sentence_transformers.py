@@ -48,7 +48,7 @@ class SentenceTransformerEmbedder(Embedder):
     @property
     def model(self) -> str:
         """The configured model name."""
-        return self._settings.model
+        return self._settings.model_name
 
     async def dimensions(self) -> int:
         """Return the dimension the loaded model produces.
@@ -97,7 +97,7 @@ class SentenceTransformerEmbedder(Embedder):
         except ImportError as exc:
             raise EmbeddingMissingExtraError("embed-local") from exc
         return SentenceTransformer(
-            self._settings.model,
+            self._settings.model_name,
             device=self._settings.device,
             cache_folder=self._settings.cache_folder,
         )
@@ -125,7 +125,7 @@ class SentenceTransformerEmbedder(Embedder):
                 with self._tracer.start_as_current_span(
                     "agrag.embedding.model_load",
                     kind=SpanKind.INTERNAL,
-                    attributes={"agrag.model": self._settings.model},
+                    attributes={"agrag.model": self._settings.model_name},
                 ):
                     self._model = await asyncio.to_thread(self._build_model)
         return self._model

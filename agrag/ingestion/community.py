@@ -13,10 +13,11 @@ from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.community import (
     COMMUNITY_LABEL,
-    MEMBER_OF_RELATION,
+    MEMBER_OF,
     Community,
 )
 from agrag.common.data_models.entity import Entity, leaf_label_of_merge_key
+from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.relation import Relation
 from agrag.common.data_models.stage_failure import StageFailure
@@ -153,12 +154,12 @@ async def fetch_relation_edges(
         if not rows:
             break
         for row in rows:
-            scids = row.get("source_chunk_ids") or []
+            source_chunk_ids = row.get("source_chunk_ids") or []
             edges.append(
                 (
                     str(row["source_id"]),
                     str(row["target_id"]),
-                    float(len(scids)),
+                    float(len(source_chunk_ids)),
                     str(row["rel_type"]),
                 )
             )
@@ -224,7 +225,7 @@ def compute_communities(
     except ImportError as exc:
         raise CommunityDetectionMissingExtraError from exc
 
-    clusters = graspologic_native.hierarchical_leiden(  # ty: ignore[unresolved-attribute]
+    clusters = graspologic_native.hierarchical_leiden(  # ty: ignore[missing-attribute]
         edges=[(source, target, weight) for source, target, weight, _ in edges],
         max_cluster_size=max_cluster_size,
         resolution=resolution,
@@ -324,7 +325,7 @@ def _relation_summaries_for(
     """
     member_ids = {str(m) for m in community.member_ids}
     summaries: list[tuple[float, str]] = []
-    for source, target, weight, rel_type in edges:
+    for source, target, weight, relation_type in edges:
         if source not in member_ids or target not in member_ids:
             continue
         try:
@@ -337,7 +338,7 @@ def _relation_summaries_for(
         if source_entity is None or target_entity is None:
             continue
         summaries.append(
-            (weight, f"{source_entity.name} {rel_type} {target_entity.name}")
+            (weight, f"{source_entity.name} {relation_type} {target_entity.name}")
         )
     summaries.sort(key=lambda item: item[0], reverse=True)
     return [text for _, text in summaries[:max_relations]]
@@ -497,12 +498,12 @@ async def generate_community_reports(  # noqa: PLR0915
         if error_policy is ErrorPolicy.RAISE:
             raise RuntimeError(
                 "Community reports need LLM settings: set EXTRACTION_LLM_CLIENTS, "
-                "or LLM_BASE_URL and LLM_MODEL_ID."
+                "or LLM_BASE_URL and LLM_MODEL_NAME."
             )
         logger.warning(
             "No LLM settings are set, so communities get template reports with "
             "no LLM call. Set EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and "
-            "LLM_MODEL_ID."
+            "LLM_MODEL_NAME."
         )
         for community in llm_candidates:
             _apply_heuristic_report(community, entities_by_id)
@@ -529,10 +530,10 @@ async def generate_community_reports(  # noqa: PLR0915
         for community in llm_candidates
     }
 
-    sem = asyncio.Semaphore(max_concurrency)
+    semaphore = asyncio.Semaphore(max_concurrency)
 
-    async def _batch(batch: list[Community]) -> None:
-        async with sem:
+    async def _report_batch(batch: list[Community]) -> None:
+        async with semaphore:
             with resolved_tracer.start_as_current_span(
                 "agrag.community.report_batch",
                 attributes={"agrag.batch_size": len(batch)},
@@ -643,7 +644,7 @@ async def generate_community_reports(  # noqa: PLR0915
         llm_candidates[i : i + batch_size]
         for i in range(0, len(llm_candidates), batch_size)
     ]
-    await asyncio.gather(*(_batch(b) for b in batches))
+    await asyncio.gather(*(_report_batch(b) for b in batches))
 
     return failures
 
@@ -697,11 +698,11 @@ async def embed_communities(
         return []
     if vector_sync is not None:
         return []
-    sem = asyncio.Semaphore(max_concurrency)
+    semaphore = asyncio.Semaphore(max_concurrency)
     failures: list[StageFailure] = []
 
-    async def _batch(batch: list[Community]) -> None:
-        async with sem:
+    async def _embed_batch(batch: list[Community]) -> None:
+        async with semaphore:
             with resolved_tracer.start_as_current_span(
                 "agrag.community.embed_batch",
                 attributes={"agrag.batch_size": len(batch)},
@@ -727,7 +728,7 @@ async def embed_communities(
     batches = [
         communities[i : i + batch_size] for i in range(0, len(communities), batch_size)
     ]
-    await asyncio.gather(*(_batch(b) for b in batches))
+    await asyncio.gather(*(_embed_batch(b) for b in batches))
     return failures
 
 
@@ -803,18 +804,18 @@ async def _replace_community_nodes(
     replacement transaction commits.
     """
 
-    async def replace(tx: GraphStoreTransaction) -> None:
+    async def replace_in_transaction(tx: GraphStoreTransaction) -> None:
         await delete_all_communities(tx)
         for start in range(0, len(communities), _WRITE_BATCH_SIZE):
             batch = communities[start : start + _WRITE_BATCH_SIZE]
             await tx.upsert_nodes(COMMUNITY_LABEL, [c.to_node_record() for c in batch])
-        buffer: list = []
+        buffer: list[RelationRecord] = []
         for community in communities:
             for member_id in community.member_ids:
                 buffer.append(
                     Relation(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         source_id=member_id,
                         target_id=community.id,
                     ).to_relation_record()
@@ -835,8 +836,8 @@ async def _replace_community_nodes(
         for row in old_rows
         if isinstance(row, dict) and row.get("id") is not None
     ]
-    await graph_store.register_relation_types([MEMBER_OF_RELATION])
-    await graph_store.run_in_transaction(replace)
+    await graph_store.register_relation_types([MEMBER_OF])
+    await graph_store.run_in_transaction(replace_in_transaction)
     if vector_sync is not None:
         await vector_sync.replace_communities(communities, old_ids=old_ids)
 

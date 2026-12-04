@@ -318,14 +318,15 @@ class TestCallWithRetryCollector:
             raise RuntimeError("boom")
 
         with (
-            provider.get_tracer("t").start_as_current_span("host") as host,
+            provider.get_tracer("t").start_as_current_span("host"),
             pytest.raises(RuntimeError, match="boom"),
         ):
             await call_with_retry(call, NO_RETRY)
 
-        assert host.status.status_code is StatusCode.UNSET
-        assert not host.events
-        assert [span.name for span in exporter.get_finished_spans()] == ["host"]
+        (host_span,) = exporter.get_finished_spans()
+        assert host_span.status.status_code is StatusCode.UNSET
+        assert not host_span.events
+        assert host_span.name == "host"
 
     async def test_a_failing_call_marks_the_call_span_error(
         self, monkeypatch: pytest.MonkeyPatch

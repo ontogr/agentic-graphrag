@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from contextvars import ContextVar
@@ -30,7 +30,7 @@ from agrag.cypher.schema import (
     candidate_key_index_query,
     candidate_state_index_query,
     cutover_job_document_key_constraint_query,
-    cutover_job_status_index_query,
+    cutover_job_state_index_query,
     fulltext_index_name,
     fulltext_index_query,
     list_indexes_query,
@@ -57,7 +57,7 @@ from agrag.graphdb.errors import (
     GraphStoreError,
     GraphStoreWriteConflictError,
 )
-from agrag.graphdb.location import resolve_graph_dir
+from agrag.graphdb.location import ensure_graph_dir
 from agrag.graphdb.neo4j import scoped_subqueries
 from agrag.graphdb.settings import RelateSettings
 from agrag.observability import DB_NAMESPACE, DB_QUERY_TEXT, DB_SYSTEM_NAME
@@ -70,7 +70,7 @@ else:
 
 
 _T = TypeVar("_T")
-_LOG = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 _OPEN_LOCK = Lock()
 _DURABILITY_ENV = "RELATE_DURABILITY_MODE"
 _SCHEMA_WRITE = re.compile(
@@ -154,7 +154,7 @@ def _backup_before_upgrade(directory: Path, marker: Path, current: str) -> None:
                 ):
                     raise GraphStoreError(f"could not verify backup of {path}")
             copy.rename(backup)
-    _LOG.warning("Relate %s graph backup at %s", previous, backup)
+    _LOGGER.warning("Relate %s graph backup at %s", previous, backup)
 
 
 class RelateGraphStore(CypherGraphStore):
@@ -191,7 +191,7 @@ class RelateGraphStore(CypherGraphStore):
         """The project graph folder this store uses, resolved from its settings."""
         if self._directory is not None:
             return self._directory
-        return resolve_graph_dir(self._settings.graph_dir)
+        return ensure_graph_dir(self._settings.graph_dir)
 
     async def connect(self) -> None:
         """Open the local database with full durability.
@@ -202,7 +202,7 @@ class RelateGraphStore(CypherGraphStore):
         async with self._hold():
             if self._connection is not None:
                 return
-            self._directory = resolve_graph_dir(self._settings.graph_dir)
+            self._directory = ensure_graph_dir(self._settings.graph_dir)
             self._executor = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix="relate"
             )
@@ -365,7 +365,7 @@ class RelateGraphStore(CypherGraphStore):
         )
 
     @asynccontextmanager
-    async def _hold(self) -> AsyncIterator[None]:
+    async def _hold(self) -> AsyncGenerator[None]:
         """Keep statements from other tasks out of an open transaction."""
         task = asyncio.current_task()
         if self._lease is not None:
@@ -380,11 +380,11 @@ class RelateGraphStore(CypherGraphStore):
         async with self._gate:
             lease_token = object()
             self._lease = (task, lease_token)
-            token = self._lease_token.set(lease_token)
+            context_token = self._lease_token.set(lease_token)
             try:
                 yield
             finally:
-                self._lease_token.reset(token)
+                self._lease_token.reset(context_token)
                 self._lease = None
 
     async def _call(
@@ -573,7 +573,7 @@ class RelateGraphStore(CypherGraphStore):
         await self._ensure_schema(
             merge_alias_constraint_query(),
             cutover_job_document_key_constraint_query(),
-            cutover_job_status_index_query(),
+            cutover_job_state_index_query(),
             node_id_constraint_query(CUTOVER_JOB_LABEL),
             *(pending_node_index_query(label) for label in PENDING_TAGGED_NODE_LABELS),
         )

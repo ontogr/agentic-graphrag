@@ -57,7 +57,7 @@ counts.
 ## `load` \{#agrag-loaders-records-JsonLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield documents from a JSON source.
@@ -72,7 +72,7 @@ object becomes one prose Document.
 
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `json_mode` overrides the sniff.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `json_mode` overrides the sniff.
 - **start_at** (<code>int</code>) – The record index to resume from (arrays only).
 
 **Yields:**

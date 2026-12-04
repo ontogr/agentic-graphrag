@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 from opentelemetry.trace import Tracer
 
-from agrag.common.data_models.cutover_job import CutoverJobStatus
+from agrag.common.data_models.cutover_job import CutoverJobState
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
@@ -107,10 +107,10 @@ async def resume_incomplete_jobs(
                 record_swallowed_exception(exc)
                 continue
             job_id = str(row["id"])
-            status = str(row.get("status") or "")
-            if status in (
-                CutoverJobStatus.PENDING,
-                CutoverJobStatus.ROLLING_BACK,
+            state = str(row.get("state") or "")
+            if state in (
+                CutoverJobState.PENDING,
+                CutoverJobState.ROLLING_BACK,
             ):
                 if await _recover_unfinished(
                     graph_store,
@@ -161,7 +161,7 @@ async def _recover_unfinished(
         return False
     job_id = str(row["id"])
     expected_lease_token = str(row["lease_token"])
-    if row.get("commit_started") and row.get("status") == CutoverJobStatus.PENDING:
+    if row.get("commit_started") and row.get("state") == CutoverJobState.PENDING:
         if not row.get("lease_expired"):
             return False
         return await _finish_commit(

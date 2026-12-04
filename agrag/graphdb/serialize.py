@@ -100,7 +100,7 @@ def candidate_params(
         "reason": record.reason,
         "key": record.key,
         "state": record.state,
-        "count": record.count,
+        "sighting_count": record.sighting_count,
         "confidence": record.confidence,
         "schema_fingerprint": record.schema_fingerprint,
         "chunk_id": str(record.chunk_id),
@@ -171,7 +171,7 @@ def parse_entity_node(node: object) -> Entity | None:
     except (TypeError, ValueError):
         merge_count = 1
     try:
-        kwargs: dict[str, Any] = {
+        entity_fields: dict[str, Any] = {
             "id": UUID(str(node["id"])),
             "label": label,
             "name": str(key_name if node.get("name") is None else node["name"]),
@@ -182,17 +182,17 @@ def parse_entity_node(node: object) -> Entity | None:
             ],
         }
         if node.get("embedding") is not None:
-            kwargs["embedding"] = list(node["embedding"])
+            entity_fields["embedding"] = list(node["embedding"])
         if isinstance(node.get("description_sources"), list):
-            kwargs["description_sources"] = [
+            entity_fields["description_sources"] = [
                 str(value) for value in node["description_sources"]
             ]
         if node.get("description_state") in ("pending", "summarized"):
-            kwargs["description_state"] = node["description_state"]
+            entity_fields["description_state"] = node["description_state"]
         created_at = node.get("created_at")
         if isinstance(created_at, str):
             with contextlib.suppress(ValueError):
-                kwargs["created_at"] = datetime.fromisoformat(created_at)
-        return Entity(**kwargs)
+                entity_fields["created_at"] = datetime.fromisoformat(created_at)
+        return Entity(**entity_fields)
     except (TypeError, ValueError):
         return None

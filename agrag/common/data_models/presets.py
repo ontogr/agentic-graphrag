@@ -1,8 +1,14 @@
 """Preset schema fragments that add entity types to a base schema."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+
+
+ShippedSchemaName = Literal["default", "operations", "legal"]
+"""A schema that ships with agrag. Keep in step with ``OPERATIONS`` and ``LEGAL``."""
 
 
 class Preset(BaseModel):

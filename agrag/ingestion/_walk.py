@@ -23,17 +23,17 @@ SourceType = Union[str, Path]
 SourcesType = Union[SourceType, Sequence[SourceType]]
 
 
-def resolve_paths(source: SourcesType) -> tuple[list[Path], bool]:
-    """Expand a source argument into concrete file paths.
+def resolve_paths(sources: SourcesType) -> tuple[list[Path], bool]:
+    """Expand a sources argument into concrete file paths.
 
     Args:
-        source: A file path, a directory, a glob, or a list of these.
+        sources: A file path, a directory, a glob, or a list of these.
 
     Returns:
         The resolved file paths in sorted order and whether the input was a single plain
         file (not a directory or glob).
     """
-    items = source if isinstance(source, (list, tuple)) else [source]
+    items = sources if isinstance(sources, (list, tuple)) else [sources]
     paths: list[Path] = []
     single_file = len(items) == 1
     for item in items:
@@ -42,7 +42,7 @@ def resolve_paths(source: SourcesType) -> tuple[list[Path], bool]:
         if path.is_dir():
             single_file = False
             paths.extend(sorted(p for p in path.rglob("*") if p.is_file()))
-        elif any(ch in text for ch in "*?["):
+        elif any(char in text for char in "*?["):
             single_file = False
             paths.extend(
                 sorted(
@@ -58,11 +58,11 @@ def resolve_paths(source: SourcesType) -> tuple[list[Path], bool]:
 
 async def iter_document_batches(
     *,
-    source: SourcesType | None = None,
+    sources: SourcesType | None = None,
     text: str | None = None,
     documents: Sequence[Document] | None = None,
     registry: LoaderRegistry,
-    opts: ReadOptions,
+    read_options: ReadOptions,
     error_policy: ErrorPolicy,
     loader: Loader | None = None,
     tracer: Tracer,
@@ -70,14 +70,14 @@ async def iter_document_batches(
     """Yield batches of documents from exactly one input, with running stats.
 
     Args:
-        source: A file path, a directory, a glob, or a list of these.
+        sources: A file path, a directory, a glob, or a list of these.
         text: Raw text to read as one document.
         documents: Already-built documents, yielded in batches of up to 100.
         registry: The loaders to pick from for each file.
-        opts: How loaders read sources.
+        read_options: How loaders read sources.
         error_policy: The action to take on a per-source error.
         loader: A loader to use instead of the registry default. Requires a
-            single-file ``source``.
+            single-file ``sources``.
         tracer: A tracer to record spans for the walk.
 
     Yields:
@@ -85,7 +85,7 @@ async def iter_document_batches(
         Built documents count as documents and no sources.
 
     Raises:
-        ValueError: ``loader`` is set and ``source`` is not a single file.
+        ValueError: ``loader`` is set and ``sources`` is not a single file.
     """
     if documents is not None:
         built = list(documents)
@@ -94,11 +94,13 @@ async def iter_document_batches(
             yield built[start:end], LoadStats(documents=end, sources=0)
         return
     if text is not None:
-        walk: _CorpusWalk | _InMemoryWalk = _InMemoryWalk(text, opts=opts)
+        walk: _CorpusWalk | _InMemoryWalk = _InMemoryWalk(
+            text, read_options=read_options
+        )
     else:
-        if source is None:
-            raise ValueError("Provide one of 'source', 'text', or 'documents'.")
-        paths, single_file = resolve_paths(source)
+        if sources is None:
+            raise ValueError("Provide one of 'sources', 'text', or 'documents'.")
+        paths, single_file = resolve_paths(sources)
         if loader is not None and not single_file:
             raise ValueError(
                 "A loader override requires a single-file source, not a "
@@ -107,7 +109,7 @@ async def iter_document_batches(
         walk = _CorpusWalk(
             paths,
             registry=registry,
-            opts=opts,
+            read_options=read_options,
             error_policy=error_policy,
             loader=loader,
             tracer=tracer,

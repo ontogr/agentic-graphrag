@@ -303,7 +303,7 @@ class HistoryRetention:
                 {**params, "decision_ids": decision_ids},
             )
             frontier = {str(row["id"]) for row in dependents} - affected
-        decorated = sorted(affected)
+        affected_decision_ids = sorted(affected)
 
         # The event is marked first so new decisions cannot cite it. Blanking
         # then precedes the replay scan so earlier writes are included there.
@@ -317,13 +317,15 @@ class HistoryRetention:
                 **params,
                 "marker": REDACTION_MARKER,
                 "redacted_at": timestamp,
-                "decision_ids": decorated,
+                "decision_ids": affected_decision_ids,
             },
         )
 
         requests: dict[str, dict[str, str]] = {}
         links = [("event_id", event_id)]
-        links.extend(("decision_id", decision_id) for decision_id in decorated)
+        links.extend(
+            ("decision_id", decision_id) for decision_id in affected_decision_ids
+        )
         for link, value in links:
             found = await tx.execute_read(
                 requests_linked_query(link),
@@ -352,15 +354,17 @@ class HistoryRetention:
             rewrite_request_results_query(),
             {"project_id": self._project_id, "requests": list(requests.values())},
         )
-        for decision_id in decorated:
+        for decision_id in affected_decision_ids:
             await tx.execute_write(
                 flag_decisions_query(),
                 {"project_id": self._project_id, "decision_id": decision_id},
             )
         await tx.execute_write(
-            clear_redaction_query(), {**params, "decision_ids": decorated}
+            clear_redaction_query(), {**params, "decision_ids": affected_decision_ids}
         )
-        return RetentionResult(recorded=True, affected_decision_ids=decorated)
+        return RetentionResult(
+            recorded=True, affected_decision_ids=affected_decision_ids
+        )
 
     async def _delete_task(
         self,

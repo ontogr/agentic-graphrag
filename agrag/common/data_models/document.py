@@ -4,7 +4,14 @@ from datetime import UTC, date, datetime
 from enum import StrEnum
 from uuid import NAMESPACE_OID, UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from agrag.common.data_models.data_point import DataPoint
 from agrag.common.data_models.document_run import DocumentRunStatus
@@ -14,6 +21,7 @@ from agrag.common.data_models.provenance import PageSpan, check_page_spans
 
 
 DOCUMENT_LABEL = "Document"
+_UNRESOLVED_DOCUMENT_ID = UUID(int=0)
 
 
 class DocumentSummary(BaseModel):
@@ -21,7 +29,7 @@ class DocumentSummary(BaseModel):
 
     Attributes:
         document_key: The stable key of the document.
-        activation_seq: The number of versions activated for the key.
+        activation_sequence: The number of versions activated for the key.
         content_hash: The content hash of the current version, or None.
         run: The run that saves the document, or None when it has none. A
             complete run keeps its chunk counts. Its saved chunks are searchable.
@@ -30,7 +38,7 @@ class DocumentSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     document_key: str
-    activation_seq: int = 0
+    activation_sequence: int = 0
     content_hash: str | None = None
     run: DocumentRunStatus | None = None
 
@@ -278,7 +286,7 @@ class Document(DataPoint):
             settings and the model name of that run.
     """
 
-    id: UUID | None = None
+    id: UUID = Field(default_factory=lambda: _UNRESOLVED_DOCUMENT_ID)
     text: str
     title: str
     published_at: date | None = None
@@ -307,6 +315,11 @@ class Document(DataPoint):
     schema_version: str | None = None
     schema_fingerprint: str | None = None
     extraction_fingerprint: str | None = None
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _replace_null_id_with_unresolved_marker(cls, value: object) -> object:
+        return _UNRESOLVED_DOCUMENT_ID if value is None else value
 
     @model_validator(mode="after")
     def _check_sections(self) -> "Document":
@@ -362,7 +375,7 @@ class Document(DataPoint):
             else:
                 self.document_key = self.uri
         node_id = Document.node_id_for(document_key=self.resolved_document_key)
-        if self.id is None:
+        if self.id is _UNRESOLVED_DOCUMENT_ID:
             self.id = node_id
         elif self.id != node_id:
             raise ValueError(

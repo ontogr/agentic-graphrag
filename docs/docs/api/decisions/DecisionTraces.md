@@ -52,10 +52,20 @@ Read a decision only when its task is visible in this project.
 ## `list_conflicts` \{#agrag-decisions-DecisionTraces-list_conflicts}
 
 ```python
-list_conflicts() -> ConflictList
+list_conflicts(*, after_choice_key:str | None = None) -> ConflictList
 ```
 
 List active same-choice decisions with different conclusions.
+
+**Parameters:**
+
+- **after_choice_key** (<code>str | None</code>) – The `next_after_choice_key` of the previous page,
+  or None for the first page.
+
+**Returns:**
+
+- <code>[ConflictList](../common/data_models/decision/ConflictList.md)</code> – Up to 50 conflict groups in choice-key order, and the cursor for the
+- <code>[ConflictList](../common/data_models/decision/ConflictList.md)</code> – next page when more groups follow.
 
 ## `list_decisions` \{#agrag-decisions-DecisionTraces-list_decisions}
 
@@ -68,7 +78,7 @@ List decisions for a visible task, including history by default.
 ## `list_decisions_for_review` \{#agrag-decisions-DecisionTraces-list_decisions_for_review}
 
 ```python
-list_decisions_for_review(*, task_name:str | None = None, limit:int = 20) -> DecisionReviewList
+list_decisions_for_review(*, task_name:str | None = None, limit:int = 20, offset:int = 0) -> DecisionReviewList
 ```
 
 List active decisions that need a look, within this project's bounds.
@@ -82,15 +92,18 @@ clear the flag.
 
 - **task_name** (<code>str | None</code>) – Only list decisions of this task, or all tasks if None.
 - **limit** (<code>int</code>) – The number of decisions to return, capped at the page limit.
+- **offset** (<code>int</code>) – The number of decisions to skip, from the previous page's
+  `next_offset`.
 
 **Returns:**
 
-- <code>[DecisionReviewList](../common/data_models/decision/DecisionReviewList.md)</code> – The decisions in the page, the total count, and whether more exist.
+- <code>[DecisionReviewList](../common/data_models/decision/DecisionReviewList.md)</code> – The decisions in the page, the total count, whether more exist, and
+- <code>[DecisionReviewList](../common/data_models/decision/DecisionReviewList.md)</code> – the offset of the next page.
 
 ## `list_support_history` \{#agrag-decisions-DecisionTraces-list_support_history}
 
 ```python
-list_support_history(decision_id:UUID, *, after_ordinal:int = -1, limit:int = 20) -> SupportHistoryPage
+list_support_history(decision_id:UUID, *, after_ordinal:int | None = None, limit:int = 20) -> SupportHistoryPage
 ```
 
 Read exact historical support associations and who reviewed them.
@@ -98,7 +111,7 @@ Read exact historical support associations and who reviewed them.
 ## `reaffirm_decision` \{#agrag-decisions-DecisionTraces-reaffirm_decision}
 
 ```python
-reaffirm_decision(decision_id:UUID, evidence:Sequence[DocumentSupportInput], *, fetched_evidence:Sequence[FetchOutcome] = (), explanation:str = 'Reaffirmed after review.', request_id:str | None = None) -> ReaffirmDecisionResult
+reaffirm_decision(decision_id:UUID, evidence:Sequence[DocumentSupportInput], *, fetched_evidence:Sequence[FetchOutcome] = (), reason:str = 'Reaffirmed after review.', request_id:str | None = None) -> ReaffirmDecisionResult
 ```
 
 Confirm a decision still stands on the current version of its documents.
@@ -123,7 +136,7 @@ still needing review.
 - **evidence** (<code>Sequence\[[DocumentSupportInput](../common/data_models/decision/DocumentSupportInput.md)\]</code>) – The new document supports, one or more per cited document.
 - **fetched_evidence** (<code>Sequence\[[FetchOutcome](../common/data_models/evidence/FetchOutcome.md)\]</code>) – Fetch outcomes from this session. They must cover
   the current version of each cited document.
-- **explanation** (<code>str</code>) – The reason the reviewer accepts the current supports.
+- **reason** (<code>str</code>) – The reason the reviewer accepts the current supports.
 - **request_id** (<code>str | None</code>) – An optional key that makes a retry return the stored
   result of the first call.
 
@@ -182,7 +195,7 @@ hidden decision cannot push a visible one out of the page.
 ## `supersede_decision` \{#agrag-decisions-DecisionTraces-supersede_decision}
 
 ```python
-supersede_decision(decision_id:UUID, conclusion:str, rationale:str, *, explanation:str, supports:Sequence[SupportInput], fetched_evidence:Sequence[FetchOutcome] = (), consulted:Sequence[FetchOutcome] = (), assumptions:Sequence[str] = (), open_questions:Sequence[str] = (), request_id:str | None = None) -> RecordDecisionResult
+supersede_decision(decision_id:UUID, conclusion:str, rationale:str, *, reason:str, supports:Sequence[SupportInput], fetched_evidence:Sequence[FetchOutcome] = (), consulted:Sequence[FetchOutcome] = (), assumptions:Sequence[str] = (), open_questions:Sequence[str] = (), request_id:str | None = None) -> RecordDecisionResult
 ```
 
 Record a same-choice replacement and preserve the old decision.

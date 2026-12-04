@@ -33,7 +33,7 @@ def _spans(chunks: Iterable[CitedChunk]) -> list[Span]:
         for c in chunks
         if c.char_start is not None and c.char_end is not None
     }
-    return sorted(found)  # type: ignore[arg-type]
+    return sorted(found)
 
 
 def _overlap(retrieved: Span, gold: Span) -> int:

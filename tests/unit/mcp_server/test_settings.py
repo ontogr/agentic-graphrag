@@ -13,7 +13,9 @@ from agrag.mcp_server.settings import McpServerSettings
 class TestMcpServerSettingsScope:
     """The scope of the settings is the set of keys that the server may read."""
 
-    def test_default_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_defaults_to_relate_graph_store(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Use Relate with every document in scope and writes available."""
         monkeypatch.delenv("MCP_GRAPH_STORE", raising=False)
         settings = McpServerSettings(_env_file=None)

@@ -20,7 +20,7 @@ A stored document support, with the passage it names.
 - [**char_start**](#agrag-common-data_models-decision-DocumentSupport-char_start) (<code>int | None</code>) – Start offset of a span, or None for a chunk.
 - [**char_end**](#agrag-common-data_models-decision-DocumentSupport-char_end) (<code>int | None</code>) – End offset of a span, or None for a chunk.
 - [**chunk_id**](#agrag-common-data_models-decision-DocumentSupport-chunk_id) (<code>UUID | None</code>) – The chunk id of a chunk reference, or None for a span.
-- [**recorded_activation_seq**](#agrag-common-data_models-decision-DocumentSupport-recorded_activation_seq) (<code>int | None</code>) – The document's activation sequence number
+- [**recorded_activation_sequence**](#agrag-common-data_models-decision-DocumentSupport-recorded_activation_sequence) (<code>int | None</code>) – The document's activation sequence number
   when the decision was recorded.
 
 ## `char_end` \{#agrag-common-data_models-decision-DocumentSupport-char_end}
@@ -89,10 +89,10 @@ kind: Literal[SupportKind.DOCUMENT]
 model_config = ConfigDict(frozen=True)
 ```
 
-## `recorded_activation_seq` \{#agrag-common-data_models-decision-DocumentSupport-recorded_activation_seq}
+## `recorded_activation_sequence` \{#agrag-common-data_models-decision-DocumentSupport-recorded_activation_sequence}
 
 ```python
-recorded_activation_seq: int | None = None
+recorded_activation_sequence: int | None = None
 ```
 
 ## `reference_kind` \{#agrag-common-data_models-decision-DocumentSupport-reference_kind}

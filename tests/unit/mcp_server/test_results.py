@@ -26,15 +26,15 @@ def _recorded(payload: str) -> RecordEventResult:
     event = Event(
         id=uuid4(),
         task_id=uuid4(),
-        seq=1,
+        sequence=1,
         kind=EventKind.TOOL_RESULT,
         role=None,
-        name="search",
+        tool_name="search",
         payload=payload,
         payload_sha256="0" * 64,
         truncated=True,
         author="agent",
-        at=datetime.now(UTC),
+        recorded_at=datetime.now(UTC),
     )
     return RecordEventResult(recorded=True, event=event)
 

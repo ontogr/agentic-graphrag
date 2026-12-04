@@ -77,7 +77,7 @@ async def main(dataset: Path) -> None:
         ),
     )
     try:
-        await graph.add(source=dataset / "documents")
+        await graph.add(sources=dataset / "documents")
         llm_settings = AgentLLMSettings.from_openai_compatible_env()
         judge = ChatModelJudge.from_settings(
             EvalJudgeSettings.from_openai_compatible_env()

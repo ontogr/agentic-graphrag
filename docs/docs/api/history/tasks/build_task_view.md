@@ -6,7 +6,7 @@ sidebar_label: build_task_view
 # `agrag.history.tasks.build_task_view` \{#agrag-history-tasks-build_task_view}
 
 ```python
-build_task_view(*, task_name:str, goal:str, status:TaskStatus, last_event_seq:int, step_counts:Mapping[StepState, int], steps:Sequence[StepSummary], decisions:Sequence[Decision] = (), decision_count:int | None = None, review_decisions:Sequence[Decision] = (), conflicts:Sequence[ConflictGroup] = (), conflicts_truncated:bool = False) -> TaskView
+build_task_view(*, task_name:str, goal:str, state:TaskState, last_event_sequence:int, step_counts:Mapping[StepState, int], steps:Sequence[StepSummary], decisions:Sequence[Decision] = (), decision_count:int | None = None, review_decisions:Sequence[Decision] = (), conflicts:Sequence[ConflictGroup] = (), conflicts_truncated:bool = False) -> TaskView
 ```
 
 Assemble a resume view from a task's counts and step summaries.
@@ -19,8 +19,8 @@ and include steps that are not shown.
 
 - **task_name** (<code>str</code>) – The task name.
 - **goal** (<code>str</code>) – The task goal.
-- **status** (<code>[TaskStatus](../../common/data_models/task/TaskStatus.md)</code>) – The task status.
-- **last_event_seq** (<code>int</code>) – The sequence number of the last event, or 0.
+- **state** (<code>[TaskState](../../common/data_models/task/TaskState.md)</code>) – The task state.
+- **last_event_sequence** (<code>int</code>) – The sequence number of the last event, or 0.
 - **step_counts** (<code>Mapping\[[StepState](../../common/data_models/task/StepState.md), int\]</code>) – The number of steps in each state. Missing states count
   as zero.
 - **steps** (<code>Sequence\[[StepSummary](../../common/data_models/task/StepSummary.md)\]</code>) – Step summaries to choose from. The list may be longer than the

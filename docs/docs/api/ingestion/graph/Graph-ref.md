@@ -19,7 +19,6 @@ A write whose fingerprint check detects a replacement raises
 **Functions:**
 
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
-- [**allow_match**](#agrag-ingestion-graph-Graph-allow_match) – Lift the keep apart block on a pair.
 - [**apply_patch**](#agrag-ingestion-graph-Graph-apply_patch) – Publish an additive schema patch and convert its approved candidates.
 - [**cancel_document_run**](#agrag-ingestion-graph-Graph-cancel_document_run) – Pause the running run of one document and keep the chunks it saved.
 - [**close**](#agrag-ingestion-graph-Graph-close) – Release the graph store. Close any external vector store separately.
@@ -29,6 +28,7 @@ A write whose fingerprint check detects a replacement raises
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
 - [**document_run_status**](#agrag-ingestion-graph-Graph-document_run_status) – Return the status of the run that saves one document, or None.
+- [**lift_keep_apart**](#agrag-ingestion-graph-Graph-lift_keep_apart) – Lift the keep apart block on a pair.
 - [**list_documents**](#agrag-ingestion-graph-Graph-list_documents) – List one current-version summary per stored document.
 - [**list_match_blocks**](#agrag-ingestion-graph-Graph-list_match_blocks) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](#agrag-ingestion-graph-Graph-list_matches) – Return committed match records in decided-time order.
@@ -48,7 +48,7 @@ A write whose fingerprint check detects a replacement raises
 - [**effective_mode**](#agrag-ingestion-graph-Graph-effective_mode) (<code>Literal['gliner', 'hybrid', 'llm', 'client']</code>) – The extraction mode this graph uses.
 - [**extraction_settings**](#agrag-ingestion-graph-Graph-extraction_settings) –
 - [**llm_extractor**](#agrag-ingestion-graph-Graph-llm_extractor) (<code>[LLMExtractor](../extract/LLMExtractor.md) | None</code>) – The LLM slot, whether injected or built from environment settings.
-- [**llm_model_name**](#agrag-ingestion-graph-Graph-llm_model_name) (<code>str | None</code>) – The model name of the LLM slot, or None when it is unset.
+- [**llm_identity**](#agrag-ingestion-graph-Graph-llm_identity) (<code>str | None</code>) – Comma-joined client models, or the extractor class name, or None.
 
 **Parameters:**
 
@@ -93,12 +93,12 @@ A write whose fingerprint check detects a replacement raises
 ## `add` \{#agrag-ingestion-graph-Graph-add}
 
 ```python
-add(source:SourcesType | None = None, *, text:str | None = None, documents:Sequence[Document] | None = None, loader:Loader | None = None, error_policy:ErrorPolicy = ErrorPolicy.RAISE, on_progress:Callable[[AddResult], None] | None = None, return_chunks:bool = False, read_options:ReadOptions | None = None) -> AddResult
+add(sources:SourcesType | None = None, *, text:str | None = None, documents:Sequence[Document] | None = None, loader:Loader | None = None, error_policy:ErrorPolicy = ErrorPolicy.RAISE, on_progress:Callable[[AddResult], None] | None = None, return_chunks:bool = False, read_options:ReadOptions | None = None) -> AddResult
 ```
 
 Add content to the graph.
 
-Give exactly one of `source`, `text`, and `documents`.
+Give exactly one of `sources`, `text`, and `documents`.
 
 A key that already has a current version is handled as `update`
 handles it. Content that matches the stored version is skipped and
@@ -128,11 +128,11 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
 
 **Parameters:**
 
-- **source** (<code>SourcesType | None</code>) – A file path, a directory, a glob, or a list of these.
+- **sources** (<code>SourcesType | None</code>) – A file path, a directory, a glob, or a list of these.
 - **text** (<code>str | None</code>) – Raw text to add as one document.
 - **documents** (<code>Sequence\[[Document](../../common/data_models/document/Document-ref.md)\] | None</code>) – Already-built documents to add directly.
 - **loader** (<code>[Loader](../../loaders/base/Loader.md) | None</code>) – A loader to use instead of the registry default. It requires
-  a single-file `source`. A directory, glob, or list of sources
+  a single-file `sources`. A directory, glob, or list of sources
   raises an error.
 - **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – The action to take on a per-source error.
 - **on_progress** (<code>Callable\[\[[AddResult](../reports/add_result/AddResult.md)\], None\] | None</code>) – A callback the call runs after each batch and once more
@@ -170,9 +170,9 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
 
 **Raises:**
 
-- <code>ValueError</code> – The call got zero, or more than one, of `source`, `text`,
+- <code>ValueError</code> – The call got zero, or more than one, of `sources`, `text`,
   and `documents`. Also raised when `loader` is set without
-  `source`, or with a source that can match more than one file.
+  `sources`, or with a source that can match more than one file.
 - <code>UnsupportedFormatError</code> – No loader is registered for a source's format.
 - <code>MissingExtraError</code> – A loader is registered for a source's format, but its
   package extra is not installed. This error follows `error_policy`
@@ -184,22 +184,6 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
 - <code>Exception</code> – A commit failure other than an alias conflict propagates
   regardless of `error_policy`. Documents committed earlier in this
   call remain committed.
-
-## `allow_match` \{#agrag-ingestion-graph-Graph-allow_match}
-
-```python
-allow_match(entity_a_id:UUID, entity_b_id:UUID) -> None
-```
-
-Lift the keep apart block on a pair.
-
-Nothing is rebuilt here. The pair can match again in a later add,
-consolidation, or re-evaluation.
-
-**Parameters:**
-
-- **entity_a_id** (<code>UUID</code>) – One endpoint of the pair.
-- **entity_b_id** (<code>UUID</code>) – The other endpoint.
 
 ## `apply_patch` \{#agrag-ingestion-graph-Graph-apply_patch}
 
@@ -336,7 +320,7 @@ deactivate_match(match_id:UUID) -> list[ResolvedEntity]
 
 Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
-The pair stays apart until :meth:`allow_match` lifts its block.
+The pair stays apart until :meth:`lift_keep_apart` lifts its block.
 
 **Raises:**
 
@@ -440,6 +424,22 @@ The extraction mode this graph uses.
 extraction_settings = settings
 ```
 
+## `lift_keep_apart` \{#agrag-ingestion-graph-Graph-lift_keep_apart}
+
+```python
+lift_keep_apart(entity_a_id:UUID, entity_b_id:UUID) -> None
+```
+
+Lift the keep apart block on a pair.
+
+Nothing is rebuilt here. The pair can match again in a later add,
+consolidation, or re-evaluation.
+
+**Parameters:**
+
+- **entity_a_id** (<code>UUID</code>) – One endpoint of the pair.
+- **entity_b_id** (<code>UUID</code>) – The other endpoint.
+
 ## `list_documents` \{#agrag-ingestion-graph-Graph-list_documents}
 
 ```python
@@ -453,7 +453,7 @@ A document whose run is unfinished carries that run's status in `run`.
 ## `list_match_blocks` \{#agrag-ingestion-graph-Graph-list_match_blocks}
 
 ```python
-list_match_blocks(*, limit:int = 100, after:tuple[str, str] | None = None) -> list[MatchBlock]
+list_match_blocks(*, limit:int = 100, after_key:tuple[str, str] | None = None) -> list[MatchBlock]
 ```
 
 Return committed keep apart blocks in creation-time order.
@@ -461,7 +461,7 @@ Return committed keep apart blocks in creation-time order.
 **Parameters:**
 
 - **limit** (<code>int</code>) – Maximum rows, between 1 and 500. Defaults to 100.
-- **after** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(created_at, id)` from a previous page.
+- **after_key** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(created_at, id)` from a previous page.
 
 **Returns:**
 
@@ -470,7 +470,7 @@ Return committed keep apart blocks in creation-time order.
 ## `list_matches` \{#agrag-ingestion-graph-Graph-list_matches}
 
 ```python
-list_matches(*, entity_id:UUID | None = None, limit:int = 100, after:tuple[str, str] | None = None) -> list[MatchRecord]
+list_matches(*, entity_id:UUID | None = None, limit:int = 100, after_key:tuple[str, str] | None = None) -> list[MatchRecord]
 ```
 
 Return committed match records in decided-time order.
@@ -479,7 +479,7 @@ Return committed match records in decided-time order.
 
 - **entity_id** (<code>UUID | None</code>) – When set, only matches touching this entity are read.
 - **limit** (<code>int</code>) – Maximum rows, between 1 and 500. Defaults to 100.
-- **after** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(decided_at, id)` from a previous page.
+- **after_key** (<code>tuple\[str, str\] | None</code>) – Keyset cursor `(decided_at, id)` from a previous page.
 
 **Returns:**
 
@@ -514,25 +514,27 @@ llm_extractor: LLMExtractor | None
 
 The LLM slot, whether injected or built from environment settings.
 
-## `llm_model_name` \{#agrag-ingestion-graph-Graph-llm_model_name}
+## `llm_identity` \{#agrag-ingestion-graph-Graph-llm_identity}
 
 ```python
-llm_model_name: str | None
+llm_identity: str | None
 ```
 
-The model name of the LLM slot, or None when it is unset.
+Comma-joined client models, or the extractor class name, or None.
+
+None when the LLM slot is unset.
 
 ## `open` \{#agrag-ingestion-graph-Graph-open}
 
 ```python
-open(*, schema:SchemaSource, graph_store:GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE, embedder:Embedder | None = None, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, expect_absent:bool = False, expect_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
+open(*, schema:SchemaSource, graph_store:GraphStore | GraphStoreName = DEFAULT_GRAPH_STORE, embedder:Embedder | None = None, vector_store:VectorStore | None = None, extractor:Extractor | None = None, tracer:Tracer | None = None, cutover_settings:CutoverJobSettings | None = None, extraction_settings:ExtractionSettings | None = None, llm_extractor:LLMExtractor | None = None, chunker:Chunker | None = None, embed_heading_path:bool = True, max_llm_pairs:int = MAX_LLM_PAIRS, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, replace_schema:bool = False, require_no_stored_schema:bool = False, expected_fingerprint:str | None = None, close_stores_on_error:bool = True) -> Graph
 ```
 
 Open a graph, connecting and fully provisioning graph_store.
 
 Provisioning order: connect, then register every label/relation type
 this graph will ever write (schema's own labels/types plus the fixed
-system names CHUNK_LABEL/SYSTEM_RELATION_TYPES), then
+system names CHUNK_LABEL/BUILTIN_RELATION_TYPES), then
 setup_constraints(), then setup_indexes(), then vector and full-text
 indexes for every schema entity label, then the full-text index on chunk
 text. A brand-new database is fully ready,
@@ -582,10 +584,10 @@ observed, so a writer that started from an obsolete schema is refused.
   resolution call. Concurrent operations have separate limits.
 - **replace_schema** (<code>bool</code>) – Accept changes that remove or tighten the stored
   schema. False raises `SchemaChangeError` for such changes.
-- **expect_absent** (<code>bool</code>) – Require that no schema is stored, both when the open
-  starts and when it publishes. True makes a first-only
-  publication fail if another writer published a schema first.
-- **expect_fingerprint** (<code>str | None</code>) – The fingerprint of the stored schema that the
+- **require_no_stored_schema** (<code>bool</code>) – Require that no schema is stored both
+  when the open starts and when it publishes. True makes a
+  first-only publication fail if another writer published first.
+- **expected_fingerprint** (<code>str | None</code>) – The fingerprint of the stored schema that the
   caller approved. The open fails when the store holds another
   schema, and publication commits only while the store still holds
   this one. None uses the schema the open observes.
@@ -610,9 +612,9 @@ observed, so a writer that started from an obsolete schema is refused.
   produces.
 - <code>VectorPlacementError</code> – The graph records a different embedding model
   or probe, or holds content with no placement record.
-- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – `expect_absent` is true but a schema is stored, or
-  the stored schema is not `expect_fingerprint` when the open
-  starts or when it publishes.
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – `require_no_stored_schema` is true but a schema
+  is stored, or the stored schema is not
+  `expected_fingerprint` when the open starts or publishes.
 - <code>Exception</code> – Whatever connect(), registration, constraint/index
   setup, or vector-index provisioning raises. The stores are
   closed first unless `close_stores_on_error` is false.
@@ -781,7 +783,7 @@ and `errors` and resubmit refused items.
 ## `update` \{#agrag-ingestion-graph-Graph-update}
 
 ```python
-update(document_key:str, *, text:str | None = None, source:SourcesType | None = None, document:Document | None = None, loader:Loader | None = None, error_policy:ErrorPolicy = ErrorPolicy.RAISE, read_options:ReadOptions | None = None, force:bool = False) -> UpdateResult
+update(document_key:str, *, text:str | None = None, sources:SourcesType | None = None, document:Document | None = None, loader:Loader | None = None, error_policy:ErrorPolicy = ErrorPolicy.RAISE, read_options:ReadOptions | None = None, force:bool = False) -> UpdateResult
 ```
 
 Replace one document version, or re-extract it in place.
@@ -833,14 +835,14 @@ Under `RAISE` the call raises `GraphStoreAliasConflictError`. Under
 **Parameters:**
 
 - **document_key** (<code>str</code>) – The stable key of the document to replace.
-- **text** (<code>str | None</code>) – Replacement text. Give exactly one of `text`, `source`, and
+- **text** (<code>str | None</code>) – Replacement text. Give exactly one of `text`, `sources`, and
   `document`.
-- **source** (<code>SourcesType | None</code>) – A single-file source, glob, or path list resolving to
+- **sources** (<code>SourcesType | None</code>) – A single-file source, glob, or path list resolving to
   exactly one document.
 - **document** (<code>[Document](../../common/data_models/document/Document-ref.md) | None</code>) – An already-built replacement Document. It skips loading and
   normalization, so its text and `content_hash` are used as given.
   Its `resolved_document_key` must equal `document_key`.
-- **loader** (<code>[Loader](../../loaders/base/Loader.md) | None</code>) – A loader override for a single-file `source`.
+- **loader** (<code>[Loader](../../loaders/base/Loader.md) | None</code>) – A loader override for a single-file `sources`.
 - **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a stage failure. Any other
   policy records it and continues. A same-name conflict that
   outlasts the wait is recorded under the same rule. Candidate
@@ -864,7 +866,7 @@ Under `RAISE` the call raises `GraphStoreAliasConflictError`. Under
 
 **Raises:**
 
-- <code>ValueError</code> – Other than exactly one of `text`, `source`, and
+- <code>ValueError</code> – Other than exactly one of `text`, `sources`, and
   `document` is given, a loader override targets multiple sources, a
   source resolves to any number of documents other than one, or the
   `document` key differs from `document_key`.

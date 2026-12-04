@@ -26,11 +26,12 @@ _PROJECT = PROJECT_LABEL
 def decision_review_page_query() -> str:
     """Build a bounded page of active decisions that need review.
 
-    Expects the scope parameters, ``$project_id``, ``$task_name`` and ``$limit``.
+    Expects the scope parameters, ``$project_id``, ``$task_name``, ``$offset``
+    and ``$limit``.
     """
     return (
         f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
-        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, state: 'active'}}) "
         f"MATCH (p:{_PROJECT} {{{_MARKER}: true, project_id: $project_id}}) "
         f"WHERE {visible_task_clause('t')} "
         "AND (d.review_state = 'needs_review' OR p.review_incomplete) "
@@ -41,7 +42,7 @@ def decision_review_page_query() -> str:
         "WITH t, d, p, collect(s) AS supports "
         "RETURN d AS decision, supports, t.name AS task_name, "
         "p.review_incomplete AS review_incomplete "
-        "ORDER BY d.created_at DESC LIMIT $limit"
+        "ORDER BY d.created_at DESC SKIP $offset LIMIT $limit"
     )
 
 
@@ -53,7 +54,7 @@ def decision_review_count_query() -> str:
     """
     return (
         f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
-        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, state: 'active'}}) "
         f"MATCH (p:{_PROJECT} {{{_MARKER}: true, project_id: $project_id}}) "
         f"WHERE {visible_task_clause('t')} "
         "AND (d.review_state = 'needs_review' OR p.review_incomplete) "
@@ -69,7 +70,7 @@ def decision_count_query() -> str:
         "project_id: $project_id, name: $task_name})"
         f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true}}) "
         f"WHERE {visible_task_clause('t')} "
-        "AND ($include_history OR d.status = 'active') "
+        "AND ($include_history OR d.state = 'active') "
         "RETURN count(d) AS count"
     )
 
@@ -87,7 +88,7 @@ def decision_search_query(search_call: str) -> str:
         f"-[:{_MADE}]->(node) "
         f"WHERE node:{_DECISION} AND node.{_MARKER} = true "
         f"AND {visible_task_clause('t')} "
-        "AND node.status = 'active' "
+        "AND node.state = 'active' "
         "AND ($task_name IS NULL OR t.name = $task_name) "
         f"OPTIONAL MATCH (node)-[:{_HAS_SUPPORT}]->"
         f"(s:{_SUPPORT} {{{_MARKER}: true, current: true}}) "
@@ -103,16 +104,21 @@ def decision_search_query(search_call: str) -> str:
 
 
 def conflict_keys_query() -> str:
-    """Build the read of choice keys with conflicting visible decisions."""
+    """Build one page of choice keys with conflicting visible decisions.
+
+    Expects ``$after_choice_key``, which is null for the first page, and the
+    scope parameters. Keys come back in ascending order.
+    """
     return (
         f"MATCH (t:{_TASK} {{{_MARKER}: true, project_id: $project_id}})"
-        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, status: 'active'}}) "
+        f"-[:{_MADE}]->(d:{_DECISION} {{{_MARKER}: true, state: 'active'}}) "
         f"WHERE {visible_task_clause('t')} "
         "WITH d.choice_key AS choice_key, collect(d) AS decisions, "
         "collect(DISTINCT d.conclusion) AS conclusions, "
         "collect(DISTINCT t.name) AS task_names "
         "WITH choice_key, decisions, conclusions, task_names "
         "WHERE size(conclusions) > 1 AND size(task_names) > 1 "
+        "AND ($after_choice_key IS NULL OR choice_key > $after_choice_key) "
         "RETURN choice_key, [item IN decisions[..51] | item.id] AS ids, "
         "size(decisions) AS count ORDER BY choice_key LIMIT 51"
     )

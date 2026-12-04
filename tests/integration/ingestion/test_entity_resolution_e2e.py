@@ -96,9 +96,9 @@ class _ProbeExtractor(Extractor):
         lowered = chunk.text.lower()
         names = [
             name
-            for keyword, keywords_names in self._mentions_by_keyword.items()
+            for keyword, names_for_keyword in self._mentions_by_keyword.items()
             if keyword in lowered
-            for name in keywords_names
+            for name in names_for_keyword
         ]
         return ExtractionResult(
             entities=[
@@ -348,7 +348,7 @@ class TestEntityResolutionEndToEnd:
                 claimed.append(True)
                 await store.execute_write(
                     "MATCH (job:CutoverJob {document_key: $key}) "
-                    "SET job.status = 'rolling_back'",
+                    "SET job.state = 'rolling_back'",
                     {"key": key},
                 )
             return await original(*args, **kwargs)
@@ -369,7 +369,7 @@ class TestEntityResolutionEndToEnd:
                 )
 
             jobs = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS s",
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
                 {"key": key},
             )
             assert claimed == [True]
@@ -447,7 +447,7 @@ class TestEntityResolutionEndToEnd:
                 {"key": key},
             )
             jobs = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS s",
+                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
                 {"key": key},
             )
             assert persons == []
@@ -506,7 +506,7 @@ class TestEntityResolutionEndToEnd:
             )
             await graph.consolidate(apply=True)
             (match,) = await graph.list_matches(entity_id=first.id)
-            await graph.deactivate_match(match.id)
+            await graph.deactivate_match(match.match_id)
 
             again = await graph.consolidate(apply=True)
 
@@ -560,10 +560,10 @@ class TestEntityResolutionEndToEnd:
             await store.upsert_nodes(
                 "Person", [first.to_node_record(), second.to_node_record()]
             )
-            dry = await graph.consolidate()
+            dry_run = await graph.consolidate()
             assert any(
                 {m.entity_a_id, m.entity_b_id} == {first.id, second.id}
-                for m in dry.would_match
+                for m in dry_run.would_match
             )
             rows = await store.execute_read(
                 "MATCH (a:Person)-[match:MATCHES]->(b:Person) "

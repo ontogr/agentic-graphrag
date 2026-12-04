@@ -45,7 +45,7 @@ def claim_legacy_placement_query() -> str:
     )
 
 
-def has_graph_vectors_query() -> str:
+def graph_vectors_exist_query() -> str:
     """Return Cypher reporting one node that stores an embedding.
 
     A graph that holds vectors cannot claim an embedding identity it never

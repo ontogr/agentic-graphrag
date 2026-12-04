@@ -71,24 +71,24 @@ class TestLoadEntitiesIntegration:
         """A node tagged with a pending job id is not returned."""
         label = f"Person{uuid4().hex[:8]}"
         committed = Entity(id=uuid4(), label=label, name="Ada")
-        pending = Entity(id=uuid4(), label=label, name="Bob")
+        in_flight = Entity(id=uuid4(), label=label, name="Bob")
         try:
             job_id = await create_live_job(store, label)
             await store.upsert_nodes(label, [committed.to_node_record()])
             await store.upsert_nodes(
                 label,
-                [pending.to_node_record()],
+                [in_flight.to_node_record()],
                 pending_job_id=job_id,
                 deferred=DeferredWrites(),
             )
 
-            result = await load_entities(store, [committed.id, pending.id])
+            result = await load_entities(store, [committed.id, in_flight.id])
 
             assert set(result) == {committed.id}
         finally:
             await store.execute_write(
                 "MATCH (n) WHERE n.id IN $ids DETACH DELETE n",
-                {"ids": [str(committed.id), str(pending.id)]},
+                {"ids": [str(committed.id), str(in_flight.id)]},
             )
             await store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) DELETE job",

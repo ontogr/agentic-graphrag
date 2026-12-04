@@ -9,11 +9,8 @@ from agrag.common.data_models.task import (
     EventKind,
     StepResultBasis,
     StepState,
-    WriteErrorCode,
 )
-from agrag.common.data_models.write_result import (
-    WriteErrorCode as DecisionWriteErrorCode,
-)
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
@@ -107,7 +104,7 @@ class TestScopeLeaks:
             rows = await original_read(query, parameters)
             if inject:
                 inject = False
-                await wide.record_read_keys("shared", [documents.harbor])
+                await wide.record_document_reads("shared", [documents.harbor])
                 recorded = await wide.set_step(
                     "shared", "harbor review", StepState.IN_PROGRESS
                 )
@@ -146,17 +143,21 @@ class TestScopeLeaks:
         result = await wide.record_event(
             "shared", EventKind.MESSAGE, payload="shared result"
         )
-        assert source.event is not None and result.event is not None
+        assert source.event is not None
+        if result.event is None:
+            pytest.fail("Expected result.event to be present")
         recorded = await wide.set_step(
             "shared",
             "review",
             StepState.COMPLETED,
-            result_event_seq=result.event.seq,
+            result_event_sequence=result.event.sequence,
             result_basis=StepResultBasis.SUPPORTED,
-            supports=[EventSupportInput(task_name="source", seq=source.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=source.event.sequence)
+            ],
         )
         assert recorded.recorded
-        await wide.record_read_keys("source", [documents.harbor])
+        await wide.record_document_reads("source", [documents.harbor])
 
         page = await narrow.list_steps("shared", StepState.COMPLETED)
 
@@ -215,15 +216,19 @@ class TestScopeLeaks:
             payload="source text",
             read_document_keys=[documents.harbor],
         )
-        assert event.event is not None
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         recorded = await wide.record_decision(
             "source",
             "choice",
             "secret conclusion",
             "secret rationale",
-            supports=[EventSupportInput(task_name="source", seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name="source", sequence=event.event.sequence)
+            ],
         )
-        assert recorded.decision is not None
+        if recorded.decision is None:
+            pytest.fail("Expected recorded.decision to be present")
         first = await wide.reject_decision(
             recorded.decision.id, "withdrawn", request_id="reject-scope"
         )
@@ -234,7 +239,7 @@ class TestScopeLeaks:
         )
 
         assert replay.recorded is False
-        assert replay.error is DecisionWriteErrorCode.DECISION_NOT_FOUND
+        assert replay.error is WriteErrorCode.DECISION_NOT_FOUND
         assert (await narrow.get_decision(recorded.decision.id)).found is False
 
     async def test_event_replay_does_not_return_a_hidden_payload(
@@ -315,16 +320,16 @@ class TestScopeLeaks:
             lambda: delayed_query,
         )
         delayed = asyncio.create_task(
-            first.record_read_keys("shared", [documents.harbor])
+            first.record_document_reads("shared", [documents.harbor])
         )
         await asyncio.wait_for(started.wait(), timeout=60)
         monkeypatch.setattr(tasks_module, "union_task_read_keys_query", original_query)
 
-        assert await second.record_read_keys("shared", [documents.keep]) is True
+        assert await second.record_document_reads("shared", [documents.keep]) is True
         assert await delayed is True
 
         rows = await store.execute_read(
-            "MATCH (t:Task {_agrag_history_record: true, name: $name}) "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, name: $name}) "
             "RETURN t.read_document_keys AS keys",
             {"name": "shared"},
         )

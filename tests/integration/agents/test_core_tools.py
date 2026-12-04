@@ -3,9 +3,15 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from agrag.agents.tools.core import make_core_tools
 from agrag.chunking import Chunker
-from agrag.common.data_models.decision import DECISION_LABEL, EventSupportInput
+from agrag.common.data_models.decision import (
+    DECISION_LABEL,
+    DocumentSupport,
+    EventSupportInput,
+)
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.task import EventKind
@@ -73,7 +79,7 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         )
         event_page = json.loads(
             await tool_by_name["list_events"].ainvoke(
-                {"task_name": task_name, "after_seq": 0, "limit": 1}
+                {"task_name": task_name, "after_sequence": 0, "limit": 1}
             )
         )
         assert [event["payload"] for event in event_page["events"]] == [
@@ -81,15 +87,17 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         ]
         next_event_page = json.loads(
             await tool_by_name["list_events"].ainvoke(
-                {"task_name": task_name, "after_seq": 1, "limit": 1}
+                {"task_name": task_name, "after_sequence": 1, "limit": 1}
             )
         )
         assert [event["payload"] for event in next_event_page["events"]] == [
             "second durable note"
         ]
+        if event_two.event is None:
+            pytest.fail("The second write must return the event it recorded")
         event_lookup = json.loads(
             await tool_by_name["fetch_event"].ainvoke(
-                {"task_name": task_name, "seq": event_two.event.seq}
+                {"task_name": task_name, "sequence": event_two.event.sequence}
             )
         )
         assert event_lookup["event"]["payload"] == "second durable note"
@@ -163,20 +171,20 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
                 ("list_support_history", {"decision_id": decision_id}),
                 ("list_decisions_for_review", {}),
             ):
-                response = await tool_by_name[name].ainvoke(
+                limit_error = await tool_by_name[name].ainvoke(
                     {**arguments, "limit": invalid_limit}
                 )
-                assert response == "Limit must be between 1 and 50."
+                assert limit_error == "Limit must be between 1 and 50."
         fetched_decision = json.loads(
             await tool_by_name["get_decision"].ainvoke({"decision_id": decision_id})
         )
         assert fetched_decision["decision"]["conclusion"] == "Retain the harbor record."
-        history = json.loads(
+        support_history = json.loads(
             await tool_by_name["list_support_history"].ainvoke(
                 {"decision_id": decision_id, "limit": 1}
             )
         )
-        assert history["supports"][0]["evidence_id"] == evidence_id
+        assert support_history["supports"][0]["evidence_id"] == evidence_id
 
         malformed_history = await tool_by_name["list_support_history"].ainvoke(
             {"decision_id": "not-a-uuid"}
@@ -206,14 +214,19 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
                 {
                     "decision_id": decision_id,
                     "evidence_ids": [refreshed_id],
-                    "explanation": "Reviewed the revised passage.",
+                    "reason": "Reviewed the revised passage.",
                 }
             )
         )
         assert reaffirmed["recorded"] is True
         persisted = await decisions.get_decision(recorded["decision"]["id"])
+        if persisted.decision is None:
+            pytest.fail("The reaffirmed decision must remain readable")
         assert persisted.decision.review_state.value == "clear"
-        assert persisted.decision.supports[0].evidence_id == refreshed_id
+        [support] = persisted.decision.supports
+        if not isinstance(support, DocumentSupport):
+            pytest.fail("The reaffirmed decision must cite a document")
+        assert support.evidence_id == refreshed_id
 
         listed = json.loads(await tool_by_name["list_decisions"].ainvoke({}))
         assert listed["page"]["decisions"][0]["id"] == decision_id
@@ -245,17 +258,17 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
                     "decision_id": decision_id,
                     "conclusion": "Review the revised harbor record.",
                     "rationale": "Replace the old retention instruction.",
-                    "explanation": "The current passage needs a revised instruction.",
+                    "reason": "The current passage needs a revised instruction.",
                     "supports": [{"evidence_id": refreshed_id}],
                 }
             )
         )
         assert superseded["recorded"] is True
         assert superseded["decision"]["review_reason"] == "consulted_source_changed"
-        old = json.loads(
+        original_decision = json.loads(
             await tool_by_name["get_decision"].ainvoke({"decision_id": decision_id})
         )
-        assert old["decision"]["status"] == "superseded"
+        assert original_decision["decision"]["state"] == "superseded"
     finally:
         await store.execute_write(
             "MATCH (d:Decision {project_id: $project_id}) "
@@ -263,17 +276,17 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
             "DETACH DELETE child, t",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r",
+            "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
         prefix = f"evidence://{run}/"
@@ -299,13 +312,19 @@ async def test_records_decisions_the_tools_return() -> None:
         event = await history.record_event(
             task_name, EventKind.NOTE, payload="harbor record is current"
         )
+        if event.event is None:
+            pytest.fail("The harbor note was not recorded")
         seeded = await decisions.record_decision(
             task_name,
             "harbor-policy",
             "Keep the harbor record.",
             "The note supports retention.",
-            supports=[EventSupportInput(task_name=task_name, seq=event.event.seq)],
+            supports=[
+                EventSupportInput(task_name=task_name, sequence=event.event.sequence)
+            ],
         )
+        if seeded.decision is None:
+            pytest.fail("The harbor policy decision was not recorded")
         decision_id = str(seeded.decision.id)
         await store.ensure_fulltext_index(
             label=DECISION_LABEL, properties=["conclusion", "rationale"]
@@ -350,7 +369,8 @@ async def test_records_decisions_the_tools_return() -> None:
         assert resumed_state.decisions_read == [decision_id]
 
         await store.execute_write(
-            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, project_id: "
+            "$project_id, "
             "name: $task_name}) REMOVE t.read_decision_ids",
             {"project_id": project_id, "task_name": task_name},
         )
@@ -377,12 +397,12 @@ async def test_records_decisions_the_tools_return() -> None:
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT]->(e) DETACH DELETE e, t",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
         await store.close()
@@ -504,5 +524,5 @@ async def test_fetch_evidence_notes_only_the_bound_task() -> None:
 
     other_events = await history.list_events(other_task)
     bound_events = await history.list_events(bound_task)
-    assert [event.name for event in other_events.events] == []
-    assert [event.name for event in bound_events.events] == ["fetched_evidence"]
+    assert [event.tool_name for event in other_events.events] == []
+    assert [event.tool_name for event in bound_events.events] == ["fetched_evidence"]

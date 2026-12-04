@@ -82,10 +82,10 @@ class TestScoreMetric:
         result = evaluate([case], [ScoreMetric("span-hits", _exact)])
 
         metrics_data = result.test_results[0].metrics_data or []
-        data = metrics_data[0]
-        assert data.name == "span-hits"
-        assert data.score == 0.5
-        assert data.reason == "1 of 2"
+        metric = metrics_data[0]
+        assert metric.name == "span-hits"
+        assert metric.score == 0.5
+        assert metric.reason == "1 of 2"
 
 
 class TestJsonCase:

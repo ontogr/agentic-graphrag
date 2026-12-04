@@ -10,7 +10,7 @@ from typing import Any
 from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.cutover_job import (
     CUTOVER_JOB_LABEL,
-    CUTOVER_JOB_STATUS_INDEX,
+    CUTOVER_JOB_STATE_INDEX,
 )
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.vector_record import Distance
@@ -212,11 +212,11 @@ def cutover_job_document_key_constraint_query() -> str:
     )
 
 
-def cutover_job_status_index_query() -> str:
+def cutover_job_state_index_query() -> str:
     """Build an index for the incomplete CutoverJob recovery scan."""
     return (
-        f"CREATE INDEX {CUTOVER_JOB_STATUS_INDEX} IF NOT EXISTS "
-        f"FOR (job:{CUTOVER_JOB_LABEL}) ON (job.status)"
+        f"CREATE INDEX {CUTOVER_JOB_STATE_INDEX} IF NOT EXISTS "
+        f"FOR (job:{CUTOVER_JOB_LABEL}) ON (job.state)"
     )
 
 
@@ -475,14 +475,16 @@ def falkordb_constraints_query() -> str:
     return "CALL db.constraints()"
 
 
-def falkordb_range_index_query(target: str, prop: str, *, relationship: bool) -> str:
+def falkordb_range_index_query(
+    target: str, prop: str, *, is_relationship_index: bool
+) -> str:
     """Build a CREATE INDEX query for an exact-match index on one property.
 
     Args:
-        target: The node label, or the relationship type when ``relationship``
-            is true. Must be a well-formed identifier.
+        target: The node label, or relationship type for a relationship index.
+            Must be a well-formed identifier.
         prop: The property to index. Must be a well-formed identifier.
-        relationship: Whether ``target`` names a relationship type.
+        is_relationship_index: Whether to create an index on a relationship type.
 
     Returns:
         A Cypher query creating the index. The database reports
@@ -495,7 +497,7 @@ def falkordb_range_index_query(target: str, prop: str, *, relationship: bool) ->
     safe_prop = validate_identifier_syntax(prop)
     pattern = (
         f"()-[e:{safe_target}]-() ON (e.{safe_prop})"
-        if relationship
+        if is_relationship_index
         else f"(n:{safe_target}) ON (n.{safe_prop})"
     )
     return f"CREATE INDEX FOR {pattern}"
@@ -680,10 +682,11 @@ def fulltext_copy_set(alias: str, source: str, properties: Iterable[str]) -> str
     for name in sorted(properties):
         safe = validate_identifier_syntax(name)
         value = f"{source}.{safe}"
-        copy = f"{alias}.{FULLTEXT_COPY_PREFIX}{safe}"
+        copy_target = f"{alias}.{FULLTEXT_COPY_PREFIX}{safe}"
         flat = f"replace(replace(toString({value}), '\n', ' '), '\r', ' ')"
         clauses.append(
-            f"SET {copy} = CASE WHEN NOT '{safe}' IN keys({source}) THEN {copy} "
+            f"SET {copy_target} = CASE WHEN NOT '{safe}' IN keys({source}) "
+            f"THEN {copy_target} "
             f"WHEN {value} IS NULL THEN null ELSE {flat} END"
         )
     return " ".join(clauses)

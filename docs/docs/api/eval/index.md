@@ -31,9 +31,9 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**EvalJudgeSettings**](settings/EvalJudgeSettings.md) – LLM client config for the eval judge.
 - [**ExtractionGold**](extraction/ExtractionGold.md) – One gold-annotated chunk of text.
 - [**MicroScores**](extraction/MicroScores.md) – Dataset scores pooled over every item, for entities and relations.
+- [**PrecisionRecallF1**](extraction/PrecisionRecallF1.md) – Precision, recall and F1.
 - [**ScoreMetric**](adapter/ScoreMetric.md) – A DeepEval metric backed by a plain scoring function.
 - [**ScoreResult**](adapter/ScoreResult.md) – The outcome of one scoring function call.
-- [**Scores**](extraction/Scores.md) – Precision, recall and F1.
 - [**SpanCapture**](trajectory/SpanCapture.md) – Capture one agent run's spans for `read_trajectory`.
 - [**Trajectory**](trajectory/Trajectory-ref.md) – The ordered steps of one agent run.
 - [**TypeScores**](extraction/TypeScores.md) – Exact-match precision, recall, F1 and example count for one entity type.

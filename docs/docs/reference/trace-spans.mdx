@@ -79,11 +79,11 @@ Every public `Graph` call opens one root span.
 
 ## The ingestion span tree
 
-One `add` call with one chunk and the local extractor produces this tree. `load_document` appears only for `source=` input. Store and embedding spans (`agrag.graphdb.*` and `agrag.embedding.*`) nest below the step that calls them.
+One `add` call with one chunk and the local extractor produces this tree. `load_document` appears only for `sources=` input. Store and embedding spans (`agrag.graphdb.*` and `agrag.embedding.*`) nest below the step that calls them.
 
 ```text
 agrag.ingestion.add
-  agrag.ingestion.load_document           only with source=
+  agrag.ingestion.load_document           only with sources=
   agrag.ingestion.chunk_document
   agrag.extraction.extract_chunk          one per chunk (first phase)
     agrag.extraction.gliner               or agrag.extraction.baml

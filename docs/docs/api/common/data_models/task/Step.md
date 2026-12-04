@@ -16,10 +16,10 @@ A named step of a task with an explicit state.
 - [**name**](#agrag-common-data_models-task-Step-name) (<code>str</code>) – Step name, unique within the task.
 - [**kind**](#agrag-common-data_models-task-Step-kind) (<code>[StepKind](StepKind.md)</code>) – Broad category of the step.
 - [**state**](#agrag-common-data_models-task-Step-state) (<code>[StepState](StepState.md)</code>) – Current state.
-- [**result_event_seq**](#agrag-common-data_models-task-Step-result_event_seq) (<code>int | None</code>) – Sequence number of the event that holds the step's
-  result, or None.
-- [**updated_seq**](#agrag-common-data_models-task-Step-updated_seq) (<code>int</code>) – The task's event sequence number when the step was last
-  set.
+- [**result_event_sequence**](#agrag-common-data_models-task-Step-result_event_sequence) (<code>int | None</code>) – Sequence number of the event that holds the
+  step's result, or None.
+- [**updated_sequence**](#agrag-common-data_models-task-Step-updated_sequence) (<code>int</code>) – The task's event sequence number when the step was
+  last set.
 
 ## `id` \{#agrag-common-data_models-task-Step-id}
 
@@ -51,10 +51,10 @@ name: str
 result_basis: StepResultBasis = StepResultBasis.UNKNOWN
 ```
 
-## `result_event_seq` \{#agrag-common-data_models-task-Step-result_event_seq}
+## `result_event_sequence` \{#agrag-common-data_models-task-Step-result_event_sequence}
 
 ```python
-result_event_seq: int | None
+result_event_sequence: int | None
 ```
 
 ## `result_supports` \{#agrag-common-data_models-task-Step-result_supports}
@@ -75,8 +75,8 @@ state: StepState
 task_id: UUID
 ```
 
-## `updated_seq` \{#agrag-common-data_models-task-Step-updated_seq}
+## `updated_sequence` \{#agrag-common-data_models-task-Step-updated_sequence}
 
 ```python
-updated_seq: int
+updated_sequence: int
 ```

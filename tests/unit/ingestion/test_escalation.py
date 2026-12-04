@@ -45,7 +45,7 @@ def _chunk(text: str = _LONG) -> Chunk:
     """Build a chunk with the given text."""
     return Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -258,7 +258,7 @@ class TestEligibility:
             pytest.param((0.4,), _SHORT, [], id="only-a-band-span-short-chunk"),
         ],
     )
-    def test_cases(
+    def test_selects_chunks_per_eligibility_rule(
         self, scores: tuple[float | None, ...], text: str, expected: list[int]
     ) -> None:
         """Each case is eligible or not as the rule says."""
@@ -374,7 +374,7 @@ class TestBudget:
             (3, 0, 0.5, 0),
         ],
     )
-    def test_budget_limit(
+    def test_budget_caps_selected_chunks(
         self,
         total: int,
         eligible: int,
@@ -451,7 +451,7 @@ class TestPlanReport:
 class TestFormatEscalation:
     """The log lines follow the documented format."""
 
-    def test_full_example(self) -> None:
+    def test_summary_lists_all_lines_when_run_has_leftovers_and_failures(self) -> None:
         """All five lines appear when a run has left-over chunks and failures."""
         report = EscalationReport(
             mode="hybrid",
@@ -544,7 +544,7 @@ class TestAcceptEscalated:
             pytest.param((), (), True, id="both-empty"),
         ],
     )
-    def test_cases(
+    def test_escalation_decision_follows_score_rule(
         self,
         first_scores: tuple[float | None, ...],
         llm_scores: tuple[float | None, ...],

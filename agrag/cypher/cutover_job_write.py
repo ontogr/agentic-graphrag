@@ -40,14 +40,14 @@ def acquire_lease_query(*, track_holder: bool = False) -> str:
     )
     return (
         f"MERGE (job:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
-        "ON CREATE SET job.id = $job_id, job.status = 'pending', "
+        "ON CREATE SET job.id = $job_id, job.state = 'pending', "
         "job.verb = $verb, job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         f"{holder_set}"
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at "
-        "RETURN job.id AS id, job.lease_token AS lease_token, job.status AS status, "
-        f"job.lease_expires_at < timestamp() AS lease_expired{holder_return}"
+        "RETURN job.id AS id, job.lease_token AS lease_token, job.state AS state, "
+        f"job.lease_expires_at_ms < timestamp() AS lease_expired{holder_return}"
     )
 
 
@@ -67,9 +67,9 @@ def release_abandoned_leases_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token IN $lease_tokens "
-        "AND job.status IN ['pending', 'rolling_back'] "
+        "AND job.state IN ['pending', 'rolling_back'] "
         "AND coalesce(job.commit_started, false) = false "
-        "SET job.lease_expires_at = 0 "
+        "SET job.lease_expires_at_ms = 0 "
         "RETURN job.lease_token AS lease_token"
     )
 
@@ -80,8 +80,8 @@ def expire_dead_lease_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
-        "SET job.lease_expires_at = 0 "
+        "AND job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+        "SET job.lease_expires_at_ms = 0 "
         "RETURN job.id AS id"
     )
 
@@ -124,11 +124,11 @@ def steal_terminal_job_query(*, track_holder: bool = False) -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $expected_lease_token "
-        "AND job.status IN ['done', 'rolled_back'] "
-        "SET job.id = $job_id, job.status = 'pending', job.verb = $verb, "
+        "AND job.state IN ['done', 'rolled_back'] "
+        "SET job.id = $job_id, job.state = 'pending', job.verb = $verb, "
         "job.lease_token = $lease_token, "
         f"{holder_set}"
-        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at, job.commit_started = false, "
         "job.commit_docs_applied = false, job.commit_plan = null, "
@@ -163,13 +163,13 @@ def claim_job_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
-        "WHERE job.status IN ['committed', 'cleaning'] "
+        "WHERE job.state IN ['committed', 'cleaning'] "
         "AND job.lease_token = $expected_lease_token "
-        "AND job.lease_expires_at < timestamp() "
-        "SET job.status = 'cleaning', job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at, "
+        "AND job.lease_expires_at_ms < timestamp() "
+        "SET job.state = 'cleaning', job.lease_token = $lease_token, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
-        "RETURN job.status AS status"
+        "RETURN job.state AS state"
     )
 
 
@@ -191,12 +191,12 @@ def claim_pending_job_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
-        "WHERE job.status IN ['pending', 'rolling_back'] "
+        "WHERE job.state IN ['pending', 'rolling_back'] "
         "AND coalesce(job.commit_started, false) = false "
         "AND job.lease_token = $expected_lease_token "
-        "AND job.lease_expires_at < timestamp() "
-        "SET job.status = 'rolling_back', job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at, "
+        "AND job.lease_expires_at_ms < timestamp() "
+        "SET job.state = 'rolling_back', job.lease_token = $lease_token, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
         "RETURN job.id AS id"
     )
@@ -212,9 +212,9 @@ def begin_rollback_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
-        "WHERE job.lease_token = $lease_token AND job.status = 'pending' "
+        "WHERE job.lease_token = $lease_token AND job.state = 'pending' "
         "AND coalesce(job.commit_started, false) = false "
-        "SET job.status = 'rolling_back' "
+        "SET job.state = 'rolling_back' "
         "RETURN job.id AS id"
     )
 
@@ -231,20 +231,20 @@ def job_owner_live_query() -> str:
     """
     return (
         f"OPTIONAL MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
-        "RETURN coalesce(job.status IN ['pending', 'rolling_back'] "
-        "AND job.lease_expires_at >= timestamp(), false) AS live"
+        "RETURN coalesce(job.state IN ['pending', 'rolling_back'] "
+        "AND job.lease_expires_at_ms >= timestamp(), false) AS live"
     )
 
 
-def job_status_query() -> str:
-    """Read a job's status, lease token, refused matches and commit progress.
+def job_state_query() -> str:
+    """Read a job's state, lease token, refused matches and commit progress.
 
     The commit fields tell a retry whether the commit mark persisted and how
     far the commit got. A missing mark reads as false and zero.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
-        "RETURN job.status AS status, job.lease_token AS lease_token, "
+        "RETURN job.state AS state, job.lease_token AS lease_token, "
         "job.parts_closed AS parts_closed, "
         "coalesce(job.refused_matches, 0) AS refused_matches, "
         "coalesce(job.commit_started, false) AS commit_started, "
@@ -268,13 +268,13 @@ def resume_commit_fence_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status = 'pending' AND job.commit_started = true "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state = 'pending' AND job.commit_started = true "
         "RETURN job.id AS id"
     )
 
 
-def record_parts_closed_query() -> str:
+def record_docs_applied_query() -> str:
     """Mark a job's document writes applied.
 
     This is the last of the commit's document writes. Crash recovery skips the
@@ -331,8 +331,8 @@ def begin_commit_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status = 'pending' "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state = 'pending' "
         "SET job.commit_started = true, job.commit_plan = $commit_plan, "
         "job.commit_replayed = 0, "
         "job.component_seed_ids = $component_seed_ids, "
@@ -357,11 +357,11 @@ def claim_commit_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
-        "WHERE job.status = 'pending' AND job.commit_started = true "
+        "WHERE job.state = 'pending' AND job.commit_started = true "
         "AND job.lease_token = $expected_lease_token "
-        "AND job.lease_expires_at < timestamp() "
+        "AND job.lease_expires_at_ms < timestamp() "
         "SET job.lease_token = $lease_token, "
-        "job.lease_expires_at = $lease_expires_at, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         "job.lease_pid = $lease_pid, job.lease_host = $lease_host "
         "RETURN job.id AS id"
     )
@@ -392,9 +392,9 @@ def commit_job_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status = 'pending' "
-        "SET job.status = 'committed', job.commit_started = false, "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state = 'pending' "
+        "SET job.state = 'committed', job.commit_started = false, "
         "job.commit_docs_applied = false, "
         "job.commit_replayed = 0, "
         "job.component_seed_ids = $component_seed_ids, "
@@ -582,9 +582,9 @@ def start_cleaning_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status = 'committed' "
-        "SET job.status = 'cleaning' "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state = 'committed' "
+        "SET job.state = 'cleaning' "
         "RETURN job.id AS id"
     )
 
@@ -606,9 +606,9 @@ def renew_lease_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
-        "SET job.lease_expires_at = $lease_expires_at "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+        "SET job.lease_expires_at_ms = $lease_expires_at "
         "RETURN job.id AS id"
     )
 
@@ -627,9 +627,9 @@ def finish_cleaning_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
         "WHERE job.lease_token = $lease_token "
-        "AND job.lease_expires_at >= timestamp() "
-        "AND job.status = 'cleaning' "
-        "SET job.status = 'done', job.commit_plan = null "
+        "AND job.lease_expires_at_ms >= timestamp() "
+        "AND job.state = 'cleaning' "
+        "SET job.state = 'done', job.commit_plan = null "
         "RETURN job.id AS id"
     )
 
@@ -649,7 +649,7 @@ def lock_rolling_back_job_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         f"{job_lock_clause()}"
-        "WHERE job.lease_token = $lease_token AND job.status = 'rolling_back' "
+        "WHERE job.lease_token = $lease_token AND job.state = 'rolling_back' "
         "RETURN job.id AS id"
     )
 
@@ -668,7 +668,7 @@ def rollback_job_query() -> str:
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
-        "WHERE job.lease_token = $lease_token AND job.status = 'rolling_back' "
+        "WHERE job.lease_token = $lease_token AND job.state = 'rolling_back' "
         "DETACH DELETE job "
         "RETURN $job_id AS id"
     )

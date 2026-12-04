@@ -165,8 +165,14 @@ def test_ensure_collection_accepts_a_concurrent_create(
             await store.ensure_collection(
                 VectorKind.ENTITY, dimensions=3, distance=Distance.COSINE
             )
-            info = await store.collection_info(VectorKind.ENTITY, exact_count=False)
-            return None if info is None else (info.dimensions, info.distance)
+            collection_details = await store.collection_info(
+                VectorKind.ENTITY, exact_count=False
+            )
+            return (
+                None
+                if collection_details is None
+                else (collection_details.dimensions, collection_details.distance)
+            )
         finally:
             await store.close()
 

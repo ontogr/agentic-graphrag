@@ -57,7 +57,8 @@ class PendingWorkItem(BaseModel):
     """One pending item and the input a client needs to complete it.
 
     Attributes:
-        item_id: Opaque id the client echoes in its result.
+        item_id: Opaque work item key the client echoes in its result. It is
+            not a chunk or candidate id.
         content_version: Hash of the inputs the item was built from. A result
             is stale when the graph no longer reports this version.
         input: The untrusted source text and context for the item.

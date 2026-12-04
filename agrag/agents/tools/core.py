@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
+from langchain_core.tools import BaseTool, tool
+
 from agrag.agents.middleware import RunState, record_event_or_flag
 from agrag.agents.tracing import tool_span_context
 from agrag.common.data_models.decision import (
@@ -149,10 +151,8 @@ def make_core_tools(  # noqa: PLR0915
     reranker: Reranker | None = None,
     timeout: float | None = None,
     vector_store: VectorStore | None = None,
-) -> tuple[list[Any], RunState]:
+) -> tuple[list[BaseTool], RunState]:
     """Bind evidence, history, and decision tools to one trusted task scope."""
-    from langchain_core.tools import tool  # noqa: PLC0415
-
     bound_task_name = task_name
     run_state = RunState(
         max_tool_calls=max_tool_calls,
@@ -160,7 +160,7 @@ def make_core_tools(  # noqa: PLR0915
         fetches={item.evidence_id: item for item in fetched_outcomes},
     )
     consulted_fetches = {
-        (item.evidence_id, item.observed_activation_seq): item
+        (item.evidence_id, item.observed_activation_sequence): item
         for item in fetched_outcomes
         if item.text is not None
     }
@@ -223,7 +223,7 @@ def make_core_tools(  # noqa: PLR0915
                 run_state.fetches[outcome.evidence_id] = outcome
                 if outcome.text is not None:
                     consulted_fetches[
-                        (outcome.evidence_id, outcome.observed_activation_seq)
+                        (outcome.evidence_id, outcome.observed_activation_sequence)
                     ] = outcome
                 if outcome.status is FetchStatus.OK:
                     run_state.fetched_ids.append(outcome.evidence_id)
@@ -245,7 +245,7 @@ def make_core_tools(  # noqa: PLR0915
                     bound_task_name,
                     run_state,
                     EventKind.NOTE,
-                    name="fetched_evidence",
+                    tool_name="fetched_evidence",
                     payload=json.dumps(valid_ids),
                 )
             return result.model_dump_json()
@@ -441,7 +441,7 @@ def make_core_tools(  # noqa: PLR0915
         A completed step requires result text that fits the event payload limit.
         Later runs reuse that result instead of repeating the completed work.
         """
-        result_seq = None
+        result_event_sequence = None
         if state is StepState.COMPLETED:
             if not result:
                 return "A completed step needs its result text."
@@ -450,7 +450,7 @@ def make_core_tools(  # noqa: PLR0915
                 task_name,
                 run_state,
                 EventKind.NOTE,
-                name=f"step:{name}",
+                tool_name=f"step:{name}",
                 payload=result,
             )
             if event is None:
@@ -459,14 +459,14 @@ def make_core_tools(  # noqa: PLR0915
                 )
             if event.truncated:
                 raise RuntimeError("Step result was truncated; step is unresolved.")
-            result_seq = event.seq
+            result_event_sequence = event.sequence
         try:
             outcome = await history.set_step(
                 task_name,
                 name,
                 state,
                 kind=kind,
-                result_event_seq=result_seq,
+                result_event_sequence=result_event_sequence,
                 result_basis=result_basis,
                 supports=supports or [],
                 fetched_evidence=list(run_state.fetches.values()),
@@ -520,7 +520,7 @@ def make_core_tools(  # noqa: PLR0915
         decision_id: str,
         conclusion: str,
         rationale: str,
-        explanation: str,
+        reason: str,
         supports: list[SupportInput],
         assumptions: list[str] | None = None,
         open_questions: list[str] | None = None,
@@ -535,7 +535,7 @@ def make_core_tools(  # noqa: PLR0915
             old_id,
             conclusion,
             rationale,
-            explanation=explanation,
+            reason=reason,
             supports=supports,
             fetched_evidence=fetched,
             consulted=list(consulted_fetches.values()),
@@ -583,31 +583,35 @@ def make_core_tools(  # noqa: PLR0915
         return json.dumps(usable)
 
     @tool
-    async def fetch_event(task_name: str, seq: int) -> str:
+    async def fetch_event(task_name: str, sequence: int) -> str:
         """Read one event by its task name and sequence number."""
-        lookup = await history.fetch_event(task_name, seq)
+        lookup = await history.fetch_event(task_name, sequence)
         if lookup.event is not None:
             await _note_source_reads(
                 run_state,
                 history,
                 bound_task_name,
-                [EventSupportInput(task_name=task_name, seq=seq)],
+                [EventSupportInput(task_name=task_name, sequence=sequence)],
             )
         return lookup.model_dump_json()
 
     @tool
-    async def list_events(task_name: str, after_seq: int = 0, limit: int = 50) -> str:
+    async def list_events(
+        task_name: str, after_sequence: int | None = None, limit: int = 50
+    ) -> str:
         """Read one bounded page of task events."""
         if not 1 <= limit <= 50:
             return "Limit must be between 1 and 50."
-        page = await history.list_events(task_name, after_seq=after_seq, limit=limit)
+        page = await history.list_events(
+            task_name, after_sequence=after_sequence, limit=limit
+        )
         # One event stands for its task, whose document list covers them all.
         await _note_source_reads(
             run_state,
             history,
             bound_task_name,
             [
-                EventSupportInput(task_name=task_name, seq=event.seq)
+                EventSupportInput(task_name=task_name, sequence=event.sequence)
                 for event in page.events[:1]
             ],
         )
@@ -647,7 +651,7 @@ def make_core_tools(  # noqa: PLR0915
 
     @tool
     async def list_support_history(
-        decision_id: str, after_ordinal: int = -1, limit: int = 20
+        decision_id: str, after_ordinal: int | None = None, limit: int = 20
     ) -> str:
         """Read one bounded page of a decision's original and refreshed supports."""
         if not 1 <= limit <= 50:
@@ -703,7 +707,7 @@ def make_core_tools(  # noqa: PLR0915
     async def reaffirm_decision(
         decision_id: str,
         evidence_ids: list[str],
-        explanation: str = "Reaffirmed after current evidence review.",
+        reason: str = "Reaffirmed after current evidence review.",
     ) -> str:
         """Reaffirm a reviewed decision using current fetched documents."""
         try:
@@ -720,7 +724,7 @@ def make_core_tools(  # noqa: PLR0915
             parsed_id,
             supports,
             fetched_evidence=fetched,
-            explanation=explanation,
+            reason=reason,
         )
         if not outcome.recorded:
             message = _refusal_message(outcome.error.value if outcome.error else None)

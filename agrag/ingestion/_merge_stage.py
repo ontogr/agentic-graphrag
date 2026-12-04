@@ -78,7 +78,7 @@ async def merge_stage(
     entities: list[ExtractedEntity],
     relations: list[ExtractedRelation],
     batch: BatchResolution,
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
     rebuilt_components: list[MatchComponent] | None,
@@ -94,7 +94,7 @@ async def merge_stage(
         entities: The mentions extracted from this batch's chunks.
         relations: The relations extracted from this batch's chunks.
         batch: The resolver output for the same mentions.
-        ctx: The store the merged entities are written to, the embedder, the
+        stage_context: The store the merged entities are written to, the embedder, the
             error policy, the job and the tracer.
         graph_schema: The schema the merge and rebuild work against.
         rebuilt_components: When set, each rebuilt component is appended with
@@ -114,7 +114,9 @@ async def merge_stage(
         ResolvedEntityWriteError: A job's matches were written but its resolved
             entity was not. Raised under every error policy.
     """
-    pending_job_id = str(ctx.job_id) if ctx.job_id is not None else None
+    pending_job_id = (
+        str(stage_context.job_id) if stage_context.job_id is not None else None
+    )
     merge_failures: list[StageFailure] = list(batch.failures)
     (
         survivors,
@@ -127,7 +129,7 @@ async def merge_stage(
         entities,
         batch,
         merge_failures,
-        ctx,
+        stage_context,
         graph_schema=graph_schema,
         llm_enabled=llm_enabled,
     )
@@ -136,7 +138,7 @@ async def merge_stage(
         survivors,
         mention_to_entity,
         merge_failures,
-        ctx,
+        stage_context,
         graph_schema=graph_schema,
         pending_job_id=pending_job_id,
         rebuilt_components=rebuilt_components,
@@ -144,23 +146,23 @@ async def merge_stage(
     )
     if not llm_enabled:
         await store_unverified_matches(
-            ctx.graph_store,
+            stage_context.graph_store,
             pairs_from_resolution(batch, mention_to_entity),
             pending_job_id=pending_job_id,
         )
     relation_records, relations_dropped = await _domain_relation_records(
         relations,
         mention_to_entity,
-        graph_store=ctx.graph_store,
+        graph_store=stage_context.graph_store,
         pending_job_id=pending_job_id,
-        error_policy=ctx.error_policy,
+        error_policy=stage_context.error_policy,
         failures=merge_failures,
     )
     mentioned_in_records = await _mentioned_in_records(
         entities,
         mention_to_entity,
-        graph_store=ctx.graph_store,
-        error_policy=ctx.error_policy,
+        graph_store=stage_context.graph_store,
+        error_policy=stage_context.error_policy,
         failures=merge_failures,
     )
     merge_failures_capped = cap_failures(merge_failures)
@@ -189,7 +191,7 @@ async def _merge_mention_groups(
     entities: list[ExtractedEntity],
     batch: BatchResolution,
     merge_failures: list[StageFailure],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
     llm_enabled: bool = True,
@@ -205,8 +207,10 @@ async def _merge_mention_groups(
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
     """
-    pending_job_id = str(ctx.job_id) if ctx.job_id is not None else None
-    resolved_tracer = ctx.tracer
+    pending_job_id = (
+        str(stage_context.job_id) if stage_context.job_id is not None else None
+    )
+    resolved_tracer = stage_context.tracer
     survivors: dict[UUID, Entity] = {}
     mention_to_entity: dict[int, UUID] = {}
     created_entity_ids: list[UUID] = []
@@ -228,23 +232,23 @@ async def _merge_mention_groups(
         ) as span:
             existing_for_group: list[Entity] = []
             seen_ids: set[UUID] = set()
-            for idx in group_indices:
-                ent = batch.exact_matches.get(idx)
-                if ent is not None and ent.id not in seen_ids:
-                    seen_ids.add(ent.id)
-                    existing_for_group.append(ent)
+            for mention_index in group_indices:
+                existing_entity = batch.exact_matches.get(mention_index)
+                if existing_entity is not None and existing_entity.id not in seen_ids:
+                    seen_ids.add(existing_entity.id)
+                    existing_for_group.append(existing_entity)
 
             try:
-                plan, desc_failures = await compute_merge(
+                plan, description_failures = await compute_merge(
                     existing_entities=existing_for_group,
                     mentions=group_mentions,
                     schema=graph_schema,
-                    job_id=ctx.job_id,
-                    tracer=ctx.tracer,
+                    job_id=stage_context.job_id,
+                    tracer=stage_context.tracer,
                     llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
-                if ctx.error_policy is ErrorPolicy.RAISE:
+                if stage_context.error_policy is ErrorPolicy.RAISE:
                     raise
                 trace_id, span_id = record_stage_failure(exc)
                 merge_failures.append(
@@ -258,20 +262,20 @@ async def _merge_mention_groups(
                 )
                 continue
 
-            if desc_failures:
-                merge_failures.extend(desc_failures)
+            if description_failures:
+                merge_failures.extend(description_failures)
             try:
                 await apply_merge(
                     plan,
-                    graph_store=ctx.graph_store,
+                    graph_store=stage_context.graph_store,
                     schema=graph_schema,
                     pending_job_id=pending_job_id,
-                    deferred=ctx.deferred,
+                    deferred=stage_context.deferred,
                 )
             except Exception as exc:  # noqa: BLE001
                 # The document's whole job is retried on a name conflict, so it
                 # must fail the job under every policy instead of being skipped.
-                if ctx.error_policy is ErrorPolicy.RAISE or isinstance(
+                if stage_context.error_policy is ErrorPolicy.RAISE or isinstance(
                     exc, (*_JOB_LEVEL_ERRORS, GraphStoreAliasConflictError)
                 ):
                     raise
@@ -295,8 +299,8 @@ async def _merge_mention_groups(
                 nodes_updated += 1
             span.set_attribute("agrag.conflicts_resolved", len(plan.conflicts))
             survivors[plan.survivor.id] = plan.survivor
-            for idx in group_indices:
-                mention_to_entity[idx] = plan.survivor.id
+            for mention_index in group_indices:
+                mention_to_entity[mention_index] = plan.survivor.id
     return (
         survivors,
         mention_to_entity,
@@ -312,7 +316,7 @@ async def _rebuild_components(
     survivors: dict[UUID, Entity],
     mention_to_entity: dict[int, UUID],
     merge_failures: list[StageFailure],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
     pending_job_id: str | None,
@@ -332,7 +336,7 @@ async def _rebuild_components(
     """
     if batch.result is None:
         return [], 0
-    resolved_tracer = ctx.tracer
+    resolved_tracer = stage_context.tracer
     resolved_vector_failures: list[StageFailure] = []
     refused_matches = 0
     mention_to_entity.update(batch.persisted_ids)
@@ -344,7 +348,7 @@ async def _rebuild_components(
     components = decisions_by_component(batch.result.matches, mention_to_entity)
     if model_blocks and not components:
         await write_model_blocks(
-            ctx.graph_store, model_blocks, pending_job_id=pending_job_id
+            stage_context.graph_store, model_blocks, pending_job_id=pending_job_id
         )
     for decisions in components:
         member_ids = {decision.entity_a_id for decision in decisions} | {
@@ -361,17 +365,17 @@ async def _rebuild_components(
             try:
                 rebuild = await write_matches_and_rebuild(
                     decisions,
-                    graph_store=ctx.graph_store,
+                    graph_store=stage_context.graph_store,
                     schema=graph_schema,
                     members=members,
                     pending_job_id=pending_job_id,
-                    deferred=ctx.deferred,
-                    tracer=ctx.tracer,
+                    deferred=stage_context.deferred,
+                    tracer=stage_context.tracer,
                     model_blocks=model_blocks,
                     llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
-                if ctx.error_policy is ErrorPolicy.RAISE or isinstance(
+                if stage_context.error_policy is ErrorPolicy.RAISE or isinstance(
                     exc, _JOB_LEVEL_ERRORS
                 ):
                     raise
@@ -394,12 +398,12 @@ async def _rebuild_components(
             resolved_vector_failures.extend(
                 await embed_resolved_entities(
                     rebuild.resolved_entities,
-                    embedder=ctx.embedder,
-                    graph_store=ctx.graph_store,
-                    error_policy=ctx.error_policy,
-                    pending_job_id=ctx.job_id,
-                    deferred=ctx.deferred,
-                    vector_sync=ctx.vector_sync,
+                    embedder=stage_context.embedder,
+                    graph_store=stage_context.graph_store,
+                    error_policy=stage_context.error_policy,
+                    pending_job_id=stage_context.job_id,
+                    deferred=stage_context.deferred,
+                    vector_sync=stage_context.vector_sync,
                 )
             )
             refused_matches += len(rebuild.refused_decisions)
@@ -443,9 +447,9 @@ async def _domain_relation_records(
             self_loops[rel.label] += 1
             continue
         key = (src_id, tgt_id, rel.label)
-        lst = triple_to_chunk_ids.setdefault(key, [])
-        if rel.chunk_id not in lst:
-            lst.append(rel.chunk_id)
+        chunk_id_list = triple_to_chunk_ids.setdefault(key, [])
+        if rel.chunk_id not in chunk_id_list:
+            chunk_id_list.append(rel.chunk_id)
         if rel.confidence is not None:
             prior = triple_confidence.get(key)
             triple_confidence[key] = (
@@ -453,7 +457,7 @@ async def _domain_relation_records(
             )
         triple_extractors.setdefault(key, set()).update(rel.extractors)
 
-    existing_rel_map = await _global_relation_lookup(
+    existing_relations = await _global_relation_lookup(
         list(triple_to_chunk_ids.keys()),
         graph_store=graph_store,
         job_id=pending_job_id,
@@ -463,10 +467,10 @@ async def _domain_relation_records(
 
     relation_records: list[RelationRecord] = []
     for (src_id, tgt_id, rel_type), chunk_ids in triple_to_chunk_ids.items():
-        existing = existing_rel_map.get((src_id, tgt_id, rel_type))
+        existing = existing_relations.get((src_id, tgt_id, rel_type))
         if existing is not None:
-            existing_id, existing_scids = existing
-            union_ids = list(dict.fromkeys([*existing_scids, *chunk_ids]))
+            existing_id, existing_source_chunk_ids = existing
+            union_ids = list(dict.fromkeys([*existing_source_chunk_ids, *chunk_ids]))
             rel_id = existing_id
             canonical_id = None
         else:
@@ -486,7 +490,7 @@ async def _domain_relation_records(
             properties["confidence"] = confidence
         if extractors := sorted(triple_extractors.get(key, ())):
             properties["extractors"] = extractors
-        relation_obj = Relation(
+        relation = Relation(
             id=rel_id,
             type=rel_type,
             source_id=src_id,
@@ -494,7 +498,7 @@ async def _domain_relation_records(
             properties=properties,
             source_chunk_ids=union_ids,
         )
-        record = relation_obj.to_relation_record()
+        record = relation.to_relation_record()
         if canonical_id is not None and pending_job_id is not None:
             record.properties["_canonical_id"] = str(canonical_id)
         relation_records.append(record)
@@ -528,10 +532,10 @@ async def _mentioned_in_records(
     # persisted-candidate indices (>= len(entities)) carry no chunk evidence
     # from this call: their chunks were never written.
     mentioned_pairs: set[tuple[UUID, UUID]] = set()
-    for idx, entity_id in mention_to_entity.items():
-        if idx >= len(entities):
+    for mention_index, entity_id in mention_to_entity.items():
+        if mention_index >= len(entities):
             continue
-        mentioned_pairs.add((entities[idx].chunk_id, entity_id))
+        mentioned_pairs.add((entities[mention_index].chunk_id, entity_id))
 
     # Look up by endpoint rather than trusting mentioned_in_id() alone,
     # so an edge whose stored id differs from the recomputed one is
@@ -595,29 +599,31 @@ async def _global_relation_lookup(
     if not triples:
         return {}
     by_type: dict[str, list[tuple[UUID, UUID]]] = defaultdict(list)
-    for src, tgt, typ in triples:
-        by_type[typ].append((src, tgt))
+    for src, tgt, triple_type in triples:
+        by_type[triple_type].append((src, tgt))
 
-    result: dict[tuple[UUID, UUID, str], tuple[UUID, list[UUID]]] = {}
+    existing_by_triple: dict[tuple[UUID, UUID, str], tuple[UUID, list[UUID]]] = {}
     for rel_type, pairs in by_type.items():
         unique_pairs = list(dict.fromkeys(pairs))
-        params = [{"source_id": str(s), "target_id": str(t)} for s, t in unique_pairs]
+        pair_params = [
+            {"source_id": str(s), "target_id": str(t)} for s, t in unique_pairs
+        ]
         query = fetch_relations_between_query(
             rel_type, job_id="job_id" if job_id is not None else None
         )
-        read_params: dict[str, object] = {"pairs": params}
+        read_params: dict[str, object] = {"pairs": pair_params}
         if job_id is not None:
             read_params["job_id"] = str(job_id)
         try:
             rows = await graph_store.execute_read(query, read_params)
-            type_result: dict[tuple[UUID, UUID, str], tuple[UUID, list[UUID]]] = {}
+            type_relations: dict[tuple[UUID, UUID, str], tuple[UUID, list[UUID]]] = {}
             for row in rows:
                 src = UUID(str(row["source_id"]))
                 tgt = UUID(str(row["target_id"]))
                 rel_id = UUID(str(row["id"]))
-                raw_scids = row.get("source_chunk_ids") or []
-                scids = [UUID(str(x)) for x in raw_scids]
-                type_result[(src, tgt, rel_type)] = (rel_id, scids)
+                raw_source_chunk_ids = row.get("source_chunk_ids") or []
+                source_chunk_ids = [UUID(str(x)) for x in raw_source_chunk_ids]
+                type_relations[(src, tgt, rel_type)] = (rel_id, source_chunk_ids)
         except Exception as exc:  # noqa: BLE001
             if error_policy is ErrorPolicy.RAISE:
                 raise
@@ -632,5 +638,5 @@ async def _global_relation_lookup(
                 )
             )
             continue
-        result.update(type_result)
-    return result
+        existing_by_triple.update(type_relations)
+    return existing_by_triple

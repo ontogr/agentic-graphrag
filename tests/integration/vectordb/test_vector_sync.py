@@ -359,7 +359,7 @@ class TestVectorSync:
                 deferred=DeferredWrites(),
             )
             await graph_store.execute_write(
-                "MATCH (job:CutoverJob {id: $id}) SET job.status = 'rolling_back'",
+                "MATCH (job:CutoverJob {id: $id}) SET job.state = 'rolling_back'",
                 {"id": str(job_id)},
             )
 

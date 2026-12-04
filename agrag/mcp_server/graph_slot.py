@@ -72,7 +72,7 @@ class GraphSlot:
         *,
         replace_schema: bool = False,
         expected_fingerprint: str | None = None,
-        expect_absent: bool = False,
+        require_no_stored_schema: bool = False,
     ) -> None:
         """Provision the graph under a schema and keep it for later writes.
 
@@ -83,13 +83,13 @@ class GraphSlot:
             expected_fingerprint: Fingerprint the stored schema must still have
                 when the publication commits. None checks the publication against
                 the schema the open observes.
-            expect_absent: Publish only while the graph holds no schema.
+            require_no_stored_schema: Publish only while the graph holds no schema.
 
         Raises:
             SchemaChangeError: The change removes or tightens the stored schema
                 and replace_schema is false.
             StaleSchemaError: The stored schema is not the expected one, or
-                expect_absent is true and a schema is stored.
+                require_no_stored_schema is true and a schema is stored.
         """
         if self._before_write is not None:
             self._before_write()
@@ -97,8 +97,8 @@ class GraphSlot:
             self._graph = await self._open(
                 schema,
                 replace_schema=replace_schema,
-                expect_fingerprint=expected_fingerprint,
-                expect_absent=expect_absent,
+                expected_fingerprint=expected_fingerprint,
+                require_no_stored_schema=require_no_stored_schema,
             )
             stored = await read_stored_schema(self._store)
             self._fingerprint = (
@@ -122,7 +122,7 @@ class GraphSlot:
             StaleSchemaError: Another writer published a schema after the check.
         """
         if await read_stored_schema(self._store) is None:
-            await self.install(default, expect_absent=True)
+            await self.install(default, require_no_stored_schema=True)
         return await require_stored_schema(self._store)
 
     async def write(self, action: Callable[[Graph], Awaitable[_ResultT]]) -> _ResultT:
@@ -200,8 +200,8 @@ class GraphSlot:
         schema: GraphSchema,
         *,
         replace_schema: bool = False,
-        expect_fingerprint: str | None = None,
-        expect_absent: bool = False,
+        expected_fingerprint: str | None = None,
+        require_no_stored_schema: bool = False,
     ) -> Graph:
         """Open the graph, which provisions and publishes the schema.
 
@@ -218,7 +218,7 @@ class GraphSlot:
                 extraction_settings=ExtractionSettings(client_work=True),
                 max_llm_pairs=0,
                 replace_schema=replace_schema,
-                expect_fingerprint=expect_fingerprint,
-                expect_absent=expect_absent,
+                expected_fingerprint=expected_fingerprint,
+                require_no_stored_schema=require_no_stored_schema,
                 close_stores_on_error=False,
             )

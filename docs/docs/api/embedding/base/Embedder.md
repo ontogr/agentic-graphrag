@@ -18,7 +18,7 @@ A component that turns text into dense embedding vectors.
 **Attributes:**
 
 - [**distance**](#agrag-embedding-base-Embedder-distance) (<code>[Distance](../../common/data_models/vector_record/Distance.md)</code>) – Return the distance metric for vector indexes created for this embedder.
-- [**model**](#agrag-embedding-base-Embedder-model) (<code>str</code>) –
+- [**model**](#agrag-embedding-base-Embedder-model) (<code>str</code>) – Return the configured model name.
 
 ## `dimensions` \{#agrag-embedding-base-Embedder-dimensions}
 
@@ -81,3 +81,5 @@ Embed a single text.
 ```python
 model: str
 ```
+
+Return the configured model name.

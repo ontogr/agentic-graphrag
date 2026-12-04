@@ -44,7 +44,9 @@ class _Node:
 
     def all_lines(self) -> list[str]:
         """Return this node's lines followed by those of every descendant."""
-        return self.lines + [x for c in self.children for x in c.all_lines()]
+        return self.lines + [
+            line for child in self.children for line in child.all_lines()
+        ]
 
 
 def _demote(lines: list[str], by: int) -> str:
@@ -67,9 +69,9 @@ def _emit(
 ) -> None:
     """Write the pages of ``node`` and its descendants into ``out``."""
     taken = {node.name.rsplit(".", 1)[-1].lower()} | {
-        c.name.rsplit(".", 1)[-1].lower()
-        for c in node.children
-        if anchor_id(c.name) in modules
+        child.name.rsplit(".", 1)[-1].lower()
+        for child in node.children
+        if anchor_id(child.name) in modules
     }
     for child in node.children:
         short = child.name.rsplit(".", 1)[-1]

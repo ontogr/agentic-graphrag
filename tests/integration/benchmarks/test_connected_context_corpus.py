@@ -61,7 +61,7 @@ def _v1_spans(manifest: dict) -> list[dict]:
 
 def _case(manifest: dict, case_id: str) -> dict:
     """Return the case with the given id."""
-    case = next((c for c in manifest["cases"] if c["id"] == case_id), None)
+    case = next((item for item in manifest["cases"] if item["id"] == case_id), None)
     assert case is not None, case_id
     return case
 
@@ -100,7 +100,9 @@ class TestCorpusText:
         """The pinned file reads back to the stored hash, unchanged by normalization."""
         path = _download(LEGAL_REPO, f"corpus/{uri}", LEGAL_REVISION)
         text = path.read_text(encoding="utf-8")
-        document = next((d for d in manifest["documents"] if d["uri"] == uri), None)
+        document = next(
+            (item for item in manifest["documents"] if item["uri"] == uri), None
+        )
         assert document is not None
 
         assert _sha(text) == document["content_sha256"]

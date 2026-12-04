@@ -13,8 +13,8 @@ A deduplicated group of candidate nodes in one review state.
 
 - [**key**](#agrag-common-data_models-candidate_review-CandidateGroup-key) (<code>str</code>) – Stable key shared by the grouped candidate nodes.
 - [**state**](#agrag-common-data_models-candidate_review-CandidateGroup-state) (<code>[CandidateState](../candidate/CandidateState.md)</code>) – Current review state.
-- [**count**](#agrag-common-data_models-candidate_review-CandidateGroup-count) (<code>int</code>) – Total sightings represented by the group.
-- [**ids**](#agrag-common-data_models-candidate_review-CandidateGroup-ids) (<code>list\[UUID\]</code>) – Candidate node identifiers in the group.
+- [**sighting_count**](#agrag-common-data_models-candidate_review-CandidateGroup-sighting_count) (<code>int</code>) – Total sightings represented by the group.
+- [**candidate_ids**](#agrag-common-data_models-candidate_review-CandidateGroup-candidate_ids) (<code>list\[UUID\]</code>) – Candidate node identifiers in the group.
 - [**candidate**](#agrag-common-data_models-candidate_review-CandidateGroup-candidate) (<code>[CandidateRecord](../candidate/CandidateRecord.md)</code>) – Representative candidate record.
 - [**chunk_ids**](#agrag-common-data_models-candidate_review-CandidateGroup-chunk_ids) (<code>list\[UUID\]</code>) – Source chunk identifiers, when available.
 - [**document_count**](#agrag-common-data_models-candidate_review-CandidateGroup-document_count) (<code>int</code>) – Number of documents represented by the group.
@@ -29,16 +29,16 @@ A deduplicated group of candidate nodes in one review state.
 candidate: CandidateRecord
 ```
 
+## `candidate_ids` \{#agrag-common-data_models-candidate_review-CandidateGroup-candidate_ids}
+
+```python
+candidate_ids: list[UUID]
+```
+
 ## `chunk_ids` \{#agrag-common-data_models-candidate_review-CandidateGroup-chunk_ids}
 
 ```python
 chunk_ids: list[UUID] = Field(default_factory=list)
-```
-
-## `count` \{#agrag-common-data_models-candidate_review-CandidateGroup-count}
-
-```python
-count: int
 ```
 
 ## `document_count` \{#agrag-common-data_models-candidate_review-CandidateGroup-document_count}
@@ -61,7 +61,8 @@ the representative record.
 
 **Parameters:**
 
-- **row** (<code>Mapping\[str, Any\]</code>) – Flat graph result row with a key, state, count, and ids.
+- **row** (<code>Mapping\[str, Any\]</code>) – Flat graph result row with a key, state, sighting_count, and
+  candidate_ids.
 
 **Returns:**
 
@@ -72,16 +73,16 @@ the representative record.
 - <code>KeyError</code> – If a required result field is missing.
 - <code>ValueError</code> – If an identifier or candidate field is invalid.
 
-## `ids` \{#agrag-common-data_models-candidate_review-CandidateGroup-ids}
-
-```python
-ids: list[UUID]
-```
-
 ## `key` \{#agrag-common-data_models-candidate_review-CandidateGroup-key}
 
 ```python
 key: str
+```
+
+## `sighting_count` \{#agrag-common-data_models-candidate_review-CandidateGroup-sighting_count}
+
+```python
+sighting_count: int
 ```
 
 ## `state` \{#agrag-common-data_models-candidate_review-CandidateGroup-state}

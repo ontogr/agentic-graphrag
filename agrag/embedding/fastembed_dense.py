@@ -91,7 +91,7 @@ class FastEmbedEmbedder(Embedder):
         Returns:
             The model name from the embedder settings.
         """
-        return self._settings.model
+        return self._settings.model_name
 
     async def dimensions(self) -> int:
         """Return the dimension the loaded model produces.
@@ -116,14 +116,14 @@ class FastEmbedEmbedder(Embedder):
         # embeds should not pay for it.
         from fastembed import TextEmbedding  # noqa: PLC0415
 
-        if self._settings.model == GRANITE_MODEL:
+        if self._settings.model_name == GRANITE_MODEL:
             _register_granite(TextEmbedding)
             snapshot = embedding_model_snapshot(self._settings)
             return TextEmbedding(
                 model_name=_GRANITE_FP16, specific_model_path=str(snapshot)
             )
         return TextEmbedding(
-            model_name=self._settings.model, cache_dir=self._settings.cache_folder
+            model_name=self._settings.model_name, cache_dir=self._settings.cache_folder
         )
 
     async def _ensure_model_async(self) -> Any:

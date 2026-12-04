@@ -61,7 +61,7 @@ counts.
 ## `load` \{#agrag-loaders-docling-loader-DoclingLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield one prose Document parsed by docling.
@@ -70,14 +70,14 @@ Yield one prose Document parsed by docling.
 
 - **source** (<code>[SourceRef](../../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
-- **opts** (<code>[ReadOptions](../../types/ReadOptions.md)</code>) – The read options.
+- **read_options** (<code>[ReadOptions](../../types/ReadOptions.md)</code>) – The read options.
 - **start_at** (<code>int</code>) – Ignored by prose loaders.
 
 **Yields:**
 
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – One Document. When `opts.store_text` is on, its text is the docling
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – Markdown export and its sections hold the content; with the flag off
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – both are empty. Its title is the first heading, or the file name when
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – One Document. When `read_options.store_text` is on, its text is the
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – docling Markdown export and its sections hold the content; with the flag
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – off both are empty. Its title is the first heading, or the file name when
 - <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – the source has no heading.
 
 **Raises:**
@@ -94,7 +94,7 @@ Yield one prose Document parsed by docling.
 - <code>[DocumentConversionError](../../errors/DocumentConversionError.md)</code> – Docling or its export failed on the source,
   for any other reason. Walker policies such as SKIP and QUARANTINE
   catch this error.
-- <code>ValueError</code> – `opts.max_document_bytes` is not a positive integer.
+- <code>ValueError</code> – `read_options.max_document_bytes` is not a positive integer.
 
 ## `mime_types` \{#agrag-loaders-docling-loader-DoclingLoader-mime_types}
 

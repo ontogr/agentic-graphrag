@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from urllib.parse import urlparse
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 _METRICS = {Distance.COSINE: "cosine", Distance.EUCLID: "l2-squared"}
 _COLLECTION_LOCKS: _LoopLockRegistry = WeakKeyDictionary()
 _DESCRIPTION_PREFIX = "agrag-vector-v1:"
-_logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class WeaviateSettings(BaseSettings):
@@ -567,7 +567,7 @@ class WeaviateVectorStore(VectorStore):
                 try:
                     await client.close()
                 except Exception:
-                    _logger.warning("Weaviate cleanup after failed connection failed")
+                    _LOGGER.warning("Weaviate cleanup after failed connection failed")
                 raise
             self._client = client
             return client
@@ -589,7 +589,7 @@ class WeaviateVectorStore(VectorStore):
     @asynccontextmanager
     async def _operation(
         self, operation: str, kind: VectorKind | None = None
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None]:
         """Translate SDK failures without exposing server responses or credentials."""
         from weaviate.exceptions import WeaviateBaseError  # noqa: PLC0415
 

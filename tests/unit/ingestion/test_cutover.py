@@ -29,9 +29,9 @@ from agrag.cypher.cutover_job_write import (
     commit_job_query,
     delete_pending_nodes_query,
     finish_cleaning_query,
-    job_status_query,
+    job_state_query,
     lock_rolling_back_job_query,
-    record_parts_closed_query,
+    record_docs_applied_query,
     record_replay_progress_query,
     renew_lease_query,
     rollback_job_query,
@@ -104,8 +104,8 @@ class _FakeCutoverStore:
             renew_lease_query(): self._renew,
             begin_rollback_query(): self._begin_rollback,
             claim_pending_job_query(): self._claim_pending_rollback,
-            job_status_query(): self._job_status,
-            record_parts_closed_query(): lambda p: [],
+            job_state_query(): self._job_state,
+            record_docs_applied_query(): lambda p: [],
             record_replay_progress_query(): lambda p: [],
             lock_rolling_back_job_query(): self._lock_rolling_back,
             rollback_job_query(): self._rollback,
@@ -122,18 +122,18 @@ class _FakeCutoverStore:
         if job is None:
             job = {
                 "id": str(params["job_id"]),
-                "status": "pending",
+                "state": "pending",
                 "verb": params["verb"],
                 "lease_token": str(params["lease_token"]),
-                "lease_expires_at": params["lease_expires_at"],
+                "lease_expires_at_ms": params["lease_expires_at"],
             }
             self.jobs[key] = job
         return [
             {
                 "id": job["id"],
                 "lease_token": job["lease_token"],
-                "status": job["status"],
-                "lease_expired": job["lease_expires_at"]
+                "state": job["state"],
+                "lease_expired": job["lease_expires_at_ms"]
                 < _epoch_millis(datetime.now(UTC)),
             }
         ]
@@ -146,14 +146,14 @@ class _FakeCutoverStore:
         )
         if (
             job is None
-            or job["status"] not in {"pending", "rolling_back"}
+            or job["state"] not in {"pending", "rolling_back"}
             or job["lease_token"] != params["expected_lease_token"]
-            or job["lease_expires_at"] >= _epoch_millis(datetime.now(UTC))
+            or job["lease_expires_at_ms"] >= _epoch_millis(datetime.now(UTC))
         ):
             return []
-        job["status"] = "rolling_back"
+        job["state"] = "rolling_back"
         job["lease_token"] = str(params["lease_token"])
-        job["lease_expires_at"] = params["lease_expires_at"]
+        job["lease_expires_at_ms"] = params["lease_expires_at"]
         return [{"id": job["id"]}]
 
     def _steal(self, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -161,12 +161,12 @@ class _FakeCutoverStore:
         job = self.jobs.get(str(params["document_key"]))
         if job is None:
             return []
-        if job["status"] in ("done", "rolled_back"):
+        if job["state"] in ("done", "rolled_back"):
             job["id"] = str(params["job_id"])
-            job["status"] = "pending"
+            job["state"] = "pending"
             job["verb"] = params["verb"]
             job["lease_token"] = str(params["lease_token"])
-            job["lease_expires_at"] = params["lease_expires_at"]
+            job["lease_expires_at_ms"] = params["lease_expires_at"]
             return [{"lease_token": job["lease_token"]}]
         return []
 
@@ -178,10 +178,10 @@ class _FakeCutoverStore:
             if (
                 job["id"] == str(params["job_id"])
                 and job["lease_token"] == str(params["lease_token"])
-                and job["status"] == expected
-                and job["lease_expires_at"] >= _epoch_millis(datetime.now(UTC))
+                and job["state"] == expected
+                and job["lease_expires_at_ms"] >= _epoch_millis(datetime.now(UTC))
             ):
-                job["status"] = nxt
+                job["state"] = nxt
                 return [{"id": job["id"]}]
         return []
 
@@ -191,11 +191,10 @@ class _FakeCutoverStore:
             if (
                 job["id"] == str(params["job_id"])
                 and job["lease_token"] == str(params["lease_token"])
-                and job["status"]
-                in {"pending", "rolling_back", "committed", "cleaning"}
-                and job["lease_expires_at"] >= _epoch_millis(datetime.now(UTC))
+                and job["state"] in {"pending", "rolling_back", "committed", "cleaning"}
+                and job["lease_expires_at_ms"] >= _epoch_millis(datetime.now(UTC))
             ):
-                job["lease_expires_at"] = params["lease_expires_at"]
+                job["lease_expires_at_ms"] = params["lease_expires_at"]
                 return [{"id": job["id"]}]
         return []
 
@@ -227,7 +226,7 @@ class _FakeCutoverStore:
                 job
                 for job in self.jobs.values()
                 if job["id"] == str(params["job_id"])
-                and job["status"] == "rolling_back"
+                and job["state"] == "rolling_back"
                 and job["lease_token"] == str(params["lease_token"])
             ),
             None,
@@ -254,14 +253,14 @@ class _FakeCutoverStore:
         )
         if (
             job is None
-            or job["status"] != "pending"
+            or job["state"] != "pending"
             or job["lease_token"] != str(params["lease_token"])
         ):
             return []
-        job["status"] = "rolling_back"
+        job["state"] = "rolling_back"
         return [{"id": job["id"]}]
 
-    def _job_status(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+    def _job_state(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         job = next(
             (job for job in self.jobs.values() if job["id"] == params["job_id"]), None
         )
@@ -269,7 +268,7 @@ class _FakeCutoverStore:
             return []
         return [
             {
-                "status": job["status"],
+                "state": job["state"],
                 "lease_token": job["lease_token"],
                 "parts_closed": job.get("parts_closed"),
             }
@@ -431,10 +430,12 @@ class TestRunCutoverJobLeaseFailure:
         # the job neither expired nor terminal.
         store.jobs["doc-1"] = {
             "id": str(uuid4()),
-            "status": "pending",
+            "state": "pending",
             "verb": "add",
             "lease_token": str(uuid4()),
-            "lease_expires_at": _epoch_millis(datetime.now(UTC) + timedelta(hours=1)),
+            "lease_expires_at_ms": _epoch_millis(
+                datetime.now(UTC) + timedelta(hours=1)
+            ),
         }
         wrote: list[UUID] = []
 
@@ -457,7 +458,7 @@ class TestRunCutoverJobLeaseFailure:
         async def pending(job_id: UUID) -> None:
             # Between the runner's acquire and its commit, another worker
             # steals the expired lease, so the fencing check fails.
-            store.jobs["doc-1"]["lease_expires_at"] = _epoch_millis(
+            store.jobs["doc-1"]["lease_expires_at_ms"] = _epoch_millis(
                 datetime.now(UTC) - timedelta(seconds=1)
             )
             store.jobs["doc-1"]["id"] = stolen_job_id
@@ -478,7 +479,7 @@ class TestRunCutoverJobLeaseFailure:
         store = _FakeCutoverStore()
 
         async def pending(job_id: UUID) -> None:
-            store.jobs["doc-1"]["lease_expires_at"] = _epoch_millis(
+            store.jobs["doc-1"]["lease_expires_at_ms"] = _epoch_millis(
                 datetime.now(UTC) - timedelta(seconds=1)
             )
             store.nodes.append(_tag_node(job_id))
@@ -512,7 +513,7 @@ class TestRunCutoverJobLeaseRenewal:
             timeout=2,
         )
 
-        assert store.jobs["doc-1"]["status"] == "done"
+        assert store.jobs["doc-1"]["state"] == "done"
 
     async def test_lost_lease_cancels_pending_write_and_rolls_back(self) -> None:
         """An empty renewal result stops a pending write before it can continue."""
@@ -617,7 +618,7 @@ class TestRunCutoverJobLeaseRenewal:
         assert cleanup_cancelled
         assert store.nodes
         assert all("_pending_job_id" not in node["properties"] for node in store.nodes)
-        assert store.jobs["doc-1"]["status"] == "cleaning"
+        assert store.jobs["doc-1"]["state"] == "cleaning"
 
 
 class TestRunCutoverJobRollback:
@@ -629,9 +630,11 @@ class TestRunCutoverJobRollback:
         old_job_id = uuid4()
         store.jobs["doc-1"] = {
             "id": str(old_job_id),
-            "status": "pending",
+            "state": "pending",
             "lease_token": str(uuid4()),
-            "lease_expires_at": _epoch_millis(datetime.now(UTC) - timedelta(seconds=1)),
+            "lease_expires_at_ms": _epoch_millis(
+                datetime.now(UTC) - timedelta(seconds=1)
+            ),
         }
         store.nodes.append(_tag_node(old_job_id))
         old_rows_seen_by_pending_write: list[bool] = []
@@ -749,7 +752,7 @@ class TestRunCutoverJobRollForward:
 
         assert store.nodes
         assert all("_pending_job_id" not in node["properties"] for node in store.nodes)
-        assert store.jobs["doc-1"]["status"] == "committed"
+        assert store.jobs["doc-1"]["state"] == "committed"
 
     async def test_finish_cleaning_fence_failure_after_cleanup(self) -> None:
         """Losing the lease before the done flip parks the job in cleaning."""
@@ -784,7 +787,7 @@ class TestRunCutoverJobRollForward:
 
         assert cleaned
         assert store.nodes
-        assert store.jobs["doc-1"]["status"] == "cleaning"
+        assert store.jobs["doc-1"]["state"] == "cleaning"
 
 
 class TestAmbiguousCommit:
@@ -794,7 +797,7 @@ class TestAmbiguousCommit:
         """An unreadable write-routed status never triggers rollback."""
         store = _FakeCutoverStore()
         store.raise_after_applying = commit_job_query()
-        store.fail_on.add(job_status_query())
+        store.fail_on.add(job_state_query())
 
         async def pending(job_id: UUID) -> None:
             store.nodes.append(_tag_node(job_id))
@@ -803,7 +806,7 @@ class TestAmbiguousCommit:
             await run_cutover_job(**_write_job(pending, graph_store=store))
 
         assert rollback_job_query() not in store.executed
-        assert store.jobs["doc-1"]["status"] == "committed"
+        assert store.jobs["doc-1"]["state"] == "committed"
         assert store.nodes
 
     async def test_applied_commit_continues_cleanup_and_returns_recorded_count(
@@ -819,23 +822,23 @@ class TestAmbiguousCommit:
         result = await run_cutover_job(**_write_job(pending, graph_store=store))
 
         assert result[2] == 0
-        assert store.jobs["doc-1"]["status"] == "done"
+        assert store.jobs["doc-1"]["state"] == "done"
         assert rollback_job_query() not in store.executed
 
     async def test_recovery_owned_commit_is_still_reported_as_applied(self) -> None:
         """A recovery claim after commit preserves the applied result."""
         store = _FakeCutoverStore()
         store.raise_after_applying = commit_job_query()
-        original_status = store._job_status
+        original_state = store._job_state
 
         def recovery_claim(params: dict[str, Any]) -> list[dict[str, Any]]:
             job = store.jobs["doc-1"]
-            job["status"] = "cleaning"
+            job["state"] = "cleaning"
             job["lease_token"] = str(uuid4())
             job["parts_closed"] = 7
-            return original_status(params)
+            return original_state(params)
 
-        store._job_status = recovery_claim  # type: ignore[method-assign]
+        store._job_state = recovery_claim  # type: ignore[method-assign]
 
         async def pending(job_id: UUID) -> None:
             store.nodes.append(_tag_node(job_id))

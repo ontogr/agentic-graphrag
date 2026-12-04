@@ -115,7 +115,7 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         env={
             "PATH": str(bin_dir),
             "PYTHONPATH": str(_REPO_ROOT),
-            "AGRAG_GRAPH_DIR": str(tmp_path / "graph"),
+            "RELATE_GRAPH_DIR": str(tmp_path / "graph"),
             "MCP_SCOPE_DOCUMENT_KEYS": "*",
             "MCP_READ_ONLY": "false",
             "HOME": str(tmp_path),

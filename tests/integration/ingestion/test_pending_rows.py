@@ -157,7 +157,7 @@ class TestRollbackJobRows:
                 f"CREATE (:{CANDIDATE_LABEL} {{name: 'candidate', probe: $tag, "
                 "id: $candidate_id, _pending_job_id: $job}) "
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{name: 'job', probe: $tag, id: $job, "
-                "document_key: $key, status: 'rolling_back', lease_token: $token})",
+                "document_key: $key, state: 'rolling_back', lease_token: $token})",
                 {
                     "tag": tag,
                     "job": str(job),
@@ -201,7 +201,7 @@ class TestRollbackJobRows:
     ) -> None:
         """A rollback whose token or status does not match deletes nothing."""
         tag, job, token = uuid4().hex, uuid4(), uuid4()
-        presented = token if presents_job_token else uuid4()
+        presented_token = token if presents_job_token else uuid4()
         try:
             await store.execute_write(
                 f"CREATE (:{NODE_IDENTITY_LABEL} {{name: 'identity', probe: $tag, "
@@ -209,7 +209,7 @@ class TestRollbackJobRows:
                 f"CREATE (:{NODE_IDENTITY_LABEL} {{name: 'committed', probe: $tag, "
                 "id: $committed_id}) "
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{name: 'job', probe: $tag, id: $job, "
-                "document_key: $key, status: $status, lease_token: $token})",
+                "document_key: $key, state: $status, lease_token: $token})",
                 {
                     "tag": tag,
                     "job": str(job),
@@ -221,7 +221,9 @@ class TestRollbackJobRows:
                 },
             )
 
-            rolled_back = await rollback_job_rows(store, job_id=job, token=presented)
+            rolled_back = await rollback_job_rows(
+                store, job_id=job, token=presented_token
+            )
 
             assert rolled_back is False
             assert await _node_tags(store, tag) == {

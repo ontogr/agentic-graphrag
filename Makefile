@@ -131,7 +131,7 @@ cov-report:
 cov: test cov-report
 
 lint-typing:
-	uv run ty check agrag/ benchmarks/ tests
+	uv run ty check agrag/ benchmarks/ examples/ tests/ docs/conftest.py .github/scripts/
 
 lint-style:
 	uv run ruff check .

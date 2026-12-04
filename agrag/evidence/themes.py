@@ -164,7 +164,7 @@ async def search_themes(  # noqa: PLR0911, PLR0912
     candidate_count = min(limit * 3, 100)
     try:
         [vector] = await embedder.embed([query])
-        candidates, filled = await _community_candidates(
+        candidates, pool_full = await _community_candidates(
             store,
             vector,
             count=candidate_count,
@@ -195,7 +195,7 @@ async def search_themes(  # noqa: PLR0911, PLR0912
         )
 
     themes = _combine(candidates, rows, schema=schema, limit=limit)
-    truncated = filled and len(themes) < limit
+    truncated = pool_full and len(themes) < limit
     return ThemeResult(
         status=EvidenceSearchStatus.OK if themes else EvidenceSearchStatus.NO_MATCH,
         themes=themes,

@@ -57,7 +57,7 @@ def _chunk_properties(
     """Return the stored fields required to read and sync a Chunk."""
     properties: dict[str, object] = {
         "id": str(chunk_id),
-        "document_id": str(document_id),
+        "document_node_id": str(document_id),
         "content_hash": "a" * 64,
         "index": 0,
         "text": text,
@@ -170,13 +170,13 @@ class TestVectorRecovery:
 
             job_rows = await graph_store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "RETURN job.id AS id, job.status AS status, "
+                "RETURN job.id AS id, job.state AS state, "
                 "job.commit_plan AS commit_plan",
                 {"document_key": document_key},
             )
             assert len(job_rows) == 1
             job_id = str(job_rows[0]["id"])
-            assert job_rows[0]["status"] == "cleaning"
+            assert job_rows[0]["state"] == "cleaning"
             plan = json.loads(job_rows[0]["commit_plan"])
             assert plan["vector_targets"] == [{"kind": "chunks", "id": str(chunk_id)}]
             assert await vector_store.list_ids(VectorKind.CHUNK) == []
@@ -185,7 +185,7 @@ class TestVectorRecovery:
             await reopened_store.connect()
             await graph_store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "SET job.lease_expires_at = timestamp() - 3600000",
+                "SET job.lease_expires_at_ms = timestamp() - 3600000",
                 {"document_key": document_key},
             )
             vector_sync = VectorSync(
@@ -208,10 +208,10 @@ class TestVectorRecovery:
             assert await vector_store.list_ids(VectorKind.CHUNK) == [chunk_id]
             final_rows = await reopened_store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "RETURN job.status AS status",
+                "RETURN job.state AS state",
                 {"document_key": document_key},
             )
-            assert final_rows == [{"status": "done"}]
+            assert final_rows == [{"state": "done"}]
             assert (
                 await resume_incomplete_jobs(
                     reopened_store, roll_forward=resume_cleanup
@@ -293,19 +293,19 @@ class TestVectorRecovery:
 
             job_rows = await graph_store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "RETURN job.id AS id, job.status AS status",
+                "RETURN job.id AS id, job.state AS state",
                 {"document_key": document_key},
             )
             assert len(job_rows) == 1
             job_id = str(job_rows[0]["id"])
-            assert job_rows[0]["status"] == "pending"
+            assert job_rows[0]["state"] == "pending"
             assert await vector_store.list_ids(VectorKind.CHUNK) == [chunk_id]
 
             reopened_store = build_test_store()
             await reopened_store.connect()
             await graph_store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $document_key}) "
-                "SET job.lease_expires_at = timestamp() - 3600000",
+                "SET job.lease_expires_at_ms = timestamp() - 3600000",
                 {"document_key": document_key},
             )
             reopened_sync = VectorSync(

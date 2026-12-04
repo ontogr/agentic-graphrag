@@ -101,11 +101,11 @@ class RelateSettings(BaseSettings):
 
     Attributes:
         graph_dir: Project graph directory. None discovers it from the current
-            directory. Env: ``AGRAG_GRAPH_DIR``.
+            directory. Env: ``RELATE_GRAPH_DIR``.
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="AGRAG_", env_file=".env", extra="ignore", hide_input_in_errors=True
+        env_prefix="RELATE_", env_file=".env", extra="ignore", hide_input_in_errors=True
     )
 
     graph_dir: Path | None = None

@@ -22,8 +22,8 @@ from agrag.ingestion.resolve.candidate_source import (
 )
 
 
-class MockEmbedder:
-    """Mock embedder for candidate-source tests."""
+class FixedVectorEmbedder:
+    """Embedder that returns one fixed vector for every text."""
 
     async def embed_one(self, text: str) -> list[float]:
         """Method under test."""
@@ -101,7 +101,9 @@ class TestGraphCandidateSourceGlobalCandidatesFor:
         entity_id = uuid4()
         graph_store = AsyncMock()
         graph_store.execute_read.return_value = []
-        source = GraphCandidateSource(graph_store=graph_store, embedder=MockEmbedder())
+        source = GraphCandidateSource(
+            graph_store=graph_store, embedder=FixedVectorEmbedder()
+        )
 
         with patch(
             "agrag.ingestion.resolve.candidate_source.vector_search",
@@ -143,7 +145,9 @@ class TestGraphCandidateSourceGlobalCandidatesFor:
                 }
             },
         ]
-        source = GraphCandidateSource(graph_store=graph_store, embedder=MockEmbedder())
+        source = GraphCandidateSource(
+            graph_store=graph_store, embedder=FixedVectorEmbedder()
+        )
 
         with patch(
             "agrag.ingestion.resolve.candidate_source.vector_search",

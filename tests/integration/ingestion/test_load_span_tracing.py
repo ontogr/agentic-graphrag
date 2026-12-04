@@ -46,7 +46,7 @@ from tests.integration._backend import build_test_store
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 
 
-class _MockEmbedder(Embedder):
+class _FixedVectorEmbedder(Embedder):
     """Embedder that returns a fixed vector."""
 
     model = "fake"
@@ -60,7 +60,7 @@ class _MockEmbedder(Embedder):
         return [[1.0, 2.0, 3.0, 4.0] for _ in texts]
 
 
-class _MockExtractor(Extractor):
+class _RecordingExtractor(Extractor):
     """Extractor that returns a canned result and records calls."""
 
     def __init__(self, result: ExtractionResult | None = None) -> None:
@@ -121,7 +121,7 @@ class _SlowTextLoader(Loader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -138,7 +138,7 @@ class _SlowTextLoader(Loader):
             encoding="utf-8",
             source_format=SourceFormat.TXT,
             loader_name="slow",
-            opts=opts,
+            read_options=read_options,
             title=source.uri,
             sections=text_sections(text),
         )
@@ -152,9 +152,9 @@ class TestGraphAddLoopResponsiveness:
         self, tmp_path: Path
     ) -> None:
         """Other tasks tick inside the loader's busy window."""
-        fixture = tmp_path / f"slow-loader-{uuid4().hex}.txt"
-        fixture.write_text("unused", encoding="utf-8")
-        source_uri = str(fixture.resolve())
+        source_file = tmp_path / f"slow-loader-{uuid4().hex}.txt"
+        source_file.write_text("unused", encoding="utf-8")
+        source_uri = str(source_file.resolve())
         loader = _SlowTextLoader()
         ticks: list[float] = []
 
@@ -168,13 +168,13 @@ class TestGraphAddLoopResponsiveness:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            embedder=_FixedVectorEmbedder(),
+            extractor=_RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         ticker = asyncio.create_task(tick())
         try:
-            await graph.add(source=fixture, loader=loader)
+            await graph.add(sources=source_file, loader=loader)
         finally:
             ticker.cancel()
             with suppress(asyncio.CancelledError):
@@ -204,22 +204,22 @@ class TestLoadSpanTracing:
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
-        fixture = tmp_path / f"load-span-{uuid4().hex}.jsonl"
-        _write_jsonl_fixture(fixture)
-        source_uri = str(fixture.resolve())
+        source_file = tmp_path / f"load-span-{uuid4().hex}.jsonl"
+        _write_jsonl_fixture(source_file)
+        source_uri = str(source_file.resolve())
 
         store = build_test_store()
         await store.connect()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            embedder=_FixedVectorEmbedder(),
+            extractor=_RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
             tracer=provider.get_tracer("agrag-test"),
         )
         try:
-            await graph.add(source=fixture)
+            await graph.add(sources=source_file)
         finally:
             await store.execute_write(
                 "MATCH (d:Document) WHERE d.uri = $uri "

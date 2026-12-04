@@ -167,7 +167,7 @@ class _CorpusWalk:
         sources: list[Path],
         *,
         registry: LoaderRegistry,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         error_policy: ErrorPolicy = ErrorPolicy.RAISE,
         loader: Loader | None = None,
         batch_size: int = 100,
@@ -175,7 +175,7 @@ class _CorpusWalk:
     ) -> None:
         self._paths = sorted({p.resolve() for p in sources}, key=str)
         self._registry = registry
-        self._opts = opts
+        self._read_options = read_options
         self._error_policy = error_policy
         self._loader = loader
         self._batch_size = batch_size
@@ -248,7 +248,7 @@ class _CorpusWalk:
                                 "agrag.source_uri": uri,
                                 "agrag.loader_name": type(loader).__name__,
                                 "agrag.normalization": (
-                                    self._opts.normalization.model_dump_json()
+                                    self._read_options.normalization.model_dump_json()
                                 ),
                             },
                         ) as span:
@@ -360,7 +360,7 @@ class _CorpusWalk:
                     partial(loader.load, start_at=start_at),
                     source,
                     stream,
-                    self._opts,
+                    self._read_options,
                 )
             )
             try:
@@ -445,19 +445,22 @@ class _CorpusWalk:
         return start.record_index or 0
 
 
-def normalize_inline_text(text: str, opts: ReadOptions) -> tuple[str, Normalization]:
+def normalize_inline_text(
+    text: str, read_options: ReadOptions
+) -> tuple[str, Normalization]:
     """Normalize text that a caller passed in memory.
 
     Inline text has no bytes to decode, so only the Unicode form applies.
 
     Args:
         text: The text as the caller gave it.
-        opts: The read options. Only ``opts.normalization.unicode_form`` is used.
+        read_options: The read options. Only ``read_options.normalization.unicode_form``
+            is used.
 
     Returns:
         The normalized text and the normalization to record on its document.
     """
-    form = opts.normalization.unicode_form
+    form = read_options.normalization.unicode_form
     normalized = text if form == "none" else unicodedata.normalize(form, text)
     return normalized, Normalization(bom="keep", newline="keep", unicode_form=form)
 
@@ -469,9 +472,9 @@ class _InMemoryWalk:
     is derived from the text hash.
     """
 
-    def __init__(self, text: str, *, opts: ReadOptions) -> None:
-        self._text, self._normalization = normalize_inline_text(text, opts)
-        self._opts = opts
+    def __init__(self, text: str, *, read_options: ReadOptions) -> None:
+        self._text, self._normalization = normalize_inline_text(text, read_options)
+        self._read_options = read_options
 
     async def iter_batches(
         self, *, start: LoaderCursor | None = None
@@ -496,9 +499,11 @@ class _InMemoryWalk:
             encoding="utf-8",
             source_format=SourceFormat.TXT,
             loader_name="inline",
-            opts=replace(self._opts, normalization=self._normalization),
+            read_options=replace(self._read_options, normalization=self._normalization),
             title="inline",
-            sections=text_sections(self._text) if self._opts.store_text else [],
+            sections=(
+                text_sections(self._text) if self._read_options.store_text else []
+            ),
         )
         stats = LoadStats(
             documents=1, sources=1, bytes_read=len(self._text.encode("utf-8"))

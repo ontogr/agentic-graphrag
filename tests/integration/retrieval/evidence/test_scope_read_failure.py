@@ -45,7 +45,7 @@ async def failing_scope_read(
         mode=EvidenceSearchMode.LEXICAL,
         scope=frozenset({evidence_env.keep}),
     )
-    original = store.execute_read
+    original_execute_read = store.execute_read
 
     async def execute_read(
         query: str,
@@ -55,7 +55,7 @@ async def failing_scope_read(
     ) -> list[dict[str, Any]]:
         if parameters and ("exact_ids" in parameters or "prefixes" in parameters):
             raise TimeoutError("scope read timed out at 10.0.0.12")
-        return await original(query, parameters, timeout=timeout)
+        return await original_execute_read(query, parameters, timeout=timeout)
 
     monkeypatch.setattr(store, "execute_read", execute_read)
     return evidence_env, found.hits[0].evidence_id
@@ -67,7 +67,7 @@ async def failing_schema_read(
 ) -> EvidenceEnv:
     """Return the env, then fail every stored-schema read."""
     store = evidence_env.store
-    original = store.execute_read
+    original_execute_read = store.execute_read
     schema_query = read_stored_schema_query()
 
     async def execute_read(
@@ -78,7 +78,7 @@ async def failing_schema_read(
     ) -> list[dict[str, Any]]:
         if query == schema_query:
             raise TimeoutError("schema read timed out at 10.0.0.12")
-        return await original(query, parameters, timeout=timeout)
+        return await original_execute_read(query, parameters, timeout=timeout)
 
     monkeypatch.setattr(store, "execute_read", execute_read)
     return evidence_env

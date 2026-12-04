@@ -29,7 +29,7 @@ class McpJob(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    id: str
+    job_id: str
     kind: str
     document_keys: list[str]
     state: McpJobState
@@ -37,7 +37,7 @@ class McpJob(BaseModel):
     cancellation_requested: bool = False
     result: dict[str, Any] | None = None
     error: str | None = None
-    lease_expires_at: int = Field(default=0, ge=0)
+    lease_expires_at_ms: int = Field(default=0, ge=0)
 
 
 class McpJobReply(McpJob):

@@ -144,7 +144,7 @@ async def _snapshot(store: GraphStore, node_id: UUID) -> dict[str, Any]:
 async def _job_rows(store: GraphStore, key: str) -> list[dict[str, Any]]:
     """Return the cutover job nodes for one document key."""
     return await store.execute_read(
-        "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS status",
+        "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS state",
         {"key": key},
     )
 

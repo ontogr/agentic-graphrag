@@ -227,14 +227,14 @@ def _relation_limits(  # noqa: PLR0917
                     )
         limits_by_domain.append(min(domain_limits) if domain_limits else None)
     unrestricted = any(limit is None for limit in limits_by_domain)
-    scoped = len(set(limits_by_domain)) > 1
+    varies_by_domain = len(set(limits_by_domain)) > 1
     return (
         None
         if unrestricted
         else max(
             (limit for limit in limits_by_domain if limit is not None), default=None
         ),
-        scoped,
+        varies_by_domain,
     )
 
 
@@ -657,7 +657,7 @@ def _relation_patterns_and_limits(
     functional = (prop, rdf.type, owl.FunctionalProperty) in graph
     inverse = (prop, rdf.type, owl.InverseFunctionalProperty) in graph
     symmetric = (prop, rdf.type, owl.SymmetricProperty) in graph
-    restricted_limit, scoped = _relation_limits(
+    restricted_limit, varies_by_domain = _relation_limits(
         graph,
         [uri for uri in src.declared if src.declared[uri] in sources],
         prop,
@@ -666,7 +666,7 @@ def _relation_patterns_and_limits(
         src.warnings,
     )
     max_per_source = 1 if functional else restricted_limit
-    if scoped:
+    if varies_by_domain:
         _warn(
             src.warnings,
             "cardinality_scope_lost",
@@ -679,7 +679,7 @@ def _relation_patterns_and_limits(
         symmetric_limit = max_per_source or max_per_target
         max_per_source = symmetric_limit
         max_per_target = symmetric_limit
-        reverse_patterns = sorted(
+        symmetric_patterns = sorted(
             {
                 (source, target)
                 for source in sources
@@ -687,7 +687,7 @@ def _relation_patterns_and_limits(
                 for source, target in ((source, target), (target, source))
             }
         )
-        patterns = [[source, target] for source, target in reverse_patterns]
+        patterns = [[source, target] for source, target in symmetric_patterns]
         parents_by_label = {
             src.declared[uri]: [
                 src.declared[parent]
@@ -905,7 +905,7 @@ def loads_owl(
 
 
 def load_owl(
-    source: str | Path, *, name: str | None = None, version: str | None = None
+    owl_source: str | Path, *, name: str | None = None, version: str | None = None
 ) -> ImportResult:
     """Load the supported OWL/RDFS subset from a local UTF-8 Turtle file.
 
@@ -917,7 +917,7 @@ def load_owl(
         SchemaFormatMissingExtraError: Install the ``schema-formats`` extra.
         SchemaLoadError: The mapped data fails schema validation.
     """
-    path = Path(source)
+    path = Path(owl_source)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:

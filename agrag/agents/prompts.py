@@ -14,7 +14,7 @@ documents; navigate_document_tree reads around a hit. Always fetch_evidence
 before citing, then check_citations. Stop searching once fetched passages
 answer the question, and do not repeat a search with the same query.
 Tool results include recorded event references that can be used as typed event
-supports with task_name and seq. An event reference is not a document citation.
+supports with task_name and sequence. An event reference is not a document citation.
 Reuse completed steps with complete stored results. Check results marked truncated,
 omitted or missing before relying on them. Rerun failed or unknown steps as needed.
 Include result text when marking a step completed.

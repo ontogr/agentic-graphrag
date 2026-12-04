@@ -126,8 +126,8 @@ class CandidateGroup(BaseModel):
     Attributes:
         key: Stable key shared by the grouped candidate nodes.
         state: Current review state.
-        count: Total sightings represented by the group.
-        ids: Candidate node identifiers in the group.
+        sighting_count: Total sightings represented by the group.
+        candidate_ids: Candidate node identifiers in the group.
         candidate: Representative candidate record.
         chunk_ids: Source chunk identifiers, when available.
         document_count: Number of documents represented by the group.
@@ -135,8 +135,8 @@ class CandidateGroup(BaseModel):
 
     key: str
     state: CandidateState
-    count: int
-    ids: list[UUID]
+    sighting_count: int
+    candidate_ids: list[UUID]
     candidate: CandidateRecord
     chunk_ids: list[UUID] = Field(default_factory=list)
     document_count: int = 0
@@ -150,7 +150,8 @@ class CandidateGroup(BaseModel):
         the representative record.
 
         Args:
-            row: Flat graph result row with a key, state, count, and ids.
+            row: Flat graph result row with a key, state, sighting_count, and
+                candidate_ids.
 
         Returns:
             Validated group with UUID identifiers.
@@ -160,12 +161,15 @@ class CandidateGroup(BaseModel):
             ValueError: If an identifier or candidate field is invalid.
         """
         record_data = dict(row.get("candidate", row))
-        record_data.update(count=int(row["count"]), confidence=row.get("confidence"))
+        record_data.update(
+            sighting_count=int(row["sighting_count"]),
+            confidence=row.get("confidence"),
+        )
         return cls(
             key=str(row["key"]),
             state=row["state"],
-            count=int(row["count"]),
-            ids=[UUID(str(value)) for value in row["ids"]],
+            sighting_count=int(row["sighting_count"]),
+            candidate_ids=[UUID(str(value)) for value in row["candidate_ids"]],
             candidate=CandidateRecord.model_validate(record_data),
             chunk_ids=[UUID(str(value)) for value in row.get("chunk_ids", [])],
             document_count=int(row.get("document_count", 0)),

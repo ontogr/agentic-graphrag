@@ -51,6 +51,6 @@ class TestGraphListDocuments:
 
                 listed = await graph.list_documents()
                 assert sorted(item.document_key for item in listed) == sorted(keys)
-                assert all(item.activation_seq >= 1 for item in listed)
+                assert all(item.activation_sequence >= 1 for item in listed)
             finally:
                 await store.close()

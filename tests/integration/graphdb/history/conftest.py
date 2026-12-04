@@ -16,7 +16,6 @@ import pytest
 from agrag.chunking import Chunker
 from agrag.common.data_models.decision import DECISION_LABEL
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
-from agrag.common.data_models.task import EVENT_LABEL
 from agrag.cypher.schema import fulltext_index_name
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
@@ -49,16 +48,16 @@ async def _delete_project_history(store: GraphStore, project_id: str) -> None:
         params,
     )
     await store.execute_write(
-        "MATCH (t:Task {project_id: $project_id}) "
+        "MATCH (t:HistoryTask {project_id: $project_id}) "
         "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
         "DETACH DELETE child, t",
         params,
     )
     await store.execute_write(
-        "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r", params
+        "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r", params
     )
     await store.execute_write(
-        "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p", params
+        "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p", params
     )
 
 
@@ -164,8 +163,8 @@ async def documents(store: GraphStore) -> AsyncGenerator[DocumentEnv, None]:
         name="history",
         version="1",
         entities=[
-            EntityType(label=EVENT_LABEL, description="A generic knowledge event."),
-            EntityType(label=DECISION_LABEL, description="A generic decision."),
+            EntityType(label="Event", description="A generic knowledge event."),
+            EntityType(label="Topic", description="A generic topic."),
         ],
         relations=[],
     )

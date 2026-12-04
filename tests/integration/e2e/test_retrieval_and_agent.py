@@ -108,15 +108,15 @@ class _DrugExtractor(Extractor):
         entities: list[ExtractedEntity] = []
         text_lower = chunk.text.lower()
         for keyword, (label, name) in self._pairs.items():
-            idx = text_lower.find(keyword)
-            if idx >= 0:
+            char_index = text_lower.find(keyword)
+            if char_index >= 0:
                 entities.append(
                     ExtractedEntity(
                         chunk_id=chunk.id,
                         label=label,
                         text=name,
-                        char_start=idx,
-                        char_end=idx + len(keyword),
+                        char_start=char_index,
+                        char_end=char_index + len(keyword),
                     )
                 )
         return ExtractionResult(entities=entities, relations=[], extractor_name="e2e")

@@ -6,12 +6,12 @@ sidebar_label: load_schema
 # `agrag.schema.loader.load_schema` \{#agrag-schema-loader-load_schema}
 
 ```python
-load_schema(source:SchemaSource, *, extends:SchemaSource | None = None) -> GraphSchema
+load_schema(schema_source:SchemaSource, *, extends:SchemaSource | None = None) -> GraphSchema
 ```
 
 Load a schema from any accepted source.
 
-`source` may be a `GraphSchema`, a `Preset`, a dict, a list of entity
+`schema_source` may be a `GraphSchema`, a `Preset`, a dict, a list of entity
 labels and relations, JSON text, a path to a `.json`, `.yaml`, `.yml`
 or `.ttl` file, a Pydantic class or a list of Pydantic classes, or the
 name of a shipped schema. Turtle (`.ttl`) import needs the optional
@@ -34,10 +34,10 @@ names one is an error.
 
 **Parameters:**
 
-- **source** (<code>[SchemaSource](SchemaSource.md)</code>) – The schema to load.
+- **schema_source** (<code>[SchemaSource](SchemaSource.md)</code>) – The schema to load.
 - **extends** (<code>[SchemaSource](SchemaSource.md) | None</code>) – The base schema, as a shipped name, a `Preset`, a path, a
   dict or a `GraphSchema`. A preset is applied to the default
-  schema. Do not also set `extends` in `source`.
+  schema. Do not also set `extends` in `schema_source`.
 
 **Returns:**
 

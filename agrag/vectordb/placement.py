@@ -7,7 +7,7 @@ from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import (
     VECTOR_PLACEMENT_ID,
     claim_legacy_placement_query,
-    has_graph_vectors_query,
+    graph_vectors_exist_query,
     read_placement_query,
     write_placement_query,
 )
@@ -24,7 +24,7 @@ async def _holds_vectors(
     graph_store: GraphStore, vector_store: VectorStore | None
 ) -> bool:
     """Report whether the graph or its external collections hold vectors."""
-    if await graph_store.execute_read(has_graph_vectors_query(), {}):
+    if await graph_store.execute_read(graph_vectors_exist_query(), {}):
         return True
     if vector_store is None:
         return False
@@ -54,7 +54,7 @@ async def validate_placement(
     distance: Distance,
     embedding_model: str,
     probe_vector: list[float],
-    write: bool,
+    record_placement_if_missing: bool,
 ) -> None:
     """Compare the graph's placement with the embedder used to open it.
 
@@ -62,8 +62,8 @@ async def validate_placement(
     name must all match a recorded placement, and the recorded probe vector
     must agree with the embedder's output for ``PROBE_TEXT``. A graph that
     holds vectors but has no placement is refused. A graph without vectors may
-    claim the identity when ``write`` is true, including when its record
-    predates the embedding identity fields. A read-only check defers the
+    claim the identity when ``record_placement_if_missing`` is true, including
+    when its record predates the embedding identity fields. A read-only check defers the
     identity comparison until a writer can claim that older record. A writer
     whose claim loses to another checks the identity of the winning record.
 
@@ -75,7 +75,7 @@ async def validate_placement(
         distance: The distance metric of the embedding in use.
         embedding_model: Name of the embedding model in use.
         probe_vector: This embedder's embedding of ``PROBE_TEXT``.
-        write: Whether to record the placement on an empty graph.
+        record_placement_if_missing: Whether to record placement when none exists.
 
     Raises:
         VectorPlacementError: A field or the probe differs from the stored
@@ -98,7 +98,7 @@ async def validate_placement(
                 "The graph holds vectors but has no vector placement record; "
                 "rebuild the graph before using it with this embedder"
             )
-        if not write:
+        if not record_placement_if_missing:
             return
         rows = await graph_store.execute_write(
             write_placement_query(),
@@ -113,12 +113,14 @@ async def validate_placement(
         return
     row = rows[0]
     legacy = row.get("embedding_model") is None and row.get("probe_vector") is None
-    empty = not await _holds_vectors(graph_store, vector_store) if legacy else False
-    defer_identity = legacy and empty and not write
+    holds_no_vectors = (
+        not await _holds_vectors(graph_store, vector_store) if legacy else False
+    )
+    defer_identity = legacy and holds_no_vectors and not record_placement_if_missing
     if (
         legacy
-        and empty
-        and write
+        and holds_no_vectors
+        and record_placement_if_missing
         and all(
             row.get(key) == value
             for key, value in expected.items()

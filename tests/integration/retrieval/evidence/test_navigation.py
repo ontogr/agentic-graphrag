@@ -398,7 +398,7 @@ class TestNavigate:
 
         assert _markers(result.items) == ["usagetwo"]
         assert result.truncated is True
-        assert result.truncation_reason is TruncationReason.LIMIT
+        assert result.truncated_by == [TruncationReason.LIMIT]
 
     async def test_a_small_char_budget_cuts_the_text_and_says_so(
         self, nav_env: NavEnv
@@ -418,18 +418,18 @@ class TestNavigate:
         assert sum(len(item.text) for item in result.items) == 30
         assert result.items[-1].text_truncated is True
         assert result.truncated is True
-        assert result.truncation_reason is TruncationReason.CHARS
+        assert result.truncated_by == [TruncationReason.CHARS]
 
     async def test_out_of_scope_and_missing_ids_give_the_same_answer(
         self, nav_env: NavEnv
     ) -> None:
         """An id outside the scope and an id to nothing are both unavailable."""
         install = await _id_of(nav_env, "installone", nav_env.guide)
-        other_document = Document.node_id_for(document_key=nav_env.key("missing"))
+        missing_node_id = Document.node_id_for(document_key=nav_env.key("missing"))
         missing_document = encode_evidence_id(
             EvidenceReference(
                 kind=EvidenceKind.SPAN,
-                document_node_id=other_document,
+                document_node_id=missing_node_id,
                 content_hash_prefix=install.split(":")[3],
                 char_start=0,
                 char_end=5,

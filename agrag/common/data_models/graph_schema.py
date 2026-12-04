@@ -9,10 +9,16 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
+from agrag.common.data_models.decision import DECISION_LABEL, SUPPORT_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
+from agrag.common.data_models.document_run import (
+    DOCUMENT_RUN_LABEL,
+    DOCUMENT_RUN_UNIT_LABEL,
+)
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.mcp_job import MCP_JOB_LABEL
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
@@ -22,6 +28,13 @@ from agrag.common.data_models.structure import (
     SECTION_LABEL,
     SOURCE_LABEL,
     TABLE_LABEL,
+)
+from agrag.common.data_models.task import (
+    EVENT_LABEL,
+    PROJECT_LABEL,
+    REQUEST_LABEL,
+    STEP_LABEL,
+    TASK_LABEL,
 )
 
 
@@ -63,9 +76,18 @@ RESERVED_ENTITY_LABELS = frozenset(
         COMMUNITY_LABEL,
         RESOLVED_ENTITY_LABEL,
         CUTOVER_JOB_LABEL,
-        "Candidate",
+        CANDIDATE_LABEL,
         "VectorPlacement",
         MCP_JOB_LABEL,
+        TASK_LABEL,
+        EVENT_LABEL,
+        STEP_LABEL,
+        REQUEST_LABEL,
+        PROJECT_LABEL,
+        DECISION_LABEL,
+        SUPPORT_LABEL,
+        DOCUMENT_RUN_LABEL,
+        DOCUMENT_RUN_UNIT_LABEL,
         "StoredSchema",
         "MatchLock",
         # These repeat NODE_IDENTITY_LABEL and MERGE_ALIAS_LABEL. They are
@@ -456,22 +478,22 @@ class GraphSchema(BaseModel):
                 f"Relation type label(s) {repeated} are declared more than once. "
                 "Merge the declarations into one relation type."
             )
-        entity_labels = {e.label for e in self.entities}
-        for rel in self.relations:
-            for source, target in rel.patterns:
+        entity_labels = {entity.label for entity in self.entities}
+        for relation in self.relations:
+            for source, target in relation.patterns:
                 if source not in entity_labels:
                     raise ValueError(
-                        f"Relation '{rel.label}' pattern source '{source}' "
+                        f"Relation '{relation.label}' pattern source '{source}' "
                         f"is not a declared entity"
                     )
                 if target not in entity_labels:
                     raise ValueError(
-                        f"Relation '{rel.label}' pattern target '{target}' "
+                        f"Relation '{relation.label}' pattern target '{target}' "
                         f"is not a declared entity"
                     )
-                if rel.symmetric and not self._related(source, target):
+                if relation.symmetric and not self._related(source, target):
                     raise ValueError(
-                        f"Relation '{rel.label}' is symmetric, so both ends of "
+                        f"Relation '{relation.label}' is symmetric, so both ends of "
                         f"pattern ({source}, {target}) must be the same type, or "
                         "one must be an ancestor of the other. Change the "
                         "pattern or set symmetric to false."
@@ -547,16 +569,24 @@ class GraphSchema(BaseModel):
             source_label: The source entity's leaf label.
             target_label: The target entity's leaf label.
         """
-        rel = next((item for item in self.relations if item.label == relation), None)
+        relation_type = next(
+            (item for item in self.relations if item.label == relation), None
+        )
         declared = {entity.label for entity in self.entities}
-        if rel is None or source_label not in declared or target_label not in declared:
+        if (
+            relation_type is None
+            or source_label not in declared
+            or target_label not in declared
+        ):
             return False
         source_labels = set(self.node_labels(source_label))
         target_labels = set(self.node_labels(target_label))
-        if any(s in source_labels and t in target_labels for s, t in rel.patterns):
+        if any(
+            s in source_labels and t in target_labels for s, t in relation_type.patterns
+        ):
             return True
-        return rel.symmetric and any(
-            s in target_labels and t in source_labels for s, t in rel.patterns
+        return relation_type.symmetric and any(
+            s in target_labels and t in source_labels for s, t in relation_type.patterns
         )
 
     def visible_type(self, leaf_label: str) -> str | None:

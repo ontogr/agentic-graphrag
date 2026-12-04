@@ -16,7 +16,7 @@ Identity clusters for non-destructive entity resolution.
 
 **Attributes:**
 
-- [**KEEP_APART_RELATION**](KEEP_APART_RELATION.md) –
-- [**MATCHES_RELATION**](MATCHES_RELATION.md) –
-- [**RESOLVED_AS_RELATION**](RESOLVED_AS_RELATION.md) –
+- [**KEEP_APART**](KEEP_APART.md) –
+- [**MATCHES**](MATCHES.md) –
+- [**RESOLVED_AS**](RESOLVED_AS.md) –
 - [**RESOLVED_ENTITY_LABEL**](RESOLVED_ENTITY_LABEL.md) –

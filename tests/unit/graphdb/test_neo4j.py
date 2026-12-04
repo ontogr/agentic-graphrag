@@ -38,7 +38,7 @@ from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 
 
-class MockTransaction:
+class FakeNeo4jTransaction:
     """A stand-in for the transaction object supplied by the Neo4j driver."""
 
     def __init__(self) -> None:
@@ -55,20 +55,20 @@ class MockTransaction:
         self.run = mock.AsyncMock(side_effect=run)
 
 
-class MockSession:
+class FakeNeo4jSession:
     """A stand-in for a Neo4j async session backed by AsyncMocks."""
 
     def __init__(self) -> None:
         """Create the session with async mocks for reads, writes, and transactions."""
         self.execute_read = mock.AsyncMock()
-        self.transaction = MockTransaction()
+        self.transaction = FakeNeo4jTransaction()
         self.execute_write = mock.AsyncMock(side_effect=self._execute_write)
 
     async def _execute_write(self, callback: Any, *args: Any) -> Any:
         """Run a managed callback against the fake driver transaction."""
         return await callback(self.transaction, *args)
 
-    async def __aenter__(self) -> "MockSession":
+    async def __aenter__(self) -> "FakeNeo4jSession":
         """Enter the session context."""
         return self
 
@@ -76,24 +76,24 @@ class MockSession:
         """Exit the session context."""
 
 
-class MockDriver:
+class FakeNeo4jDriver:
     """A stand-in for a Neo4j async driver."""
 
     def __init__(self) -> None:
         """Create the driver with async mocks for its lifecycle methods."""
-        self.session = mock.MagicMock(return_value=MockSession())
+        self.session = mock.MagicMock(return_value=FakeNeo4jSession())
         self.verify_connectivity = mock.AsyncMock()
         self.close = mock.AsyncMock()
 
     @property
-    def last_session(self) -> MockSession:
+    def last_session(self) -> FakeNeo4jSession:
         """Return the most recently created fake session."""
         return self.session.return_value
 
 
 def _store() -> Neo4jGraphStore:
-    """Build a Neo4jGraphStore wired to a MockDriver."""
-    store = Neo4jGraphStore(settings=Neo4jSettings(), driver=MockDriver())
+    """Build a Neo4jGraphStore wired to a FakeNeo4jDriver."""
+    store = Neo4jGraphStore(settings=Neo4jSettings(), driver=FakeNeo4jDriver())
 
     async def return_relation_ids(query: str, parameters: dict[str, Any]) -> Any:
         store._driver.last_session.transaction.statements.append((query, parameters))
@@ -136,7 +136,7 @@ class TestConnectClose:
     async def test_concurrent_first_calls_build_driver_once(self) -> None:
         """Concurrent first calls build exactly one Neo4j driver, not one each."""
         build_calls = 0
-        mock_driver = MockDriver()
+        mock_driver = FakeNeo4jDriver()
 
         def mock_driver_ctor(*args, **kwargs):
             nonlocal build_calls
@@ -157,7 +157,7 @@ class TestConnectClose:
         """The driver drops UNRECOGNIZED notifications and keeps every other one."""
         store = Neo4jGraphStore(settings=Neo4jSettings())
         with mock.patch(
-            "neo4j.AsyncGraphDatabase.driver", return_value=MockDriver()
+            "neo4j.AsyncGraphDatabase.driver", return_value=FakeNeo4jDriver()
         ) as build:
             await store._ensure_driver()
         kwargs = build.call_args.kwargs
@@ -617,7 +617,7 @@ class TestRunInTransaction:
         store._identity_constraint_ready = True
         store._merge_alias_constraint_ready = True
         store._cutover_job_constraint_ready = True
-        store._cutover_job_status_index_ready = True
+        store._cutover_job_state_index_ready = True
 
         async def fail(*_args: Any) -> None:
             raise ConstraintError("duplicate")
@@ -638,7 +638,7 @@ class TestExecuteSpans:
         """execute_read exports a CLIENT span with system/namespace/text."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
-        driver = MockDriver()
+        driver = FakeNeo4jDriver()
         driver.last_session.execute_read.return_value = []
         store = Neo4jGraphStore(settings=Neo4jSettings(), driver=driver, tracer=tracer)
         await store.execute_read("MATCH (n) RETURN n", {"name": "alice"})
@@ -655,7 +655,7 @@ class TestExecuteSpans:
         """A failing execute_write marks its span ERROR with one event."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
-        driver = MockDriver()
+        driver = FakeNeo4jDriver()
         driver.last_session.execute_write.side_effect = RuntimeError("down")
         store = Neo4jGraphStore(settings=Neo4jSettings(), driver=driver, tracer=tracer)
         with pytest.raises(RuntimeError, match="down"):
@@ -786,7 +786,7 @@ class TestVectorSearchTracing:
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
         store = Neo4jGraphStore(
-            settings=Neo4jSettings(), driver=MockDriver(), tracer=tracer
+            settings=Neo4jSettings(), driver=FakeNeo4jDriver(), tracer=tracer
         )
         store._driver.last_session.execute_read.side_effect = RuntimeError(
             "Failed to invoke procedure `db.index.vector.queryNodes`: "

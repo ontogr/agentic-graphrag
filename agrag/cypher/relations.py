@@ -293,7 +293,7 @@ def bfs_expand_query(
         "CALL { WITH neighbor "
         "MATCH (neighbor)<-[scoped_mention:MENTIONED_IN]-"
         f"(scoped_chunk:{NODE_IDENTITY_LABEL}:Chunk) "
-        "WHERE scoped_chunk.document_id IN $document_ids "
+        "WHERE scoped_chunk.document_node_id IN $document_ids "
         f"AND {pending_filter_clause('scoped_chunk', 'job_id')} "
         f"AND {pending_filter_clause('scoped_mention', 'job_id')} "
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "

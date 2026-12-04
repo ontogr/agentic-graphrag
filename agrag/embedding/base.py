@@ -56,7 +56,10 @@ class NullEmbeddingCache(EmbeddingCache):
 class Embedder(ABC):
     """A component that turns text into dense embedding vectors."""
 
-    model: str
+    @property
+    @abstractmethod
+    def model(self) -> str:
+        """Return the configured model name."""
 
     @property
     def distance(self) -> Distance:

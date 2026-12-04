@@ -46,7 +46,7 @@ FAKE_ARTIFACT = ModelArtifact(
 )
 
 
-def _fake_downloader(
+def _recording_downloader(
     downloads: list[str],
     *,
     delay: float = 0.0,
@@ -87,12 +87,12 @@ def _prepare_in_child(
     Every download appends its revision to ``log_path``, so the parent can count
     the downloads across processes.
     """
-    fake_files = _fake_downloader([], delay=0.3)
+    fake_downloader = _recording_downloader([], delay=0.3)
 
     def logging_downloader(artifact: ModelArtifact, destination: Path) -> None:
         with log_path.open("a", encoding="utf-8") as log:
             log.write(f"{artifact.revision}\n")
-        fake_files(artifact, destination)
+        fake_downloader(artifact, destination)
 
     start.wait()
     readiness = prepare_embedding_model(
@@ -107,7 +107,7 @@ def _prepare_in_child(
 def _isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep the working directory and environment free of project settings."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_MODEL_NAME", raising=False)
     monkeypatch.delenv("EMBEDDING_CACHE_FOLDER", raising=False)
 
 
@@ -128,14 +128,14 @@ class TestPrepareEmbeddingModel:
         """Setup writes to stdout before downloading and after verification."""
         monkeypatch.setenv("EMBEDDING_CACHE_FOLDER", str(tmp_path / "models"))
         monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/bin/tool")
-        fake_files = _fake_downloader([])
+        fake_downloader = _recording_downloader([])
         download_output: list[str] = []
         completed_output: list[str] = []
 
         def download(artifact: ModelArtifact, destination: Path) -> None:
             """Capture stdout before writing any model files."""
             download_output.append(capsys.readouterr().out)
-            fake_files(artifact, destination)
+            fake_downloader(artifact, destination)
 
         def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
             """Succeed without installing a tool or changing client settings."""
@@ -167,7 +167,7 @@ class TestPrepareEmbeddingModel:
         downloads: list[str] = []
         settings = _settings(tmp_path)
         barrier = threading.Barrier(2)
-        downloader = _fake_downloader(downloads, delay=0.3)
+        downloader = _recording_downloader(downloads, delay=0.3)
 
         def prepare() -> ModelReadiness:
             barrier.wait()
@@ -232,7 +232,7 @@ class TestPrepareEmbeddingModel:
         readiness = prepare_embedding_model(
             settings,
             artifact=FAKE_ARTIFACT,
-            downloader=_fake_downloader(downloads, corrupt=corrupt),
+            downloader=_recording_downloader(downloads, corrupt=corrupt),
             retry_delay_seconds=0,
         )
 
@@ -250,7 +250,9 @@ class TestPrepareEmbeddingModel:
         first: list[str] = []
         assert (
             prepare_embedding_model(
-                settings, artifact=FAKE_ARTIFACT, downloader=_fake_downloader(first)
+                settings,
+                artifact=FAKE_ARTIFACT,
+                downloader=_recording_downloader(first),
             ).state
             == "ready"
         )
@@ -270,7 +272,8 @@ class TestPrepareEmbeddingModel:
     ) -> None:
         """Another model is left to FastEmbed, so no download runs here."""
         settings = EmbeddingSettings(
-            model="BAAI/bge-small-en-v1.5", cache_folder=str(tmp_path / "models")
+            model_name="BAAI/bge-small-en-v1.5",
+            cache_folder=str(tmp_path / "models"),
         )
 
         readiness = prepare_embedding_model(settings, downloader=_refusing_downloader)
@@ -295,12 +298,12 @@ class TestEmbeddingModelState:
         settings = _settings(tmp_path)
         download_started = threading.Event()
         release_download = threading.Event()
-        fake_files = _fake_downloader([])
+        fake_downloader = _recording_downloader([])
 
         def paused_downloader(artifact: ModelArtifact, destination: Path) -> None:
             download_started.set()
             release_download.wait(timeout=60)
-            fake_files(artifact, destination)
+            fake_downloader(artifact, destination)
 
         worker = threading.Thread(
             target=prepare_embedding_model,

@@ -4,7 +4,10 @@ A task created under one project must be invisible to another project, even
 when the other project uses the same task name.
 """
 
-from agrag.common.data_models.task import EventKind, StepState, WriteErrorCode
+import pytest
+
+from agrag.common.data_models.task import EventKind, StepState
+from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 
@@ -42,9 +45,10 @@ class TestProjectScope:
         assert step.error == WriteErrorCode.TASK_NOT_FOUND
 
         owner_view = await owner.get_task("shared name")
-        assert owner_view.view is not None
+        if owner_view.view is None:
+            pytest.fail("Expected owner_view.view to be present")
         assert owner_view.view.goal == "Goal A"
-        assert owner_view.view.last_event_seq == 1
+        assert owner_view.view.last_event_sequence == 1
         assert owner_view.view.step_counts[StepState.COMPLETED] == 0
 
     async def test_same_name_in_another_project_is_a_separate_task(
@@ -62,10 +66,13 @@ class TestProjectScope:
 
         created_b = await second.create_task("review", "Goal B")
 
-        assert created_a.task is not None
-        assert created_b.task is not None
+        if created_a.task is None:
+            pytest.fail("Expected created_a.task to be present")
+        if created_b.task is None:
+            pytest.fail("Expected created_b.task to be present")
         assert created_b.task.id != created_a.task.id
         assert created_b.task.goal == "Goal B"
         lookup_a = await first.get_task("review")
-        assert lookup_a.view is not None
+        if lookup_a.view is None:
+            pytest.fail("Expected lookup_a.view to be present")
         assert lookup_a.view.goal == "Goal A"
