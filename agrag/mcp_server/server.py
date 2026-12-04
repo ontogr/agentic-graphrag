@@ -36,6 +36,7 @@ from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations as verify_citations
 from agrag.evidence import fetch_evidence, search_evidence
+from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
     CHECK_CITATIONS,
     DEFAULT_SEARCH_LIMIT,
@@ -114,6 +115,7 @@ async def _report_busy_graph(
 def _store_lifespan(
     store: GraphStore,
     jobs: JobManager,
+    settings: McpServerSettings,
 ) -> Callable[[MCPServer], AbstractAsyncContextManager[_ServerState]]:
     """Return a lifespan that connects the store once per server process.
 
@@ -121,6 +123,7 @@ def _store_lifespan(
         store: The graph store the server reads. The lifespan connects it but
             does not close it.
         jobs: Manager whose background tasks keep running until shutdown.
+        settings: The default document scope to diagnose at startup.
 
     Returns:
         A lifespan factory for ``MCPServer``.
@@ -134,6 +137,14 @@ def _store_lifespan(
             yield _ServerState(graph_busy=str(exc))
             return
         try:
+            resolved = await resolve_document_scope(
+                store, settings.scope, timeout=settings.request_deadline_seconds
+            )
+            if resolved.unmatched:
+                _LOGGER.warning(
+                    "Document scope matched no stored document: %s",
+                    ", ".join(resolved.unmatched),
+                )
             await jobs.mark_expired()
             async with anyio.create_task_group() as group:
                 jobs.task_group = group
@@ -268,7 +279,7 @@ def build_server(  # noqa: PLR0915
         instructions=SERVER_INSTRUCTIONS,
         extensions=[SkillsExtension(skills)],
         middleware=[_report_busy_graph, admit_mutations],
-        lifespan=_store_lifespan(store, jobs),
+        lifespan=_store_lifespan(store, jobs, settings),
     )
 
     _register_history_tools(
@@ -295,7 +306,7 @@ def build_server(  # noqa: PLR0915
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> EvidenceSearchReply:
         """Find passages that match a query, best first.
 
@@ -305,8 +316,9 @@ def build_server(  # noqa: PLR0915
             mode: Which search legs run. The default runs both.
             limit: The most hits to return. Values above the configured maximum
                 are capped, and an explicitly capped request is marked truncated.
-            task_name: The task this read contributes to. Its delivered document
-                keys are recorded on that task. Omit for standalone retrieval.
+            attribute_to_task: The task this read contributes to. Its delivered
+                document keys are recorded on that task. Omit for standalone
+                retrieval.
 
         Returns:
             The hits and the status of the search. In hybrid mode, mismatched
@@ -376,7 +388,9 @@ def build_server(  # noqa: PLR0915
             }
         )
         await attribute_read(
-            state.attribution_history, task_name, delivered_document_keys(delivered)
+            state.attribution_history,
+            attribute_to_task,
+            delivered_document_keys(delivered),
         )
         return delivered
 
@@ -389,7 +403,7 @@ def build_server(  # noqa: PLR0915
         ctx: Context[Any, Any],
         evidence_ids: EvidenceIds,
         max_chars: FetchMaxChars = None,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
     ) -> FetchResult:
         """Return the text of each evidence id, in the order given.
 
@@ -399,8 +413,9 @@ def build_server(  # noqa: PLR0915
             max_chars: The most characters returned for each id. Values above
                 the configured maximum are capped. Longer text is marked
                 truncated.
-            task_name: The task this read contributes to. Its delivered document
-                keys are recorded on that task. Omit for standalone retrieval.
+            attribute_to_task: The task this read contributes to. Its delivered
+                document keys are recorded on that task. Omit for standalone
+                retrieval.
 
         Returns:
             One outcome for each id that was not dropped to meet the size limit.
@@ -453,7 +468,9 @@ def build_server(  # noqa: PLR0915
         )
         delivered = FetchResult(outcomes=kept, truncated=dropped)
         await attribute_read(
-            state.attribution_history, task_name, delivered_document_keys(delivered)
+            state.attribution_history,
+            attribute_to_task,
+            delivered_document_keys(delivered),
         )
         return delivered
 

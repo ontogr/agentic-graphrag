@@ -310,6 +310,33 @@ class TestOwnerReadiness:
                 await anyio.sleep(0.05)
         assert list(_discovery_files(runtime)) == []
 
+    async def test_refuses_semantic_search_when_model_differs_from_stored_vectors(
+        self, seeded_graph: tuple[dict[str, str], Path, str]
+    ) -> None:
+        """A model that differs from the stored placement blocks semantic search."""
+        environment, runtime, _ = seeded_graph
+        parameters = _proxy_parameters(
+            environment, runtime, AGRAG_TEST_EMBEDDING_MODEL="another-mcp-model"
+        )
+        async with Client(parameters) as client:
+            with anyio.fail_after(5):
+                while True:
+                    result = await client.call_tool(
+                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                    )
+                    if "still preparing" not in text_of(result):
+                        break
+                    await anyio.sleep(0.02)
+
+            lexical = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+
+        assert result.is_error
+        assert "embedding_model" in text_of(result)
+        assert lexical.is_error is False, text_of(lexical)
+        assert lexical.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
+
 
 class TestWaitingJobs:
     """Cold owners save jobs that need embeddings and run them when ready."""

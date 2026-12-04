@@ -38,7 +38,6 @@ from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
-from agrag.vectordb.errors import VectorPlacementError
 from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -187,12 +186,6 @@ def _server(
     return build_server(
         store, embedder or BagOfWordsEmbedder(), _settings(env, **overrides)
     )
-
-
-class _OtherModelEmbedder(BagOfWordsEmbedder):
-    """The corpus embedder's shape with a different model name."""
-
-    model = "another-mcp-model"
 
 
 _EMBEDDING_MISMATCH = (
@@ -726,18 +719,6 @@ class TestStoreFailures:
 @pytest.mark.neo4j_only
 class TestEmbeddingModelMismatch:
     """Placement and index mismatches are refused before vectors are searched."""
-
-    async def test_startup_refuses_a_graph_native_store_built_with_another_model(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A graph built with another model cannot be served by this embedder."""
-        server = _server(
-            evidence_env.store, evidence_env, embedder=_OtherModelEmbedder()
-        )
-
-        with pytest.raises(VectorPlacementError, match="embedding_model"):
-            async with Client(server):
-                pass
 
     async def test_index_changes_take_effect_without_restarting_the_server(
         self, evidence_env: EvidenceEnv

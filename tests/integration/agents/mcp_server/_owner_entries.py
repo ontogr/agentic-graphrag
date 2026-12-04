@@ -123,6 +123,7 @@ def main() -> None:
             """Pause once a schema write asks for its placement probe."""
 
             probes = 0
+            model = os.environ.get("AGRAG_TEST_EMBEDDING_MODEL", "bag-of-words")
 
             async def embed(self, texts: Sequence[str]) -> list[list[float]]:
                 pause = os.environ.get("AGRAG_TEST_PAUSE_WRITE")

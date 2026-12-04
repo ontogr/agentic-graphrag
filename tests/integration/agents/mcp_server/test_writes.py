@@ -706,14 +706,15 @@ class TestMcpScopeAttribution:
                 },
             )
             assert created.structured_content["recorded"] is True
-            await client.call_tool(
+            searched = await client.call_tool(
                 "search_evidence",
                 {
                     "query": "lighthouse harbor gasket keeper",
-                    "task_name": "attributed",
+                    "attribute_to_task": "attributed",
                     "mode": "lexical",
                 },
             )
+            assert searched.is_error is False
 
         async with Client(narrow) as client:
             hidden = await client.call_tool("get_task", {"task_name": "attributed"})
