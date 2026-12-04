@@ -461,20 +461,33 @@ class TestConcurrentAdds:
     async def test_loser_does_not_retry_over_a_document_that_changed_while_waiting(
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A retry does not overwrite a version another writer committed meanwhile."""
+        """A losing in-place update does not overwrite a newer committed version.
+
+        The loser is a stored document whose text names nothing yet. Its forced
+        in-place update, with the same text, re-extracts it under an extractor that
+        now names the entity, so it claims a name that the owner holds pending.
+        An in-place update opens no DocumentRun, so a third writer can commit a new
+        version of the same key while the loser waits. The loser then fails instead
+        of retrying over that version.
+        """
         store = build_test_store()
         await store.connect()
         suffix = uuid4().hex[:8]
         name = f"Concurrent Pulsar {suffix}"
         owner_key = f"concurrent://{suffix}-one"
         loser_key = f"concurrent://{suffix}-two"
+        names_by_keyword = {"firstdoc": name}
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
             embedder=_SuffixEmbedder(suffix),
-            extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
+            extractor=_NameByKeywordExtractor(names_by_keyword),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
+        loser_text = "seconddoc beta. " * 40
+        await graph.add(documents=[_document(loser_key, loser_text)])
+        names_by_keyword["seconddoc"] = name
+
         conflict_seen = asyncio.Event()
         owner_may_commit = asyncio.Event()
         check_owner: Callable[..., Awaitable[bool]] = _ingest._any_job_pending
@@ -501,12 +514,17 @@ class TestConcurrentAdds:
         try:
             await asyncio.wait_for(owner_claimed.wait(), timeout=120)
             loser = asyncio.create_task(
-                graph.add(documents=[_document(loser_key, "seconddoc beta. " * 40)])
+                graph.update(
+                    loser_key,
+                    document=_document(loser_key, loser_text),
+                    force=True,
+                )
             )
             outcomes = await asyncio.gather(
                 owner, loser, write_third_version(), return_exceptions=True
             )
             assert isinstance(outcomes[1], GraphStoreAliasConflictError)
+            assert outcomes[2] is None
             stored = await store.execute_read(
                 "MATCH (d:Document {document_key: $key}) "
                 "RETURN d.current_content_hash AS hash",
