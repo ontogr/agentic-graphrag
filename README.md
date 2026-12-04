@@ -42,7 +42,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 
 Give Claude Code or Codex a graph of your project's documents. Your agent adds files, searches them, and cites the exact passages it read.
 
-You need no database server and no LLM key.
+You need no database server and no separate API key.
 
 [Set up Claude Code or Codex](#set-up-codex-or-claude-code)
 
@@ -82,8 +82,8 @@ To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag`
 #### How it works
 
 1. Your agent adds a file. The server stores it as a graph in your project's `.agrag` folder, which holds an embedded [Relate](https://github.com/relatedb/relate) database.
-2. Your agent extracts entities and relations from each new chunk. The server never calls an LLM, and it checks every result against your schema before it saves it.
-3. Your agent searches the graph, reads the exact passages, and cites them. The `check_citations` tool flags any cited passage that the agent never read.
+2. Your agent reads each new chunk and returns its entities and relations. The server checks each result against your schema before it saves it.
+3. Your agent searches the graph, reads the exact passages, and cites them. `check_citations` confirms that the agent fetched each passage it cites.
 
 ### Use it from Python
 
@@ -224,7 +224,7 @@ Extraction reads each chunk and returns typed entities and the relationships bet
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction-hybrid.svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
 </p>
 
-- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `llm` (the default, LLM only), `hybrid` (the local model first, then the LLM), or `gliner` (local model only). Through MCP, the LLM work goes to the model of the connected agent, so the server needs no LLM key.
+- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `llm` (the default, LLM only), `hybrid` (the local model first, then the LLM), or `gliner` (local model only). Through MCP, the connected agent does the LLM work.
 - **Schema-constrained LLM:** In `llm` mode, the LLM reads every chunk. In hybrid mode, it reads the chunks the local model is least sure about, chunks with no local entity and at least eight words, and chunks with an entity whose type declares or inherits properties, up to the budget you set. [BAML](https://boundaryml.com/) builds its allowed entity and relation labels from your schema at call time, so it can only return declared types. It keeps, corrects, or adds to the local entities. It does not remove a local entity that it leaves out. Validation then removes anything undeclared, including relations whose pair of types is not allowed.
 - **Candidate review:** Anything outside the schema, or below a confidence threshold, is saved as a candidate with a link to its source chunk, and it stays out of search. You approve or reject each one. Approval returns a schema patch. You apply it, raise the schema version, and convert approved candidates into entities, relations, or properties. A rejected candidate is not created again.
 
@@ -248,7 +248,7 @@ Resolution decides which extracted entities name the same real-world thing.
 The steps, in order:
 
 1. **Same label:** Only entities with the same label are compared.
-2. **Exact:** Entities with the same text collapse into one entity, with no judgment needed.
+2. **Exact:** Identical names collapse into one entity, with no judgment needed.
 3. **Name gate:** A pair whose names carry different numbers, or a name that is very long, is blocked from matching.
 4. **Fuzzy:** Names that differ only in spelling or word order match.
 5. **Embedding:** Names with close embeddings match, clearly different names are dropped, and the rest are ambiguous.
@@ -347,7 +347,7 @@ The same records are available from Python without the built-in agent. The [deci
 | --- | --- |
 | `search_evidence`, `fetch_evidence`, `navigate_document_tree` | Find passages, return their exact text, and move to the text around them. |
 | `entity_search`, `explore_relationships`, `search_themes` | Find entities, follow their relations, and match broad questions to community themes. |
-| `check_citations` | Flags cited passages that the agent never read. |
+| `check_citations` | Compares the cited passages with the passages the agent fetched. |
 | `add_file`, `add_document`, `update_document`, `get_job` | Add or change documents. Each write runs as a job that `get_job` follows. |
 | `list_pending_work`, `submit_work_results` | Hand extraction and other model work to your agent, then check and save its results. |
 | `create_task`, `record_event`, `record_decision`, `search_decisions` | Record conversation history and decisions, and search earlier decisions. |
