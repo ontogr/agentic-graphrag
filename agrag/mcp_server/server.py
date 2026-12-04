@@ -137,14 +137,18 @@ def _store_lifespan(
             yield _ServerState(graph_busy=str(exc))
             return
         try:
-            resolved = await resolve_document_scope(
-                store, settings.scope, timeout=settings.request_deadline_seconds
-            )
-            if resolved.unmatched:
-                _LOGGER.warning(
-                    "Document scope matched no stored document: %s",
-                    ", ".join(resolved.unmatched),
+            try:
+                resolved = await resolve_document_scope(
+                    store, settings.scope, timeout=settings.request_deadline_seconds
                 )
+            except Exception:
+                _LOGGER.warning("Could not check the document scope at startup")
+            else:
+                if resolved.unmatched:
+                    _LOGGER.warning(
+                        "%d document scope entries match no stored document",
+                        len(resolved.unmatched),
+                    )
             await jobs.mark_expired()
             async with anyio.create_task_group() as group:
                 jobs.task_group = group
