@@ -362,7 +362,7 @@ async def world() -> AsyncGenerator[_World, None]:
                     "description": PropertySpec(type="string"),
                     "hq": PropertySpec(type="string"),
                     "revenue": PropertySpec(type="integer"),
-                    "employees": PropertySpec(type="integer"),
+                    "headcount": PropertySpec(type="integer"),
                 },
             ),
             EntityType(
@@ -393,7 +393,7 @@ async def world() -> AsyncGenerator[_World, None]:
                 {
                     "description": ORG_DESCRIPTIONS["NWT Holdings"],
                     "hq": "Bergen",
-                    "employees": 120,
+                    "headcount": 120,
                 },
             ),
             (
@@ -524,7 +524,7 @@ class TestResolutionMerge:
         assert org_cluster["name"] in ORG_SURFACES
         assert props["hq"] in set(ORG_HQ.values())
         assert props["revenue"] in set(ORG_REVENUE.values())
-        assert props["employees"] == 120
+        assert props["headcount"] == 120
         assert sorted(props["description"].split(" | ")) == sorted(
             ORG_DESCRIPTIONS.values()
         )
@@ -634,7 +634,7 @@ class TestResolutionMerge:
                 "org_cluster_members": sorted(ORG_SURFACES),
                 "person_cluster_members": sorted(PERSON_SURFACES),
                 "unmerged_similar_name": ORG_OTHER,
-                "merged_employees": props["employees"],
+                "merged_headcount": props["headcount"],
                 "description_parts": sorted(props["description"].split(" | ")),
                 "conflict_winners_are_member_values": True,
                 "stale_cluster_vector_removed": True,
@@ -681,7 +681,7 @@ class TestResolutionMerge:
                 name=name,
                 properties={
                     key: by_name[name]["props"][key]
-                    for key in ("hq", "revenue", "employees", "description")
+                    for key in ("hq", "revenue", "headcount", "description")
                     if key in by_name[name]["props"]
                 },
             )
@@ -743,7 +743,7 @@ class TestResolutionMerge:
         assert max_revenue.survivor.properties["revenue"] == 7
         assert max_revenue.survivor.properties["hq"] == "Oslo"
         for plan in (first, last, merge_all, max_revenue):
-            assert plan.survivor.properties["employees"] == 120
+            assert plan.survivor.properties["headcount"] == 120
             assert plan.survivor.properties["description"] == summed
         assert {c.field for c in first.conflicts} == {
             "name",
