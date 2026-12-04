@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -49,38 +50,27 @@ def main() -> None:
         print(json.dumps({"include": entries}))
         return
 
-    if args.verify_shards:
-        selected = (
-            inventory[args.suite]
-            if args.suite in inventory
-            else [suite for suite in all_suites if suite["id"] == args.suite]
-            if args.suite
-            else inventory["integration"] + inventory["e2e"]
-        )
-        if not selected:
-            parser.error(f"Unknown suite: {args.suite}")
-        verify_shards(selected, pytest_args)
-        return
-    if not args.suite:
+    if not args.suite and not args.verify_shards:
         for suite in all_suites:
             print(suite["id"])
         return
-    selected = (
-        inventory[args.suite]
-        if args.suite in inventory
-        else [
-            suite
-            for suite in all_suites
-            if (
-                args.suite == "all"
-                and suite not in inventory["regression"]
-                and not suite["id"].startswith("pr-")
-            )
-            or args.suite == suite["id"]
-        ]
-    )
+    integration = inventory["integration"] + [
+        suite for suite in inventory["regression"] if not _runs_full_lane(suite, {})
+    ]
+    groups = {
+        **inventory,
+        "integration": integration,
+        "all": integration + inventory["e2e"],
+    }
+    group = args.suite or "all"
+    selected = groups.get(group)
+    if selected is None:
+        selected = [suite for suite in all_suites if suite["id"] == group]
     if not selected:
         parser.error(f"Unknown suite: {args.suite}")
+    if args.verify_shards:
+        verify_shards(selected, pytest_args)
+        return
     if args.shard and len(selected) != 1:
         parser.error("--shard requires one suite ID")
     for suite in selected:
@@ -147,10 +137,7 @@ def expand_shards(group: list[dict], durations: dict) -> list[dict]:
                 + SHARD_SETUP_ALLOWANCE_SECONDS
             )
         execution_seconds = max(0, wall_seconds - SHARD_SETUP_ALLOWANCE_SECONDS)
-        count = max(
-            1,
-            int((execution_seconds + SHARD_TARGET_SECONDS - 1) // SHARD_TARGET_SECONDS),
-        )
+        count = max(1, math.ceil(execution_seconds / SHARD_TARGET_SECONDS))
         for shard in range(count):
             expanded.append(
                 {

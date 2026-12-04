@@ -411,6 +411,7 @@ class TestMcpGraphOperations:
     ) -> None:
         """A consolidation preview writes nothing, even when a job lease expired."""
         now = datetime.now(UTC)
+        expired_at_ms = int((now - timedelta(hours=1)).timestamp() * 1000)
         await seeded_store.execute_write(
             acquire_lease_query(),
             {
@@ -418,7 +419,7 @@ class TestMcpGraphOperations:
                 "document_key": "notes/stale.txt",
                 "verb": "add",
                 "lease_token": str(uuid4()),
-                "lease_expires_at": int((now - timedelta(hours=1)).timestamp() * 1000),
+                "lease_expires_at": expired_at_ms,
                 "affected_entity_ids": [],
                 "created_at": now.isoformat(),
             },
@@ -426,12 +427,13 @@ class TestMcpGraphOperations:
         async with Client(graph_server(seeded_store)) as client:
             preview = await client.call_tool("consolidate_entities", {})
         jobs = await seeded_store.execute_read(
-            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS state",
+            "MATCH (job:CutoverJob {document_key: $key}) "
+            "RETURN job.state AS state, job.lease_expires_at_ms AS expiry",
             {"key": "notes/stale.txt"},
         )
 
         assert preview.is_error is False, text_of(preview)
-        assert jobs == [{"state": "pending"}]
+        assert jobs == [{"state": "pending", "expiry": expired_at_ms}]
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),

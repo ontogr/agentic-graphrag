@@ -266,7 +266,7 @@ def _select_backend_lanes(path: str, selected: dict[str, bool]) -> None:
     if path.startswith(GRAPH_STORE_PREFIXES) or path in GRAPH_STORE_FILES:
         selected.update(lane_falkordb=True, lane_neo4j_evidence=True)
     if path.startswith(EVIDENCE_EXPANSION_PREFIXES):
-        selected["lane_neo4j_evidence"] = True
+        selected.update(lane_falkordb=True, lane_neo4j_evidence=True)
     if path.startswith(SHARED_CONTRACT_PREFIXES) or path in SHARED_CONTRACT_FILES:
         selected.update(
             python_full=True,
@@ -276,6 +276,8 @@ def _select_backend_lanes(path: str, selected: dict[str, bool]) -> None:
         )
     if path.startswith(PLATFORM_PREFIXES) or path in PLATFORM_FILES:
         selected["relate_platforms"] = True
+    if path.startswith("agrag/mcp_server/"):
+        selected["lane_falkordb"] = True
     _select_vector_lanes(path, selected)
 
 

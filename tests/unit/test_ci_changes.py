@@ -96,9 +96,13 @@ _SPEC.loader.exec_module(ci_changes)
             ["agrag/evidence/search.py"],
             {
                 "lane_neo4j_evidence": True,
-                "lane_falkordb": False,
+                "lane_falkordb": True,
                 "lane_primary": True,
             },
+        ),
+        (
+            ["agrag/mcp_server/server.py"],
+            {"lane_falkordb": True, "relate_platforms": True},
         ),
         (
             ["agrag/graphdb/relate.py"],
@@ -115,6 +119,10 @@ _SPEC.loader.exec_module(ci_changes)
         (
             ["agrag/vectordb/base.py"],
             {"lane_milvus": True, "lane_weaviate": True, "lane_qdrant": True},
+        ),
+        (
+            ["agrag/vectordb/qdrant.py"],
+            {"lane_qdrant": True, "lane_milvus": False, "lane_weaviate": False},
         ),
         (
             ["tests/integration/vectordb/test_store_contract.py"],
