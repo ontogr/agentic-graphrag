@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-04
+
+### Added
+
+- Add Relate as the default graph store ([#217](https://github.com/ontogr/agentic-graphrag/pull/217))
+- Default to client-side language model extraction and FastEmbed models ([#218](https://github.com/ontogr/agentic-graphrag/pull/218))
+- Save documents chunk by chunk and resume interrupted runs ([#219](https://github.com/ontogr/agentic-graphrag/pull/219))
+- Save valid client extraction results and return only invalid ones ([#220](https://github.com/ontogr/agentic-graphrag/pull/220))
+- Add a project settings file and a locked model download ([#221](https://github.com/ontogr/agentic-graphrag/pull/221))
+- Run one shared owner process per project graph ([#222](https://github.com/ontogr/agentic-graphrag/pull/222))
+- Add the setup command and Codex and Claude Code plugins ([#223](https://github.com/ontogr/agentic-graphrag/pull/223))
+- Prepare the shared owner model in the background ([#227](https://github.com/ontogr/agentic-graphrag/pull/227))
+- Save waiting jobs and resume graph writes at readiness ([#228](https://github.com/ontogr/agentic-graphrag/pull/228))
+- Drain graph owners during protocol upgrades ([#231](https://github.com/ontogr/agentic-graphrag/pull/231))
+- Relay destructive confirmations through stdio ([#236](https://github.com/ontogr/agentic-graphrag/pull/236))
+- Publish the default schema on the first add ([#239](https://github.com/ontogr/agentic-graphrag/pull/239))
+- Return owner readiness and run progress in MCP replies ([#240](https://github.com/ontogr/agentic-graphrag/pull/240))
+
+### Changed
+
+- Import SciPy lazily for average-linkage clustering ([#234](https://github.com/ontogr/agentic-graphrag/pull/234))
+- Import required BAML types directly ([#229](https://github.com/ontogr/agentic-graphrag/pull/229))
+- Standardize naming and adopt ty 1.0 ([#244](https://github.com/ontogr/agentic-graphrag/pull/244))
+
+### Fixed
+
+- Use a 5 minute read timeout for the FalkorDB pool ([#216](https://github.com/ontogr/agentic-graphrag/pull/216))
+- Apply project model settings and report setup progress ([#232](https://github.com/ontogr/agentic-graphrag/pull/232))
+- Release a cutover lease when its holder has exited on this host ([#238](https://github.com/ontogr/agentic-graphrag/pull/238))
+- Link adjacent chunks across incremental saves ([#245](https://github.com/ontogr/agentic-graphrag/pull/245))
+
 ## [0.0.9] - 2026-12-01
 
 ### Added
@@ -231,7 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.1] - 2026-08-25
 
-[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.9..HEAD
+[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.10..HEAD
+[0.0.10]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.9..v0.0.10
 [0.0.9]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.8..v0.0.9
 [0.0.8]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.7..v0.0.8
 [0.0.7]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.6..v0.0.7

@@ -6,9 +6,9 @@ and destructive operations that ask for confirmation. ``MCP_READ_ONLY`` and
 the document scope restrict what a tool may do; no setting unlocks a tool.
 Destructive tools preview the change and require a confirmation token when the
 client cannot answer a form-elicitation prompt. The document scope comes only
-from server configuration, so a tool call cannot widen it. The server needs
-the ``neo4j`` extra for the Neo4j graph store in the example below. Install it
-with ``uv sync --extra neo4j``.
+from server configuration, so a tool call cannot widen it. The default Relate
+graph store needs no extra. The example below uses Neo4j, which needs the
+``neo4j`` extra. Install it with ``uv sync --extra neo4j``.
 
 A client starts the server with a configuration entry such as this one:
 

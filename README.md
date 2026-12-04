@@ -7,7 +7,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/agentic-graphrag.svg?style=flat-square)](https://pypi.org/project/agentic-graphrag/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://pypi.org/project/agentic-graphrag/)
-[![Downloads](https://static.pepy.tech/badge/agentic-graphrag?style=flat-square)](https://pepy.tech/project/agentic-graphrag)
+[![Downloads](https://static.pepy.tech/badge/agentic-graphrag)](https://pepy.tech/project/agentic-graphrag)
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue?logo=readthedocs&style=flat-square)](https://ontogr.github.io/agentic-graphrag/)
 [![License](https://img.shields.io/github/license/ontogr/agentic-graphrag?color=green&style=flat-square)](https://github.com/ontogr/agentic-graphrag/blob/main/LICENSE)
 
@@ -17,7 +17,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ontogr/agentic-graphrag/ci.yml?branch=main&label=CI&logo=githubactions&style=flat-square)](https://github.com/ontogr/agentic-graphrag/actions/workflows/ci.yml)
 [![Integration tests](https://img.shields.io/github/actions/workflow/status/ontogr/agentic-graphrag/integration.yml?branch=main&label=integration%20tests&logo=pytest&style=flat-square)](https://github.com/ontogr/agentic-graphrag/actions/workflows/integration.yml)
-[![Codecov](https://codecov.io/gh/ontogr/agentic-graphrag/branch/main/graph/badge.svg?style=flat-square)](https://codecov.io/gh/ontogr/agentic-graphrag)
+[![Codecov](https://img.shields.io/codecov/c/github/ontogr/agentic-graphrag?logo=codecov&style=flat-square)](https://codecov.io/gh/ontogr/agentic-graphrag)
 
 </div>
 
@@ -26,13 +26,114 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Evidence you can cite:** Documents become a graph shaped by your schema. Agents search it, read the exact passage behind each result, and cite it. A citation check flags any source the agent never read. Each passage keeps its source and location, a relation links to the passages that support it, and a citation to an older version of a document still leads to the text that was cited.
 - **Work that resumes:** A task stores its goal, an ordered log of messages, tool calls, and tool results, and its named steps in the graph. A later run, even in another process, continues from the stored steps and reruns only the unfinished ones.
 - **Decisions tied to their sources:** A decision stores its conclusion, rationale, and assumptions with links to the passages, task events, and earlier decisions it relies on. A decision can cite only a currently fetched passage, and a decision that needs review cannot support another decision. When a cited document gets a new version, the decision is flagged for review, and the built-in agent leaves it out of its search for earlier decisions until a reviewer reaffirms, replaces, or rejects it. A decision is also flagged when a document that it read, but did not cite, is replaced or removed.
-- **Fits your stack:** Use it from Python, run the built-in agent, or connect your own agent through MCP. It runs on [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can live in the graph or in [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
+- **Fits your stack:** Use it from Python, run the built-in agent, or connect Codex, Claude Code, or any other agent through MCP. The graph lives in an embedded [Relate](https://github.com/relatedb/relate) database in your project folder, so there is no database server to run. It also runs on [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can live in the graph or in [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/context-graph.png" alt="Three connected graph layers. Enterprise knowledge contains documents, sections, chunks, entities, and relations. Conversation history contains tasks, events, and steps. Decision traces link conclusions to document passages, task events, and other decisions." width="860">
 </p>
 
+## Quickstart
+
+Both paths keep the graph in an embedded Relate database in a `.agrag` folder, so there is no database server to start.
+
+### Set up Codex or Claude Code
+
+You need [uv](https://docs.astral.sh/uv/) and the `codex` or `claude` command. Run:
+
+```bash
+uvx agentic-graphrag setup codex
+```
+
+Use `setup claude` for Claude Code. The command installs the server as a uv tool and registers it with the client. The server never calls an LLM, because your agent does the extraction, so you need no LLM key. Open the client in your project and ask it to add a file to the graph and answer a question about it with sources.
+
+You can install the plugin instead. In Claude Code, add the marketplace with `/plugin marketplace add ontogr/agentic-graphrag`, then install `agentic-graphrag`. Codex reads the same marketplace from `.agents/plugins/marketplace.json`. Use one of the two for each client.
+
+### Use it from Python
+
+This path adds one document with local extraction and asks the built-in agent a question. You need Python 3.11 or newer and an OpenAI-compatible LLM endpoint for the agent.
+
+```bash
+uv pip install "agentic-graphrag[extract,agents]" --torch-backend=auto
+```
+
+Create a `.env` file with your endpoint. The address ends at `/v1`.
+
+```dotenv
+AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
+AGENT_LLM_API_KEY=your-api-key
+AGENT_LLM_MODEL_NAME=your-model-name
+```
+
+Put a Markdown or text file named `your-document.md` next to it, save the following as `example.py`, and run `python example.py`. The first run downloads the embedding and extraction models.
+
+```python
+import asyncio
+from pathlib import Path
+
+from agrag.agents import AgentLLMSettings, build_agent
+from agrag.embedding import build_embedder
+from agrag.graphdb import build_graph_store
+from agrag.ingestion import ExtractionSettings, Graph
+
+# Any Markdown or text file you have.
+DOCUMENT = Path("your-document.md").resolve()
+
+
+async def main() -> None:
+    # Open the embedded graph and load the model that turns text into vectors.
+    store = build_graph_store("relate")
+    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
+    try:
+        # Read the document into the graph. This step runs on your machine.
+        # "operations" is a preset schema, and max_llm_pairs=0 sends no
+        # duplicate-matching pairs to an LLM.
+        graph = await Graph.open(
+            schema="operations",
+            graph_store=store,
+            embedder=embedder,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            max_llm_pairs=0,
+        )
+        await graph.add(DOCUMENT)
+
+        # Create an agent that may read only this document.
+        agent = build_agent(
+            graph_store=store,
+            embedder=embedder,
+            scope=frozenset({str(DOCUMENT)}),
+            project_id="my-project",
+            agent_id="researcher",
+            llm_settings=AgentLLMSettings.from_openai_compatible_env(),
+        )
+
+        # Ask a question about the document.
+        result = await agent.ainvoke({
+            "task_name": "first-question",
+            "question": "What are the main points of this document? Cite your sources.",
+        })
+        print(result["answer"])
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+The script prints the answer and a numbered Sources list. The [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) also inspects the graph, and [Installation](https://ontogr.github.io/agentic-graphrag/stable/get-started/installation) lists the optional parts.
+
+## Choose your path
+
+| Goal | Start here |
+| --- | --- |
+| Use the graph from Codex or Claude Code | [Set up Codex or Claude Code](#set-up-codex-or-claude-code) |
+| Connect another MCP client | [Other MCP clients](#other-mcp-clients) |
+| Build and query the graph from Python | [Use it from Python](#use-it-from-python), then the [guides](https://ontogr.github.io/agentic-graphrag/stable/guides/ingest-documents) |
+| Store the graph in Neo4j or FalkorDB | [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) |
+| Upgrade from 0.0.9 | [Upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-9) |
+
 ## Features
+
+[Ingestion](#structure-aware-ingestion) · [Schema](#schema-and-ontology) · [Extraction](#entity-and-relationship-extraction) · [Resolution](#entity-resolution) · [Communities](#communities) · [Retrieval](#retrieval) · [History and decisions](#history-and-decision-traces) · [Agents and MCP](#agents-and-mcp) · [Tracing](#tracing)
 
 ### Structure-aware ingestion
 
@@ -86,16 +187,16 @@ Each entity type and relation, with the pairs it joins, is defined in the [defau
 
 ### Entity and relationship extraction
 
-*Local-first extraction, with LLM review constrained by your schema.*
+*LLM extraction constrained by your schema, with a local model when you want no LLM calls.*
 
 Extraction reads each chunk and returns typed entities and the relationships between them, all declared in your schema.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction.svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction-hybrid.svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
 </p>
 
-- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `gliner` (local model only), `hybrid` (the default), `llm` (LLM only), or `client` (the local model only in the graph, with an MCP client's model doing the LLM work).
-- **Schema-constrained LLM:** In hybrid mode, the LLM reads the chunks the local model is least sure about, chunks with no local entity and at least eight words, and chunks with an entity whose type declares or inherits properties, up to the budget you set. [BAML](https://boundaryml.com/) builds its allowed entity and relation labels from your schema at call time, so it can only return declared types. It keeps, corrects, or adds to the local entities. It does not remove a local entity that it leaves out. Validation then removes anything undeclared, including relations whose pair of types is not allowed.
+- **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `llm` (the default, LLM only), `hybrid` (the local model first, then the LLM), or `gliner` (local model only). Through MCP, the LLM work goes to the model of the connected agent, so the server needs no LLM key.
+- **Schema-constrained LLM:** In `llm` mode, the LLM reads every chunk. In hybrid mode, it reads the chunks the local model is least sure about, chunks with no local entity and at least eight words, and chunks with an entity whose type declares or inherits properties, up to the budget you set. [BAML](https://boundaryml.com/) builds its allowed entity and relation labels from your schema at call time, so it can only return declared types. It keeps, corrects, or adds to the local entities. It does not remove a local entity that it leaves out. Validation then removes anything undeclared, including relations whose pair of types is not allowed.
 - **Candidate review:** Anything outside the schema, or below a confidence threshold, is saved as a candidate with a link to its source chunk, and it stays out of search. You approve or reject each one. Approval returns a schema patch. You apply it, raise the schema version, and convert approved candidates into entities, relations, or properties. A rejected candidate is not created again.
 
 ### Entity resolution
@@ -187,7 +288,9 @@ The same records are available from Python without the built-in agent. The [deci
 - **Every citation is checked:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
 - **Every run ends with a status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.
 - **Choose your model:** Use Anthropic, OpenAI, Google, or any OpenAI-compatible model, alone, in a fallback chain, or in rotation.
-- **Use the evidence tools through MCP.** A local MCP server gives other agents access to evidence, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access. Clients can also list the LLM work that the graph left pending and return their own results.
+- **Connect your own agent:** One command registers the MCP server with Codex or Claude Code, and a plugin is available for both. The server gives the agent the evidence tools, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
+- **One graph per project:** Every agent session in a project shares one graph. The first session starts a background owner process, and later sessions attach to it, so two agent windows can search and write at the same time.
+- **Your agent does the LLM work:** The connected agent reads the work that the graph left pending, such as extraction, match checks, merged descriptions, and community reports, and returns its own results. The server checks the results before it saves them, and an extraction result must use declared types and text copied from its chunk.
 - **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
 
 ### Tracing
@@ -205,126 +308,17 @@ The same records are available from Python without the built-in agent. The [deci
 - **Failures:** Each failure record carries the trace and span it came from, so you can go from a failure to its trace.
 - **Data control:** Spans can hold full text, such as questions, evidence, and model requests. Choose a destination and retention policy that fit your data controls.
 
-## Quickstart
-
-In this example you add one document, ask a question about it, and get an answer with numbered sources. You need Python 3.11 or newer, a running Neo4j database, and an OpenAI-compatible LLM endpoint.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/quickstart.svg" alt="Your script adds one document on your machine, with a schema, GLiNER, and local embeddings and no LLM calls. The graph is stored in Neo4j. The built-in agent reads only that document from the graph, calls an LLM endpoint, and returns an answer with numbered sources." width="860">
-</p>
-
-### 1. Start Neo4j
-
-Start a local database with Docker, or use [Neo4j Aura](https://neo4j.com/cloud/platform/aura-graph-database/). The password in the command must match the one you set in step 3.
-
-```bash
-docker run -d --name agrag-neo4j -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/your-neo4j-password neo4j:5.26.0-community
-```
-
-### 2. Install
-
-Install the package from PyPI into a fresh virtual environment:
-
-```bash
-uv venv
-source .venv/bin/activate
-uv pip install "agentic-graphrag[neo4j,extract,agents]" --torch-backend=auto
-```
-
-See [Installation](https://ontogr.github.io/agentic-graphrag/stable/get-started/installation) for other package managers and the optional parts you can add.
-
-### 3. Add your settings
-
-Create a file named `.env` in the folder where you will run the example. Replace the values with your own, and keep the file out of version control.
-
-```dotenv
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=your-neo4j-password
-AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
-AGENT_LLM_API_KEY=your-api-key
-AGENT_LLM_MODEL_NAME=your-model-name
-```
-
-The last three lines are the address, key, and model of your OpenAI-compatible LLM endpoint. The address ends at `/v1`, because the client adds the `/chat/completions` path itself. For a Neo4j database on another machine, see [Configuration](https://ontogr.github.io/agentic-graphrag/stable/reference/configuration).
-
-### 4. Run the example
-
-Put any Markdown or text file in the same folder and name it `your-document.md`. Save the following as `example.py` and run `python example.py`. The first run downloads the embedding and extraction models, so it takes longer than later runs.
-
-```python
-import asyncio
-from pathlib import Path
-
-from agrag.agents import AgentLLMSettings, build_agent
-from agrag.embedding import build_embedder
-from agrag.graphdb import build_graph_store
-from agrag.ingestion import ExtractionSettings, Graph
-
-# Any Markdown or text file you have.
-DOCUMENT = Path("your-document.md").resolve()
-
-
-async def main() -> None:
-    # Connect to the database and load the model that turns text into vectors.
-    store = build_graph_store("neo4j")
-    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
-    try:
-        # Read the document into the graph. This step runs on your machine.
-        # "operations" is a preset schema, and max_llm_pairs=0 sends no
-        # duplicate-matching pairs to an LLM.
-        graph = await Graph.open(
-            schema="operations",
-            graph_store=store,
-            embedder=embedder,
-            extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=0,
-        )
-        await graph.add(DOCUMENT)
-
-        # Create an agent that may read only this document.
-        agent = build_agent(
-            graph_store=store,
-            embedder=embedder,
-            scope=frozenset({str(DOCUMENT)}),
-            project_id="my-project",
-            agent_id="researcher",
-            llm_settings=AgentLLMSettings.from_openai_compatible_env(),
-        )
-
-        # Ask a question about the document.
-        result = await agent.ainvoke({
-            "task_name": "first-question",
-            "question": "What are the main points of this document? Cite your sources.",
-        })
-        print(result["answer"])
-    finally:
-        await store.close()
-
-
-asyncio.run(main())
-```
-
-The script prints the answer and a Sources list. References are numbered by document, so a one-document run has a single source. Run it again with the same task name, and the agent works in the same stored task.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/quickstart-output.svg" alt="Output of the quickstart script on a sample document. The answer has three numbered points, and every reference is [1] because all cited passages come from one document. A Sources list ends the output with one entry, the document title." width="860">
-</p>
-
-To run the example on FalkorDB, follow the [FalkorDB setup](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends#set-up-a-falkordb-graph-store), replace the `neo4j` install extra with `falkordb`, use `FALKORDB_*` connection settings, and change the store selection to `build_graph_store("falkordb")`.
-
 ## MCP
 
-Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, inspect documents, matches, candidates and schema, and access conversation history and decision traces.
+Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, inspect documents, matches, candidates and schema, and access conversation history and decision traces. [Set up Codex or Claude Code](#set-up-codex-or-claude-code) covers those two clients. Every session in a project shares one graph through a background owner process, so a Python script cannot open the same `.agrag` folder while the owner runs.
 
-Install the server in the same virtual environment as before:
+### Other MCP clients
+
+Install the package and add the server to your MCP client. Set `RELATE_GRAPH_DIR` to the `.agrag` folder of your project when the client starts the server in another folder.
 
 ```bash
-uv pip install "agentic-graphrag[neo4j]"
+uv pip install agentic-graphrag
 ```
-
-The server must read the graph that you built with ingestion, with the same embedding model. Set `EMBEDDING_MODEL_NAME` to the model you used for ingestion if you changed the default. Then add the server to your MCP client. Replace the document path with the full path of a file you added to the graph. It must equal the path that ingestion stored, which is the value of `str(DOCUMENT)` in the quickstart.
 
 ```json
 {
@@ -332,29 +326,22 @@ The server must read the graph that you built with ingestion, with the same embe
     "agrag": {
       "command": "agrag-mcp",
       "env": {
-        "NEO4J_URI": "bolt://localhost:7687",
-        "NEO4J_USERNAME": "neo4j",
-        "NEO4J_PASSWORD": "your-neo4j-password",
-        "MCP_SCOPE_DOCUMENT_KEYS": "/full/path/to/your-document.md"
+        "RELATE_GRAPH_DIR": "/full/path/to/your/project/.agrag"
       }
     }
   }
 }
 ```
 
-If your client cannot find `agrag-mcp`, use its full path inside the virtual environment, for example `/full/path/to/.venv/bin/agrag-mcp`. The server reads all documents by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to select exact keys or folder prefixes ending in `/`. Write tools are enabled by default, and destructive operations ask for confirmation. Set `MCP_READ_ONLY=true` to restrict the server to reads. See the [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) for the other settings.
+If your client cannot find `agrag-mcp`, use its full path inside the virtual environment. The server must read the graph with the same embedding model that ingestion used, so set `EMBEDDING_MODEL_NAME` if you changed the default. To use Neo4j or FalkorDB, set `MCP_GRAPH_STORE` and the connection settings described in [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends).
 
-The server also gives clients a `guide` tool. Call it with no topic for the index, or with a topic for a workflow: ingestion jobs, client work, retrieval and citations, decisions and history, review, or destructive changes. Clients that support MCP Skills can read the same guides from the server. Other clients can install them with `agrag-mcp install-skills --project-dir /path/to/your/project`. The command writes to `.claude/skills/` and `.agents/skills/` and keeps files you have edited. Add `--force` to replace an edited file.
+### Access and writes
 
-To let the client's model do the LLM steps, the MCP server runs ingestion with local models only. Call `list_pending_work` to read the pending chunks and `submit_work_results` to return validated results. The server never calls an LLM.
+The server reads all documents by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`. A file document's key is its resolved absolute path. Write tools are enabled by default, and destructive operations ask for confirmation. Set `MCP_READ_ONLY=true` to restrict the server to reads.
 
-For FalkorDB, install `agentic-graphrag[falkordb]` instead. In the client configuration, replace the `NEO4J_*` entries with `"MCP_GRAPH_STORE": "falkordb"`, `"FALKORDB_URL": "redis://localhost:6379"`, and `"FALKORDB_GRAPH": "agrag"`.
+The server never calls an LLM. Each new chunk waits for the connected agent, which reads pending work with `list_pending_work` and returns entities and relations with `submit_work_results`. [Extract with your agent](https://ontogr.github.io/agentic-graphrag/stable/guides/extract-with-your-agent) shows the loop. To extract on your machine instead, install `agentic-graphrag[extract]` and set `EXTRACTION_MODE=gliner`.
 
-### Write and ingest documents
-
-A writable MCP server publishes the default schema on the first add, or a schema you pick with `apply_schema_additions`, and adds or changes text with `add_document`, `update_document`, and `add_file`. The graph destructive tools, such as `delete_document` and `replace_schema`, ask the client to confirm before they change the graph. Install `agentic-graphrag[neo4j,extract]` so the server can use the local GLiNER model. Writes make no provider call, and merged descriptions are joined locally.
-
-`add_file` reads UTF-8 files from the working directory and from the directories listed in `MCP_INGEST_ROOTS`. The document key is the file's resolved absolute path, which must be inside `MCP_SCOPE_DOCUMENT_KEYS`. The server opens each path beneath a matching root, so parent paths, glob patterns, symbolic links, and files outside the roots are refused.
+Writes run as jobs that you follow with `get_job`. The `guide` tool returns workflow guides for ingestion, client work, retrieval, decisions, review, and destructive changes. The [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) covers jobs, `add_file` roots, skills, and the other settings.
 
 ## Contributing
 

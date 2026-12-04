@@ -83,7 +83,7 @@ cd docs && npm run serve   # serves docs/build/ at http://localhost:3000/agentic
 
 If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`, the site builds and deploys automatically via `.github/workflows/docs.yml`.
 
-- `make docs-test` runs Python blocks in the getting-started and guide pages. The tests need a reachable Neo4j database through `NEO4J_*`. Some blocks clear that database, so use a throwaway database and set `DOCS_TEST_ALLOW_NEO4J_RESET=1` to confirm the reset. Model-dependent examples are illustrative and excluded from local and CI snippet runs.
+- `make docs-test` runs Python blocks in the getting-started and guide pages. Blocks that use Neo4j need a reachable database through `NEO4J_*`. Relate blocks use a temporary graph folder and need no server. Some blocks clear that database, so use a throwaway database and set `DOCS_TEST_ALLOW_NEO4J_RESET=1` to confirm the reset. Model-dependent examples are illustrative and excluded from local and CI snippet runs.
 - Add `notest` to the opening fence for code that cannot run as a docs test.
 - The landing page is `docs/src/pages/index.js`.
 
@@ -96,7 +96,7 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | `make test-integration` | Run the bounded CI integration suites with external services |
 | `make test-e2e` | Run the CI end-to-end suites with Neo4j |
 | `make test-all` | Run unit, integration, and end-to-end tests |
-| `make dev-services-up` | Start the local Neo4j and FalkorDB services |
+| `make dev-services-up` | Start the local Neo4j, FalkorDB, and Weaviate services |
 | `make dev-services-down` | Stop local services and remove their data |
 | `make lint-check` | Check formatting and lint without modifying files |
 | `make lint-typing` | Type check with `ty` |

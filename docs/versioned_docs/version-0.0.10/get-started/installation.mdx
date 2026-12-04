@@ -1,0 +1,96 @@
+---
+sidebar_position: 2
+title: Installation
+---
+
+# Installation
+
+To use Agentic GraphRAG, install `agentic-graphrag` from your Python package manager, for example pip:
+
+```bash
+pip install agentic-graphrag
+```
+
+If you are using [uv](https://docs.astral.sh/uv/), create a virtual environment and install the package into it:
+
+```bash
+uv venv
+uv pip install agentic-graphrag
+```
+
+To install uv, see the [installation docs](https://docs.astral.sh/uv/getting-started/installation/).
+
+Agentic GraphRAG needs Python 3.11 or newer. It needs no database server: the default graph store, Relate, is part of the base install and keeps the graph in the project's `.agrag` folder. To use Neo4j 5.23 or later, or FalkorDB 4.22.2 or later, install the matching driver extra and [configure the backend](../guides/configure-storage-backends.mdx).
+
+The base install includes the loaders, the chunkers, the data models, the default embedder, and the Relate graph store. The Neo4j and FalkorDB drivers, local extraction, and the agent are extras.
+
+<details id="alternative-pytorch-distributions">
+<summary>Alternative PyTorch distributions</summary>
+
+The `embed-local`, `extract`, and `docling` extras depend on [PyTorch](https://pytorch.org/). Depending on your hardware, pick a different distribution of `torch`, for example a CPU-only build or a build for another accelerator. The [PyTorch install page](https://pytorch.org/get-started/locally/) lists all the ways to install `torch`.
+
+When you install with uv, add `--torch-backend=auto`. uv looks for a GPU driver. It installs the build that matches the driver, or the CPU build when it finds no GPU.
+
+```bash
+uv pip install "agentic-graphrag[extract]" --torch-backend=auto
+```
+
+To always install the CPU build, use `--torch-backend=cpu`. Use this flag with `uv pip install`.
+
+</details>
+
+## What the base install includes
+
+The base install has the parts of Agentic GraphRAG that need no database, no GPU, and no LLM endpoint:
+
+- The data models, such as the graph schema and the search result.
+- Loaders for files, directories, and raw text. Docling reads Markdown, HTML, AsciiDoc, Word, PowerPoint, and Excel files without a model. Other loaders read plain text, XML, CSV, and JSON.
+- The section chunker, which packs the sections of every document into chunks.
+- The default embedder, which runs ONNX embedding models on the CPU.
+- The Relate graph store, which runs inside your process and keeps the graph in the project's `.agrag` folder.
+- The MCP server, `agrag-mcp`, and the BAML client that LLM extraction uses.
+- The OpenTelemetry API calls that trace each step. Without the `observability` extra, these calls do nothing.
+
+To build a graph, you also need an extractor. The default `llm` mode needs only LLM settings. Local extraction with GLiNER needs the `extract` extra.
+
+## Available extras
+
+Other parts of Agentic GraphRAG need more third-party packages. These packages install only if you select them as extras. If an extra is missing, Agentic GraphRAG raises an error that names the extra to install.
+
+Install the extras with `pip install "agentic-graphrag[NAME1,NAME2]"` or `uv pip install "agentic-graphrag[NAME1,NAME2]"`.
+
+| Extra | Description |
+| --- | --- |
+| `neo4j` | Installs the driver for Neo4j, including Aura. The server holds the graph, full-text indexes, and vector indexes. |
+| `falkordb` | Installs the driver for FalkorDB. The server holds the graph, full-text indexes, and vector indexes. |
+| `qdrant` | Installs the optional Qdrant client for an exclusive external vector index. The graph store still holds the graph. [Choose where vectors live](../guides/choose-where-vectors-live.mdx). |
+| `milvus` | Installs PyMilvus (`pymilvus>=3.0.2`) for external dense and BM25 vectors, including Zilliz Cloud. The compose files in `docker/` run Milvus `v3.0.1`. The graph store still holds the graph. |
+| `weaviate` | Installs the Weaviate client for exclusive external vector storage. The graph store still holds the graph. |
+| `embed-local` | Installs Sentence Transformers, to embed with models that the default embedder does not support. |
+| `extract` | Installs GLiNER 2.5, to run entity extraction on your machine. |
+| `agents` | Installs LangGraph, DeepAgents, and the LangChain OpenAI client for the built-in agent. |
+| `docling` | Installs the Docling layout and table models, to read PDF and image files. |
+| `observability` | Installs the OpenTelemetry SDK, the OTLP exporter, and the asyncio and LangChain instrumentation. |
+| `community` | Installs Leiden community detection. |
+| `eval` | Installs DeepEval, AgentEvals, `er-evaluation`, scikit-learn, the LangChain OpenAI client, and OpenTelemetry tracing support for the metrics in `agrag.eval`. |
+| `schema-formats` | Installs `rdflib` for OWL and RDFS Turtle imports. |
+
+### Extras by goal
+
+The combinations use the default Relate store, which needs no extra. To use Neo4j or FalkorDB instead, add `neo4j` or `falkordb`. Compare [backend behavior](../concepts/graph-storage.mdx#choose-a-backend) before choosing.
+
+| Goal | Extras |
+| --- | --- |
+| Build a first graph (the [Quickstart](./quickstart.mdx)) | `extract` |
+| Also ask questions with the agent | `extract,agents` |
+| Give an MCP client access to the graph | No extra |
+| Use the graph from Codex or Claude Code | No extra. Run `uvx agentic-graphrag setup codex` or `setup claude` |
+| Read PDF and image files | Add `docling` |
+| Extract with an LLM, the default mode | No extra, with LLM settings |
+| Find communities of related entities | Add `community` |
+| Record traces | Add `observability` |
+| Measure answer quality | Add `eval` and `agents` |
+
+## Next steps
+
+Follow the [Quickstart](./quickstart.mdx) to build your first graph.

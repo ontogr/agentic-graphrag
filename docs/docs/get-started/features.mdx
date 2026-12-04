@@ -49,13 +49,13 @@ See [Ontologies](../concepts/ontologies.mdx), [Define a graph schema](../guides/
 
 ## Entity and relationship extraction
 
-<Diagram name="schema-pipeline" alt="Extraction reads each chunk with a local model, sends uncertain chunks to an LLM, and checks the result against your schema. Entities and relationships outside the schema are saved for review. Resolution then compares entities in steps, from cheap checks to an LLM, and stores each match as a link." />
+<Diagram name="extraction-and-resolution" alt="The extraction mode decides who reads each chunk: an LLM in llm mode, the default; GLiNER first and then an LLM for unsure chunks in hybrid mode; or GLiNER alone in gliner mode. A schema check keeps what your schema defines and saves the rest for review. Resolution then compares entities in steps, from cheap checks to an LLM, and stores each match as a link." />
 
-<Diagram name="entity-extraction" ext="svg" alt="A chunk is read by GLiNER on your machine. In hybrid mode, chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and results outside the schema become candidates that you review. Approval returns a schema patch." />
+<Diagram name="entity-extraction-hybrid" ext="svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." />
 
 - You choose the mode: `gliner` runs only the local model, `hybrid` adds LLM review, and `llm` (the default) sends every chunk to the LLM.
-- A local model reads every chunk and finds entities and relations on your machine, so a graph can be built without an LLM key.
-- An LLM can read the passages that the local model is least sure about. You set how much of each batch it may read. Entity types with properties go to the LLM, which fills in the values.
+- In `gliner` mode, a local model reads every chunk and finds entities and relations on your machine, so a graph can be built without an LLM key.
+- In `hybrid` mode, an LLM also reads the passages that the local model is least sure about. You set how much of each batch it may read. Entity types with properties go to the LLM, which fills in the values.
 - The schema is part of the LLM prompt. BAML builds the allowed entity and relation labels from it, so the model can only return declared types, and validation removes anything else.
 - Calls to an LLM work with many providers. Retries are built in, and fallback or rotation across several models is supported.
 - You set separate confidence thresholds for each entity and relation type.
@@ -131,7 +131,7 @@ See [Graph storage](../concepts/graph-storage.mdx).
 - You can walk outward from an entity a few steps. Relations that a passage supports are kept apart from bare connections.
 - You can move from a passage to its parent section, its children, its siblings, the previous or next chunk, or the rows around a table cell.
 - Failed search legs and cut-off results are reported, so an incomplete result is never mistaken for an empty one.
-- Hybrid search reorders its top hits with a cross-encoder model when a reranker is configured.
+- Hybrid search reorders its top hits with a cross-encoder model when you set `RETRIEVAL_RERANK_ENABLED=true`. Reranking is off by default.
 
 [Retrieval](../concepts/retrieval.mdx) compares the strategies by mechanism and limit, the [tools reference](../reference/tools.mdx) lists every tool, and [Find and cite evidence](../guides/find-and-cite-evidence.mdx) calls them from Python.
 
@@ -184,7 +184,7 @@ See [Agent loop](../concepts/agent-loop.mdx).
 - One command starts a local server that talks to your MCP client over standard input and output.
 - Search, exact fetch, navigation, entity search, relation exploration, and citation checks are separate tools.
 - The conversation history and decision tools read and write task events, steps, and decisions in a configured project.
-- Writing is off by default. The operator switches it on, and rejecting a decision has its own switch.
+- Writing is on by default. Set `MCP_READ_ONLY=true` to refuse writes. Rejecting a decision has its own switch.
 - The documents and the project come from the server configuration, and a tool call cannot change them.
 - A decision can cite only evidence that the same server process fetched in full.
 - Each result has a size limit and a deadline, and the server reports what it left out.

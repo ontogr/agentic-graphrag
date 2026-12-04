@@ -23,15 +23,15 @@ Set the mode with `EXTRACTION_MODE`, or with `ExtractionSettings(mode=...)`. The
 | --- | --- | --- | --- |
 | `gliner` | Reads every chunk | Not used | Nothing |
 | `hybrid` | Reads every chunk | Reads eligible chunks, up to the budget | Chunk text and the local entities |
-| `llm` | Not used | Reads every chunk with at least `EXTRACTION_MIN_ESCALATION_WORDS` words | The text only |
+| `llm` | Not used | Reads every chunk | The text only |
 
 The threshold, budget, and word minimum apply only in `hybrid`. The `llm` mode reads every chunk.
 
-If no LLM extractor is available, `hybrid` selects `gliner` and logs a warning. The graph's `effective_mode` and the run report identify the selected mode. `llm` mode requires an LLM extractor; graph construction raises an error when none is available.
+`hybrid` and `llm` modes require an LLM extractor. `Graph.open` raises `ValueError` when none is available.
 
 ## Turn on the LLM tier
 
-`Graph` can build the LLM extractor from `EXTRACTION_LLM_CLIENTS`, or from `LLM_BASE_URL` and `LLM_MODEL_NAME`. If those settings are absent, pass an LLM extractor as `llm_extractor`. Without either configuration, `hybrid` falls back to the local extractor and the budget has no effect.
+`Graph` can build the LLM extractor from `EXTRACTION_LLM_CLIENTS`, or from `LLM_BASE_URL` and `LLM_MODEL_NAME`. If those settings are absent, pass an LLM extractor as `llm_extractor`. Without either configuration, `Graph.open` raises `ValueError` in `hybrid` mode.
 
 {/* pmd-metadata: notest */}
 

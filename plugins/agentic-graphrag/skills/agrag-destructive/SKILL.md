@@ -5,7 +5,7 @@ description: "Read before a destructive MCP call. Lists the destructive tools an
 
 # Destructive changes
 
-Read this guide before a call that deletes, replaces or redacts stored data. On this server those tools are `delete_task`, `redact_event` and `reject_decision`.
+Read this guide before a call that deletes, replaces or redacts stored data. On this server those tools are `delete_task`, `redact_event`, `reject_decision`, `delete_document`, `replace_schema`, `apply_schema_patch`, `deactivate_match`, `lift_keep_apart`, `review_candidates`, `prune_candidates`, `convert_candidates`, `apply_communities`, `consolidate_entities`, `reevaluate_matches`, `prune_vectors`.
 
 The server shows a preview before it changes anything. If your client supports form elicitation, it asks the user to confirm. The change is applied only after the user agrees.
 

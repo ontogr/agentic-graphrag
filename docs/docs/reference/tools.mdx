@@ -91,8 +91,8 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `search_themes` | Evidence | Yes | |
 | `get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
-| `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions, an output schema, schema types, and items with an id and content version. The kinds are `extraction`, `match_verification`, `description_merge`, and `community_report`. |
-| `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each valid extraction result and returns invalid ones in `errors`. Match, description and community results are checked as one batch. |
+| `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions, an output schema, schema types, and items with an id and content version. The kinds are `extraction`, `match_verification`, `description_merge`, and `community_report`. Needs the `*` document scope. |
+| `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each valid extraction result and returns invalid ones in `errors`. Match, description and community results are checked as one batch. Needs the `*` document scope. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |
