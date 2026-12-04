@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import agrag.ingestion._resolution_maintenance as maintenance_module
-from agrag.chunking.chunker import ChunkedDocument
+from agrag.chunking.chunker import ChunkedDocument, Chunker
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.chunk import Chunk as ChunkModel
@@ -36,7 +36,10 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
-from agrag.cypher.document_runs import committed_chunk_ids_query
+from agrag.cypher.document_runs import (
+    committed_chunk_exists_query,
+    committed_chunk_ids_query,
+)
 from agrag.cypher.stored_schema import (
     read_stored_fingerprint_query,
     read_stored_schema_query,
@@ -118,9 +121,24 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         handled = self.handle_cutover_query(query, parameters)
         if handled is not None:
             return handled
+        if query == committed_chunk_ids_query():
+            return [
+                {"chunk_id": str(node.id)}
+                for label, nodes in self.upsert_nodes_calls
+                if label == CHUNK_LABEL
+                for node in nodes
+            ]
+        if query == committed_chunk_exists_query():
+            chunk_id = "" if parameters is None else parameters.get("chunk_id", "")
+            return [
+                {"chunk_id": chunk_id}
+                for label, nodes in self.upsert_nodes_calls
+                if label == CHUNK_LABEL
+                for node in nodes
+                if str(node.id) == chunk_id
+            ]
         if query in {
             find_incomplete_jobs_query(),
-            committed_chunk_ids_query(),
             graph_vectors_exist_query(),
             read_placement_query(),
             read_stored_schema_query(),
@@ -699,6 +717,7 @@ class TestGraphAddPipeline:
             embedder=embed,
             extractor=extractor,
             extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(size=3),
         )
         result = await graph.add(text="one two three four five six", return_chunks=True)
         next_records = [
@@ -707,8 +726,12 @@ class TestGraphAddPipeline:
             for rec in batch
             if rec.type == "NEXT_CHUNK"
         ]
-        assert len(result.chunks) == 1
-        assert next_records == []
+        chunks = sorted(result.chunks, key=lambda chunk: chunk.index)
+        assert len(chunks) == 2
+        assert len(next_records) == 1
+        assert next_records[0].start_id == chunks[0].id
+        assert next_records[0].end_id == chunks[1].id
+        assert all(rec.properties == {} for rec in next_records)
 
     async def test_on_progress_fires_batches_plus_final(self) -> None:
         """on_progress fires per batch plus final."""

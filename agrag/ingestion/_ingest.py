@@ -69,6 +69,7 @@ from agrag.ingestion._document_runs import (
     RunKind,
     RunUnitState,
     StoredRun,
+    committed_chunk_exists,
     committed_chunk_ids,
     create_run,
     delete_run,
@@ -620,6 +621,8 @@ async def _commit_batch(  # noqa: PLR0913
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
+    previous_chunk: Chunk | None = None,
+    next_chunk: Chunk | None = None,
 ) -> list[AddResult]:
     """Write one extracted walk batch as one Cutover Job per document.
 
@@ -652,6 +655,10 @@ async def _commit_batch(  # noqa: PLR0913
             pending candidates. Later jobs add chunks to the same version.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
+        previous_chunk: The chunk before ``flat_batch`` in reading order, when
+            an earlier job committed it.
+        next_chunk: The chunk after ``flat_batch`` in reading order, when an
+            earlier job committed it.
 
     Returns:
         One AddResult per document, in document order.
@@ -711,6 +718,8 @@ async def _commit_batch(  # noqa: PLR0913
                 vector_store=vector_store,
                 vector_sync=vector_sync,
                 llm_enabled=llm_enabled,
+                previous_chunk=previous_chunk,
+                next_chunk=next_chunk,
             )
             created_entity_ids.extend(ingested.created_entity_ids)
             return ingested.add_result
@@ -857,6 +866,20 @@ def _is_unsaved(unit_result: AddResult) -> bool:
     )
 
 
+def _committed_chunk_at(
+    chunks: Sequence[Chunk], position: int, committed: set[UUID]
+) -> Chunk | None:
+    """Return the chunk at ``position`` when it is committed, else None.
+
+    A position outside the document, such as before the first chunk, has no
+    chunk.
+    """
+    if not 0 <= position < len(chunks):
+        return None
+    neighbor = chunks[position]
+    return neighbor if neighbor.id in committed else None
+
+
 def _chunk_slice(
     extracted: ExtractionBatch,
     chunk_id: UUID,
@@ -934,10 +957,11 @@ async def publish_units(
     """Publish the pending chunks of an add run, one Cutover Job per chunk.
 
     A unit whose chunk is already committed is marked done without another
-    write, so a unit interrupted after its commit is not published twice. The
-    run stops early when it is no longer running. A unit that raises keeps its
-    attempt and error on the run, and the exception propagates. When every
-    unit is done, the run becomes complete.
+    write, so a unit interrupted after its commit is not published twice. A
+    unit's NEXT_CHUNK edges to a neighbor are written by whichever of the two
+    commits second. The run stops early when it is no longer running. A unit
+    that raises keeps its attempt and error on the run, and the exception
+    propagates. When every unit is done, the run becomes complete.
 
     Args:
         record: The stored add run. Its stamped document is the one chunked.
@@ -984,6 +1008,12 @@ async def publish_units(
         attempted = replace(unit, attempts=unit.attempts + 1)
         await write_unit(context.graph_store, key, attempted)
         chunk = chunks_by_id[attempted.chunk_id]
+        previous_chunk = _committed_chunk_at(
+            chunked.chunks, attempted.position - 1, committed
+        )
+        next_chunk = _committed_chunk_at(
+            chunked.chunks, attempted.position + 1, committed
+        )
         try:
             unit_result = await _publish_unit(
                 document,
@@ -995,6 +1025,8 @@ async def publish_units(
                 previous_content_hash=previous_content_hash,
                 placements=placements,
                 context=context,
+                previous_chunk=previous_chunk,
+                next_chunk=next_chunk,
             )
         except CutoverJobLeaseError:
             # A live worker owns the document, so this attempt does not count.
@@ -1020,6 +1052,10 @@ async def publish_units(
             key,
             replace(attempted, state=RunUnitState.DONE, error=None),
         )
+        if await committed_chunk_exists(context.graph_store, key, attempted.chunk_id):
+            committed.add(attempted.chunk_id)
+        else:
+            committed.discard(attempted.chunk_id)
         if current.attempts:
             await set_run_state(
                 context.graph_store,
@@ -1049,11 +1085,15 @@ async def _publish_unit(
     previous_content_hash: str | None,
     placements: Mapping[UUID, ChunkPlacement],
     context: SaveContext,
+    previous_chunk: Chunk | None = None,
+    next_chunk: Chunk | None = None,
 ) -> AddResult:
     """Commit a list of chunks, with their extraction, as one Cutover Job.
 
     A unit commits one chunk. A document without chunks commits its Document
-    and Section nodes through an empty list.
+    and Section nodes through an empty list. ``previous_chunk`` and
+    ``next_chunk`` are the committed chunks on either side of this unit's
+    chunk. This job writes their NEXT_CHUNK edges to it.
     """
     unit_chunks = list(chunks)
     if extracted.llm_work:
@@ -1085,6 +1125,8 @@ async def _publish_unit(
         vector_store=context.vector_store,
         vector_sync=context.vector_sync,
         llm_enabled=context.llm_enabled,
+        previous_chunk=previous_chunk,
+        next_chunk=next_chunk,
     )
     return partials[0]
 

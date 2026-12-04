@@ -32,11 +32,13 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.evidence import search_evidence
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._document_runs import WAITING_FOR_WRITER
 from agrag.ingestion.errors import DocumentRunInProgressError
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
+from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -182,6 +184,34 @@ async def _open_edge_count(store: GraphStore, key: str) -> int:
     return int(rows[0]["n"])
 
 
+async def _next_chunk_pairs(store: GraphStore, key: str) -> list[tuple[int, int, int]]:
+    """Return each NEXT_CHUNK pair of the document as (from, to, edge count)."""
+    rows = await store.execute_read(
+        "MATCH (:Document {document_key: $key})-[:HAS_PART]->(start:Chunk)"
+        "-[r:NEXT_CHUNK]->(end:Chunk) "
+        "RETURN start.index AS start, end.index AS end, count(r) AS n "
+        "ORDER BY start",
+        {"key": key},
+    )
+    return [(int(row["start"]), int(row["end"]), int(row["n"])) for row in rows]
+
+
+def _name_clash_on_chunk(monkeypatch: pytest.MonkeyPatch, *, index: int) -> None:
+    """Make every attempt to write the chunk at ``index`` lose its name claim.
+
+    The conflict names no owner job, so the retry runs at once without waiting.
+    The unit is then left unwritten, as on a real name clash.
+    """
+    real_ingest = ingest_module.ingest_chunks
+
+    async def _clash_on_target(chunks: list[Chunk], *args: Any, **kwargs: Any) -> Any:
+        if any(chunk.index == index for chunk in chunks):
+            raise GraphStoreAliasConflictError({"run name": "other"}, frozenset())
+        return await real_ingest(chunks, *args, **kwargs)
+
+    monkeypatch.setattr(ingest_module, "ingest_chunks", _clash_on_target)
+
+
 def _die_on_ingest(monkeypatch: pytest.MonkeyPatch, *, at: int) -> None:
     """Kill the worker after the ``at``-th pending write, before its commit.
 
@@ -264,6 +294,56 @@ class TestInterruptedAdd:
             assert await _open_edge_count(store, key) == total
             listed = {item.document_key: item for item in await graph.list_documents()}
             assert listed[key].incomplete is False
+        finally:
+            await _cleanup(store, [key, control])
+
+
+class TestUnitLeftUnsavedByNameClash:
+    """A chunk left unwritten by a name clash keeps its links once a retry saves it."""
+
+    async def test_retry_writes_next_chunk_edges_on_both_sides(
+        self, store: GraphStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The chunks around the unsaved one link to it once the retry saves it.
+
+        The chunk at index 1 loses its name claim on every attempt. The chunks
+        before and after it still commit in the same pass, so the edges to the
+        unsaved chunk must wait for its retry.
+        """
+        key = f"run://clash-{uuid4().hex}"
+        control = f"run://clash-control-{uuid4().hex}"
+        try:
+            graph = await _open_graph(store)
+            control_result = await graph.add(
+                documents=[_document(control, _TEXT)], return_chunks=True
+            )
+            total = len(control_result.chunks)
+            assert total >= 3
+
+            _name_clash_on_chunk(monkeypatch, index=1)
+            await graph.add(
+                documents=[_document(key, _TEXT)], error_policy=ErrorPolicy.SKIP
+            )
+            monkeypatch.undo()
+
+            status = await graph.document_run_status(key)
+            assert status is not None
+            assert status.state is DocumentRunState.RUNNING
+            assert status.chunks_left == 1
+
+            graph = await _restart(store)
+            assert await graph.document_run_status(key) == DocumentRunStatus(
+                document_key=key,
+                state=DocumentRunState.COMPLETE,
+                chunks_done=total,
+                chunks_total=total,
+                chunks_left=0,
+                chunks_failed=0,
+                next_call=None,
+            )
+            assert await _next_chunk_pairs(store, key) == [
+                (index, index + 1, 1) for index in range(total - 1)
+            ]
         finally:
             await _cleanup(store, [key, control])
 

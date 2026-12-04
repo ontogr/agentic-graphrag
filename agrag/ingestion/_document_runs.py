@@ -19,6 +19,7 @@ from agrag.common.data_models.document_run import (
     build_run_status,
 )
 from agrag.cypher.document_runs import (
+    committed_chunk_exists_query,
     committed_chunk_ids_query,
     create_run_query,
     create_units_query,
@@ -277,6 +278,17 @@ async def committed_chunk_ids(graph_store: GraphStore, document_key: str) -> set
         committed_chunk_ids_query(), {"document_key": document_key}
     )
     return {UUID(str(row["chunk_id"])) for row in rows}
+
+
+async def committed_chunk_exists(
+    graph_store: GraphStore, document_key: str, chunk_id: UUID
+) -> bool:
+    """Return whether one chunk belongs to the document's committed version."""
+    rows = await graph_store.execute_read(
+        committed_chunk_exists_query(),
+        {"document_key": document_key, "chunk_id": str(chunk_id)},
+    )
+    return bool(rows)
 
 
 async def refuse_unfinished_run(graph_store: GraphStore, document_key: str) -> None:
