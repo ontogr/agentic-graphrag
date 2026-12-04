@@ -26,6 +26,7 @@ import pytest
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -46,6 +47,7 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import _cutover
+from agrag.ingestion.errors import DocumentRunInProgressError
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -1066,17 +1068,19 @@ class TestSchemaChangeUpdate:
         assert after_failure_places == ["Paris"]
 
         extractor.fail_marker = None
-        retried = await graph.update(key, text=second_text)
+        with pytest.raises(DocumentRunInProgressError):
+            await graph.update(key, text=second_text)
 
-        assert retried.no_op is False
-        assert retried.previous_content_hash == _content_hash(first_text)
-        assert retried.new_content_hash == _content_hash(second_text)
+        resumed = await graph.resume_document_runs(document_key=key)
+
+        assert [run.state for run in resumed] == [DocumentRunState.COMPLETE]
+        assert before["content_hash"] == _content_hash(first_text)
         document = await _document_row(env.store, key)
         assert document["content_hash"] == _content_hash(second_text)
         assert await _entity_names(env.store, env.place) == []
         artifact = {
             "entities_after_failure": after_failure_people + after_failure_places,
-            "retry_no_op": retried.no_op,
+            "retry_state": str(resumed[0].state),
             "entities_after_retry": await _entity_names(env.store, env.person),
         }
         written = write_artifact("schema_change_failed_update", artifact)

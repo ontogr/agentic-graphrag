@@ -41,9 +41,9 @@ uv run pre-commit install
 
 - Unit tests must not touch the network. Sockets are disabled by default.
 - Tests that need external services go in `tests/integration/`. `tests/conftest.py` applies the `integration` and `enable_socket` markers to tests in that directory. Do not add those markers by hand.
-- Run the same bounded integration suites as PR CI with `make test-integration`. The suite definitions select the graph engine and worker count. For example, `make test-integration SUITE=pr-falkordb-graph` runs the FalkorDB graph suite.
+- Run the full integration and end-to-end suites locally with `make test-integration` and `make test-e2e`. To reproduce a failed CI job, use `make test-integration SUITE=neo4j-graphdb SHARD=N/M` with the suite ID, zero-based shard index, and shard count from the job.
 - Graph cases start throwaway Docker containers. Start external vector services with `make dev-services-up` when a selected suite needs them. `make dev-services-down` stops those services and removes their data.
-- Run the full scheduled integration and end-to-end suites locally with `make test-integration SUITE=integration` and `make test-e2e`. `make test-all` also runs the unit suite.
+- `make test-all` runs the unit, integration, and end-to-end suites together.
 - Aim for 80-90% coverage on new code. Do not write assertion-free tests to hit a number.
 
 ## Style
@@ -93,8 +93,8 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | --- | --- |
 | `make sync` | Install all dependencies |
 | `make test` | Run unit tests with coverage |
-| `make test-integration` | Run the bounded CI integration suites with external services |
-| `make test-e2e` | Run the CI end-to-end suites with Neo4j |
+| `make test-integration` | Run the full integration suite set with external services. Pass a named suite and shard to rerun one partition |
+| `make test-e2e` | Run the full E2E suite set with Neo4j |
 | `make test-all` | Run unit, integration, and end-to-end tests |
 | `make dev-services-up` | Start the local Neo4j and FalkorDB services |
 | `make dev-services-down` | Stop local services and remove their data |
@@ -108,7 +108,9 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | `make docs-build` | Regenerate the API reference and build the docs site |
 | `make help` | List all targets |
 
-Pull requests and main pushes run the bounded integration suites. Scheduled and manually dispatched workflows run the full deterministic matrices. Run `make test-integration SUITE=integration` for the full integration matrix, or `make test-integration SUITE=pr-neo4j-graph` for one CI suite locally. List suite names with `uv run --no-sync python .github/scripts/test_suites.py`. Each suite needs the services named in `.github/scripts/test_suites.json`.
+On eligible pull requests, CI runs the full unit suite on Python 3.12, the primary integration suite, and the complete end-to-end suite. CI adds Python versions, operating systems, and storage backends when the changed paths or dependencies affect them. Shared changes and uncertain paths can select broader coverage. Scheduled and manually dispatched runs cover the full matrix. Pushes to `main` run the integration smoke subset.
+
+Use `make test-integration SUITE=pr` to run the integration smoke subset locally. Each suite declares its external services in `.github/scripts/test_suites.json`.
 
 Run `uv run pre-commit install` once to enable the commit hooks.
 

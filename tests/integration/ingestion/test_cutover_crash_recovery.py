@@ -30,15 +30,17 @@ import agrag.ingestion.graph as graph_module
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion._document_runs import read_run
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
-from tests.integration._backend import build_test_store, selected_backend
+from tests.integration._backend import build_test_store
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -245,15 +247,20 @@ async def _tagged_rows(store: GraphStore, job_id: str) -> tuple[int, int]:
 async def _reopen_until_settled(
     store: GraphStore, key: str, extractor: Extractor
 ) -> None:
-    """Reopen the graph until one document's job is gone or done.
+    """Reopen the graph until one document's job and run have settled.
 
     One open is one recovery attempt. Another worker may claim the job
     first, and a failed attempt leaves the job incomplete under a live
-    lease until that lease lapses. Each attempt ages the lease again, so
-    the loop converges within the timeout.
+    lease until that lease lapses. A document run that failed in-process
+    stays running after its job is rolled back, and only an open resumes
+    it, so the job state alone does not settle the document. Each attempt
+    ages the lease again, so the loop converges within the timeout.
     """
     async with asyncio.timeout(30):
-        while await _job_status(store, key) not in (None, "done"):
+        while True:
+            job_state = await _job_status(store, key)
+            if job_state in (None, "done") and not await _run_is_running(store, key):
+                return
             await _age_lease(store, key)
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
@@ -272,7 +279,8 @@ async def _reopen(store: GraphStore, extractor: Extractor) -> None:
     The writer that died in this process has released its lease, so one open
     settles its job and resumes the run without waiting for the lease TTL.
     """
-    async with asyncio.timeout(10):
+    # Recovery still has to finish before the original 60-second lease expires.
+    async with asyncio.timeout(30):
         await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -290,6 +298,12 @@ async def _job_status(store: GraphStore, key: str) -> str | None:
         {"key": key},
     )
     return str(rows[0]["state"]) if rows else None
+
+
+async def _run_is_running(store: GraphStore, key: str) -> bool:
+    """Return whether one document's run is still running and needs an open."""
+    record = await read_run(store, key)
+    return record is not None and record.state is DocumentRunState.RUNNING
 
 
 async def _age_lease(store: GraphStore, key: str) -> None:
@@ -737,11 +751,13 @@ class TestCrashDuringCommit:
         """Recovery leaves no pending rows and either keeps or drops the document."""
         store, graph = noop_graph
         key = f"crash://mid-commit-{uuid4().hex}"
+        job_ids: list[str] = []
         try:
             if worker_dies:
                 _kill_recovery(monkeypatch)
 
             async def fail_before_tags_clear(*args: object, **kwargs: object) -> None:
+                job_ids.append(str(kwargs["job_id"]))
                 raise RuntimeError("worker failed during commit")
 
             monkeypatch.setattr(
@@ -752,17 +768,17 @@ class TestCrashDuringCommit:
             monkeypatch.undo()
             rows = await store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $key}) "
-                "RETURN job.id AS id, job.commit_started AS started",
+                "RETURN job.commit_started AS started",
                 {"key": key},
             )
-            job_id = str(rows[0]["id"]) if rows else None
+            if worker_dies:
+                assert sum(await _tagged_rows(store, job_ids[0])) > 0
             _kill_recovery(monkeypatch)
 
             await _reopen_until_settled(store, key, _NoopExtractor())
 
-            if job_id is not None:
-                assert await _tagged_rows(store, job_id) == (0, 0)
-            if selected_backend() == "neo4j":
+            assert await _tagged_rows(store, job_ids[0]) == (0, 0)
+            if store.rolls_back_failed_transactions:
                 assert await _job_status(store, key) in (None, "done")
                 assert await _open_chunk_ids(store, key)
             else:
@@ -797,11 +813,14 @@ class TestCrashDuringCommit:
 
             await _reopen_until_settled(store, key, _NoopExtractor())
 
+            hashes = await store.execute_read(
+                "MATCH (d:Document {document_key: $key}) "
+                "RETURN collect(d.current_content_hash) AS hashes",
+                {"key": key},
+            )
+            assert hashes[0]["hashes"] == [_content_hash("second version text. " * 60)]
             open_ids = await _open_chunk_ids(store, key)
-            if selected_backend() == "neo4j":
-                assert open_ids == first_ids
-            else:
-                assert open_ids
-                assert open_ids.isdisjoint(first_ids)
+            assert open_ids
+            assert open_ids.isdisjoint(first_ids)
         finally:
             await _cleanup(store, key, None)

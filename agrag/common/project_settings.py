@@ -18,7 +18,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings
 
 from agrag.embedding.settings import EmbeddingSettings
@@ -48,7 +48,7 @@ class _EmbeddingSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    model: str | None = None
+    model_name: str | None = Field(default=None, alias="model")
     cache_folder: str | None = None
 
 
@@ -166,9 +166,10 @@ def _resolve(
     for name, file_value in values.items():
         if name in session.model_fields_set and session_values[name] != file_value:
             env_name = f"{env_prefix}{name.upper()}"
+            file_key = type(table).model_fields[name].alias or name
             raise ProjectSettingsConflictError(
                 f"{env_name} is {session_values[name]!r} for this session, but "
-                f"the project settings file sets {section}.{name} to "
+                f"the project settings file sets {section}.{file_key} to "
                 f"{file_value!r}. Unset {env_name} or change the file."
             )
     base: _SettingsT = explicit if explicit is not None else session

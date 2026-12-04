@@ -170,7 +170,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find in-scope source passages and return their evidence ids."""
@@ -202,7 +202,7 @@ def make_core_tools(  # noqa: PLR0915
     async def fetch_evidence_tool(
         evidence_ids: EvidenceIds,
         max_chars: FetchMaxChars = None,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Fetch exact passage text for evidence ids returned by discovery."""
@@ -258,7 +258,7 @@ def make_core_tools(  # noqa: PLR0915
         relation: NavigationRelation,
         limit: SearchLimit = DEFAULT_NAV_LIMIT,
         max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Read nearby passages in the same document version."""
@@ -287,7 +287,7 @@ def make_core_tools(  # noqa: PLR0915
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
@@ -332,7 +332,7 @@ def make_core_tools(  # noqa: PLR0915
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         *,
         callbacks: Any = None,
     ) -> str:
@@ -371,7 +371,7 @@ def make_core_tools(  # noqa: PLR0915
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        task_name: str | None = None,
+        attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find themes that span many documents, with their supporting passages."""

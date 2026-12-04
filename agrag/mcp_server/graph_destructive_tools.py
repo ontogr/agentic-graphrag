@@ -119,7 +119,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
     async def delete_preview(document_key: str) -> tuple[str, str]:
         status = await source_status(store, document_key)
         text = status.model_dump_json()
-        volatile = {"job_age_seconds", "lease_expires_at_ms"}
+        volatile = {"job_age_seconds", "lease_expires_at"}
         return text, _digest(status.model_dump_json(exclude=volatile))
 
     async def replace_preview(schema: GraphSchema) -> tuple[str, str]:

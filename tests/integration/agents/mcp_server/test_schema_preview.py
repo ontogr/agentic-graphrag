@@ -46,7 +46,7 @@ class TestMcpSchemaPreview:
         async with self._client(evidence_env) as client:
             previewed = await client.call_tool(
                 "preview_schema_source",
-                {"source_type": "canonical", "source": str(path)},
+                {"source_type": "canonical", "schema_source": str(path)},
             )
 
             assert previewed.is_error is True
@@ -64,7 +64,8 @@ class TestMcpSchemaPreview:
 
         async with self._client(evidence_env) as client:
             previewed = await client.call_tool(
-                "preview_schema_source", {"source_type": "canonical", "source": source}
+                "preview_schema_source",
+                {"source_type": "canonical", "schema_source": source},
             )
 
             assert previewed.is_error is True
@@ -85,13 +86,13 @@ class TestMcpSchemaPreview:
         async with self._client(evidence_env) as client:
             named = await client.call_tool(
                 "preview_schema_source",
-                {"source_type": "canonical", "source": "default"},
+                {"source_type": "canonical", "schema_source": "default"},
             )
             inline = await client.call_tool(
                 "preview_schema_source",
                 {
                     "source_type": "canonical",
-                    "source": json.dumps(dump_schema(schema)),
+                    "schema_source": json.dumps(dump_schema(schema)),
                 },
             )
 
