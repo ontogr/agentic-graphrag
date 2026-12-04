@@ -51,6 +51,8 @@ The Python functions, the built-in agent, and the MCP server use the same name f
 
 The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `fetch_evidence` takes `max_chars`, and `set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
+MCP evidence tools accept `attribute_to_task` to record which documents a read delivered to an existing task. The agent records reads against the task it was started with.
+
 ### Graph tool names and library methods
 
 Four MCP graph tools have a different name from the Python method they call. The Python method does the same work.

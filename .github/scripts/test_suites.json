@@ -9,7 +9,8 @@
       "services": "milvus",
       "vector_store": "milvus",
       "timeout": 60,
-      "id": "neo4j-vector-milvus"
+      "id": "neo4j-vector-milvus",
+      "lane": "milvus"
     },
     {
       "name": "graphdb",
@@ -19,7 +20,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-graphdb"
+      "id": "neo4j-graphdb",
+      "lane": "primary"
     },
     {
       "name": "graphdb",
@@ -29,7 +31,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 10,
-      "id": "relate-graphdb"
+      "id": "relate-graphdb",
+      "lane": "relate"
     },
     {
       "name": "cypher-retrieval",
@@ -39,7 +42,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-cypher-retrieval"
+      "id": "neo4j-cypher-retrieval",
+      "lane": "primary"
     },
     {
       "name": "evidence-search",
@@ -50,7 +54,8 @@
       "services": "",
       "timeout": 60,
       "id": "neo4j-evidence-search",
-      "reuse_neo4j": true
+      "reuse_neo4j": true,
+      "lane": "primary"
     },
     {
       "name": "evidence-graph",
@@ -60,7 +65,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-evidence-graph"
+      "id": "neo4j-evidence-graph",
+      "lane": "neo4j_evidence"
     },
     {
       "name": "agents",
@@ -70,7 +76,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-agents"
+      "id": "neo4j-agents",
+      "lane": "primary"
     },
     {
       "name": "ingestion",
@@ -80,7 +87,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-ingestion"
+      "id": "neo4j-ingestion",
+      "lane": "primary"
     },
     {
       "name": "ingestion-b",
@@ -90,7 +98,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-ingestion-b"
+      "id": "neo4j-ingestion-b",
+      "lane": "primary"
     },
     {
       "name": "store-isolation",
@@ -101,7 +110,8 @@
       "services": "",
       "timeout": 60,
       "id": "neo4j-store-isolation",
-      "reuse_neo4j": true
+      "reuse_neo4j": true,
+      "lane": "primary"
     },
     {
       "name": "store-isolation",
@@ -112,7 +122,8 @@
       "services": "qdrant",
       "vector_store": "qdrant",
       "timeout": 60,
-      "id": "falkordb-store-isolation"
+      "id": "falkordb-store-isolation",
+      "lane": "falkordb"
     },
     {
       "name": "cutover-concurrency",
@@ -122,7 +133,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-cutover-concurrency"
+      "id": "neo4j-cutover-concurrency",
+      "lane": "primary"
     },
     {
       "name": "cutover-concurrency",
@@ -132,7 +144,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-cutover-concurrency"
+      "id": "falkordb-cutover-concurrency",
+      "lane": "falkordb"
     },
     {
       "name": "graph-store",
@@ -142,7 +155,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-graph-store"
+      "id": "falkordb-graph-store",
+      "lane": "falkordb"
     },
     {
       "name": "vector-seam",
@@ -152,7 +166,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-vector-seam"
+      "id": "neo4j-vector-seam",
+      "lane": "primary"
     },
     {
       "name": "vector-seam",
@@ -162,7 +177,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-vector-seam"
+      "id": "falkordb-vector-seam",
+      "lane": "falkordb"
     },
     {
       "name": "evidence-search",
@@ -172,7 +188,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-evidence-search"
+      "id": "falkordb-evidence-search",
+      "lane": "falkordb"
     },
     {
       "name": "evidence-graph",
@@ -182,7 +199,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-evidence-graph"
+      "id": "falkordb-evidence-graph",
+      "lane": "primary"
     },
     {
       "name": "agents",
@@ -192,7 +210,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-agents"
+      "id": "falkordb-agents",
+      "lane": "falkordb"
     },
     {
       "name": "ingestion",
@@ -202,7 +221,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "falkordb-ingestion"
+      "id": "falkordb-ingestion",
+      "lane": "falkordb"
     },
     {
       "name": "vector-qdrant",
@@ -213,7 +233,8 @@
       "services": "qdrant",
       "vector_store": "qdrant",
       "timeout": 60,
-      "id": "neo4j-vector-qdrant"
+      "id": "neo4j-vector-qdrant",
+      "lane": "qdrant"
     },
     {
       "name": "vector-weaviate",
@@ -224,7 +245,8 @@
       "dist": "loadscope",
       "services": "weaviate",
       "timeout": 60,
-      "id": "neo4j-vector-weaviate"
+      "id": "neo4j-vector-weaviate",
+      "lane": "weaviate"
     },
     {
       "id": "neo4j-benchmark-fixtures",
@@ -234,7 +256,8 @@
       "workers": 0,
       "dist": "loadscope",
       "services": "",
-      "timeout": 60
+      "timeout": 60,
+      "lane": "primary"
     }
   ],
   "e2e": [
@@ -247,7 +270,8 @@
       "backend": "neo4j",
       "paths": "tests/integration/e2e/test_agent_tools_e2e.py tests/integration/e2e/test_community_e2e.py tests/integration/e2e/test_retrieval_and_agent.py",
       "workers": 4,
-      "dist": "loadscope"
+      "dist": "loadscope",
+      "lane": "primary"
     },
     {
       "name": "ingest",
@@ -258,7 +282,8 @@
       "backend": "neo4j",
       "paths": "tests/integration/e2e/test_corpus_ingestion_e2e.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/e2e/test_resolution_merge_e2e.py tests/integration/e2e/test_candidates_e2e.py tests/integration/e2e/test_sections_e2e.py",
       "workers": 4,
-      "dist": "loadscope"
+      "dist": "loadscope",
+      "lane": "primary"
     }
   ],
   "pr": [
@@ -407,6 +432,91 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 5
+    }
+  ],
+  "regression": [
+    {
+      "id": "regression-falkordb-commit-crash",
+      "name": "regression-falkordb-commit-crash",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_cutover_commit_crash.py",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
+    },
+    {
+      "id": "regression-falkordb-graph",
+      "name": "regression-falkordb-graph",
+      "backend": "falkordb",
+      "paths": "tests/integration/graphdb/test_store_contract.py tests/integration/agents/mcp_server/test_writes.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints or list_does_not_create_indexes\"",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
+    },
+    {
+      "id": "regression-falkordb-cutover",
+      "name": "regression-falkordb-cutover",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py tests/integration/ingestion/test_cutover_dead_lease.py -k \"simultaneous_acquire_yields_one_winner or expired_lease_cannot_advance_phase or stalled_job_writes_nothing_after_takeover or add_proceeds_after_killing_writer or live_writer_keeps_its_lease\"",
+      "workers": 0,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 5,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
+    },
+    {
+      "id": "regression-falkordb-isolation",
+      "name": "regression-falkordb-isolation",
+      "backend": "falkordb",
+      "paths": "tests/integration/test_store_isolation.py",
+      "workers": 2,
+      "dist": "loadgroup",
+      "services": "",
+      "timeout": 5,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
+    },
+    {
+      "id": "regression-falkordb-mcp",
+      "name": "regression-falkordb-mcp",
+      "backend": "falkordb",
+      "paths": "tests/integration/agents/mcp_server/test_server.py::TestScopeDiagnostics::test_startup_warns_about_a_scope_key_that_matches_no_document tests/integration/agents/mcp_server/test_schema_preview.py::TestMcpSchemaPreview::test_preview_accepts_shipped_names_and_inline_json tests/integration/agents/mcp_server/test_graph_operations.py::TestMcpGraphOperations::test_consolidation_preview_leaves_a_stale_cutover_job_alone tests/integration/agents/mcp_server/test_graph_destructive.py::TestMcpDestructiveGraphTools::test_token_applies_after_the_live_job_renews_its_lease tests/integration/agents/test_tool_parity.py::TestParity::test_agent_and_mcp_argument_schemas_are_identical",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 20,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
+    },
+    {
+      "id": "regression-falkordb-runs",
+      "name": "regression-falkordb-runs",
+      "backend": "falkordb",
+      "paths": "tests/integration/e2e/test_candidates_e2e.py::TestCandidatesE2E::test_replace_pending_candidates_does_not_revive_reviewed_ones",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 20,
+      "lane": "regression"
+    },
+    {
+      "id": "regression-falkordb-runs-covered",
+      "name": "regression-falkordb-runs-covered",
+      "backend": "falkordb",
+      "paths": "tests/integration/ingestion/test_document_activation.py::TestDocumentActivation::test_failed_pending_phase_leaves_no_activation tests/integration/ingestion/test_schema_change_update.py::TestSchemaChangeUpdate::test_failed_update_keeps_committed_version tests/integration/ingestion/test_concurrent_adds.py::TestConcurrentAdds::test_loser_does_not_retry_over_a_document_that_changed_while_waiting tests/integration/ingestion/test_document_purge_integration.py::TestDocumentPurge::test_purge_removes_pending_candidates_but_preserves_reviewed_ones tests/integration/graphdb/test_project_settings.py::TestProjectSettingsFile::test_graph_open_uses_project_model_for_vector_placement tests/integration/graphdb/history/test_decisions.py::test_supersede_reject_search_conflicts_and_task_view",
+      "workers": 2,
+      "dist": "loadscope",
+      "services": "",
+      "timeout": 20,
+      "lane": "regression",
+      "skipped_when_lane": "falkordb"
     }
   ]
 }

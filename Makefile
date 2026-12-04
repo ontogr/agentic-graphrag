@@ -6,8 +6,8 @@ help:
 	@echo "Available make targets:"
 	@echo "  make sync             - Sync project and install dependencies"
 	@echo "  make test             - Run unit tests with coverage"
-	@echo "  make test-integration - Run integration tests (requires network)"
-	@echo "  make test-e2e         - Run end-to-end pipeline tests (requires Neo4j)"
+	@echo "  make test-integration - Run the full integration suite set (requires network)"
+	@echo "  make test-e2e         - Run the full E2E suite set (requires Neo4j)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
 	@echo "  make bench-lite DOMAIN=<name> - Run a benchmark on its lite set (requires Docker, Neo4j and an LLM key)"
 	@echo "  make bench DOMAIN=<name> - Run a benchmark on its full set; asks first (same requirements)"
@@ -63,11 +63,13 @@ test:
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# Run a named CI suite with SUITE=neo4j-graphdb, or the default CI matrix.
-SUITE ?= pr
+# Run every integration suite by default. Set SHARD=N/M to run one partition
+# of a named suite, for example SUITE=neo4j-graphdb SHARD=1/3.
+SUITE ?= integration
+SHARD_ARGS = $(if $(SHARD),--shard $(SHARD),)
 
 test-integration:
-	uv run --no-sync python .github/scripts/test_suites.py $(SUITE_ARGS) $(SUITE) -- $(COV_ARGS)
+	uv run --no-sync python .github/scripts/test_suites.py $(SUITE_ARGS) $(SHARD_ARGS) $(SUITE) -- $(COV_ARGS)
 
 test-isolation:
 	uv run --no-sync python .github/scripts/test_suites.py neo4j-store-isolation -- $(COV_ARGS)

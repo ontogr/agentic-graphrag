@@ -519,7 +519,7 @@ async def test_fetch_evidence_notes_only_the_bound_task() -> None:
     evidence_id = found["hits"][0]["evidence_id"]
 
     await tool_by_name["fetch_evidence"].ainvoke(
-        {"evidence_ids": [evidence_id], "task_name": other_task}
+        {"evidence_ids": [evidence_id], "attribute_to_task": other_task}
     )
 
     other_events = await history.list_events(other_task)

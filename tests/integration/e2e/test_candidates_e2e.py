@@ -18,6 +18,7 @@ from agrag.candidates import approve_candidates
 from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_record import UpsertFailure, UpsertResult
 from agrag.common.data_models.graph_schema import (
@@ -28,6 +29,7 @@ from agrag.common.data_models.graph_schema import (
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.errors import DocumentRunInProgressError
 from agrag.ingestion.extract import BAMLExtractor, Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -366,11 +368,20 @@ class TestCandidatesE2E:
         assert await env.rows() == rows
         artifact["failed_update_preserved"] = True
 
+        with pytest.raises(DocumentRunInProgressError):
+            await env.graph.update(env.key(), text=env.text("Alice left Acme."))
+        resumed = await env.graph.resume_document_runs(document_key=env.key())
+        assert [run.state for run in resumed] == [DocumentRunState.COMPLETE]
+        rows = await env.rows()
+        assert len(rows) == 1 and "left" in rows[0]["chunk_text"]
+
         await env.store.execute_write(
             "MATCH (c:Candidate {label: $label}) SET c.state = 'rejected'",
             {"label": env.relation},
         )
-        reviewed = await env.graph.update(env.key(), text=env.text("Alice left Acme."))
+        reviewed = await env.graph.update(
+            env.key(), text=env.text("Alice left Acme in 2021.")
+        )
         assert reviewed.add_result is not None
         assert reviewed.add_result.extraction.candidates_skipped == 1
         rows = await env.rows()
