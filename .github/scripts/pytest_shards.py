@@ -7,13 +7,13 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
-from shard_plan import MAX_ATOMIC_GROUP_SECONDS, partition_nodeids
+from shard_plan import MAX_ATOMIC_GROUP_SECONDS, ShardItem, partition_nodeids
 
 
 DURATIONS = Path(__file__).with_name("test_durations.json")
 
 
-def _item_data(items: list[pytest.Item], suite_id: str) -> list[dict[str, str | float]]:
+def _item_data(items: list[pytest.Item], suite_id: str) -> list[ShardItem]:
     suite = json.loads(DURATIONS.read_text(encoding="utf-8"))["suites"].get(
         suite_id, {}
     )
@@ -22,13 +22,13 @@ def _item_data(items: list[pytest.Item], suite_id: str) -> list[dict[str, str | 
         value["seconds"] / max(1, value["tests"]) for value in class_data.values()
     ]
     default_weight = statistics.median(class_weights) if class_weights else 1.0
-    result = []
+    result: list[ShardItem] = []
     for item in items:
         module, *parts = item.nodeid.split("::")
         module = module.split("@", 1)[0]
         class_name = module.removesuffix(".py").replace("/", ".")
         if parts and not parts[0].startswith("test_"):
-            class_name += f"::{parts[0]}"
+            class_name += f".{parts[0]}"
         class_duration = class_data.get(class_name, {})
         test_count = max(1, class_duration.get("tests", 1))
         weight = class_duration.get("seconds", default_weight * test_count) / test_count
@@ -58,17 +58,16 @@ def _item_data(items: list[pytest.Item], suite_id: str) -> list[dict[str, str | 
         )
     totals: dict[str, float] = defaultdict(float)
     for item in result:
-        group = str(item["group"])
-        totals[group] += float(item["seconds"])
+        totals[item["group"]] += item["seconds"]
     for item in result:
-        group = str(item["group"])
+        group = item["group"]
         if group.startswith("group:") and totals[group] > MAX_ATOMIC_GROUP_SECONDS:
             item["group"] = f"{group}:{item['scope']}"
     totals.clear()
     for item in result:
-        totals[str(item["group"])] += float(item["seconds"])
+        totals[item["group"]] += item["seconds"]
     for item in result:
-        group = str(item["group"])
+        group = item["group"]
         if totals[group] > MAX_ATOMIC_GROUP_SECONDS:
             # Per-job stores isolate shards; marks still serialize tests on each worker.
             item["group"] = f"node:{item['nodeid']}"
