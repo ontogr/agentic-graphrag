@@ -23,9 +23,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--shard", help="Run shard INDEX/COUNT of one suite")
     parser.add_argument("--verify-shards", action="store_true")
+    parser.add_argument("--matrix", choices=("integration", "e2e", "pr"))
     parser.add_argument(
-        "--matrix",
-        choices=("integration", "e2e", "pr", "integration-shards", "e2e-shards"),
+        "--selection",
+        help="JSON object of selector outputs; omit it to print the group unchanged",
     )
     parser.add_argument("suite", nargs="?", help="Suite ID, or 'all'")
     parser.add_argument("--junit-dir", type=Path)
@@ -34,46 +35,27 @@ def main() -> None:
     pytest_args = raw_args[separator + 1 :] if separator < len(raw_args) else []
     args = parser.parse_args(raw_args[:separator])
     inventory = json.loads(INVENTORY.read_text(encoding="utf-8"))
+    all_suites = [suite for group in inventory.values() for suite in group]
+    ids = [suite["id"] for suite in all_suites]
+    if len(ids) != len(set(ids)):
+        parser.error("Duplicate suite IDs in test_suites.json")
     if args.matrix:
-        matrix_group = args.matrix.removesuffix("-shards")
-        suites = inventory[matrix_group]
-        ids = [suite["id"] for suite in suites]
-        if not ids or len(ids) != len(set(ids)):
-            parser.error(f"Empty or duplicate suite IDs in {args.matrix}")
-        if args.matrix.endswith("-shards"):
-            suites = expand_shards(suites, load_durations())
-        print(
-            json.dumps(
-                {
-                    "include": [
-                        {
-                            key: suite[key]
-                            for key in (
-                                "id",
-                                "suite_id",
-                                "backend",
-                                "services",
-                                "timeout",
-                                "shard",
-                                "shards",
-                            )
-                            if key in suite
-                        }
-                        for suite in suites
-                    ]
-                }
+        if args.selection is None:
+            entries = [_matrix_entry(suite) for suite in inventory[args.matrix]]
+        else:
+            entries = select_matrix(
+                inventory, args.matrix, json.loads(args.selection), load_durations()
             )
-        )
+        print(json.dumps({"include": entries}))
         return
 
-    all_suites = [suite for group in inventory.values() for suite in group]
     if args.verify_shards:
         selected = (
             inventory[args.suite]
             if args.suite in inventory
             else [suite for suite in all_suites if suite["id"] == args.suite]
             if args.suite
-            else [suite for suite in all_suites if not suite["id"].startswith("pr-")]
+            else inventory["integration"] + inventory["e2e"]
         )
         if not selected:
             parser.error(f"Unknown suite: {args.suite}")
@@ -89,7 +71,11 @@ def main() -> None:
         else [
             suite
             for suite in all_suites
-            if (args.suite == "all" and not suite["id"].startswith("pr-"))
+            if (
+                args.suite == "all"
+                and suite not in inventory["regression"]
+                and not suite["id"].startswith("pr-")
+            )
             or args.suite == suite["id"]
         ]
     )
@@ -99,6 +85,46 @@ def main() -> None:
         parser.error("--shard requires one suite ID")
     for suite in selected:
         run_suite(suite, pytest_args, args.junit_dir, args.shard)
+
+
+MATRIX_KEYS = ("id", "suite_id", "backend", "services", "timeout", "shard", "shards")
+
+
+def select_matrix(
+    inventory: dict, matrix: str, selection: dict[str, str], durations: dict
+) -> list[dict]:
+    """Return the GitHub matrix entries for one job group and selector outputs.
+
+    A lane whose selector output is missing or not "false" runs, so an absent
+    output from a changed selector fails open to the full lane. A regression
+    suite marked with ``skipped_when_lane`` is dropped when that lane runs,
+    because the full lane selects the same cases.
+    """
+    if matrix == "pr":
+        return [_matrix_entry(suite) for suite in inventory["pr"]]
+    suites = [suite for suite in inventory[matrix] if _lane_selected(suite, selection)]
+    regression = [
+        suite
+        for suite in inventory["regression"]
+        if matrix == "integration"
+        and _lane_selected(suite, selection)
+        and not _runs_full_lane(suite, selection)
+    ]
+    expanded = expand_shards(suites, durations) + regression
+    return [_matrix_entry(suite) for suite in expanded]
+
+
+def _lane_selected(suite: dict, selection: dict[str, str]) -> bool:
+    return selection.get(f"lane_{suite['lane']}", "true") != "false"
+
+
+def _runs_full_lane(suite: dict, selection: dict[str, str]) -> bool:
+    lane = suite.get("skipped_when_lane")
+    return lane is not None and selection.get(f"lane_{lane}", "true") != "false"
+
+
+def _matrix_entry(suite: dict) -> dict:
+    return {key: suite[key] for key in MATRIX_KEYS if key in suite}
 
 
 def load_durations() -> dict:

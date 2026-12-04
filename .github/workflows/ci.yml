@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ${{ fromJSON(needs.changes.outputs.python_full != 'false' && '["3.11","3.12","3.13","3.14"]' || '["3.12"]') }}
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:

@@ -10,6 +10,23 @@ from collections.abc import Iterable
 from pathlib import Path
 
 
+LANES = (
+    "primary",
+    "regression",
+    "qdrant",
+    "milvus",
+    "weaviate",
+    "falkordb",
+    "neo4j_evidence",
+    "relate",
+)
+LANE_OUTPUTS = tuple(f"lane_{lane}" for lane in LANES)
+BACKEND_WIDE_LANE_OUTPUTS = (
+    "lane_primary",
+    "lane_regression",
+    "lane_qdrant",
+    "lane_relate",
+)
 OUTPUTS = (
     "python_lint",
     "typing",
@@ -24,6 +41,9 @@ OUTPUTS = (
     "workflow_audit",
     "bandit",
     "dependency_audit",
+    "python_full",
+    "relate_platforms",
+    *LANE_OUTPUTS,
 )
 
 ALL = dict.fromkeys(OUTPUTS, True)
@@ -55,6 +75,41 @@ KNOWN_ROOT_FILES = (
         "cliff.toml",
     }
 )
+GRAPH_STORE_PREFIXES = (
+    "agrag/graphdb/",
+    "agrag/cypher/",
+    "tests/integration/graphdb/",
+    "tests/integration/cypher/",
+    "tests/integration/retrieval/",
+)
+GRAPH_STORE_FILES = {
+    "docker/docker-compose.ci.yml",
+    "tests/integration/test_store_isolation.py",
+}
+EVIDENCE_EXPANSION_PREFIXES = ("agrag/evidence/", "agrag/retrieval/")
+SHARED_CONTRACT_PREFIXES = ("agrag/common/",)
+SHARED_CONTRACT_FILES = {"agrag/__init__.py"}
+PLATFORM_PREFIXES = ("agrag/common/", "agrag/mcp_server/")
+PLATFORM_FILES = {
+    "agrag/graphdb/relate.py",
+    "agrag/graphdb/location.py",
+    "tests/integration/graphdb/test_relate_contract.py",
+    "tests/integration/graphdb/test_graph_directory.py",
+    "tests/integration/graphdb/_relate_writer.py",
+    "agrag/__init__.py",
+}
+MILVUS_FILES = {"agrag/vectordb/milvus.py", "tests/integration/vectordb/test_milvus.py"}
+WEAVIATE_FILES = {
+    "agrag/vectordb/weaviate.py",
+    "tests/integration/vectordb/test_weaviate.py",
+}
+QDRANT_ONLY_FILES = {"agrag/vectordb/qdrant.py"}
+VECTOR_SHARED_PREFIXES = ("agrag/vectordb/", "tests/integration/vectordb/")
+VECTOR_SHARED_FILES = {
+    "tests/integration/e2e/test_external_placement_e2e.py",
+    "docker/docker-compose.ci.yml",
+}
+HARNESS_FILES = {"tests/conftest.py", "tests/integration/conftest.py"}
 DOCS_BUILD_PATHS = {
     "docs/docusaurus.config.js",
     "docs/sidebars.js",
@@ -77,7 +132,17 @@ def classify(paths: Iterable[str], *, force_all: bool = False) -> dict[str, bool
     for path in path_list:
         _classify_path(path, selected)
 
+    _finish_lanes(selected)
     return selected
+
+
+def _finish_lanes(selected: dict[str, bool]) -> None:
+    """Gate every backend lane on the backend test workload."""
+    for output in LANE_OUTPUTS:
+        if output in BACKEND_WIDE_LANE_OUTPUTS:
+            selected[output] = selected["backend_tests"]
+        else:
+            selected[output] = selected[output] and selected["backend_tests"]
 
 
 def _classify_path(path: str, selected: dict[str, bool]) -> None:
@@ -104,6 +169,7 @@ def _classify_specific_path(path: str, selected: dict[str, bool]) -> None:
         selected.update(python_lint=True, snippets=True)
     elif path == "docker/docker-compose.ci.yml":
         selected.update(backend_tests=True, snippets=True)
+        _select_backend_lanes(path, selected)
     elif path.startswith("tests/unit/"):
         selected["unit"] = True
         if path.endswith((".py", ".ipynb")):
@@ -123,6 +189,7 @@ def _select_general_path(path: str, selected: dict[str, bool]) -> None:
     _select_test_checks(path, selected)
     _select_docs_checks(path, selected)
     _select_security_checks(path, selected)
+    _select_backend_lanes(path, selected)
     if not _is_known_path(path):
         print(f"Unknown path selects all workloads: {path!r}", file=sys.stderr)
         selected.update(ALL)
@@ -187,6 +254,40 @@ def _select_security_checks(path: str, selected: dict[str, bool]) -> None:
         selected["bandit"] = True
     if path in SHARED_PYTHON_INPUTS:
         selected["dependency_audit"] = True
+
+
+def _select_backend_lanes(path: str, selected: dict[str, bool]) -> None:
+    """Select the backend-specific lanes whose contract a path can change."""
+    if path in HARNESS_FILES or (
+        path.startswith("tests/integration/_") and path.count("/") == 2
+    ):
+        selected.update(ALL)
+        return
+    if path.startswith(GRAPH_STORE_PREFIXES) or path in GRAPH_STORE_FILES:
+        selected.update(lane_falkordb=True, lane_neo4j_evidence=True)
+    if path.startswith(EVIDENCE_EXPANSION_PREFIXES):
+        selected["lane_neo4j_evidence"] = True
+    if path.startswith(SHARED_CONTRACT_PREFIXES) or path in SHARED_CONTRACT_FILES:
+        selected.update(
+            python_full=True,
+            relate_platforms=True,
+            lane_falkordb=True,
+            lane_neo4j_evidence=True,
+        )
+    if path.startswith(PLATFORM_PREFIXES) or path in PLATFORM_FILES:
+        selected["relate_platforms"] = True
+    _select_vector_lanes(path, selected)
+
+
+def _select_vector_lanes(path: str, selected: dict[str, bool]) -> None:
+    if path in MILVUS_FILES:
+        selected["lane_milvus"] = True
+    elif path in WEAVIATE_FILES:
+        selected["lane_weaviate"] = True
+    elif path in QDRANT_ONLY_FILES:
+        return
+    elif path.startswith(VECTOR_SHARED_PREFIXES) or path in VECTOR_SHARED_FILES:
+        selected.update(lane_milvus=True, lane_weaviate=True)
 
 
 def _select_package(selected: dict[str, bool]) -> None:
@@ -305,7 +406,10 @@ def main() -> int:
         if not isinstance(event, dict):
             raise ValueError("event payload must be a JSON object")
         paths, reason = changed_paths(event)
-        selected = classify(paths, force_all=event_name_requires_all())
+        selected = apply_event_policy(
+            classify(paths, force_all=event_name_requires_all()),
+            os.environ.get("GITHUB_EVENT_NAME", ""),
+        )
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Could not determine changed paths; selecting all workloads: {error}")
         paths, reason, selected = [], "changed paths unavailable", ALL.copy()
@@ -326,6 +430,13 @@ def main() -> int:
         print(f"Could not write outputs to GITHUB_OUTPUT: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def apply_event_policy(selected: dict[str, bool], event_name: str) -> dict[str, bool]:
+    """Limit pushes to smoke lanes; pull requests keep the full primary lane."""
+    if event_name == "push":
+        selected.update(lane_primary=False, lane_relate=False, relate_platforms=True)
+    return selected
 
 
 def event_name_requires_all() -> bool:

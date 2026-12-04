@@ -26,6 +26,7 @@ jobs:
     uses: $/.github/workflows/changes.yml
 
   inventory:
+    needs: [changes]
     runs-on: ubuntu-latest
     outputs:
       integration: ${{ steps.matrix.outputs.integration }}
@@ -36,17 +37,16 @@ jobs:
           persist-credentials: false
       - id: matrix
         env:
-          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTION: ${{ toJSON(needs.changes.outputs) }}
         run: |
-          if [ "$FULL_CI" = true ]; then
-            integration_matrix=integration-shards
-            e2e_matrix=e2e-shards
+          if [ "$EVENT_NAME" = "push" ]; then
+            integration=$(python .github/scripts/test_suites.py --matrix pr)
+            e2e=$(python .github/scripts/test_suites.py --matrix e2e)
           else
-            integration_matrix=pr
-            e2e_matrix=e2e
+            integration=$(python .github/scripts/test_suites.py --matrix integration --selection "$SELECTION")
+            e2e=$(python .github/scripts/test_suites.py --matrix e2e --selection "$SELECTION")
           fi
-          integration=$(python .github/scripts/test_suites.py --matrix "$integration_matrix")
-          e2e=$(python .github/scripts/test_suites.py --matrix "$e2e_matrix")
           echo "integration=$integration" >> "$GITHUB_OUTPUT"
           echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
       - name: Check that every integration test file is in a suite
@@ -299,9 +299,12 @@ jobs:
             docker rm -fv "$name" || true
           done
 
-  # Runs the Relate suite, the quickstart example, and a check of the built wheel
-  # on each supported OS. The neo4j extra only lets the shared lifecycle tests
-  # import the driver; no Neo4j server runs in this job.
+  # Runs the quickstart example and a check of the built wheel on each selected
+  # OS. The Relate suite runs on Linux through the integration matrix on pull
+  # requests, and on every selected OS on pushes. Windows and macOS are selected
+  # only for platform-relevant changes, on pushes, and on full runs. The neo4j
+  # extra only lets the shared lifecycle tests import the driver; no Neo4j server
+  # runs in this job.
   relate:
     name: Relate (${{ matrix.os }})
     needs: [changes]
@@ -311,7 +314,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.relate_platforms != 'false' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -336,7 +339,7 @@ jobs:
         run: uv sync --locked --extra neo4j
 
       - name: Run Relate integration suite
-        # On full runs the Linux integration matrix already runs relate-graphdb.
+        # The Linux integration matrix runs relate-graphdb on pull requests.
         if: github.event_name == 'push' || matrix.os != 'ubuntu-latest'
         run: uv run --no-sync python .github/scripts/test_suites.py relate-graphdb
 

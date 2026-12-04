@@ -83,6 +83,71 @@ _SPEC.loader.exec_module(ci_changes)
             {"docs_build": True, "workflow_audit": True, "docs_pins": False},
         ),
         (["docker/docker-compose.ci.yml"], {"backend_tests": True, "snippets": True}),
+        (
+            ["agrag/graphdb/neo4j.py"],
+            {
+                "lane_falkordb": True,
+                "lane_neo4j_evidence": True,
+                "lane_milvus": False,
+                "python_full": False,
+            },
+        ),
+        (
+            ["agrag/evidence/search.py"],
+            {
+                "lane_neo4j_evidence": True,
+                "lane_falkordb": False,
+                "lane_primary": True,
+            },
+        ),
+        (
+            ["agrag/graphdb/relate.py"],
+            {"lane_falkordb": True, "relate_platforms": True},
+        ),
+        (
+            ["agrag/vectordb/milvus.py"],
+            {"lane_milvus": True, "lane_weaviate": False, "lane_falkordb": False},
+        ),
+        (
+            ["agrag/vectordb/weaviate.py"],
+            {"lane_weaviate": True, "lane_milvus": False},
+        ),
+        (
+            ["agrag/vectordb/base.py"],
+            {"lane_milvus": True, "lane_weaviate": True, "lane_qdrant": True},
+        ),
+        (
+            ["tests/integration/vectordb/test_store_contract.py"],
+            {"lane_milvus": True, "lane_weaviate": True},
+        ),
+        (
+            ["agrag/ingestion/cutover.py"],
+            {
+                "lane_primary": True,
+                "lane_regression": True,
+                "lane_qdrant": True,
+                "lane_falkordb": False,
+                "lane_neo4j_evidence": False,
+                "lane_milvus": False,
+                "lane_weaviate": False,
+                "lane_relate": True,
+                "python_full": False,
+                "relate_platforms": False,
+            },
+        ),
+        (
+            ["agrag/common/project_settings.py"],
+            {"python_full": True, "relate_platforms": True, "lane_falkordb": True},
+        ),
+        (
+            ["docker/docker-compose.ci.yml"],
+            {"lane_falkordb": True, "lane_milvus": True, "lane_weaviate": True},
+        ),
+        (
+            ["docs/docs/guides/example.mdx"],
+            {"lane_primary": False, "lane_qdrant": False},
+        ),
+        (["tests/integration/_backend.py"], dict.fromkeys(ci_changes.OUTPUTS, True)),
         (["unknown-root/new_file.txt"], dict.fromkeys(ci_changes.OUTPUTS, True)),
     ],
 )
@@ -224,5 +289,84 @@ def test_cli_selects_all_when_event_or_history_is_unavailable(
     )
 
     outputs = dict(line.split("=") for line in output_path.read_text().splitlines())
-    assert len(outputs) == 13
+    assert len(outputs) == len(ci_changes.OUTPUTS)
     assert set(outputs.values()) == {"true"}
+
+
+@pytest.mark.parametrize(
+    ("event_name", "expected"),
+    [
+        (
+            "pull_request",
+            {
+                "lane_primary": "true",
+                "lane_regression": "true",
+                "relate_platforms": "false",
+            },
+        ),
+        (
+            "push",
+            {
+                "lane_primary": "false",
+                "lane_regression": "true",
+                "lane_relate": "false",
+                "relate_platforms": "true",
+            },
+        ),
+    ],
+)
+def test_event_type_sets_the_primary_lane_and_smoke_lanes(
+    tmp_path: Path, event_name: str, expected: dict[str, str]
+) -> None:
+    """Pull requests run the full primary lane while pushes run smoke lanes."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    source = tmp_path / "agrag/ingestion/cutover.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("VALUE = 1\n")
+    commit_command = [
+        "git",
+        "-c",
+        "user.name=CI test",
+        "-c",
+        "user.email=ci@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "Add module",
+    ]
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(commit_command, cwd=tmp_path, check=True)
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+    ).strip()
+    source.write_text("VALUE = 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(commit_command, cwd=tmp_path, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+    ).strip()
+    event = (
+        {"before": base, "after": head}
+        if event_name == "push"
+        else {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}}
+    )
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    output_path = tmp_path / "outputs"
+
+    subprocess.run(
+        [sys.executable, str(_SCRIPT)],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "GITHUB_EVENT_NAME": event_name,
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output_path),
+        },
+        check=True,
+    )
+
+    outputs = dict(line.split("=") for line in output_path.read_text().splitlines())
+    for key, value in expected.items():
+        assert outputs[key] == value
