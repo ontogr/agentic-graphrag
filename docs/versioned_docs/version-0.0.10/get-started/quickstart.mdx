@@ -209,10 +209,10 @@ The graph holds the document with its sections and chunks, and the entities that
 To let a coding agent add documents and search them, run one command in your project folder instead of the scripts above:
 
 ```bash
-uvx agentic-graphrag setup codex
+uvx agentic-graphrag setup claude
 ```
 
-Use `setup claude` for Claude Code. The command installs the server as a uv tool and registers it with the client. The server keeps the graph in the project's `.agrag` folder and needs no LLM key, because the coding agent does the extraction. Start the client and ask it to add a file and answer a question about it. The [MCP server guide](../guides/run-the-mcp-server.mdx#set-up-codex-or-claude-code) describes the command and the Codex and Claude Code plugins.
+Use `setup codex` for Codex. The command installs the server as a uv tool and registers it with the client. The server keeps the graph in the project's `.agrag` folder and needs no LLM key, because the coding agent does the extraction. Start the client and ask it to add a file and answer a question about it. The [MCP server guide](../guides/run-the-mcp-server.mdx#set-up-codex-or-claude-code) describes the command and the Codex and Claude Code plugins.
 
 ## Next steps
 

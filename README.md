@@ -38,13 +38,13 @@ Both paths keep the graph in an embedded Relate database in a `.agrag` folder, s
 
 ### Set up Codex or Claude Code
 
-You need [uv](https://docs.astral.sh/uv/) and the `codex` or `claude` command. Run:
+You need [uv](https://docs.astral.sh/uv/) and the `claude` or `codex` command. Run:
 
 ```bash
-uvx agentic-graphrag setup codex
+uvx agentic-graphrag setup claude
 ```
 
-Use `setup claude` for Claude Code. The command installs the server as a uv tool and registers it with the client. The server never calls an LLM, because your agent does the extraction, so you need no LLM key. Open the client in your project and ask it to add a file to the graph and answer a question about it with sources.
+Use `setup codex` for Codex. The command installs the server as a uv tool and registers it with the client. The server never calls an LLM, because your agent does the extraction, so you need no LLM key. Open the client in your project and ask it to add a file to the graph and answer a question about it with sources.
 
 You can install the plugin instead. In Claude Code, add the marketplace with `/plugin marketplace add ontogr/agentic-graphrag`, then install `agentic-graphrag`. Codex reads the same marketplace from `.agents/plugins/marketplace.json`. Use one of the two for each client.
 
