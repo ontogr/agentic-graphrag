@@ -246,6 +246,8 @@ async def write_nodes_stage(
     stage_context: StageContext,
     *,
     document_only: bool = False,
+    previous_chunk: Chunk | None = None,
+    next_chunk: Chunk | None = None,
 ) -> NodeStageResult:
     """Build and write the Chunk, structure and Document nodes of one batch.
 
@@ -260,6 +262,12 @@ async def write_nodes_stage(
         document_only: Whether to write only the Document nodes. The chunks,
             structure and their edges already exist in the graph and stay as
             they are, so they are neither rewritten nor returned as records.
+        previous_chunk: The chunk that comes right before ``chunks`` in reading
+            order when it is committed by an earlier job. Its NEXT_CHUNK edge
+            to the first chunk of this batch is written here.
+        next_chunk: The chunk that comes right after ``chunks`` in reading order
+            when it is committed by an earlier job. The last chunk of this batch
+            gets its NEXT_CHUNK edge to it here.
 
     Returns:
         The node writes, the records that could not be built, and the
@@ -292,9 +300,11 @@ async def write_nodes_stage(
         if document_only
         else build_document_structure(unique_documents, chunks, placements)
     )
+    predecessors = [] if previous_chunk is None else [previous_chunk]
+    successors = [] if next_chunk is None else [next_chunk]
     structure_relation_records = [
         *structure.relations,
-        *build_next_chunk_records(written_chunks),
+        *build_next_chunk_records([*predecessors, *written_chunks, *successors]),
     ]
     node_writes = await write_nodes(
         stage_context.graph_store,
@@ -306,6 +316,25 @@ async def write_nodes_stage(
         deferred=stage_context.deferred,
         tracer=stage_context.tracer,
     )
+    unwritten_chunk_ids = set(node_writes.chunks.failed_ids)
+    for failure in record_failures:
+        try:
+            unwritten_chunk_ids.add(UUID(failure.item_id))
+        except ValueError:
+            continue
+    if any(failure.item_id == "chunks" for failure in node_writes.chunks.failures):
+        unwritten_chunk_ids.update(
+            chunk.id for chunk in written_chunks if chunk.id is not None
+        )
+    structure_relation_records = [
+        record
+        for record in structure_relation_records
+        if record.type != "NEXT_CHUNK"
+        or (
+            record.start_id not in unwritten_chunk_ids
+            and record.end_id not in unwritten_chunk_ids
+        )
+    ]
     return NodeStageResult(
         chunk_ids=chunk_ids,
         chunk_writes=node_writes.chunks,

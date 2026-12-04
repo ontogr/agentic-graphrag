@@ -172,3 +172,17 @@ def committed_chunk_ids_query() -> str:
         f"WHERE r.invalid_at IS NULL AND {pending_filter_clause('r')} "
         "RETURN c.id AS chunk_id"
     )
+
+
+def committed_chunk_exists_query() -> str:
+    """Build Cypher checking whether one chunk belongs to a committed version.
+
+    Returns:
+        Cypher with ``document_key`` and ``chunk_id`` parameters.
+    """
+    return (
+        "MATCH (d:Document {document_key: $document_key})"
+        "-[r:HAS_PART]->(c:Chunk {id: $chunk_id}) "
+        f"WHERE r.invalid_at IS NULL AND {pending_filter_clause('r')} "
+        "RETURN c.id AS chunk_id LIMIT 1"
+    )
