@@ -23,7 +23,14 @@ Relate allows one writable connection per graph. Close the application using tha
 
 ## Set up a Neo4j graph store
 
-Use Neo4j 5.23 or later. The [quickstart](../get-started/quickstart.mdx#step-1-get-a-neo4j-database) includes Docker and Aura setup.
+Use Neo4j 5.23 or later. To run one on your machine, start a Docker container. It needs about 30 seconds before it accepts connections.
+
+```bash
+docker run -d --name agrag-neo4j -p 7687:7687 \
+  -e NEO4J_AUTH=neo4j/your-neo4j-password neo4j:5.26.0-community
+```
+
+For a hosted database, create a free AuraDB instance at [console.neo4j.io](https://console.neo4j.io). Aura shows the password one time, so download the credentials file when it appears.
 
 1. Install the driver.
 

@@ -5,7 +5,7 @@ description: "Check the state of a long-running ingestion job or ask it to stop 
 
 # Ingestion jobs
 
-Adding or updating documents starts a job and returns its id. This server exposes job status and cancellation. Start a job with your ingestion runner.
+`add_document`, `add_file` and `update_document` start a background job and return its id.
 
 Call `get_job` with the id to see the state and progress. Pass `wait_seconds` to hold the call open until the job finishes or the wait ends. Call `cancel_job` to ask a running job to stop at its next safe point.
 

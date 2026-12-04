@@ -1,0 +1,223 @@
+---
+sidebar_position: 3
+title: Quickstart
+---
+
+import Diagram from '@site/src/components/Diagram';
+
+# Quickstart
+
+You build a knowledge graph from one document, inspect what Agentic GraphRAG stored, and ask the built-in agent a question about the document. The agent answers with numbered sources.
+
+The tutorial takes about 10 minutes on a typical connection. Most of the time goes to installing the libraries.
+
+## What you need
+
+- Python 3.11 or newer, and [uv](https://docs.astral.sh/uv/).
+- An OpenAI-compatible LLM endpoint and API key for the agent in step 4.
+
+## What runs where
+
+Your script, the embedding and extraction models, and the graph all run on your machine. The graph lives in an embedded Relate database, so there is no database server to start. Only the agent calls an LLM.
+
+<Diagram name="quickstart-flow" ext="svg" alt="Your script adds one document on your machine, with a schema, entity extraction, and local embeddings. The graph is stored on your machine in an embedded Relate database. The built-in agent reads only that document from the graph, calls an LLM endpoint, and returns an answer with numbered sources." />
+
+This quickstart uses Relate, the default graph store. To use Neo4j or FalkorDB, follow [Configure storage backends](../guides/configure-storage-backends.mdx), install the `neo4j` or `falkordb` extra, and use `build_graph_store("neo4j")` or `build_graph_store("falkordb")` in each script. All three backends support the ingestion and agent workflow. Their [transaction and search behavior](../concepts/graph-storage.mdx#choose-a-backend) differs.
+
+## Step 1: Add your settings
+
+Make a folder for the tutorial:
+
+```bash
+mkdir agrag-quickstart
+cd agrag-quickstart
+```
+
+Create a file named `.env` in the folder with your LLM endpoint. The agent reads these values:
+
+```text
+AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
+AGENT_LLM_API_KEY=your-api-key
+AGENT_LLM_MODEL_NAME=your-model-name
+```
+
+The scripts save the graph in a `.agrag` folder. Relate puts it at the root of the Git repository that holds the tutorial folder, or in the folder itself when there is no repository. Set `RELATE_GRAPH_DIR` to keep the graph somewhere else.
+
+## Step 2: Install Agentic GraphRAG
+
+Create a virtual environment and install the packages:
+
+```bash
+uv venv
+source .venv/bin/activate   # On Windows: .venv\Scripts\activate
+uv pip install "agentic-graphrag[extract,agents]" --torch-backend=auto
+```
+
+The `--torch-backend=auto` flag picks the PyTorch build for your machine, such as a CPU-only build when it finds no GPU. See [Installation](./installation.mdx#alternative-pytorch-distributions) for the details.
+
+## Step 3: Add a document
+
+Save this script as `build_graph.py`. It creates or replaces `policy.md` with a short example document, opens a graph with the `operations` schema, and adds the document with local GLiNER extraction:
+
+```python
+import asyncio
+from pathlib import Path
+
+from agrag.embedding import build_embedder
+from agrag.graphdb import build_graph_store
+from agrag.ingestion import ExtractionSettings, Graph
+
+
+async def main() -> None:
+    document = Path("policy.md").resolve()
+    document.write_text(
+        "# Vendor policy\n\n"
+        "## Approval\n\n"
+        "A purchasing manager approves every vendor contract above 10,000 dollars.\n"
+        "The finance team reviews the contract terms before the manager signs.\n\n"
+        "## Renewal\n\n"
+        "Contracts renew once a year. The manager must confirm each renewal in writing.\n",
+        encoding="utf-8",
+    )
+    store = build_graph_store("relate")
+    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
+    try:
+        graph = await Graph.open(
+            schema="operations",
+            graph_store=store,
+            embedder=embedder,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            max_llm_pairs=0,
+        )
+        result = await graph.add(document, return_chunks=True)
+        print("documents:", result.ingestion.documents)
+        print("chunks:", len(result.chunks))
+        print("entities extracted:", result.extraction.entities_extracted)
+        print("relations extracted:", result.extraction.relations_extracted)
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+Run it:
+
+```bash
+python build_graph.py
+```
+
+The script prints the number of documents, chunks, entities, and relations that this run produced. The document is one document with at least one chunk.
+
+## Step 4: Ask a question
+
+Save this script as `ask.py`. It builds the agent and limits it to the document you added. The scope uses the resolved path of the file, because a file document's key is its resolved path.
+
+```python notest
+import asyncio
+from pathlib import Path
+
+from agrag.agents import AgentLLMSettings, build_agent
+from agrag.embedding import build_embedder
+from agrag.graphdb import build_graph_store
+
+
+async def main() -> None:
+    document = Path("policy.md").resolve()
+    store = build_graph_store("relate")
+    await store.connect()
+    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
+    try:
+        agent = build_agent(
+            graph_store=store,
+            embedder=embedder,
+            scope=frozenset({str(document)}),
+            project_id="quickstart",
+            agent_id="researcher",
+            llm_settings=AgentLLMSettings.from_openai_compatible_env(),
+        )
+        result = await agent.ainvoke(
+            {
+                "task_name": "first-question",
+                "question": "Who approves a vendor contract? Cite your sources.",
+            }
+        )
+        print(result["status"])
+        print(result["answer"])
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+Run it:
+
+```bash
+BAML_LOG=off python ask.py
+```
+
+`BAML_LOG=off` stops BAML from printing every LLM call. On Windows PowerShell, set `$env:BAML_LOG = "off"` first.
+
+The script prints the run status, such as `answered` or `budget_exhausted`, then the answer. The answer ends with a Sources list, and each number in the text refers to a passage the agent read. The wording of the answer varies with your model.
+
+Run the script again with the same `task_name`. Agentic GraphRAG resumes the task from its recorded events and steps.
+
+## Step 5: Look at the graph
+
+Relate runs Cypher queries, so you can query the graph directly. Save this script as `inspect_graph.py`. It lists the entities that extraction found:
+
+```python
+import asyncio
+
+from agrag.graphdb import build_graph_store
+
+
+async def main() -> None:
+    store = build_graph_store("relate")
+    await store.connect()
+    try:
+        rows = await store.execute_read(
+            "MATCH (e:_Node) "
+            "WHERE e.merge_key IS NOT NULL AND NOT e:ResolvedEntity "
+            "RETURN [l IN labels(e) WHERE l <> '_Node'][0] AS label, "
+            "e.name AS name ORDER BY label, name"
+        )
+        for row in rows:
+            print(row["label"], "|", row["name"])
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+Run it:
+
+```bash
+python inspect_graph.py
+```
+
+Entity nodes carry the label `_Node` and a `merge_key` property. The query keeps nodes that have a `merge_key` and skips resolved entities.
+
+## What you just built
+
+The graph holds the document with its sections and chunks, and the entities that your schema allowed. The `first-question` task is stored with its events, tool calls, results, and steps.
+
+## Use it from Codex or Claude Code
+
+To let a coding agent add documents and search them, run one command in your project folder instead of the scripts above:
+
+```bash
+uvx agentic-graphrag setup claude
+```
+
+Use `setup codex` for Codex. The command installs the server as a uv tool and registers it with the client. The server keeps the graph in the project's `.agrag` folder, and the coding agent does the extraction, so you need no separate API key. Start the client and ask it to add a file and answer a question about it. The [MCP server guide](../guides/run-the-mcp-server.mdx#set-up-codex-or-claude-code) describes the command and the Codex and Claude Code plugins.
+
+## Next steps
+
+- [Knowledge graph](../concepts/knowledge-graph.mdx): read what the nodes and edges in your graph mean.
+- [Ingest documents](../guides/ingest-documents.mdx): add files, directories, and text.
+- [Find and cite evidence](../guides/find-and-cite-evidence.mdx): search passages and check citations from Python.
+- [Run the MCP server](../guides/run-the-mcp-server.mdx): give an MCP client access to the graph.
+- [Decision traces](../guides/decision-traces.mdx): record supported decisions and review them when source documents change.

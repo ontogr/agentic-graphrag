@@ -16,13 +16,13 @@ A vector search finds passages that resemble a question, but it does not connect
 
 Agentic GraphRAG stores the facts as a graph and keeps the source text next to them. A question can use both: the passage that states a fact, and the entities that connect passages.
 
-The components separate source parsing, graph construction, search, conversation history, and decision recording. You can replace embedding components through their interfaces. [Neo4j or FalkorDB](./graph-storage.mdx) stores the graph and its indexes behind the same `GraphStore` interface.
+The components separate source parsing, graph construction, search, conversation history, and decision recording. You can replace embedding components through their interfaces. [Relate, Neo4j, or FalkorDB](./graph-storage.mdx) stores the graph and its indexes behind the same `GraphStore` interface.
 
 ## How it works
 
-<Diagram folder="docs" name="context-architecture" alt="Graph.add sends documents through ingestion into the graph store. The built-in agent and MCP server read evidence, record conversation history, and manage decision traces. A document change flags affected decisions for review. The caller supplies the embedder, schema, and LLM." />
+<Diagram folder="docs" name="system-overview" alt="Documents go through ingestion, called with Graph.add, and are written to the graph store as enterprise knowledge. The graph store is Relate by default, or Neo4j or FalkorDB, and also holds conversation history and decision traces. An agent, built with build_agent or reached by a coding agent through agrag-mcp, reads evidence with search, fetch, navigate, and cite tools, records its history, saves decisions, and returns a cited answer. A document update flags the decisions that cite it. You choose the embedder, the schema, and the LLM, which through MCP is your coding agent." />
 
-*Graph.add writes enterprise knowledge through ingestion. Agents and MCP clients read evidence, record conversation history, and manage decision traces.*
+*Ingestion writes enterprise knowledge. The agent, built in or reached through MCP, reads evidence, records conversation history, and saves decision traces in the same graph store.*
 
 Ingestion loads each source as a document, chunks its text, extracts entities and relations, resolves the extracted entities, then stores the graph and embeddings. The [Ingestion pipeline](./ingestion.mdx) page explains how these stages handle updates and failures.
 

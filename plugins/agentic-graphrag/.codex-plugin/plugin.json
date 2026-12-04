@@ -1,6 +1,6 @@
 {
   "name": "agentic-graphrag",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "description": "Add documents to a local graph, search cited evidence and record decisions from Codex. No database server is needed.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json"

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import tempfile
 
 import pytest
 import sentence_transformers  # noqa: F401
@@ -16,6 +17,10 @@ from agrag.ingestion.extract import ExtractionLLMSettings
 
 
 RESET_GUARD = "DOCS_TEST_ALLOW_NEO4J_RESET"
+
+# Relate blocks share one throwaway graph directory instead of the repository's own
+# .agrag folder. It is set at import, so every forked block inherits it.
+os.environ.setdefault("RELATE_GRAPH_DIR", tempfile.mkdtemp(prefix="agrag-docs-"))
 
 
 def _escape(name: str) -> str:

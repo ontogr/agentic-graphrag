@@ -4,11 +4,14 @@ title: Upgrade from 0.0.9
 description: Change your install, settings and MCP client for the breaking changes since agentic-graphrag 0.0.9.
 ---
 
-An upgrade from agentic-graphrag 0.0.9 changes the install extras, the default MCP graph store, the default extraction mode and the default reranker. The MCP server also changes how it handles a graph with no schema, how it reports jobs, and how it releases leases. The upgrade does not migrate stored data.
+An upgrade from agentic-graphrag 0.0.9 changes the install extras, several setting and API names, the default MCP graph store, the default extraction mode and the default reranker. The MCP server also changes how it handles a graph with no schema, how it reports jobs, and how it releases leases. Stored property names also changed, and the upgrade does not migrate stored data, so you add your documents again.
 
 | Setting or surface | 0.0.9 | Now |
 | --- | --- | --- |
 | `mcp` and `llm` extras | Optional extras | Removed. `mcp`, `baml-py` and `relate-db` are base dependencies. |
+| `LLM_MODEL_ID`, `AGENT_LLM_MODEL_ID`, `EVAL_JUDGE_MODEL_ID` | Model settings | Renamed to `LLM_MODEL_NAME`, `AGENT_LLM_MODEL_NAME`, `EVAL_JUDGE_MODEL_NAME` |
+| `EMBEDDING_MODEL` | Embedding model setting | Renamed to `EMBEDDING_MODEL_NAME` |
+| Stored graph properties | `document_id`, `seq` and others | `document_node_id`, `sequence` and others, with no migration |
 | `MCP_GRAPH_STORE` | `neo4j` | `relate` |
 | `EXTRACTION_MODE` | `hybrid` | `llm` |
 | MCP server extraction | Local GLiNER model | Client work from `EXTRACTION_MODE` |
@@ -27,13 +30,28 @@ The `mcp` and `llm` extras no longer exist. Their packages are part of the base 
 
 To write a fresh client entry, run `agrag-mcp setup claude` or `agrag-mcp setup codex`. The [MCP server guide](./run-the-mcp-server.mdx) describes both clients.
 
+## Rename model settings
+
+The old names are no longer read, so a setting under an old name falls back to the default model.
+
+| 0.0.9 | Now |
+| --- | --- |
+| `LLM_MODEL_ID` | `LLM_MODEL_NAME` |
+| `AGENT_LLM_MODEL_ID` | `AGENT_LLM_MODEL_NAME` |
+| `EVAL_JUDGE_MODEL_ID` | `EVAL_JUDGE_MODEL_NAME` |
+| `EMBEDDING_MODEL` | `EMBEDDING_MODEL_NAME` |
+
+Change them in `.env`, in your shell, and in the `env` block of each MCP client entry.
+
 ## Keep a Neo4j or FalkorDB graph
 
 The MCP server's default graph store is now Relate, an embedded database that keeps the graph in the project's `.agrag/` folder. A server that used Neo4j without setting `MCP_GRAPH_STORE` opens a new, empty Relate graph after the upgrade. Your Neo4j data stays where it is, but the server does not read it.
 
 To keep using Neo4j, set `MCP_GRAPH_STORE=neo4j` in the server environment. Python code that passes a store to `Graph.open` keeps using that store. `Graph.open` now opens Relate only when `graph_store` is omitted.
 
-Install the `neo4j` extra and keep the `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD` settings. For FalkorDB, use `falkordb` in the same places, install the `falkordb` extra and keep the `FALKORDB_*` settings. [Configure storage backends](./configure-storage-backends.mdx) covers each server, and the [storage layout reference](../reference/storage-layout.mdx) lists the files Relate writes.
+Install the `neo4j` extra and keep the `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD` settings. For FalkorDB, use `falkordb` in the same places, install the `falkordb` extra and keep the `FALKORDB_*` settings.
+
+A graph that 0.0.9 wrote uses the old stored property names, for example `document_id` on chunks and `seq` on events. The current version does not read them correctly. Clear the database, or point the settings at a new one, and add your documents again. [Configure storage backends](./configure-storage-backends.mdx) covers each server, and the [storage layout reference](../reference/storage-layout.mdx) lists the files Relate writes.
 
 ## Choose an extraction mode
 
@@ -63,9 +81,29 @@ Reranking is now off by default, and it runs on FastEmbed instead of sentence-tr
 
 To rerank again, set `RETRIEVAL_RERANK_ENABLED=true`. The default model is `awinml/ettin-reranker-17m-v1-ONNX`. To pick another model, set `RETRIEVAL_CROSS_ENCODER_MODEL` to a FastEmbed cross-encoder name. `Xenova/ms-marco-MiniLM-L-6-v2` is the FastEmbed build of the 0.0.9 default.
 
+## Update Python code
+
+These `agrag` names changed with no alias. The [API reference](../api/index.md) lists the current names.
+
+- `Graph.allow_match` is now `Graph.lift_keep_apart`.
+- The `explanation` argument of the decision methods is now `reason`.
+- `Graph` arguments: `source=` is now `sources=`, `after=` is now `after_key=`, `expect_absent=` is now `require_no_stored_schema=`, and `expect_fingerprint=` is now `expected_fingerprint=`.
+- `TaskStatus` and `DecisionStatus` are now `TaskState` and `DecisionState`, and their `status` fields are now `state`.
+- `Chunk.document_id` is now `Chunk.document_node_id`.
+
 ## Update MCP clients
 
 These changes affect code or agents that call the MCP tools.
+
+### Use the renamed tools and arguments
+
+- `allow_match` is now `lift_keep_apart`.
+- `get_candidate_patch` is now `build_candidate_patch`.
+- The `get_schema` argument `format` is now `schema_format`, and its `agrag` value is now `canonical`.
+- The `explanation` argument of the decision tools is now `reason`.
+- `list_candidates` takes `query`, `limit` and `offset`. `list_decisions_for_review` takes `offset` and returns `next_offset`.
+
+The [tools reference](../reference/tools.mdx) lists every tool and argument.
 
 ### Expect the default schema on the first add
 
@@ -92,5 +130,6 @@ A document lease now records the process ID and host of its holder. When that pr
 ## Check the upgrade
 
 1. Start the MCP server with the store and extraction settings you chose.
-2. Call `list_documents`. The listing holds the documents from your 0.0.9 graph. An empty listing on a graph that had documents means the server opened a new Relate graph, so set `MCP_GRAPH_STORE` as described in [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
-3. Call `search_evidence` with a term from one of those documents. The results cite passages from your graph.
+2. Add one of your documents with `add_document` or `add_file`, and run `get_job` until the job reports `done`.
+3. Call `list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
+4. Call `search_evidence` with a term from the document. The results cite passages from it.

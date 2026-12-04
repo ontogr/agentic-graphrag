@@ -14,18 +14,17 @@ The tutorial takes about 10 minutes on a typical connection. Most of the time go
 ## What you need
 
 - Python 3.11 or newer, and [uv](https://docs.astral.sh/uv/).
-- A Neo4j database. Step 1 shows two ways to get one.
 - An OpenAI-compatible LLM endpoint and API key for the agent in step 4.
 
 ## What runs where
 
-Your script runs on your machine, together with the embedding and extraction models. The graph lives in Neo4j. Only the agent calls an LLM.
+Your script, the embedding and extraction models, and the graph all run on your machine. The graph lives in an embedded Relate database, so there is no database server to start. Only the agent calls an LLM.
 
-<Diagram folder="docs" name="quickstart-where" alt="Your Python script and the local embedding and extraction models run on your machine. The script reads and writes the graph in Neo4j. Only step 4, the agent, calls your LLM endpoint." />
+<Diagram name="quickstart-flow" ext="svg" alt="Your script adds one document on your machine, with a schema, entity extraction, and local embeddings. The graph is stored on your machine in an embedded Relate database. The built-in agent reads only that document from the graph, calls an LLM endpoint, and returns an answer with numbered sources." />
 
-This quickstart uses Neo4j. To use FalkorDB, follow the [FalkorDB setup](../guides/configure-storage-backends.mdx#set-up-a-falkordb-graph-store), replace the `neo4j` install extra with `falkordb`, configure `FALKORDB_*`, and use `build_graph_store("falkordb")` in each script. Both backends support the ingestion and agent workflow. Their [transaction and search behavior](../concepts/graph-storage.mdx#choose-a-backend) differs.
+This quickstart uses Relate, the default graph store. To use Neo4j or FalkorDB, follow [Configure storage backends](../guides/configure-storage-backends.mdx), install the `neo4j` or `falkordb` extra, and use `build_graph_store("neo4j")` or `build_graph_store("falkordb")` in each script. All three backends support the ingestion and agent workflow. Their [transaction and search behavior](../concepts/graph-storage.mdx#choose-a-backend) differs.
 
-## Step 1: Get a Neo4j database
+## Step 1: Add your settings
 
 Make a folder for the tutorial:
 
@@ -34,47 +33,15 @@ mkdir agrag-quickstart
 cd agrag-quickstart
 ```
 
-Choose one of the two options and create a file named `.env` in the folder.
-
-<details>
-<summary>Use a free Neo4j Aura instance</summary>
-
-1. Open [console.neo4j.io](https://console.neo4j.io) and sign in.
-2. Create a free AuraDB instance.
-3. Download the credentials file when Aura shows the password. Aura shows the password one time.
-4. Wait until the instance is running.
-5. Copy the credentials file into the tutorial folder and rename it `.env`.
-
-</details>
-
-<details>
-<summary>Run Neo4j on your machine with Docker</summary>
-
-Start a Neo4j container. It needs about 30 seconds before it accepts connections.
-
-```bash
-docker run -d --name agrag-neo4j -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/agrag-quickstart neo4j:5.26.0-community
-```
-
-Create the `.env` file:
-
-```text
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=agrag-quickstart
-NEO4J_DATABASE=neo4j
-```
-
-</details>
-
-Add your LLM endpoint to the same `.env` file. The agent reads these values:
+Create a file named `.env` in the folder with your LLM endpoint. The agent reads these values:
 
 ```text
 AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
 AGENT_LLM_API_KEY=your-api-key
 AGENT_LLM_MODEL_NAME=your-model-name
 ```
+
+The scripts save the graph in a `.agrag` folder. Relate puts it at the root of the Git repository that holds the tutorial folder, or in the folder itself when there is no repository. Set `RELATE_GRAPH_DIR` to keep the graph somewhere else.
 
 ## Step 2: Install Agentic GraphRAG
 
@@ -83,7 +50,7 @@ Create a virtual environment and install the packages:
 ```bash
 uv venv
 source .venv/bin/activate   # On Windows: .venv\Scripts\activate
-uv pip install "agentic-graphrag[neo4j,extract,agents]" --torch-backend=auto
+uv pip install "agentic-graphrag[extract,agents]" --torch-backend=auto
 ```
 
 The `--torch-backend=auto` flag picks the PyTorch build for your machine, such as a CPU-only build when it finds no GPU. See [Installation](./installation.mdx#alternative-pytorch-distributions) for the details.
@@ -112,7 +79,7 @@ async def main() -> None:
         "Contracts renew once a year. The manager must confirm each renewal in writing.\n",
         encoding="utf-8",
     )
-    store = build_graph_store("neo4j")
+    store = build_graph_store("relate")
     embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
     try:
         graph = await Graph.open(
@@ -157,7 +124,7 @@ from agrag.graphdb import build_graph_store
 
 async def main() -> None:
     document = Path("policy.md").resolve()
-    store = build_graph_store("neo4j")
+    store = build_graph_store("relate")
     await store.connect()
     embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
     try:
@@ -198,7 +165,7 @@ Run the script again with the same `task_name`. Agentic GraphRAG resumes the tas
 
 ## Step 5: Look at the graph
 
-Agentic GraphRAG stores the graph in Neo4j, so you can query it with Cypher. Save this script as `inspect_graph.py`. It lists the entities that extraction found:
+Relate runs Cypher queries, so you can query the graph directly. Save this script as `inspect_graph.py`. It lists the entities that extraction found:
 
 ```python
 import asyncio
@@ -207,7 +174,7 @@ from agrag.graphdb import build_graph_store
 
 
 async def main() -> None:
-    store = build_graph_store("neo4j")
+    store = build_graph_store("relate")
     await store.connect()
     try:
         rows = await store.execute_read(
@@ -242,10 +209,10 @@ The graph holds the document with its sections and chunks, and the entities that
 To let a coding agent add documents and search them, run one command in your project folder instead of the scripts above:
 
 ```bash
-uvx agentic-graphrag setup codex
+uvx agentic-graphrag setup claude
 ```
 
-Use `setup claude` for Claude Code. The command installs the server as a uv tool and registers it with the client. The server uses the embedded Relate store by default, so this path needs no database server. Start the client and ask it to add a file and answer a question about it. The [MCP server guide](../guides/run-the-mcp-server.mdx#set-up-codex-or-claude-code) describes the command and the Codex and Claude Code plugins.
+Use `setup codex` for Codex. The command installs the server as a uv tool and registers it with the client. The server keeps the graph in the project's `.agrag` folder, and the coding agent does the extraction, so you need no separate API key. Start the client and ask it to add a file and answer a question about it. The [MCP server guide](../guides/run-the-mcp-server.mdx#set-up-codex-or-claude-code) describes the command and the Codex and Claude Code plugins.
 
 ## Next steps
 
