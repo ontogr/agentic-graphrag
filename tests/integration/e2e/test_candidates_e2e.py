@@ -231,7 +231,7 @@ class _Env:
             "OPTIONAL MATCH (c)-[:EVIDENCED_BY]->(chunk) "
             "OPTIONAL MATCH (c)-[:SOURCE]->(source) "
             "OPTIONAL MATCH (c)-[:TARGET]->(target) "
-            "RETURN c.state AS state, c.count AS count, c.reason AS reason, "
+            "RETURN c.state AS state, c.sighting_count AS count, c.reason AS reason, "
             "chunk.text AS chunk_text, source.name AS source, "
             "target.name AS target ORDER BY c.state, chunk_text",
             {"label": self.relation},

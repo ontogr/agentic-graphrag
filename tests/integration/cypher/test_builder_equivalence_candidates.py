@@ -83,7 +83,7 @@ OLD_LIST_CANDIDATES = (
     "c._pending_job_id = $job_id) AND ($kind IS NULL OR c.kind = $kind) AND "
     "($label IS NULL OR c.label = $label) AND ($state IS NULL OR c.state = "
     "$state) WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
-    "sum(c.count) AS total, max(c.confidence) AS best WHERE total >= "
+    "sum(c.sighting_count) AS total, max(c.confidence) AS best WHERE total >= "
     "$min_count CALL (nodes) { UNWIND nodes AS n OPTIONAL MATCH "
     "(n)-[e:EVIDENCED_BY]->(chunk:_Node) WHERE (e._pending_job_id IS NULL OR "
     "e._pending_job_id = $job_id) AND (chunk._pending_job_id IS NULL OR "
@@ -96,14 +96,15 @@ OLD_LIST_CANDIDATES = (
     "target_label, first.target_text AS target_text, first.reason AS reason, "
     "first.schema_fingerprint AS schema_fingerprint, first.source_entity_id "
     "AS source_entity_id, first.target_entity_id AS target_entity_id, total "
-    "AS count, best AS confidence, [n IN nodes | n.id] AS candidate_ids, chunk_ids "
+    "AS sighting_count, best AS confidence, [n IN nodes | n.id] AS candidate_ids, "
+    "chunk_ids "
     "ORDER BY total DESC, key SKIP $skip LIMIT $limit"
 )
 OLD_REVIEW_LIST_CANDIDATES = (
     "MATCH (c:Candidate) WHERE c._pending_job_id IS NULL AND ($kind IS NULL "
     "OR c.kind = $kind) AND ($label IS NULL OR c.label = $label) AND ($state "
     "IS NULL OR c.state = $state) WITH c.key AS key, c.state AS state, "
-    "collect(c) AS nodes, sum(c.count) AS total, max(c.confidence) AS best "
+    "collect(c) AS nodes, sum(c.sighting_count) AS total, max(c.confidence) AS best "
     "WHERE total >= $min_count CALL (nodes) { UNWIND nodes AS n OPTIONAL "
     "MATCH (n)-[evidence:EVIDENCED_BY]->(chunk:_Node) WHERE "
     "evidence._pending_job_id IS NULL AND chunk._pending_job_id IS NULL "
@@ -113,13 +114,14 @@ OLD_REVIEW_LIST_CANDIDATES = (
     "document_ids } WITH key, state, total, best, nodes, chunk_ids, "
     "document_ids, reduce(first = head(nodes), n IN nodes | CASE WHEN n.id < "
     "first.id THEN n ELSE first END) AS first RETURN key, state, total AS "
-    "count, [n IN nodes | n.id] AS candidate_ids, properties(first) AS candidate, best "
+    "sighting_count, [n IN nodes | n.id] AS candidate_ids, "
+    "properties(first) AS candidate, best "
     "AS confidence, chunk_ids, size(document_ids) AS document_count ORDER BY "
-    "count DESC, confidence DESC, key SKIP $skip LIMIT $limit"
+    "sighting_count DESC, confidence DESC, key SKIP $offset LIMIT $limit"
 )
 OLD_MATCH_PRUNABLE = (
     "MATCH (c:Candidate) WHERE c._pending_job_id IS NULL WITH c.key AS key, "
-    "c.state AS state, collect(c) AS nodes, sum(c.count) AS total, "
+    "c.state AS state, collect(c) AS nodes, sum(c.sighting_count) AS total, "
     "max(datetime(c.created_at)) AS newest WHERE state <> 'approved' AND "
     "(($rejected AND state = 'rejected') OR (state = 'pending' AND "
     "(($older_than IS NOT NULL AND newest < datetime($older_than)) OR "
@@ -128,7 +130,7 @@ OLD_MATCH_PRUNABLE = (
 )
 OLD_DELETE_PRUNABLE = (
     "MATCH (c:Candidate) WHERE c._pending_job_id IS NULL WITH c.key AS key, "
-    "c.state AS state, collect(c) AS nodes, sum(c.count) AS total, "
+    "c.state AS state, collect(c) AS nodes, sum(c.sighting_count) AS total, "
     "max(datetime(c.created_at)) AS newest WHERE state <> 'approved' AND "
     "(($rejected AND state = 'rejected') OR (state = 'pending' AND "
     "(($older_than IS NOT NULL AND newest < datetime($older_than)) OR "
@@ -164,7 +166,7 @@ async def _seed_candidate(
     await store.execute_write(
         f"MATCH (chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk_id}}) "
         f"CREATE (c:{CANDIDATE_LABEL}) "
-        "SET c += {id: $id, key: $key, state: $state, count: $count, "
+        "SET c += {id: $id, key: $key, state: $state, sighting_count: $count, "
         "kind: $kind, label: 'WORKS_FOR', confidence: 0.5, reason: 'r', "
         "schema_fingerprint: 'fp', text: 'a', created_at: $created_at} "
         f"CREATE (c)-[:{EVIDENCED_BY} {{id: $id + '-ev'}}]->(chunk)",
@@ -268,7 +270,7 @@ class TestCandidateBuilderEquivalence:
                             "key": key,
                             "kind": "relation",
                             "label": "WORKS_FOR",
-                            "count": 1,
+                            "sighting_count": 1,
                             "confidence": 0.9,
                             "state": "pending",
                             "reason": "r",
@@ -332,6 +334,7 @@ class TestCandidateBuilderEquivalence:
             "state": None,
             "min_count": min_count,
             "skip": 0,
+            "offset": 0,
             "limit": 10,
             "job_id": None,
         }

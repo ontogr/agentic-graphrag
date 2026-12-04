@@ -176,7 +176,7 @@ async def test_mixed_corpus_stores_document_structure(env: _Env) -> None:
     parents = await _rows(
         env,
         "MATCH (n) WHERE (n:Section OR n:Table OR n:Chunk) AND "
-        "n.document_id IS NOT NULL "
+        "n.document_node_id IS NOT NULL "
         "OPTIONAL MATCH (p)-[r:HAS_CHILD]->(n) "
         "WITH n, count(r) AS parents "
         "MATCH (d:Document)-[:HAS_PART]->(n) WHERE d.uri STARTS WITH $prefix "

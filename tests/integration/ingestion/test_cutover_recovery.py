@@ -677,7 +677,8 @@ class TestCutoverRecovery:
                 "document_key: $probe}) "
                 "CREATE (c:_Node:Chunk {id: $chunk, probe: $probe}) "
                 "CREATE (d)-[:HAS_PART]->(c) "
-                "CREATE (t:Task {_agrag_history_record: true, project_id: $probe, "
+                "CREATE (t:HistoryTask {_agrag_history_record: true, project_id: "
+                "$probe, "
                 "probe: $probe}) "
                 "CREATE (dec:Decision {_agrag_history_record: true, "
                 "state: 'active', probe: $probe}) "
@@ -686,7 +687,8 @@ class TestCutoverRecovery:
                 "kind: 'document', current: true, recorded_activation_sequence: 0, "
                 "document_node_id: $document, probe: $probe}) "
                 "CREATE (dec)-[:HAS_SUPPORT]->(s) "
-                "CREATE (:Project {_agrag_history_record: true, project_id: $probe, "
+                "CREATE (:HistoryProject {_agrag_history_record: true, project_id: "
+                "$probe, "
                 "review_epoch: 0, probe: $probe})",
                 {"document": str(document), "chunk": str(uuid4()), "probe": probe},
             )
@@ -724,7 +726,7 @@ class TestCutoverRecovery:
             assert result[2] == 1
             rows = await store.execute_read(
                 "MATCH (d:Document {id: $document}) "
-                "MATCH (p:Project {probe: $probe}) "
+                "MATCH (p:HistoryProject {probe: $probe}) "
                 "MATCH (j:CutoverJob {document_key: $probe}) "
                 "RETURN d.activation_sequence AS activation_sequence, "
                 "p.review_epoch AS review_epoch, j.parts_closed AS parts_closed, "

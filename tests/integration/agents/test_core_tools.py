@@ -276,17 +276,17 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
             "DETACH DELETE child, t",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r",
+            "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
         prefix = f"evidence://{run}/"
@@ -369,7 +369,8 @@ async def test_records_decisions_the_tools_return() -> None:
         assert resumed_state.decisions_read == [decision_id]
 
         await store.execute_write(
-            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, project_id: "
+            "$project_id, "
             "name: $task_name}) REMOVE t.read_decision_ids",
             {"project_id": project_id, "task_name": task_name},
         )
@@ -396,12 +397,12 @@ async def test_records_decisions_the_tools_return() -> None:
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT]->(e) DETACH DELETE e, t",
             {"project_id": project_id},
         )
         await store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
         await store.close()

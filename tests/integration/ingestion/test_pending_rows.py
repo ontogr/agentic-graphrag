@@ -157,7 +157,7 @@ class TestRollbackJobRows:
                 f"CREATE (:{CANDIDATE_LABEL} {{name: 'candidate', probe: $tag, "
                 "id: $candidate_id, _pending_job_id: $job}) "
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{name: 'job', probe: $tag, id: $job, "
-                "document_key: $key, status: 'rolling_back', lease_token: $token})",
+                "document_key: $key, state: 'rolling_back', lease_token: $token})",
                 {
                     "tag": tag,
                     "job": str(job),
@@ -209,7 +209,7 @@ class TestRollbackJobRows:
                 f"CREATE (:{NODE_IDENTITY_LABEL} {{name: 'committed', probe: $tag, "
                 "id: $committed_id}) "
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{name: 'job', probe: $tag, id: $job, "
-                "document_key: $key, status: $status, lease_token: $token})",
+                "document_key: $key, state: $status, lease_token: $token})",
                 {
                     "tag": tag,
                     "job": str(job),

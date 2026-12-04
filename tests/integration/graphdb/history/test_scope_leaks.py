@@ -329,7 +329,7 @@ class TestScopeLeaks:
         assert await delayed is True
 
         rows = await store.execute_read(
-            "MATCH (t:Task {_agrag_history_record: true, name: $name}) "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, name: $name}) "
             "RETURN t.read_document_keys AS keys",
             {"name": "shared"},
         )

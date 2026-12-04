@@ -141,16 +141,16 @@ async def _delete_project_history(store: GraphStore, project_id: str) -> None:
     """Delete all task history nodes belonging to a project."""
     params = {"project_id": project_id}
     await store.execute_write(
-        "MATCH (t:Task {project_id: $project_id}) "
+        "MATCH (t:HistoryTask {project_id: $project_id}) "
         "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
         "DETACH DELETE child, t",
         params,
     )
     await store.execute_write(
-        "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r", params
+        "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r", params
     )
     await store.execute_write(
-        "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p", params
+        "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p", params
     )
 
 

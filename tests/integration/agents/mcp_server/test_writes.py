@@ -52,17 +52,17 @@ async def history_identity(
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (t:Task {project_id: $project_id}) "
+            "MATCH (t:HistoryTask {project_id: $project_id}) "
             "OPTIONAL MATCH (t)-[:HAS_EVENT|HAS_STEP]->(child) "
             "DETACH DELETE child, t",
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (r:Request {project_id: $project_id}) DETACH DELETE r",
+            "MATCH (r:HistoryRequest {project_id: $project_id}) DETACH DELETE r",
             {"project_id": project_id},
         )
         await evidence_env.store.execute_write(
-            "MATCH (p:Project {project_id: $project_id}) DETACH DELETE p",
+            "MATCH (p:HistoryProject {project_id: $project_id}) DETACH DELETE p",
             {"project_id": project_id},
         )
 
@@ -777,7 +777,8 @@ class TestMcpReadOnlyAttribution:
 
         assert listed.structured_content["page"]["decisions"]
         saved = await evidence_env.store.execute_read(
-            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, project_id: "
+            "$project_id, "
             "name: 'reader'}) RETURN t.read_decision_ids AS ids",
             {"project_id": project_id},
         )

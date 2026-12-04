@@ -333,7 +333,7 @@ async def test_review_propagation_is_bounded_restartable_and_cycle_safe(
         {"last_id": str(chain[-1].id), "first_id": str(chain[0].id)},
     )
     await store.execute_write(
-        "MATCH (p:Project {project_id: $project_id}) "
+        "MATCH (p:HistoryProject {project_id: $project_id}) "
         "MATCH (d:Decision) WHERE d.id IN $ids "
         "SET d.review_state = 'clear', d.review_reason = null, "
         "d.review_pending = false, p.review_epoch = p.review_epoch + 1 "
@@ -677,7 +677,7 @@ async def test_propagation_reaches_clear_dependents_of_flagged_decisions(
         {"id": str(grandchild.id)},
     )
     await store.execute_write(
-        "MATCH (p:Project {project_id: $project_id}) "
+        "MATCH (p:HistoryProject {project_id: $project_id}) "
         "MATCH (d:Decision {id: $id}) "
         "SET d.review_pending = true, p.review_incomplete = true, "
         "p.review_epoch = p.review_epoch + 1",

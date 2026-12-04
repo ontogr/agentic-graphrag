@@ -276,7 +276,8 @@ class TestGraphReaders:
         history = ConversationHistory(store, project_id=project, agent_id="agent")
         decisions = DecisionTraces(store, project_id=project, agent_id="agent")
         await store.execute_write(
-            "MATCH (t:Task {_agrag_history_record: true, project_id: $project_id, "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, project_id: "
+            "$project_id, "
             "name: 'source'}) REMOVE t.read_document_keys",
             {"project_id": project},
         )
@@ -369,7 +370,7 @@ class TestGraphReaders:
         if created.task is None:
             pytest.fail("Expected created.task to be present")
         await store.execute_write(
-            "MATCH (t:Task {_agrag_history_record: true, id: $task_id}) "
+            "MATCH (t:HistoryTask {_agrag_history_record: true, id: $task_id}) "
             "REMOVE t.read_document_keys",
             {"task_id": str(created.task.id)},
         )

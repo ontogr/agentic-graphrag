@@ -887,7 +887,7 @@ class TestRollbackJobRowsAgainstRealNeo4j:
         try:
             await store.execute_write(
                 f"CREATE (job:{CUTOVER_JOB_LABEL} {{id: $job_id, document_key: $key, "
-                "status: 'pending', lease_token: $token}) "
+                "state: 'pending', lease_token: $token}) "
                 "CREATE (a:TestCutoverPending {name: 'a', _pending_job_id: $job_id})",
                 {
                     "job_id": job_id,
@@ -929,8 +929,8 @@ class TestRollbackJobRowsAgainstRealNeo4j:
         try:
             await store.execute_write(
                 f"CREATE (job:{CUTOVER_JOB_LABEL} {{"
-                "id: $job_id, document_key: $key, status: 'pending', "
-                "lease_token: $token, lease_expires_at: $lease_expires_at})",
+                "id: $job_id, document_key: $key, state: 'pending', "
+                "lease_token: $token, lease_expires_at_ms: $lease_expires_at})",
                 {
                     "job_id": job_id,
                     "key": f"rollback-empty-test-{job_id}",

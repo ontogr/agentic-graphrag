@@ -191,7 +191,7 @@ class TestHistoryRetention:
             str(event.event.id), expected_revision='{"stale": true}'
         )
         rows = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.payload AS payload",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.payload AS payload",
             {"id": str(event.event.id)},
         )
 
@@ -245,8 +245,8 @@ class TestHistoryRetention:
             str(event.event.id)
         )
         rows = await store.execute_read(
-            "MATCH (t:Task {project_id: $project_id})-[:HAS_EVENT]->"
-            "(e:Event {id: $event_id}) RETURN e AS event",
+            "MATCH (t:HistoryTask {project_id: $project_id})-[:HAS_EVENT]->"
+            "(e:HistoryEvent {id: $event_id}) RETURN e AS event",
             {"project_id": project, "event_id": str(event.event.id)},
         )
 
@@ -318,7 +318,7 @@ class TestHistoryRetention:
         if decision.decision is None:
             pytest.fail("Expected decision.decision to be present")
         decision_rows = await store.execute_read(
-            "MATCH (t:Task {project_id: $project_id})-[:MADE]->"
+            "MATCH (t:HistoryTask {project_id: $project_id})-[:MADE]->"
             "(d:Decision {id: $id}) "
             "RETURN d.review_state AS review_state, "
             "d.review_reason AS review_reason",
@@ -430,7 +430,7 @@ class TestHistoryRetention:
         assert decision.recorded
         if legacy_request:
             await store.execute_write(
-                "MATCH (r:Request {project_id: $project_id}) "
+                "MATCH (r:HistoryRequest {project_id: $project_id}) "
                 "REMOVE r.event_id, r.decision_id, r.task_id",
                 {"project_id": project},
             )
@@ -449,7 +449,7 @@ class TestHistoryRetention:
             request_id="dec-req",
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -467,7 +467,7 @@ class TestHistoryRetention:
 
         deleted = await retention.delete_task("consumer", request_id="del-req")
         remaining = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.request_id AS request_id",
             {"project_id": project},
         )
@@ -512,7 +512,7 @@ class TestHistoryRetention:
                 await retention.redact_event(str(event.event.id))
 
         pending = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.redaction_pending AS pending",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.redaction_pending AS pending",
             {"id": str(event.event.id)},
         )
         if decision.decision is None:
@@ -531,7 +531,7 @@ class TestHistoryRetention:
 
         resumed = await retention.redact_event(str(event.event.id))
         final = await store.execute_read(
-            "MATCH (e:Event {id: $id}) RETURN e.redaction_pending AS pending",
+            "MATCH (e:HistoryEvent {id: $id}) RETURN e.redaction_pending AS pending",
             {"id": str(event.event.id)},
         )
         flagged = await history.get_decision(decision.decision.id)
@@ -705,7 +705,7 @@ class TestHistoryRetention:
             decision.decision.id, "withdrawn", request_id="reject-1"
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -747,7 +747,8 @@ class TestHistoryRetention:
             decision.decision.id, "withdrawn", request_id="reject-1"
         )
         stored = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+            "'reject-1'}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -758,13 +759,15 @@ class TestHistoryRetention:
         # A writer that stored its result before the redaction can leave this
         # copy behind; the replay must not return the old text from it.
         await store.execute_write(
-            "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+            "'reject-1'}) "
             "SET r.result_json = $result_json",
             {"project_id": project, "result_json": stored[0]["result_json"]},
         )
         if legacy_request:
             await store.execute_write(
-                "MATCH (r:Request {project_id: $project_id, request_id: 'reject-1'}) "
+                "MATCH (r:HistoryRequest {project_id: $project_id, request_id: "
+                "'reject-1'}) "
                 "REMOVE r.decision_id, r.task_id",
                 {"project_id": project},
             )
@@ -834,7 +837,7 @@ class TestHistoryRetention:
             request_id="late-decision",
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -1006,7 +1009,7 @@ class TestHistoryRetention:
             {"project_id": project},
         )
         request_rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
@@ -1085,7 +1088,7 @@ class TestHistoryRetention:
             timeout=30,
         )
         rows = await store.execute_read(
-            "MATCH (r:Request {project_id: $project_id}) "
+            "MATCH (r:HistoryRequest {project_id: $project_id}) "
             "RETURN r.result_json AS result_json",
             {"project_id": project},
         )
