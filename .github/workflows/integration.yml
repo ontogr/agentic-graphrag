@@ -36,15 +36,19 @@ jobs:
           persist-credentials: false
       - id: matrix
         env:
-          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' }}
         run: |
           if [ "$FULL_CI" = true ]; then
-            matrix=integration
+            integration_matrix=integration-shards
+            e2e_matrix=e2e-shards
           else
-            matrix=pr
+            integration_matrix=pr
+            e2e_matrix=e2e
           fi
-          echo "integration=$(python .github/scripts/test_suites.py --matrix "$matrix")" >> "$GITHUB_OUTPUT"
-          echo "e2e=$(python .github/scripts/test_suites.py --matrix e2e)" >> "$GITHUB_OUTPUT"
+          integration=$(python .github/scripts/test_suites.py --matrix "$integration_matrix")
+          e2e=$(python .github/scripts/test_suites.py --matrix "$e2e_matrix")
+          echo "integration=$integration" >> "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
       - name: Check that every integration test file is in a suite
         run: python .github/scripts/check_test_suites.py
 
@@ -59,7 +63,9 @@ jobs:
       matrix: ${{ fromJSON(needs.inventory.outputs.integration) }}
     env:
       UV_PYTHON: "3.12"
-      SUITE_ID: ${{ matrix.id }}
+      SUITE_ID: ${{ matrix.suite_id || matrix.id }}
+      SHARD: ${{ matrix.shard || 0 }}
+      SHARDS: ${{ matrix.shards || 1 }}
       SERVICES: ${{ matrix.services }}
       AGRAG_TEST_BACKENDS: ${{ matrix.backend }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -110,7 +116,7 @@ jobs:
 
       - name: Run integration tests (${{ matrix.backend }} ${{ matrix.id }})
         run: >-
-          uv run --no-sync python .github/scripts/test_suites.py "$SUITE_ID"
+          uv run --no-sync python .github/scripts/test_suites.py --shard "$SHARD/$SHARDS" "$SUITE_ID"
           -- --durations=15 --cov=agrag --junitxml=pytest-integration-results.xml
 
       - name: Export coverage report
@@ -170,7 +176,7 @@ jobs:
   e2e:
     name: E2E (${{ matrix.id }})
     needs: [changes, inventory]
-    if: needs.changes.outputs.backend_tests == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -178,7 +184,9 @@ jobs:
       matrix: ${{ fromJSON(needs.inventory.outputs.e2e) }}
     env:
       UV_PYTHON: "3.12"
-      SUITE_ID: ${{ matrix.id }}
+      SUITE_ID: ${{ matrix.suite_id || matrix.id }}
+      SHARD: ${{ matrix.shard || 0 }}
+      SHARDS: ${{ matrix.shards || 1 }}
       SERVICES: ${{ matrix.services }}
       AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
@@ -223,7 +231,7 @@ jobs:
 
       - name: Run end-to-end tests (${{ matrix.id }})
         run: >-
-          uv run --no-sync python .github/scripts/test_suites.py "$SUITE_ID"
+          uv run --no-sync python .github/scripts/test_suites.py --shard "$SHARD/$SHARDS" "$SUITE_ID"
           -- --durations=15 --cov=agrag --junitxml=pytest-e2e-results.xml
 
       - name: Fail when this shard skipped tests
@@ -328,6 +336,7 @@ jobs:
         run: uv sync --locked --extra neo4j
 
       - name: Run Relate integration suite
+        if: github.event_name == 'push' || matrix.os != 'ubuntu-latest'
         run: uv run --no-sync python .github/scripts/test_suites.py relate-graphdb
 
       - name: Run quickstart example
@@ -376,7 +385,7 @@ jobs:
           SELECTED: ${{ needs.changes.outputs.backend_tests }}
           RESULTS: ${{ needs.integration.result }} ${{ needs.e2e.result }} ${{ needs.relate.result }}
           DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-          FULL_CI: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          FULL_CI: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           E2E_RESULT: ${{ needs.e2e.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
           RELATE_RESULT: ${{ needs.relate.result }}
