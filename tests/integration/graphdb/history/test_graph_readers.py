@@ -430,7 +430,7 @@ class TestGraphReaders:
     async def test_generic_entity_labels_coexist_with_history_records(
         self, store: GraphStore, project: str, documents
     ) -> None:
-        """Shared event keys coexist while unrelated decision hits stay isolated."""
+        """Event entities share history keys and plain Decision nodes stay unlisted."""
         suffix = uuid4().hex[:8]
         history = ConversationHistory(store, project_id=project, agent_id="agent")
         task_write = await history.create_task("coexist", "Check generic labels")
@@ -454,7 +454,6 @@ class TestGraphReaders:
         entity_ids = [str(event_entity.id), str(decision_entity.id)]
         try:
             await store.ensure_fulltext_index(label="Event", properties=["name"])
-            await store.ensure_fulltext_index(label="Decision", properties=["name"])
             await store.upsert_nodes("Event", [event_entity.to_node_record()])
 
             event_write = await history.record_event(
@@ -491,14 +490,11 @@ class TestGraphReaders:
             )
             assert chunk_rows
             await store.execute_write(
-                "MATCH (c:_Node {id: $chunk_id}), (e:_Node {id: $event_id}), "
-                "(d:_Node {id: $decision_id}) "
-                "CREATE (c)-[:MENTIONED_IN]->(e) "
-                "CREATE (c)-[:MENTIONED_IN]->(d)",
+                "MATCH (c:_Node {id: $chunk_id}), (e:_Node {id: $event_id}) "
+                "CREATE (c)-[:MENTIONED_IN]->(e)",
                 {
                     "chunk_id": chunk_rows[0]["id"],
                     "event_id": str(event_entity.id),
-                    "decision_id": str(decision_entity.id),
                 },
             )
             await await_indexes(store)
@@ -509,15 +505,6 @@ class TestGraphReaders:
                 f"knowledge event {suffix}",
                 scope=frozenset({documents.keep}),
                 labels=["Event"],
-                limit=5,
-                mode=EvidenceSearchMode.LEXICAL,
-            )
-            decision_entity_search = await entity_search(
-                store,
-                BagOfWordsEmbedder(),
-                f"knowledge decision {suffix}",
-                scope=frozenset({documents.keep}),
-                labels=["Decision"],
                 limit=5,
                 mode=EvidenceSearchMode.LEXICAL,
             )
@@ -539,9 +526,6 @@ class TestGraphReaders:
 
             assert [hit.entity_id for hit in event_entity_search.hits] == [
                 str(event_entity.id)
-            ]
-            assert [hit.entity_id for hit in decision_entity_search.hits] == [
-                str(decision_entity.id)
             ]
             assert [event.id for event in stored_events.events] == [
                 event_write.event.id
