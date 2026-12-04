@@ -24,7 +24,7 @@ A wrong match can mix facts from two entities, while a missed match can be recon
 
 *A pair goes down the tiers. The first tier that is sure decides.*
 
-The exact tier does the deduplication. Entities with the same label and the same normalized text collapse into one entity as they are ingested. That entity counts how often it appears and lists the chunks it came from. Every other match is stored as a `MATCHES` link between two entities. Linked entities are grouped under one resolved entity, so near duplicates stay separate entities, and a later re-evaluation can deactivate a link. Undoing a link also keeps its pair apart. See `Graph.allow_match`.
+The exact tier does the deduplication. Entities with the same label and the same normalized text collapse into one entity as they are ingested. That entity counts how often it appears and lists the chunks it came from. Every other match is stored as a `MATCHES` link between two entities. Linked entities are grouped under one resolved entity, so near duplicates stay separate entities, and a later re-evaluation can deactivate a link. Undoing a link also keeps its pair apart. See `Graph.lift_keep_apart`.
 
 - Only extracted entities with the same label are compared.
 - The first step that is sure decides the pair, and later steps do not run for it.

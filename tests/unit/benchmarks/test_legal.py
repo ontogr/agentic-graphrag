@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from agrag.common.data_models.provenance import TextProvenance
 from benchmarks.datasets import legal
 from benchmarks.datasets.legal import LegalAdapter
 from benchmarks.grading import legal_spans
@@ -123,6 +124,8 @@ class TestDocuments:
 
         assert len(chunks) > 1
         for chunk in chunks:
+            if not isinstance(chunk.provenance, TextProvenance):
+                pytest.fail("Legal text chunks must have character offsets")
             start, end = chunk.provenance.char_start, chunk.provenance.char_end
             assert chunk.text == document.text[start:end]
 

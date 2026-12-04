@@ -6,13 +6,13 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from typing import TYPE_CHECKING, ClassVar, Self
 from urllib.parse import urlparse
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
-from opentelemetry.trace import SpanKind, Tracer
+from opentelemetry.trace import Span, SpanKind, Tracer
 from opentelemetry.util.types import AttributeValue
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -42,12 +42,12 @@ from agrag.vectordb.settings import CollectionPrefix
 if TYPE_CHECKING:
     from pymilvus import AsyncMilvusClient
 
-_logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 _METRICS = {Distance.COSINE: "COSINE", Distance.EUCLID: "L2"}
 _MAX_TEXT_BYTES = 65535
 _MAX_LABELS = 4096
 _MAX_LABEL_BYTES = 256
-_creation_locks: _LoopLockRegistry = WeakKeyDictionary()
+_COLLECTION_LOCKS: _LoopLockRegistry = WeakKeyDictionary()
 
 
 def _labels_filter(labels: Sequence[str] | None) -> str:
@@ -175,7 +175,7 @@ class MilvusVectorStore(VectorStore):
         from pymilvus import DataType, Function, FunctionType  # noqa: PLC0415
 
         name = self.collection_name(kind)
-        lock = _get_loop_lock(_creation_locks, (self.settings.uri, name))
+        lock = _get_loop_lock(_COLLECTION_LOCKS, (self.settings.uri, name))
         async with (
             lock,
             self._connection("ensure_collection", kind) as client,
@@ -326,7 +326,7 @@ class MilvusVectorStore(VectorStore):
                 with self._batch_span("upsert_batch", kind, len(batch)):
                     await client.upsert(name, data=rows)
         if truncated:
-            _logger.warning(
+            _LOGGER.warning(
                 "Milvus BM25 text truncated to %d UTF-8 bytes", _MAX_TEXT_BYTES
             )
 
@@ -534,7 +534,9 @@ class MilvusVectorStore(VectorStore):
                     f"Milvus {operation} failed ({type(error).__name__}{diagnostic})"
                 ) from None
 
-    def _batch_span(self, operation: str, kind: VectorKind, size: int):
+    def _batch_span(
+        self, operation: str, kind: VectorKind, size: int
+    ) -> AbstractContextManager[Span]:
         """Open a client span for one batch, reporting size only above one."""
         attributes: dict[str, AttributeValue] = {
             "db.system.name": "milvus",
@@ -570,18 +572,18 @@ class MilvusVectorStore(VectorStore):
             raise CollectionMismatchError(
                 f"Milvus collection {name!r} has incompatible fields"
             )
-        labels = fields["labels"]
-        text = fields["text"]
+        labels_field = fields["labels"]
+        text_field = fields["text"]
         if (
             schema.get("auto_id", False)
             or schema.get("enable_dynamic_field", False)
             or not fields["id"].get("is_primary", False)
             or int(fields["id"]["params"].get("max_length", 0)) < 64
-            or labels.get("element_type") != DataType.VARCHAR
-            or int(labels["params"].get("max_length", 0)) < _MAX_LABEL_BYTES
-            or int(labels["params"].get("max_capacity", 0)) < _MAX_LABELS
-            or int(text["params"].get("max_length", 0)) < _MAX_TEXT_BYTES
-            or str(text["params"].get("enable_analyzer", False)).lower() != "true"
+            or labels_field.get("element_type") != DataType.VARCHAR
+            or int(labels_field["params"].get("max_length", 0)) < _MAX_LABEL_BYTES
+            or int(labels_field["params"].get("max_capacity", 0)) < _MAX_LABELS
+            or int(text_field["params"].get("max_length", 0)) < _MAX_TEXT_BYTES
+            or str(text_field["params"].get("enable_analyzer", False)).lower() != "true"
         ):
             raise CollectionMismatchError(
                 f"Milvus collection {name!r} has incompatible schema"

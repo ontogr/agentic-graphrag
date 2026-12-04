@@ -84,7 +84,7 @@ class CandidateRecord(BaseModel):
         source_label: Source endpoint or property holder type, when known.
         target_label: Target endpoint type, when known.
         state: Review state, initially pending.
-        count: Sightings represented by this node, fixed on creation.
+        sighting_count: Sightings represented by this node, fixed on creation.
         schema_fingerprint: Schema used to extract the item, empty if unknown.
     """
 
@@ -102,7 +102,7 @@ class CandidateRecord(BaseModel):
     source_label: str | None = None
     target_label: str | None = None
     state: CandidateState = "pending"
-    count: int = Field(default=1, ge=1)
+    sighting_count: int = Field(default=1, ge=1)
     schema_fingerprint: str = ""
 
     @property

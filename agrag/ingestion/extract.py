@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import UUID
 
 from dotenv import load_dotenv
@@ -53,6 +53,10 @@ from agrag.observability import get_tracer
 
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from agrag.llm.baml_client.runtime import BamlCallOptions
+    from agrag.llm.baml_client.type_builder import TypeBuilder
 
 
 class _CandidateSpec(TypedDict):
@@ -375,7 +379,7 @@ def _infer(
         The raw result of the main call, and of the band call. The band result
         is None when no band call ran or when the band call raised.
     """
-    raw = model.extract(  # ty: ignore[unresolved-attribute]
+    raw = model.extract(  # ty: ignore[missing-attribute]
         text,
         main_schema,
         threshold=settings.entity_threshold,
@@ -385,7 +389,7 @@ def _infer(
     if band_schema is None:
         return raw, None
     try:
-        band_raw = model.extract(  # ty: ignore[unresolved-attribute]
+        band_raw = model.extract(  # ty: ignore[missing-attribute]
             text,
             band_schema,
             threshold=settings.band_floor,
@@ -600,7 +604,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             )
         )
 
-    def resolve(name: str) -> tuple[str | None, bool, str | None]:
+    def resolve_endpoint(name: str) -> tuple[str | None, bool, str | None]:
         """Return an endpoint's label, whether it is kept and its chunk text.
 
         The text is None when the name was not located in the chunk. Candidates
@@ -651,10 +655,10 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if is_proposed and not _is_proposable_label(relation.label, "relation", schema):
             dropped[("relation", relation.label, "invalid_label")] += 1
             continue
-        source = resolve(relation.source_text)
-        target = resolve(relation.target_text)
-        source_label, source_kept, source_text = source
-        target_label, target_kept, target_text = target
+        source_endpoint = resolve_endpoint(relation.source_text)
+        target_endpoint = resolve_endpoint(relation.target_text)
+        source_label, source_kept, source_text = source_endpoint
+        target_label, target_kept, target_text = target_endpoint
         if not is_proposed and source_kept and target_kept:
             chosen = _first_pair_matching(
                 relation,
@@ -682,7 +686,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         source_key = endpoint_key(relation.source_text)
         target_key = endpoint_key(relation.target_text)
         if (
-            source == target
+            source_endpoint == target_endpoint
             and source_key == target_key
             and len(text_index.get(source_key, [])) == 1
         ):
@@ -831,7 +835,7 @@ class ExtractionLLMSettings(BaseSettings):
     def from_openai_compatible_env(cls) -> "ExtractionLLMSettings":
         """Build settings from a generic OpenAI-compatible endpoint.
 
-        Reads ``LLM_BASE_URL``, ``LLM_API_KEY``, and ``LLM_MODEL_ID`` from the
+        Reads ``LLM_BASE_URL``, ``LLM_API_KEY``, and ``LLM_MODEL_NAME`` from the
         environment or ``.env``, so the model name is never hardcoded. Raises
         ``RuntimeError`` when the required variables are not all set.
 
@@ -841,10 +845,10 @@ class ExtractionLLMSettings(BaseSettings):
         load_dotenv(dotenv_path=".env")
         base_url = os.environ.get("LLM_BASE_URL")
         api_key = os.environ.get("LLM_API_KEY")
-        model = os.environ.get("LLM_MODEL_ID")
+        model = os.environ.get("LLM_MODEL_NAME")
         if not base_url or not model:
             raise RuntimeError(
-                "from_openai_compatible_env needs LLM_BASE_URL and LLM_MODEL_ID set."
+                "from_openai_compatible_env needs LLM_BASE_URL and LLM_MODEL_NAME set."
             )
         client = LLMClientConfig(
             name="openai-generic",
@@ -860,7 +864,7 @@ def load_extraction_llm_settings() -> ExtractionLLMSettings | None:
     """Return extraction LLM settings, or None when no endpoint is configured.
 
     ``EXTRACTION_LLM_*`` is read first. Only a missing client list falls back
-    to ``LLM_BASE_URL``, ``LLM_API_KEY`` and ``LLM_MODEL_ID``.
+    to ``LLM_BASE_URL``, ``LLM_API_KEY`` and ``LLM_MODEL_NAME``.
 
     Returns:
         Settings for the configured endpoint, or None when neither source is set.
@@ -1073,7 +1077,7 @@ class GlinerExtractor(Extractor):
                 threshold.
         """
         settings = self.settings
-        builder = model.create_schema()  # ty: ignore[unresolved-attribute]
+        builder = model.create_schema()  # ty: ignore[missing-attribute]
         entities: dict[str, str | dict[str, object]] = {}
         for entity in schema.entities:
             override = None if band else settings.label_thresholds.get(entity.label)
@@ -1182,7 +1186,7 @@ class BAMLExtractor(LLMExtractor):
         ) as span:
             if self._client is not None:
                 client = self._client
-                baml_options: dict = {}
+                baml_options: BamlCallOptions = {}
                 retry = NO_RETRY
             else:
                 from agrag.llm.client_registry import (  # noqa: PLC0415
@@ -1194,7 +1198,7 @@ class BAMLExtractor(LLMExtractor):
                 if settings is None:
                     raise RuntimeError(
                         "Extraction needs LLM settings: set EXTRACTION_LLM_CLIENTS, "
-                        "or LLM_BASE_URL and LLM_MODEL_ID."
+                        "or LLM_BASE_URL and LLM_MODEL_NAME."
                     )
                 registry = build_client_registry(
                     settings.clients,
@@ -1205,20 +1209,23 @@ class BAMLExtractor(LLMExtractor):
                 retry = settings.retry
             section = chunk.section_label() if self._include_heading_path else None
             span.set_attribute("agrag.extraction.heading_context", section is not None)
-            call_options: dict = {**baml_options, "tb": self._type_builder_for(schema)}
+            call_options: BamlCallOptions = {
+                **baml_options,
+                "tb": self._type_builder_for(schema),
+            }
             candidate_specs = _candidate_specs(candidates)
             # The collector keeps the raw reply, which BAML does not return
             # when it parses the reply to an empty result. It is added even when
             # tracing is off, because the unparsable check depends on it.
             reply_log = new_collector()
 
-            def attempt(options: dict) -> Awaitable[object]:
+            def attempt(options: dict[str, Any]) -> Awaitable[object]:
                 """Run one call, adding a collector that keeps the raw reply."""
                 if reply_log is not None:
                     existing = options.get("collector")
                     collectors = [] if existing is None else [existing]
                     options = {**options, "collector": [*collectors, reply_log]}
-                return client.ExtractEntitiesAndRelations(  # ty: ignore[unresolved-attribute]
+                return client.ExtractEntitiesAndRelations(  # ty: ignore[missing-attribute]
                     chunk.text, section, candidate_specs, options
                 )
 
@@ -1263,7 +1270,7 @@ class BAMLExtractor(LLMExtractor):
 
         return b
 
-    def _type_builder_for(self, schema: GraphSchema) -> object:
+    def _type_builder_for(self, schema: GraphSchema) -> "TypeBuilder":
         """Return a TypeBuilder populated with the schema's labels.
 
         The enums make the BAML parser drop any entity or relation whose label

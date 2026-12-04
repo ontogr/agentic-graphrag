@@ -73,7 +73,7 @@ async def test_planted_decision_is_visible_only_in_its_own_project() -> None:
             history = ConversationHistory(
                 store, project_id=project_id, agent_id="benchmark-seed"
             )
-            page = await history.list_events(task_name, after_seq=0, limit=1)
+            page = await history.list_events(task_name, after_sequence=0, limit=1)
             seeded.append([event.payload for event in page.events])
 
         assert seeded == [[query], [query]]

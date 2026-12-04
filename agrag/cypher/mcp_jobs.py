@@ -24,12 +24,13 @@ def mcp_job_upsert_query(*, waiting: bool = False) -> str:
         else ""
     )
     return (
-        f"MERGE (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        f"MERGE (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
         "ON CREATE SET job.kind = $kind, job.document_keys = $document_keys, "
         "job.state = $state, job.progress = '', "
-        "job.cancellation_requested = false, job.lease_expires_at = $lease_expires_at, "
+        "job.cancellation_requested = false, "
+        "job.lease_expires_at_ms = $lease_expires_at, "
         f"job.created_at = $created_at{payload} "
-        "RETURN job.id AS id"
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -45,8 +46,9 @@ def mcp_job_first_waiting_query() -> str:
     """Build Cypher reading the next waiting job in creation order."""
     return (
         f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
-        "RETURN job.id AS id, job.kind AS kind, job.waiting_work AS waiting_work "
-        "ORDER BY job.created_at, job.id LIMIT 1"
+        "RETURN job.job_id AS job_id, job.kind AS kind, "
+        "job.waiting_work AS waiting_work "
+        "ORDER BY job.created_at, job.job_id LIMIT 1"
     )
 
 
@@ -54,16 +56,16 @@ def mcp_job_waiting_document_query() -> str:
     """Build Cypher finding a waiting job for a single document key."""
     return (
         f"MATCH (job:{MCP_JOB_LABEL}) WHERE job.state = 'waiting' "
-        "AND job.document_keys = $document_keys RETURN job.id AS id LIMIT 1"
+        "AND job.document_keys = $document_keys RETURN job.job_id AS job_id LIMIT 1"
     )
 
 
 def mcp_job_promote_query() -> str:
     """Build Cypher assigning a waiting job its newly acquired lease deadline."""
     return (
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) WHERE job.state = 'waiting' "
-        "SET job.state = 'pending', job.lease_expires_at = $lease_expires_at "
-        "RETURN job.id AS id"
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) WHERE job.state = 'waiting' "
+        "SET job.state = 'pending', job.lease_expires_at_ms = $lease_expires_at "
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -79,30 +81,31 @@ def mcp_job_fail_waiting_query() -> str:
 def mcp_job_get_query() -> str:
     """Build Cypher reading one job by id."""
     return (
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
-        "RETURN job.id AS id, job.kind AS kind, job.document_keys AS document_keys, "
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
+        "RETURN job.job_id AS job_id, job.kind AS kind, "
+        "job.document_keys AS document_keys, "
         "job.state AS state, coalesce(job.progress, '') AS progress, "
         "coalesce(job.cancellation_requested, false) AS cancellation_requested, "
         "job.result AS result, job.error AS error, "
-        "coalesce(job.lease_expires_at, 0) AS lease_expires_at"
+        "coalesce(job.lease_expires_at_ms, 0) AS lease_expires_at_ms"
     )
 
 
 def mcp_job_progress_query() -> str:
     """Build Cypher advancing a job's progress under its lease token."""
     return (
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
-        "WHERE job.lease_expires_at >= timestamp() "
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
+        "WHERE job.lease_expires_at_ms >= timestamp() "
         "AND job.state IN ['pending', 'running'] "
         "SET job.progress = $progress, job.state = 'running' "
-        "RETURN job.id AS id"
+        "RETURN job.job_id AS job_id"
     )
 
 
 def mcp_job_cancel_query() -> str:
     """Build Cypher cancelling a waiting job or requesting it stop at a safe point."""
     return (
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
         "WHERE job.state IN ['waiting', 'pending', 'running'] "
         "SET job.waiting_work = CASE WHEN job.state = 'waiting' THEN null "
         "ELSE job.waiting_work END, "
@@ -111,7 +114,7 @@ def mcp_job_cancel_query() -> str:
         "job.state = CASE WHEN job.state = 'waiting' THEN 'cancelled' "
         "ELSE job.state END, "
         "job.cancellation_requested = true "
-        "RETURN job.id AS id"
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -125,12 +128,12 @@ def mcp_job_finish_query() -> str:
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $scope_key}}) "
         f"{job_lock_clause('lock')}"
         "WHERE lock.lease_token = $lease_token "
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
         "SET job.state = $state, job.result = $result, job.error = $error, "
         "job.progress = '', job.waiting_work = null, job.snapshot_bytes = null, "
-        "lock.status = 'done', lock.lease_expires_at = 0 "
-        "RETURN job.id AS id"
+        "lock.state = 'done', lock.lease_expires_at_ms = 0 "
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -140,11 +143,11 @@ def mcp_job_fail_lost_lease_query() -> str:
     The lock now belongs to another holder, so this writes only the job record.
     """
     return (
-        f"MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        f"MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
         "SET job.state = 'failed', job.error = $error, job.progress = '', "
         "job.waiting_work = null, job.snapshot_bytes = null "
-        "RETURN job.id AS id"
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -158,10 +161,10 @@ def mcp_job_renew_lease_query() -> str:
     return (
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $scope_key}}) "
         "WHERE lock.lease_token = $lease_token "
-        "SET lock.lease_expires_at = $lease_expires_at "
-        f"WITH lock MATCH (job:{MCP_JOB_LABEL} {{id: $id}}) "
+        "SET lock.lease_expires_at_ms = $lease_expires_at "
+        f"WITH lock MATCH (job:{MCP_JOB_LABEL} {{job_id: $id}}) "
         "WHERE job.state IN ['pending', 'running'] "
-        "SET job.lease_expires_at = $lease_expires_at "
+        "SET job.lease_expires_at_ms = $lease_expires_at "
         "RETURN lock.id AS id"
     )
 
@@ -183,10 +186,10 @@ def mcp_job_steal_expired_lease_query() -> str:
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $document_key}}) "
         f"{job_lock_clause('lock')}"
         "WHERE lock.lease_token = $expected_lease_token "
-        "AND lock.lease_expires_at < timestamp() "
-        "SET lock.id = $job_id, lock.status = 'pending', lock.verb = $verb, "
+        "AND lock.lease_expires_at_ms < timestamp() "
+        "SET lock.id = $job_id, lock.state = 'pending', lock.verb = $verb, "
         "lock.lease_token = $lease_token, "
-        "lock.lease_expires_at = $lease_expires_at, "
+        "lock.lease_expires_at_ms = $lease_expires_at, "
         "lock.affected_entity_ids = $affected_entity_ids, "
         "lock.created_at = $created_at, lock.commit_started = false, "
         "lock.commit_docs_applied = false, lock.commit_plan = null, "
@@ -200,10 +203,10 @@ def mcp_job_mark_expired_query() -> str:
     return (
         f"MATCH (job:{MCP_JOB_LABEL}) "
         "WHERE job.state IN ['pending', 'running'] "
-        "AND coalesce(job.lease_expires_at, 0) < timestamp() "
+        "AND coalesce(job.lease_expires_at_ms, 0) < timestamp() "
         "SET job.state = 'interrupted', job.progress = '', "
         "job.waiting_work = null, job.snapshot_bytes = null "
-        "RETURN job.id AS id"
+        "RETURN job.job_id AS job_id"
     )
 
 
@@ -213,6 +216,6 @@ def mcp_job_release_lease_query() -> str:
         f"MATCH (lock:{CUTOVER_JOB_LABEL} {{document_key: $scope_key}}) "
         f"{job_lock_clause('lock')}"
         "WHERE lock.lease_token = $lease_token "
-        "SET lock.status = 'done', lock.lease_expires_at = 0 "
+        "SET lock.state = 'done', lock.lease_expires_at_ms = 0 "
         "RETURN lock.id AS id"
     )

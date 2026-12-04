@@ -63,12 +63,14 @@ class _FixedEmbedder(Embedder):
         """Return deterministic vectors per text."""
         vectors: list[list[float]] = []
         for text in texts:
-            h = int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], "big") % 1000
+            text_hash = (
+                int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], "big") % 1000
+            )
             vectors.append(
                 [
-                    float(h % 10) / 10.0,
-                    float((h // 10) % 10) / 10.0,
-                    float((h // 100) % 10) / 10.0,
+                    float(text_hash % 10) / 10.0,
+                    float((text_hash // 10) % 10) / 10.0,
+                    float((text_hash // 100) % 10) / 10.0,
                     0.5 if self._dim == 4 else 0.0,
                 ][: self._dim]
             )
@@ -168,11 +170,11 @@ async def _seed_isolated(store, label: str) -> Entity:
     Returns:
         The isolated entity.
     """
-    ent = Entity(id=uuid4(), label=label, name="Isolated")
-    await store.upsert_nodes(label, [ent.to_node_record()])
+    isolated = Entity(id=uuid4(), label=label, name="Isolated")
+    await store.upsert_nodes(label, [isolated.to_node_record()])
     with contextlib.suppress(Exception):
         await store.setup_constraints()
-    return ent
+    return isolated
 
 
 async def _seed_two_weight_cliques(
@@ -517,10 +519,10 @@ class TestCommunityDetectionIntegration:
         await self.store.upsert_nodes(
             self.label, [e.to_node_record() for e in entities]
         )
-        rels = []
+        relation_records = []
         for start in (0, 3, 6):
             for offset in (0, 1):
-                rels.append(
+                relation_records.append(
                     Relation(
                         id=uuid4(),
                         type="RELATED_TO",
@@ -529,7 +531,7 @@ class TestCommunityDetectionIntegration:
                         source_chunk_ids=[uuid4(), uuid4()],
                     ).to_relation_record()
                 )
-        await self.store.upsert_relations(rels)
+        await self.store.upsert_relations(relation_records)
         second = await self.graph.detect_communities(apply=True)
         assert len(second.communities) == 3
         stored_ids = await _fetch_community_ids(self.store)
@@ -539,8 +541,10 @@ class TestCommunityDetectionIntegration:
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
     )
-    async def test_empty_graph(self) -> None:
-        """Empty graph yields no communities; apply clears stale."""
+    async def test_apply_on_empty_graph_reports_applied_with_no_communities(
+        self,
+    ) -> None:
+        """Empty graph yields no communities and apply still reports applied."""
         report = await self.graph.detect_communities(apply=True)
         assert report.communities == []
         # CH-002: apply=True on empty must still delete stale Communities,
@@ -552,7 +556,7 @@ class TestCommunityDetectionIntegration:
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
     )
-    async def test_isolated_entity(self) -> None:
+    async def test_isolated_entity_produces_no_community(self) -> None:
         """Isolated entity produces no community."""
         await _seed_isolated(self.store, self.label)
         # Also seed normal graph to ensure isolated not counted.
@@ -578,7 +582,7 @@ class TestCommunityDetectionIntegration:
         assert len(iso_rows) == 1
         assert UUID(iso_rows[0]["id"]) not in member_ids
 
-    async def test_batch_delete_over_1000(self) -> None:
+    async def test_delete_all_communities_removes_every_batch(self) -> None:
         """delete_all_communities batches with small batch_size."""
         # Create 5 communities directly.
         comms = [
@@ -721,7 +725,7 @@ class TestCommunityDetectionIntegration:
             ]
         )
         # Need fresh communities because previous call mutated them.
-        all_comms2 = [
+        fresh_comms = [
             Community(
                 id=uuid4(),
                 title="",
@@ -752,11 +756,11 @@ class TestCommunityDetectionIntegration:
         ]
         with patch("agrag.llm.baml_client.b.SummarizeCommunities", mock):
             await generate_community_reports(
-                all_comms2, entities_by_id, batch_size=batch_size
+                fresh_comms, entities_by_id, batch_size=batch_size
             )
             assert mock.call_count == expected_calls
         # Heuristic rating check.
-        assert all_comms2[0].rating == min(10.0, heuristic[0].internal_weight / 2)
+        assert fresh_comms[0].rating == min(10.0, heuristic[0].internal_weight / 2)
 
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
@@ -770,7 +774,7 @@ class TestCommunityDetectionIntegration:
             eid: Entity(id=eid, label=self.label, name=f"N{i}")
             for i, eid in enumerate(eids)
         }
-        c1 = Community(
+        reported_community = Community(
             id=uuid4(),
             title="",
             summary="",
@@ -779,7 +783,7 @@ class TestCommunityDetectionIntegration:
             member_ids=eids[:2],
             internal_weight=10.0,
         )
-        c2 = Community(
+        fallback_community = Community(
             id=uuid4(),
             title="",
             summary="",
@@ -801,12 +805,18 @@ class TestCommunityDetectionIntegration:
                     findings=[],
                 )
             ]
-            await generate_community_reports([c1, c2], entities_by_id, batch_size=2)
-            assert c1.title == "T1"
-            # c2 fell back to heuristic, so title non-empty and rating heuristic.
-            assert c2.title
-            assert c2.summary
-            assert c2.rating == min(10.0, c2.internal_weight / 2)
+            await generate_community_reports(
+                [reported_community, fallback_community],
+                entities_by_id,
+                batch_size=2,
+            )
+            assert reported_community.title == "T1"
+            # The fallback community gets a heuristic title, summary and rating.
+            assert fallback_community.title
+            assert fallback_community.summary
+            assert fallback_community.rating == min(
+                10.0, fallback_community.internal_weight / 2
+            )
 
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
@@ -904,7 +914,7 @@ class TestCommunityDetectionIntegration:
         for number in missing_numbers:
             assert str(number) in caplog.text
 
-    async def test_missing_extra(self) -> None:
+    async def test_raises_missing_extra_error_without_graspologic_native(self) -> None:
         """Missing graspologic-native raises CommunityDetectionMissingExtraError."""
         with (
             patch.dict(sys.modules, {"graspologic_native": None}),
@@ -922,7 +932,7 @@ class TestCommunityDetectionIntegration:
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
     )
-    async def test_determinism_seed(self) -> None:
+    async def test_same_seed_yields_same_communities(self) -> None:
         """Same seed yields same communities; different seed may differ."""
         await _seed_small_graph(self.store, self.label)
         first = await self.graph.detect_communities(apply=False, seed=42)
@@ -939,22 +949,23 @@ class TestCommunityDetectionIntegration:
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
     )
-    async def test_vector_index_provisioned_via_Graph_open(self) -> None:
+    async def test_graph_open_provisions_community_and_entity_vector_indexes(
+        self,
+    ) -> None:
         """Graph.open provisions the Community vector index; the index list has it."""
-        # Use fresh store via Graph.open.
-        store2 = build_test_store()
-        label2 = validate_identifier(f"Ent2_{uuid4().hex[:8]}")
-        schema2 = _schema_for(label2)
+        fresh_store = build_test_store()
+        fresh_label = validate_identifier(f"Ent2_{uuid4().hex[:8]}")
+        fresh_schema = _schema_for(fresh_label)
         embedder = _FixedEmbedder(dim=4)
         await Graph.open(
-            schema=schema2,
-            graph_store=store2,
+            schema=fresh_schema,
+            graph_store=fresh_store,
             embedder=embedder,
             extractor=_NoopExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         try:
-            indexes = await store2.list_indexes()
+            indexes = await fresh_store.list_indexes()
             # Find Community embedding index.
             found = any(
                 COMMUNITY_LABEL in index.labels and "embedding" in index.properties
@@ -962,19 +973,21 @@ class TestCommunityDetectionIntegration:
             )
             assert found, f"Community vector index not found: {indexes}"
             # Also entity label index.
-            found_ent = any(
-                label2 in index.labels and "embedding" in index.properties
+            found_entity_index = any(
+                fresh_label in index.labels and "embedding" in index.properties
                 for index in indexes
             )
-            assert found_ent
+            assert found_entity_index
         finally:
             with contextlib.suppress(Exception):
-                await store2.execute_write(f"MATCH (n:{label2}) DETACH DELETE n")
+                await fresh_store.execute_write(
+                    f"MATCH (n:{fresh_label}) DETACH DELETE n"
+                )
             with contextlib.suppress(Exception):
-                await store2.execute_write(
+                await fresh_store.execute_write(
                     f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n"
                 )
-            await store2.close()
+            await fresh_store.close()
 
 
 class TestCommunityReportConfiguration:
@@ -989,7 +1002,7 @@ class TestCommunityReportConfiguration:
             "EXTRACTION_LLM_CLIENTS",
             "LLM_BASE_URL",
             "LLM_API_KEY",
-            "LLM_MODEL_ID",
+            "LLM_MODEL_NAME",
         ):
             monkeypatch.delenv(key, raising=False)
         monkeypatch.chdir(tmp_path)
@@ -1031,7 +1044,7 @@ class TestCommunityReportConfiguration:
             "EXTRACTION_LLM_CLIENTS",
             "LLM_BASE_URL",
             "LLM_API_KEY",
-            "LLM_MODEL_ID",
+            "LLM_MODEL_NAME",
         ):
             monkeypatch.delenv(key, raising=False)
         monkeypatch.chdir(tmp_path)

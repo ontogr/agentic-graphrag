@@ -22,7 +22,7 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
 # Chunk fields that evidence reads. The embedding is left out, and the text of a
 # candidate is returned only when its document was found to be visible.
 _CHUNK_FIELDS = (
-    "{.id, .document_id, .content_hash, .index, .text, .body_text, .provenance, "
+    "{.id, .document_node_id, .content_hash, .index, .text, .body_text, .provenance, "
     ".heading_path, .content_kind, .chunker, .chunker_hash, "
     ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at}"
 )
@@ -40,8 +40,8 @@ def _candidate_tail() -> str:
     return (
         f"OPTIONAL MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[part:{HAS_PART}]->(node) "
-        "WHERE document.id = node.document_id AND part.invalid_at IS NULL "
-        "AND ($all_documents OR node.document_id IN $scope_ids) "
+        "WHERE document.id = node.document_node_id AND part.invalid_at IS NULL "
+        "AND ($all_documents OR node.document_node_id IN $scope_ids) "
         f"AND {pending_filter_clause('node')} "
         "AND node.content_hash = document.current_content_hash "
         f"AND {pending_filter_clause('document')} "
@@ -150,7 +150,7 @@ def evidence_chunks_query(*, by_chunk_id: bool) -> str:
             every chunk whose content hash starts with ``$content_hash_prefix``.
 
     Returns:
-        Parameterized Cypher expecting $document_id, $content_hash_prefix and,
+        Parameterized Cypher expecting $document_node_id, $content_hash_prefix and,
         when ``by_chunk_id`` is set, $chunk_id. Each row holds the chunk
         properties, the edge's ``version_id``, the edge's ``closed_at`` time (null
         while the edge is open), and the document key, title, source URI and
@@ -160,7 +160,8 @@ def evidence_chunks_query(*, by_chunk_id: bool) -> str:
     # A deleted document has no open edge left, so none of its versions is read.
     # Superseded versions stay readable while the document has a current version.
     return (
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: $document_id}})"
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: $document_node_id})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         "WHERE chunk.content_hash STARTS WITH $content_hash_prefix "
         f"{chunk_filter}"
@@ -173,14 +174,15 @@ def evidence_chunks_query(*, by_chunk_id: bool) -> str:
         "document.document_key AS document_key, document.title AS title, "
         "document.uri AS uri, "
         "document.current_content_hash AS current_content_hash, "
-        "document.activation_seq AS activation_seq"
+        "document.activation_sequence AS activation_sequence"
     )
 
 
 def evidence_chunk_at_offset_query() -> str:
     """Build a bounded query for the chunk covering one text offset."""
     return (
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: $document_id}})"
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: $document_node_id})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         "WHERE chunk.content_hash STARTS WITH $content_hash_prefix "
         "AND chunk.char_start <= $char_start AND $char_start < chunk.char_end "
@@ -192,7 +194,8 @@ def evidence_chunk_at_offset_query() -> str:
         "toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, document.title AS title, "
         "document.current_content_hash AS current_content_hash, "
-        "document.activation_seq AS activation_seq ORDER BY chunk.index LIMIT 1"
+        "document.activation_sequence AS activation_sequence "
+        "ORDER BY chunk.index LIMIT 1"
     )
 
 
@@ -232,7 +235,7 @@ def navigation_chunks_query(relation: NavigationRelation) -> str:
         relation: One of previous, next, children or table_context.
 
     Returns:
-        Parameterized Cypher expecting $chunk_id, $document_id, $version_id and
+        Parameterized Cypher expecting $chunk_id, $document_node_id, $version_id and
         $fetch. Each row holds the chunk properties, the version id, the close
         time of the edge, the document key, the current content hash and the
         reading position of the neighbor.
@@ -241,7 +244,8 @@ def navigation_chunks_query(relation: NavigationRelation) -> str:
         ValueError: ``relation`` does not select chunks.
     """
     tail = (
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: $document_id}})"
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: $document_node_id})"
         f"-[part:{HAS_PART}]->(neighbor) "
         "WHERE part.version_id = $version_id "
         f"AND {pending_filter_clause('neighbor')} "
@@ -268,7 +272,8 @@ def table_neighbor_query(*, previous: bool) -> str:
         "{id: $chunk_id}) "
         f"MATCH (table)-[:{HAS_CHILD}]->(neighbor:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         f"WHERE neighbor.index {comparison} $position "
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: $document_id}})"
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: $document_node_id})"
         f"-[part:{HAS_PART}]->(neighbor) WHERE part.version_id = $version_id "
         f"AND {pending_filter_clause('neighbor')} "
         f"AND {pending_filter_clause('part')} "
@@ -295,7 +300,7 @@ def navigation_sections_query(relation: NavigationRelation) -> str:
 
     Returns:
         Parameterized Cypher expecting $section_ids (the section node ids of the
-        anchor), $document_id, $version_id and $fetch. Each row holds the section
+        anchor), $document_node_id, $version_id and $fetch. Each row holds the section
         position, its heading, the ancestor headings from the outermost down, and
         the first chunk row, with the same columns as ``navigation_chunks_query``.
 
@@ -324,7 +329,8 @@ def navigation_sections_query(relation: NavigationRelation) -> str:
         "WITH section, collect(ancestor.heading) AS ancestors "
         "CALL { "
         "WITH section "
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: $document_id}})"
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: $document_node_id})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
         "WHERE part.version_id = $version_id AND section.id IN chunk.section_ids "
         f"AND {pending_filter_clause('chunk')} "

@@ -10,9 +10,9 @@ class EmbeddingSettings(BaseSettings):
     ``EMBEDDING_`` prefix.
 
     Attributes:
-        model: The model name. The FastEmbed embedder takes a model that FastEmbed
-            supports. The sentence-transformers embedder takes a model name or
-            path. Env: ``EMBEDDING_MODEL``.
+        model_name: The model name. The FastEmbed embedder takes a model that
+            FastEmbed supports. The sentence-transformers embedder takes a model
+            name or path. Env: ``EMBEDDING_MODEL_NAME``.
         device: The device to load the model on, such as ``"cpu"`` or ``"cuda"``.
             Only the sentence-transformers embedder uses it, and ``None`` uses its
             own default detection. The FastEmbed embedder ignores it. Env:
@@ -30,9 +30,10 @@ class EmbeddingSettings(BaseSettings):
         env_file=".env",
         extra="ignore",
         hide_input_in_errors=True,
+        protected_namespaces=(),
     )
 
-    model: str = "ibm-granite/granite-embedding-small-english-r2"
+    model_name: str = "ibm-granite/granite-embedding-small-english-r2"
     device: str | None = None
     normalize: bool = True
     batch_size: int = 32

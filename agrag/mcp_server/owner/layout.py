@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -142,7 +142,7 @@ def remove_discovery(layout: OwnerLayout, generation: str) -> None:
 
 
 @contextmanager
-def file_lock(path: Path, *, blocking: bool) -> Iterator[bool]:
+def file_lock(path: Path, *, blocking: bool) -> Generator[bool]:
     """Hold an exclusive lock on a file while the block runs.
 
     The operating system releases the lock when the process exits, even after a

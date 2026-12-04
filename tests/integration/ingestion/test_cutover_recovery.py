@@ -26,7 +26,7 @@ from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     begin_rollback_query,
-    record_parts_closed_query,
+    record_docs_applied_query,
     record_refused_matches_query,
     rollback_job_query,
 )
@@ -45,7 +45,7 @@ from agrag.ingestion.settings import CutoverJobSettings
 from tests.integration._backend import build_test_store, selected_backend
 
 
-class _FailBefore:
+class _FailOnceBeforeQuery:
     """Wraps a transaction and raises a constraint violation once.
 
     The violation is raised before the first ``execute_write`` of ``query``.
@@ -190,11 +190,11 @@ class TestCutoverRecovery:
             rows = await store.execute_read(
                 "MATCH (j:CutoverJob {document_key: $probe}) "
                 "MATCH (n:_MergeAlias {probe: $probe}) "
-                "RETURN j.status AS status, j.parts_closed AS parts_closed, "
+                "RETURN j.state AS state, j.parts_closed AS parts_closed, "
                 "n._pending_job_id AS pending_job",
                 {"probe": probe},
             )
-            assert rows == [{"status": "done", "parts_closed": 1, "pending_job": None}]
+            assert rows == [{"state": "done", "parts_closed": 1, "pending_job": None}]
             (tmp_path / "ambiguous-commit.json").write_text(json.dumps(rows))
         finally:
             await store.execute_write(
@@ -205,11 +205,11 @@ class TestCutoverRecovery:
             await store.close()
 
     @pytest.mark.parametrize(
-        ("status", "owns_token"),
+        ("state", "owns_token"),
         [("committed", True), ("pending", False), ("rolling_back", False)],
     )
     async def test_rollback_preserves_rows_outside_its_fence(
-        self, status: str, owns_token: bool, tmp_path: Path
+        self, state: str, owns_token: bool, tmp_path: Path
     ) -> None:
         """Neither rollback step deletes committed or another worker's data."""
         store = build_test_store()
@@ -219,10 +219,10 @@ class TestCutoverRecovery:
         try:
             await store.execute_write(
                 "CREATE (:CutoverJob {id: $job, document_key: $probe, "
-                "status: $status, lease_token: $token, probe: $probe}) "
+                "state: $state, lease_token: $token, probe: $probe}) "
                 "CREATE (:_MergeAlias {probe: $probe, id: randomUUID(), "
                 "_pending_job_id: $job})",
-                {"job": job, "probe": probe, "status": status, "token": token},
+                {"job": job, "probe": probe, "state": state, "token": token},
             )
 
             assert await store.execute_write(begin_rollback_query(), params) == []
@@ -230,11 +230,11 @@ class TestCutoverRecovery:
             rows = await store.execute_read(
                 "MATCH (j:CutoverJob {id: $job}) "
                 "MATCH (n:_MergeAlias {probe: $probe}) "
-                "RETURN j.status AS status, j.lease_token AS token, "
+                "RETURN j.state AS state, j.lease_token AS token, "
                 "n._pending_job_id AS pending_job",
                 {"job": job, "probe": probe},
             )
-            assert rows == [{"status": status, "token": token, "pending_job": job}]
+            assert rows == [{"state": state, "token": token, "pending_job": job}]
             (tmp_path / "fenced-rollback.json").write_text(json.dumps(rows))
         finally:
             await store.execute_write(
@@ -253,8 +253,8 @@ class TestCutoverRecovery:
         try:
             await store.execute_write(
                 "CREATE (:CutoverJob {id: $job, document_key: $probe, "
-                "status: 'rolling_back', lease_token: $token, probe: $probe, "
-                "lease_expires_at: timestamp() + $seconds * 1000}) "
+                "state: 'rolling_back', lease_token: $token, probe: $probe, "
+                "lease_expires_at_ms: timestamp() + $seconds * 1000}) "
                 "CREATE (:_MergeAlias {probe: $probe, id: randomUUID(), "
                 "_pending_job_id: $job})",
                 {
@@ -310,8 +310,8 @@ class TestCutoverRecovery:
         try:
             await store.execute_write(
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{id: $job, document_key: $probe, "
-                "status: 'pending', verb: 'add', lease_token: $token, "
-                "lease_expires_at: timestamp() - 60000, "
+                "state: 'pending', verb: 'add', lease_token: $token, "
+                "lease_expires_at_ms: timestamp() - 60000, "
                 "affected_entity_ids: [], probe: $probe}) "
                 "CREATE (:_MergeAlias {probe: $probe, merge_key: $merge_key, "
                 "id: randomUUID(), _pending_job_id: $job}) "
@@ -339,10 +339,10 @@ class TestCutoverRecovery:
             assert result[:2] == ("pending", "cleaned")
             jobs = await store.execute_read(
                 f"MATCH (j:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                "RETURN j.id AS id, j.status AS status",
+                "RETURN j.id AS id, j.state AS state",
                 {"probe": probe},
             )
-            assert [row["status"] for row in jobs] == ["done"]
+            assert [row["state"] for row in jobs] == ["done"]
             assert jobs[0]["id"] != dead_job
             leftovers = await store.execute_read(
                 "MATCH (n {probe: $probe}) WHERE n._pending_job_id = $job "
@@ -446,7 +446,7 @@ class TestCutoverRecovery:
                 assert stored == [{"seeds": [str(low)], "created": [str(created)]}]
             await store.execute_write(
                 f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                "SET job.lease_expires_at = timestamp() - 60000",
+                "SET job.lease_expires_at_ms = timestamp() - 60000",
                 {"probe": probe},
             )
 
@@ -609,10 +609,10 @@ class TestCutoverRecovery:
             assert result[:2] == ("pending", "cleaned")
             jobs = await store.execute_read(
                 f"MATCH (j:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                "RETURN j.status AS status",
+                "RETURN j.state AS state",
                 {"probe": probe},
             )
-            assert jobs == [{"status": "done"}]
+            assert jobs == [{"state": "done"}]
             rows = await store.execute_read(
                 "MATCH (n:_Probe {probe: $probe}) RETURN n.replayed AS replayed",
                 {"probe": probe},
@@ -648,7 +648,7 @@ class TestCutoverRecovery:
             if failed:
                 return await real_apply(txn, job_id=job_id, plan=plan)
             failed = True
-            guarded = _FailBefore(txn, record_parts_closed_query())
+            guarded = _FailOnceBeforeQuery(txn, record_docs_applied_query())
             return await real_apply(guarded, job_id=job_id, plan=plan)
 
         async def fail_before_tags_clear(
@@ -680,10 +680,10 @@ class TestCutoverRecovery:
                 "CREATE (t:Task {_agrag_history_record: true, project_id: $probe, "
                 "probe: $probe}) "
                 "CREATE (dec:Decision {_agrag_history_record: true, "
-                "status: 'active', probe: $probe}) "
+                "state: 'active', probe: $probe}) "
                 "CREATE (t)-[:MADE]->(dec) "
                 "CREATE (s:DecisionSupport {_agrag_history_record: true, "
-                "kind: 'document', current: true, recorded_activation_seq: 0, "
+                "kind: 'document', current: true, recorded_activation_sequence: 0, "
                 "document_node_id: $document, probe: $probe}) "
                 "CREATE (dec)-[:HAS_SUPPORT]->(s) "
                 "CREATE (:Project {_agrag_history_record: true, project_id: $probe, "
@@ -726,17 +726,17 @@ class TestCutoverRecovery:
                 "MATCH (d:Document {id: $document}) "
                 "MATCH (p:Project {probe: $probe}) "
                 "MATCH (j:CutoverJob {document_key: $probe}) "
-                "RETURN d.activation_seq AS activation_seq, "
+                "RETURN d.activation_sequence AS activation_sequence, "
                 "p.review_epoch AS review_epoch, j.parts_closed AS parts_closed, "
-                "j.status AS status",
+                "j.state AS state",
                 {"document": str(document), "probe": probe},
             )
             assert rows == [
                 {
-                    "activation_seq": 1,
+                    "activation_sequence": 1,
                     "review_epoch": 1,
                     "parts_closed": 1,
-                    "status": "done",
+                    "state": "done",
                 }
             ]
             (tmp_path / "closing-writes-retry.json").write_text(json.dumps(rows))
@@ -758,7 +758,7 @@ class TestCutoverRecovery:
         entity = uuid4()
         injected = False
 
-        def conflict_once(_rows: Sequence[Mapping[str, Any]]) -> None:
+        def fail_once_after_write(_rows: Sequence[Mapping[str, Any]]) -> None:
             nonlocal injected
             if not injected:
                 injected = True
@@ -800,7 +800,7 @@ class TestCutoverRecovery:
                 {"entity": str(entity), "probe": probe},
             )
             monkeypatch.setattr(
-                "agrag.ingestion._deferred._require_written", conflict_once
+                "agrag.ingestion._deferred._require_written", fail_once_after_write
             )
 
             await run_cutover_job(

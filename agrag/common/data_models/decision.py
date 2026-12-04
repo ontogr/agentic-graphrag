@@ -19,10 +19,9 @@ MADE = "MADE"
 HAS_SUPPORT = "HAS_SUPPORT"
 DEPENDS_ON = "DEPENDS_ON"
 SUPERSEDES = "SUPERSEDES"
-PRECEDENT_MARKER = "precedent"
 
 
-class DecisionStatus(StrEnum):
+class DecisionState(StrEnum):
     """Lifecycle state of a decision. Only active decisions are reused."""
 
     ACTIVE = "active"
@@ -81,12 +80,12 @@ class EventSupportInput(BaseModel):
 
     Attributes:
         task_name: The task that holds the event.
-        seq: The sequence number of the event in that task.
+        sequence: The sequence number of the event in that task.
     """
 
     model_config = ConfigDict(frozen=True)
     task_name: str
-    seq: int
+    sequence: int
 
 
 class DecisionSupportInput(BaseModel):
@@ -116,7 +115,7 @@ class DocumentSupport(BaseModel):
         char_start: Start offset of a span, or None for a chunk.
         char_end: End offset of a span, or None for a chunk.
         chunk_id: The chunk id of a chunk reference, or None for a span.
-        recorded_activation_seq: The document's activation sequence number
+        recorded_activation_sequence: The document's activation sequence number
             when the decision was recorded.
     """
 
@@ -131,7 +130,7 @@ class DocumentSupport(BaseModel):
     char_start: int | None = None
     char_end: int | None = None
     chunk_id: UUID | None = None
-    recorded_activation_seq: int | None = None
+    recorded_activation_sequence: int | None = None
     current: bool = True
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
@@ -145,14 +144,14 @@ class EventSupport(BaseModel):
         kind: Always ``event``.
         event_id: The id of the event node.
         task_name: The task that holds the event.
-        seq: The sequence number of the event in that task.
+        sequence: The sequence number of the event in that task.
     """
 
     model_config = ConfigDict(frozen=True)
     kind: Literal[SupportKind.EVENT]
     event_id: UUID
     task_name: str
-    seq: int
+    sequence: int
     current: bool = True
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
@@ -196,7 +195,7 @@ class Decision(BaseModel):
         assumptions: Assumptions the decision relies on.
         open_questions: Questions left open.
         author: The agent that recorded the decision.
-        status: Lifecycle state.
+        state: Lifecycle state.
         review_state: Whether the supports still hold.
         review_reason: Why the decision needs review, or None.
         rejection_reason: The reason given when the decision was rejected.
@@ -217,7 +216,7 @@ class Decision(BaseModel):
     assumptions: list[str]
     open_questions: list[str]
     author: str
-    status: DecisionStatus
+    state: DecisionState
     review_state: ReviewState
     review_reason: ReviewReason | None = None
     rejection_reason: str | None = None
@@ -228,12 +227,20 @@ class Decision(BaseModel):
 
 
 class DecisionReviewList(BaseModel):
-    """A bounded project-scoped page of decisions requiring review."""
+    """A bounded project-scoped page of decisions requiring review.
+
+    Attributes:
+        decisions: The decisions of this page, newest first.
+        decision_count: The number of decisions that need review, across all pages.
+        truncated: Whether more decisions follow this page.
+        next_offset: The ``offset`` that fetches the next page, or None.
+    """
 
     model_config = ConfigDict(frozen=True)
     decisions: list[Decision] = Field(default_factory=list)
-    count: int = 0
+    decision_count: int = 0
     truncated: bool = False
+    next_offset: int | None = None
 
 
 class SupportHistoryPage(BaseModel):
@@ -250,13 +257,13 @@ class DecisionPage(BaseModel):
 
     Attributes:
         decisions: The first decisions in the page order, at most the cap.
-        count: The number of decisions that matched, including hidden ones.
+        decision_count: The number of decisions that matched, including hidden ones.
         truncated: Whether some matching decisions are not in ``decisions``.
     """
 
     model_config = ConfigDict(frozen=True)
     decisions: list[Decision] = Field(default_factory=list)
-    count: int = 0
+    decision_count: int = 0
     truncated: bool = False
 
 
@@ -322,19 +329,27 @@ class ReaffirmDecisionResult(WriteResult):
 class DecisionHit(BaseModel):
     """A decision returned by precedent search.
 
-    The marker says the decision is a precedent to read. The model has no field
-    that says the decision applies to the current task.
+    The model has no field that says the decision applies to the current task.
 
     Attributes:
-        decision: The decision, with its task name, status and review state.
+        decision: The decision, with its task name, state and review state.
         task_goal: The goal of the task that recorded the decision.
-        marker: Always ``precedent``.
     """
 
     model_config = ConfigDict(frozen=True)
     decision: Decision
     task_goal: str
-    marker: Literal["precedent"] = PRECEDENT_MARKER
+
+
+class DecisionSearchResult(BaseModel):
+    """The precedent hits of one decision search.
+
+    Attributes:
+        hits: The matching decisions, at most the requested limit.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    hits: list[DecisionHit] = Field(default_factory=list)
 
 
 class ConflictGroup(BaseModel):
@@ -356,10 +371,13 @@ class ConflictList(BaseModel):
     """Choice keys whose active decisions disagree across tasks.
 
     Attributes:
-        groups: At most the group cap of conflict groups.
+        groups: At most the group cap of conflict groups, by choice key.
         truncated: Whether some conflict groups are not shown.
+        next_after_choice_key: The ``after_choice_key`` that fetches the next
+            page, or None when no groups follow.
     """
 
     model_config = ConfigDict(frozen=True)
     groups: list[ConflictGroup]
     truncated: bool
+    next_after_choice_key: str | None = None

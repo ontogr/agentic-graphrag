@@ -8,25 +8,27 @@ in-memory exporter, so the parent relationships are the real ones.
 
 import asyncio
 import contextlib
-from typing import Any
+from collections.abc import Iterator
 
 import pytest
+from langchain_core.callbacks.manager import Callbacks
 from langchain_core.tools import tool
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from opentelemetry.trace import Tracer
 
 from agrag.agents.tracing import run_callbacks, tool_span_context
 
 
 # The test sets this before invoking, so the tool can open a real span.
-_current_tracer: list[Any] = []
+_current_tracer: list[Tracer] = []
 
 
 @pytest.fixture(autouse=True)
-def _reset_tracer():
+def _reset_tracer() -> Iterator[None]:
     """Give every test a fresh slot for the tool's tracer."""
     _current_tracer.clear()
     yield
@@ -42,7 +44,7 @@ def _provider() -> tuple[TracerProvider, InMemorySpanExporter]:
 
 
 @tool
-async def bridged(x: str, callbacks: Any = None) -> str:
+async def bridged(x: str, callbacks: Callbacks = None) -> str:
     """Open a span inside the tool and return its name."""
     with (
         tool_span_context(callbacks),
@@ -52,7 +54,7 @@ async def bridged(x: str, callbacks: Any = None) -> str:
 
 
 @tool
-async def raising(x: str, callbacks: Any = None) -> str:
+async def raising(x: str, callbacks: Callbacks = None) -> str:
     """Raise after opening the bridge."""
     with tool_span_context(callbacks):
         raise RuntimeError("tool failed")
@@ -63,7 +65,8 @@ def _tool_spans(spans: tuple[ReadableSpan, ...]) -> dict[str, ReadableSpan]:
     return {
         span.name: span
         for span in spans
-        if span.attributes.get("openinference.span.kind") == "TOOL"
+        if span.attributes is not None
+        and span.attributes.get("openinference.span.kind") == "TOOL"
     }
 
 

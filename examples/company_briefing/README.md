@@ -8,7 +8,7 @@ The example uses one annual report. It does not claim independent corroboration 
 
 - A disposable Neo4j database configured with the `NEO4J_*` settings.
 - The `docling`, `extract`, `neo4j`, and `agents` extras.
-- An OpenAI-compatible model endpoint configured with `AGENT_LLM_BASE_URL`, `AGENT_LLM_API_KEY`, and `AGENT_LLM_MODEL_ID` for the `investigate` and `resume` stages.
+- An OpenAI-compatible model endpoint configured with `AGENT_LLM_BASE_URL`, `AGENT_LLM_API_KEY`, and `AGENT_LLM_MODEL_NAME` for the `investigate` and `resume` stages.
 - Network access to the pinned PDF and model downloads on the first run.
 
 Install the extras in a repository checkout:

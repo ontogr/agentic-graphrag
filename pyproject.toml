@@ -125,7 +125,7 @@ dev = [
   "pytest-socket>=0.7.0",
   "pytest-xdist>=3.8.0",
   "ruff>=0.17.3",
-  "ty>=0.0.32",
+  "ty>=1.0.0",
   "typos>=1.51.1",
 ]
 docs = [
@@ -233,9 +233,7 @@ root = [".", "tests"]
 [[tool.ty.overrides]]
 include = ["tests/**"]
 [tool.ty.overrides.rules]
-invalid-assignment = "ignore"
 invalid-argument-type = "ignore"
-unresolved-attribute = "ignore"
 
 # The BAML codegen output is generated, never hand-edited; silence the few
 # diagnostics ty reports inside it.
@@ -243,7 +241,7 @@ unresolved-attribute = "ignore"
 include = ["agrag/llm/baml_client/**"]
 [tool.ty.overrides.rules]
 too-many-positional-arguments = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 unused-type-ignore-comment = "ignore"
 
 [tool.bandit]

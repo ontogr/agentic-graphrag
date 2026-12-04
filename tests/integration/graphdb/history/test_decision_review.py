@@ -1,8 +1,11 @@
 """Exercise source-change review through Neo4j-backed public history operations."""
 
+import pytest
+
 from agrag.common.data_models.decision import (
     DecisionSupport,
     DecisionSupportInput,
+    DocumentSupport,
     DocumentSupportInput,
     EventSupportInput,
     ReviewState,
@@ -51,7 +54,9 @@ async def _record_document_decision(
         supports=[DocumentSupportInput(evidence_id=evidence_id)],
         fetched_evidence=fetched.outcomes,
     )
-    assert result.recorded and result.decision is not None
+    assert result.recorded
+    if result.decision is None:
+        pytest.fail("Expected result.decision to be present")
     return history, result.decision
 
 
@@ -93,6 +98,8 @@ async def test_purge_flags_decisions_supported_by_removed_document(
     event = await tasks.record_event(
         "purged-consumer", EventKind.NOTE, payload="decision fixture"
     )
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     dependent = await history.record_decision(
         "purged-consumer",
         "choice-purged-consumer",
@@ -100,10 +107,14 @@ async def test_purge_flags_decisions_supported_by_removed_document(
         "explicit dependency",
         supports=[
             DecisionSupportInput(decision_id=str(decision.id)),
-            EventSupportInput(task_name="purged-consumer", seq=event.event.seq),
+            EventSupportInput(
+                task_name="purged-consumer", sequence=event.event.sequence
+            ),
         ],
     )
-    assert dependent.recorded and dependent.decision is not None
+    assert dependent.recorded
+    if dependent.decision is None:
+        pytest.fail("Expected dependent.decision to be present")
 
     await documents.graph.purge_document(documents.harbor)
     await history.continue_decision_review(limit=10)
@@ -126,6 +137,8 @@ async def test_review_propagates_to_explicitly_dependent_decisions(
     tasks = ConversationHistory(store, project_id=project, agent_id="agent")
     await tasks.create_task("child", "depend on a decision")
     event = await tasks.record_event("child", EventKind.NOTE, payload="fixture")
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     child_result = await history.record_decision(
         "child",
         "child-choice",
@@ -133,7 +146,7 @@ async def test_review_propagates_to_explicitly_dependent_decisions(
         "explicit dependency",
         supports=[
             DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(task_name="child", seq=event.event.seq),
+            EventSupportInput(task_name="child", sequence=event.event.sequence),
         ],
     )
     assert child_result.recorded
@@ -146,6 +159,8 @@ async def test_review_propagates_to_explicitly_dependent_decisions(
     late_event = await tasks.record_event(
         "late-child", EventKind.NOTE, payload="fixture"
     )
+    if late_event.event is None:
+        pytest.fail("Expected late_event.event to be present")
     late_result = await history.record_decision(
         "late-child",
         "late-child-choice",
@@ -153,7 +168,9 @@ async def test_review_propagates_to_explicitly_dependent_decisions(
         "created during propagation",
         supports=[
             DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(task_name="late-child", seq=late_event.event.seq),
+            EventSupportInput(
+                task_name="late-child", sequence=late_event.event.sequence
+            ),
         ],
     )
     assert late_result.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
@@ -176,6 +193,8 @@ async def test_rejecting_parent_makes_descendants_unknown_until_propagated(
     for name in ("reject-child", "reject-grandchild"):
         await tasks.create_task(name, "depend on prior decision")
         event = await tasks.record_event(name, EventKind.NOTE, payload="fixture")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         result = await history.record_decision(
             name,
             name,
@@ -183,10 +202,12 @@ async def test_rejecting_parent_makes_descendants_unknown_until_propagated(
             "explicit dependency",
             supports=[
                 DecisionSupportInput(decision_id=str(previous.id)),
-                EventSupportInput(task_name=name, seq=event.event.seq),
+                EventSupportInput(task_name=name, sequence=event.event.sequence),
             ],
         )
-        assert result.recorded and result.decision is not None
+        assert result.recorded
+        if result.decision is None:
+            pytest.fail("Expected result.decision to be present")
         previous = result.decision
         descendants.append(previous)
 
@@ -220,6 +241,8 @@ async def test_superseding_parent_queues_dependent_without_migrating_support(
     event = await tasks.record_event(
         "supersede-child", EventKind.NOTE, payload="fixture"
     )
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     child = await history.record_decision(
         "supersede-child",
         "child-choice",
@@ -227,21 +250,27 @@ async def test_superseding_parent_queues_dependent_without_migrating_support(
         "explicit dependency",
         supports=[
             DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(task_name="supersede-child", seq=event.event.seq),
+            EventSupportInput(
+                task_name="supersede-child", sequence=event.event.sequence
+            ),
         ],
     )
-    assert child.recorded and child.decision is not None
+    assert child.recorded
+    if child.decision is None:
+        pytest.fail("Expected child.decision to be present")
     evidence_id, fetched = await _current_harbor_support(store, documents)
     replacement = await history.supersede_decision(
         parent.id,
         "updated conclusion",
         "replacement rationale",
-        explanation="The decision changed.",
+        reason="The decision changed.",
         supports=[DocumentSupportInput(evidence_id=evidence_id)],
         fetched_evidence=fetched.outcomes,
     )
 
-    assert replacement.recorded and replacement.decision is not None
+    assert replacement.recorded
+    if replacement.decision is None:
+        pytest.fail("Expected replacement.decision to be present")
     assert (
         await history.get_decision(child.decision.id)
     ).decision.review_state is ReviewState.UNKNOWN
@@ -270,6 +299,8 @@ async def test_review_propagation_is_bounded_restartable_and_cycle_safe(
         name = f"chain-{index}"
         await tasks.create_task(name, "depend on previous decision")
         event = await tasks.record_event(name, EventKind.NOTE, payload="fixture")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         result = await history.record_decision(
             name,
             f"chain-choice-{index}",
@@ -277,10 +308,12 @@ async def test_review_propagation_is_bounded_restartable_and_cycle_safe(
             "explicit dependency",
             supports=[
                 DecisionSupportInput(decision_id=str(chain[-1].id)),
-                EventSupportInput(task_name=name, seq=event.event.seq),
+                EventSupportInput(task_name=name, sequence=event.event.sequence),
             ],
         )
-        assert result.recorded and result.decision is not None
+        assert result.recorded
+        if result.decision is None:
+            pytest.fail("Expected result.decision to be present")
         chain.append(result.decision)
 
     await documents.graph.add(
@@ -334,7 +367,7 @@ async def test_review_lists_are_project_scoped_and_bounded(
     )
     assert decision.review_state is ReviewState.CLEAR
     result = await history.list_decisions_for_review(limit=1)
-    assert result.count == 0
+    assert result.decision_count == 0
     assert result.decisions == []
 
     _, second = await _record_document_decision(
@@ -349,12 +382,18 @@ async def test_review_lists_are_project_scoped_and_bounded(
         ]
     )
     page = await history.list_decisions_for_review(limit=1)
-    assert page.count == 2
+    assert page.decision_count == 2
     assert page.truncated is True
     assert len(page.decisions) == 1
     assert page.decisions[0].id in {decision.id, second.id}
+    assert page.next_offset == 1
+    next_page = await history.list_decisions_for_review(limit=1, offset=1)
+    assert len(next_page.decisions) == 1
+    assert next_page.decisions[0].id != page.decisions[0].id
+    assert next_page.truncated is False
+    assert next_page.next_offset is None
     full = await history.list_decisions_for_review(limit=5)
-    assert full.count == 2
+    assert full.decision_count == 2
     assert full.truncated is False
     assert {listed.id for listed in full.decisions} == {decision.id, second.id}
     other_list = await other_history.list_decisions_for_review(limit=5)
@@ -453,22 +492,37 @@ async def test_reaffirm_with_current_fetch_clears_flag_and_records_reviewer(
         request_id="reaffirm-clear-1",
     )
     assert result.recorded
+    if result.decision is None:
+        pytest.fail("Expected result.decision to be present")
     assert result.decision.review_state is ReviewState.CLEAR
     assert result.decision.review_reason is None
-    assert result.decision.supports[0].content_hash == fetched.outcomes[0].content_hash
-    history = await reviewer.list_support_history(decision.id, limit=1)
-    assert history.truncated
-    assert history.next_after_ordinal is not None
-    historical = history.supports[0]
-    assert historical.evidence_id == decision.supports[0].evidence_id
+    [current_support] = result.decision.supports
+    if not isinstance(current_support, DocumentSupport):
+        pytest.fail("The reaffirmed decision must cite a document")
+    assert current_support.evidence_id == evidence_id
+    assert current_support.content_hash == fetched.outcomes[0].content_hash
+    first_page = await reviewer.list_support_history(decision.id, limit=1)
+    assert first_page.truncated
+    if first_page.next_after_ordinal is None:
+        pytest.fail("Expected first_page.next_after_ordinal to be present")
+    historical = first_page.supports[0]
+    if not isinstance(historical, DocumentSupport):
+        pytest.fail("The support history must retain the original document citation")
+    [original_support] = decision.supports
+    if not isinstance(original_support, DocumentSupport):
+        pytest.fail("The original decision must cite a document")
+    assert historical.evidence_id == original_support.evidence_id
     assert not historical.current
     assert historical.reviewed_by == "reviewer"
     assert historical.review_explanation == "Reaffirmed after review."
     next_page = await reviewer.list_support_history(
-        decision.id, after_ordinal=history.next_after_ordinal, limit=1
+        decision.id, after_ordinal=first_page.next_after_ordinal, limit=1
     )
-    assert len(next_page.supports) == 1
-    assert next_page.supports[0].current
+    [retained_current] = next_page.supports
+    if not isinstance(retained_current, DocumentSupport):
+        pytest.fail("The support history must include the new document citation")
+    assert retained_current.current
+    assert retained_current.evidence_id == current_support.evidence_id
     retry = await reviewer.reaffirm_decision(
         decision.id,
         [DocumentSupportInput(evidence_id=evidence_id)],
@@ -495,6 +549,8 @@ async def test_reaffirming_parent_leaves_dependent_child_flagged(
     event = await tasks.record_event(
         "child-reaffirm", EventKind.NOTE, payload="fixture"
     )
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     child = await history.record_decision(
         "child-reaffirm",
         "child-reaffirm-choice",
@@ -502,7 +558,9 @@ async def test_reaffirming_parent_leaves_dependent_child_flagged(
         "explicit dependency",
         supports=[
             DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(task_name="child-reaffirm", seq=event.event.seq),
+            EventSupportInput(
+                task_name="child-reaffirm", sequence=event.event.sequence
+            ),
         ],
     )
     assert child.recorded
@@ -535,6 +593,8 @@ async def test_reaffirm_is_refused_while_a_dependency_needs_review(
     tasks = ConversationHistory(store, project_id=project, agent_id="agent")
     await tasks.create_task("child-blocked", "depend on a decision")
     event = await tasks.record_event("child-blocked", EventKind.NOTE, payload="fixture")
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     child = await history.record_decision(
         "child-blocked",
         "child-blocked-choice",
@@ -542,7 +602,7 @@ async def test_reaffirm_is_refused_while_a_dependency_needs_review(
         "explicit dependency",
         supports=[
             DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(task_name="child-blocked", seq=event.event.seq),
+            EventSupportInput(task_name="child-blocked", sequence=event.event.sequence),
         ],
     )
     assert child.recorded
@@ -586,6 +646,8 @@ async def test_propagation_reaches_clear_dependents_of_flagged_decisions(
     for name in ("queue-child", "queue-grandchild"):
         await tasks.create_task(name, "depend on previous decision")
         event = await tasks.record_event(name, EventKind.NOTE, payload="fixture")
+        if event.event is None:
+            pytest.fail("Expected event.event to be present")
         result = await history.record_decision(
             name,
             f"{name}-choice",
@@ -593,10 +655,12 @@ async def test_propagation_reaches_clear_dependents_of_flagged_decisions(
             "explicit dependency",
             supports=[
                 DecisionSupportInput(decision_id=str(chain[-1].id)),
-                EventSupportInput(task_name=name, seq=event.event.seq),
+                EventSupportInput(task_name=name, sequence=event.event.sequence),
             ],
         )
-        assert result.recorded and result.decision is not None
+        assert result.recorded
+        if result.decision is None:
+            pytest.fail("Expected result.decision to be present")
         chain.append(result.decision)
     child, grandchild = chain[1], chain[2]
     await documents.graph.add(
@@ -679,7 +743,9 @@ async def _record_citing_harbor_and_reading_keep(
         supports=[DocumentSupportInput(evidence_id=cited_id)],
         fetched_evidence=[*cited, *consulted],
     )
-    assert result.recorded and result.decision is not None
+    assert result.recorded
+    if result.decision is None:
+        pytest.fail("Expected result.decision to be present")
     return history, result.decision
 
 
@@ -756,8 +822,12 @@ async def test_recording_after_read_document_changed_flags_decision(
         supports=[DocumentSupportInput(evidence_id=cited_id)],
         fetched_evidence=[*cited, *consulted],
     )
-    assert result.recorded and result.decision is not None
+    assert result.recorded
+    if result.decision is None:
+        pytest.fail("Expected result.decision to be present")
     assert result.decision.review_state is ReviewState.NEEDS_REVIEW
+    if result.decision.review_reason is None:
+        pytest.fail("Expected result.decision.review_reason to be present")
     assert result.decision.review_reason.value == "consulted_source_changed"
     assert result.warnings == ["consulted_source_changed"]
 

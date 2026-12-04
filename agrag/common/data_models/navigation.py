@@ -95,7 +95,7 @@ class NavigationResult(BaseModel):
         status: The overall outcome.
         items: The passages, in the order of the relation.
         truncated: True when a bound cut the items or the text.
-        truncation_reason: The bound that cut the result, when ``truncated``.
+        truncated_by: The bounds that cut the result, when ``truncated``.
         version_status: Whether the version of the starting passage is current.
             None when no passage was resolved.
         multi_section: True when the starting passage covers more than one
@@ -106,7 +106,7 @@ class NavigationResult(BaseModel):
     status: NavigationStatus
     items: list[NavigationItem] = Field(default_factory=list)
     truncated: bool = False
-    truncation_reason: TruncationReason | None = None
+    truncated_by: list[TruncationReason] = Field(default_factory=list)
     version_status: VersionStatus | None = None
     multi_section: bool = False
     detail: str | None = None

@@ -33,7 +33,7 @@ from agrag.schema.shorthand import (
 )
 
 
-logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 SchemaSource = (
     GraphSchema
@@ -277,7 +277,7 @@ def _normalized_spec(spec: object) -> PropertySpec | None:
         return None
 
 
-def _loosened(base: JsonObject, new: JsonObject) -> list[str]:
+def _property_loosenings(base: JsonObject, new: JsonObject) -> list[str]:
     """List the ways ``new`` loosens the property constraints of ``base``."""
     problems: list[str] = []
     raw_new_properties = new.get("properties", {})
@@ -310,7 +310,7 @@ def _loosened(base: JsonObject, new: JsonObject) -> list[str]:
     return problems
 
 
-def _relation_loosened(base: JsonObject, new: JsonObject) -> list[str]:
+def _relation_loosenings(base: JsonObject, new: JsonObject) -> list[str]:
     """List the ways ``new`` loosens the cardinality limits of ``base``."""
     base_limits = base.get("cardinality") or {}
     new_limits = new.get("cardinality") or {}
@@ -365,10 +365,10 @@ def _apply_exclude(
         if len(kept) == len(body["patterns"]):
             continue
         if kept:
-            logger.info("Relation %s lost patterns that used excluded types.", label)
+            _LOGGER.info("Relation %s lost patterns that used excluded types.", label)
             merged.relations[label] = (origin, {**body, "patterns": kept})
         else:
-            logger.info(
+            _LOGGER.info(
                 "Relation %s removed: all its patterns used excluded types.", label
             )
             del merged.relations[label]
@@ -386,7 +386,7 @@ def _add_entities(
     for draft in drafts:
         body = dict(draft.body)
         label = body["label"]
-        marker = body.pop("override", False)
+        override = body.pop("override", False)
         if label in seen:
             issues.add(
                 draft.path,
@@ -402,21 +402,21 @@ def _add_entities(
                 "to replace it.",
             )
         elif label not in merged.entities:
-            if marker:
+            if override:
                 issues.add(
                     join_path(draft.path, "override"),
                     _no_target(base_name, "entity", label),
                 )
             else:
                 merged.entities[label] = (draft.path, body)
-        elif not marker:
+        elif not override:
             issues.add(draft.path, _redeclared("entity", label, base_name))
         else:
-            problems = _loosened(merged.entities[label][1], body)
+            problems = _property_loosenings(merged.entities[label][1], body)
             if problems:
                 issues.add(draft.path, _loosening("entity", label, problems))
                 continue
-            logger.warning("Schema replaces the base entity type %r.", label)
+            _LOGGER.warning("Schema replaces the base entity type %r.", label)
             merged.entities[label] = (draft.path, body)
 
 
@@ -429,11 +429,11 @@ def _add_relations(
     excluded_relations: set[str] | None = None,
 ) -> None:
     seen: dict[str, str] = {}
-    gone = excluded_relations if excluded_relations is not None else set()
+    excluded = excluded_relations if excluded_relations is not None else set()
     for draft in drafts:
         body = dict(draft.body)
         label = body["label"]
-        marker = body.pop("override", False)
+        override = body.pop("override", False)
         extra = body.pop("add_patterns", None)
         if label in seen:
             issues.add(
@@ -442,7 +442,7 @@ def _add_relations(
             )
             continue
         seen[label] = draft.path
-        if label in gone:
+        if label in excluded:
             issues.add(
                 draft.path,
                 f"relation type {label!r} is excluded from the base schema and "
@@ -457,7 +457,7 @@ def _add_relations(
                 body,
                 extra,
                 existing,
-                marker=marker,
+                override=override,
                 merged=merged,
                 base_name=base_name,
                 issues=issues,
@@ -470,21 +470,21 @@ def _add_relations(
                 "patterns: ['Person->Organization'].",
             )
         elif existing is None:
-            if marker:
+            if override:
                 issues.add(
                     join_path(draft.path, "override"),
                     _no_target(base_name, "relation", label),
                 )
             else:
                 merged.relations[label] = (draft.path, body)
-        elif not marker:
+        elif not override:
             issues.add(draft.path, _redeclared("relation", label, base_name))
         else:
-            problems = _relation_loosened(existing[1], body)
+            problems = _relation_loosenings(existing[1], body)
             if problems:
                 issues.add(draft.path, _loosening("relation", label, problems))
                 continue
-            logger.warning("Schema replaces the base relation type %r.", label)
+            _LOGGER.warning("Schema replaces the base relation type %r.", label)
             merged.relations[label] = (draft.path, body)
 
 
@@ -494,7 +494,7 @@ def _add_patterns(
     extra: list[list[str]],
     existing: tuple[str, JsonObject] | None,
     *,
-    marker: bool,
+    override: bool,
     merged: _Merged,
     base_name: str | None,
     issues: Issues,
@@ -507,7 +507,7 @@ def _add_patterns(
             f"'add_patterns' needs a relation in the base schema {base_name!r}; "
             f"{label!r} is not one.",
         )
-    elif "patterns" in body or marker:
+    elif "patterns" in body or override:
         issues.add(
             draft.path,
             "use 'patterns' with 'override: true' to replace the patterns, or "
@@ -741,11 +741,11 @@ def _load(
 
 
 def load_schema(
-    source: SchemaSource, *, extends: SchemaSource | None = None
+    schema_source: SchemaSource, *, extends: SchemaSource | None = None
 ) -> GraphSchema:
     """Load a schema from any accepted source.
 
-    ``source`` may be a ``GraphSchema``, a ``Preset``, a dict, a list of entity
+    ``schema_source`` may be a ``GraphSchema``, a ``Preset``, a dict, a list of entity
     labels and relations, JSON text, a path to a ``.json``, ``.yaml``, ``.yml``
     or ``.ttl`` file, a Pydantic class or a list of Pydantic classes, or the
     name of a shipped schema. Turtle (``.ttl``) import needs the optional
@@ -767,10 +767,10 @@ def load_schema(
     names one is an error.
 
     Args:
-        source: The schema to load.
+        schema_source: The schema to load.
         extends: The base schema, as a shipped name, a ``Preset``, a path, a
             dict or a ``GraphSchema``. A preset is applied to the default
-            schema. Do not also set ``extends`` in ``source``.
+            schema. Do not also set ``extends`` in ``schema_source``.
 
     Returns:
         The loaded schema. ``name`` defaults to ``custom`` (the file stem for a
@@ -780,4 +780,4 @@ def load_schema(
         SchemaLoadError: The source cannot be read or is invalid. The message
             lists every problem with the path to the offending key.
     """
-    return _load(source, extends, ())
+    return _load(schema_source, extends, ())

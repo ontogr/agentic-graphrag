@@ -61,7 +61,7 @@ fetched = [o.evidence_id for o in outcomes if o.status is FetchStatus.OK]
 cited_ids = [retention_id, table_id, "ev1:c:oops"]
 checks = await check_citations(store, cited_ids, fetched, scope=scope)
 for check in checks:
-    print(f"{short(check.cited_id):<28} {check.verdict.value}")
+    print(f"{short(check.evidence_id):<28} {check.verdict.value}")
 ```
 
 ```text

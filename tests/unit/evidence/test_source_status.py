@@ -90,14 +90,14 @@ class TestSourceStatus:
                 {
                     "document_exists": True,
                     "job_id": "job-1",
-                    "job_status": "pending",
-                    "lease_expires_at": _LEASE_EXPIRES_AT_MS,
+                    "job_state": "pending",
+                    "lease_expires_at_ms": _LEASE_EXPIRES_AT_MS,
                     "job_created_at": created_at.isoformat(),
                     "lease_expired": lease_expired,
                     "has_current": True,
                     "complete": True,
                     "content_hash": "abc",
-                    "activation_seq": 2,
+                    "activation_sequence": 2,
                     "version_id": "version-2",
                 }
             ]
@@ -107,8 +107,8 @@ class TestSourceStatus:
 
         assert result.state is expected_state
         assert result.job_id == "job-1"
-        assert result.job_status == "pending"
-        assert result.activation_seq == 2
+        assert result.job_state == "pending"
+        assert result.activation_sequence == 2
         assert result.version_id == "version-2"
         assert result.job_error == ("job lease expired" if lease_expired else None)
         assert result.lease_expires_at == "2030-01-01T00:00:00+00:00"
@@ -124,7 +124,7 @@ class TestSourceStatus:
                     "last_verb": "delete",
                     "has_current": False,
                     "complete": True,
-                    "activation_seq": 3,
+                    "activation_sequence": 3,
                 }
             ]
         )
@@ -132,7 +132,7 @@ class TestSourceStatus:
         result = await source_status(store, "deleted")
 
         assert result.state is SourceState.DELETED
-        assert result.activation_seq == 3
+        assert result.activation_sequence == 3
 
     async def test_unstamped_current_chunks_report_failed(self) -> None:
         """A committed chunk without its extraction stamp is not complete."""

@@ -17,15 +17,15 @@ One matching strategy a Resolver runs against a candidate pair.
 ## `compare` \{#agrag-ingestion-resolve-comparators-Comparator-compare}
 
 ```python
-compare(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonVerdict
+compare(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonVerdict
 ```
 
 Compare two entities.
 
 **Parameters:**
 
-- **a** (<code>[ExtractedEntity](../../../common/data_models/extraction/ExtractedEntity.md)</code>) – The first entity.
-- **b** (<code>[ExtractedEntity](../../../common/data_models/extraction/ExtractedEntity.md)</code>) – The second entity.
+- **left** (<code>[ExtractedEntity](../../../common/data_models/extraction/ExtractedEntity.md)</code>) – The first entity.
+- **right** (<code>[ExtractedEntity](../../../common/data_models/extraction/ExtractedEntity.md)</code>) – The second entity.
 
 **Returns:**
 
@@ -34,7 +34,7 @@ Compare two entities.
 ## `compare_with_evidence` \{#agrag-ingestion-resolve-comparators-Comparator-compare_with_evidence}
 
 ```python
-compare_with_evidence(a:ExtractedEntity, b:ExtractedEntity) -> ComparisonResult
+compare_with_evidence(left:ExtractedEntity, right:ExtractedEntity) -> ComparisonResult
 ```
 
 Compare two entities and retain any available decision evidence.

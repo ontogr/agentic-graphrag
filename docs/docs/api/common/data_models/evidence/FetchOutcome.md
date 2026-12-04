@@ -23,9 +23,9 @@ The result of fetching one evidence id.
   innermost. For a span, the headings of the chunk where the range
   starts. Empty when there are none.
 - [**content_hash**](#agrag-common-data_models-evidence-FetchOutcome-content_hash) (<code>str | None</code>) – The full content hash of the version the text came from.
-- [**status_of_version**](#agrag-common-data_models-evidence-FetchOutcome-status_of_version) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether that version is current, when text is
+- [**version_status**](#agrag-common-data_models-evidence-FetchOutcome-version_status) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether that version is current, when text is
   returned.
-- [**observed_activation_seq**](#agrag-common-data_models-evidence-FetchOutcome-observed_activation_seq) (<code>int | None</code>) – The document activation sequence observed in
+- [**observed_activation_sequence**](#agrag-common-data_models-evidence-FetchOutcome-observed_activation_sequence) (<code>int | None</code>) – The document activation sequence observed in
   the same read as the text, including for a superseded version.
 - [**covered_range**](#agrag-common-data_models-evidence-FetchOutcome-covered_range) (<code>tuple\[int, int\] | None</code>) – The offsets of the returned text, when it is a text
   range. A partial range gives the covered part only.
@@ -85,10 +85,10 @@ heading_path: list[str] = Field(default_factory=list)
 location: EvidenceLocation | None = None
 ```
 
-## `observed_activation_seq` \{#agrag-common-data_models-evidence-FetchOutcome-observed_activation_seq}
+## `observed_activation_sequence` \{#agrag-common-data_models-evidence-FetchOutcome-observed_activation_sequence}
 
 ```python
-observed_activation_seq: int | None = None
+observed_activation_sequence: int | None = None
 ```
 
 ## `partial` \{#agrag-common-data_models-evidence-FetchOutcome-partial}
@@ -109,12 +109,6 @@ reference: EvidenceReference | None = None
 status: FetchStatus
 ```
 
-## `status_of_version` \{#agrag-common-data_models-evidence-FetchOutcome-status_of_version}
-
-```python
-status_of_version: VersionStatus | None = None
-```
-
 ## `text` \{#agrag-common-data_models-evidence-FetchOutcome-text}
 
 ```python
@@ -131,4 +125,10 @@ title: str | None = None
 
 ```python
 uri: str | None = None
+```
+
+## `version_status` \{#agrag-common-data_models-evidence-FetchOutcome-version_status}
+
+```python
+version_status: VersionStatus | None = None
 ```

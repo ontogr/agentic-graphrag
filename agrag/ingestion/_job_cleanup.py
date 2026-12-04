@@ -82,7 +82,7 @@ async def finish_job(
     Returns:
         The failures recorded while rebuilding and reconciling.
     """
-    failures, resolved_entity_candidates = await rebuild_seeded_components(
+    failures, removed_resolved_entity_ids = await rebuild_seeded_components(
         component_seed_ids,
         graph_store=graph_store,
         schema=schema,
@@ -106,7 +106,7 @@ async def finish_job(
             llm_enabled=llm_enabled,
         )
     )
-    resolved_entity_candidates.extend(
+    removed_resolved_entity_ids.extend(
         await prune_document_entities(
             affected_entity_ids,
             graph_store=graph_store,
@@ -125,9 +125,9 @@ async def finish_job(
             deletes.setdefault(target.kind, []).append(target.id)
         if affected_entity_ids:
             deletes.setdefault(VectorKind.ENTITY, []).extend(affected_entity_ids)
-        if resolved_entity_candidates:
+        if removed_resolved_entity_ids:
             deletes.setdefault(VectorKind.RESOLVED_ENTITY, []).extend(
-                resolved_entity_candidates
+                removed_resolved_entity_ids
             )
         for kind, ids in deletes.items():
             try:

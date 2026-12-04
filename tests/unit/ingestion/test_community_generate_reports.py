@@ -166,7 +166,7 @@ class TestGenerateCommunityReports:
             "EXTRACTION_LLM_CLIENTS",
             "LLM_BASE_URL",
             "LLM_API_KEY",
-            "LLM_MODEL_ID",
+            "LLM_MODEL_NAME",
         ):
             monkeypatch.delenv(key, raising=False)
         entity = Entity(id=uuid4(), label="Person", name="Ada")

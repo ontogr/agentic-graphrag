@@ -194,11 +194,11 @@ def _die_after_pending_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kill the worker once its pending writes have landed."""
     real_ingest = ingest_module.ingest_chunks
 
-    async def _die(*args: object, **kwargs: object) -> object:
+    async def _die_after_ingest(*args: object, **kwargs: object) -> object:
         await real_ingest(*args, **kwargs)
         raise RuntimeError("worker died before commit")
 
-    monkeypatch.setattr(ingest_module, "ingest_chunks", _die)
+    monkeypatch.setattr(ingest_module, "ingest_chunks", _die_after_ingest)
 
 
 async def _graph_state(store: GraphStore, key: str) -> dict[str, Any]:
@@ -286,17 +286,17 @@ async def _reopen(store: GraphStore, extractor: Extractor) -> None:
 async def _job_status(store: GraphStore, key: str) -> str | None:
     """Return one document's job status, or None when no job node remains."""
     rows = await store.execute_read(
-        "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS status",
+        "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS state",
         {"key": key},
     )
-    return str(rows[0]["status"]) if rows else None
+    return str(rows[0]["state"]) if rows else None
 
 
 async def _age_lease(store: GraphStore, key: str) -> None:
     """Push a job's lease into the past, as a dead worker's would be."""
     await store.execute_write(
         "MATCH (job:CutoverJob {document_key: $key}) "
-        "SET job.lease_expires_at = timestamp() - 3600000",
+        "SET job.lease_expires_at_ms = timestamp() - 3600000",
         {"key": key},
     )
 
@@ -405,10 +405,10 @@ async def _grow_component(
             await grow()
         else:
 
-            async def _die(*args: object, **kwargs: object) -> None:
+            async def _die_in_cleanup(*args: object, **kwargs: object) -> None:
                 raise RuntimeError("cleanup died after commit")
 
-            monkeypatch.setattr(graph_module, "finish_job", _die)
+            monkeypatch.setattr(graph_module, "finish_job", _die_in_cleanup)
             with pytest.raises(RuntimeError, match="cleanup died after commit"):
                 await grow()
             monkeypatch.undo()
@@ -463,22 +463,21 @@ class TestCrashBeforeCommit:
                     documents=[_document(crashed_key, "crash lost version. " * 60)]
                 )
 
-            job_id = await store.execute_read(
+            job_rows = await store.execute_read(
                 "MATCH (job:CutoverJob {document_key: $key}) "
-                "RETURN job.id AS id, job.status AS status",
+                "RETURN job.id AS id, job.state AS state",
                 {"key": crashed_key},
             )
-            assert job_id and job_id[0]["status"] == "pending"
-            tagged_nodes, tagged_relations = await _tagged_rows(
-                store, str(job_id[0]["id"])
-            )
+            assert job_rows and job_rows[0]["state"] == "pending"
+            job_id = str(job_rows[0]["id"])
+            tagged_nodes, tagged_relations = await _tagged_rows(store, job_id)
             assert tagged_nodes > 0
             assert tagged_relations > 0
 
             monkeypatch.undo()
             await _reopen(store, _NoopExtractor())
 
-            assert await _tagged_rows(store, str(job_id[0]["id"])) == (0, 0)
+            assert await _tagged_rows(store, job_id) == (0, 0)
             assert await _job_status(store, crashed_key) in (None, "done")
             assert await _open_chunk_ids(store, crashed_key)
             assert await _graph_state(store, existing_key) == before
@@ -784,12 +783,12 @@ class TestCrashDuringCommit:
             first_ids = await _open_chunk_ids(store, key)
             _kill_recovery(monkeypatch)
 
-            async def fail_before_tags_clear(*args: object, **kwargs: object) -> None:
+            async def fail_before_edges_close(*args: object, **kwargs: object) -> None:
                 raise RuntimeError("worker failed during commit")
 
             monkeypatch.setattr(
                 "agrag.ingestion._cutover.close_open_has_part_edges",
-                fail_before_tags_clear,
+                fail_before_edges_close,
             )
             with pytest.raises(RuntimeError, match="worker failed during commit"):
                 await graph.update(key, text="second version text. " * 60)

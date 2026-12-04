@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 # Fields that only a stored Chunk node carries among the node types a
 # retriever reads. Used when a row gives no labels.
-_CHUNK_ONLY_FIELDS = frozenset({"document_id", "provenance"})
+_CHUNK_ONLY_FIELDS = frozenset({"document_node_id", "provenance"})
 
 
 @runtime_checkable

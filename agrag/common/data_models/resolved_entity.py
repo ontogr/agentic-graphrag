@@ -12,9 +12,9 @@ from agrag.common.data_models.graph_record import NodeRecord
 
 
 RESOLVED_ENTITY_LABEL = "ResolvedEntity"
-MATCHES_RELATION = "MATCHES"
-RESOLVED_AS_RELATION = "RESOLVED_AS"
-KEEP_APART_RELATION = "KEEP_APART"
+MATCHES = "MATCHES"
+RESOLVED_AS = "RESOLVED_AS"
+KEEP_APART = "KEEP_APART"
 
 
 class BlockSource(StrEnum):
@@ -28,17 +28,17 @@ class MatchBlock(BaseModel):
     """A stored refusal to join two entities.
 
     Attributes:
-        id: The block's stable id.
-        first_entity_id: The endpoint with the lower id.
-        second_entity_id: The endpoint with the higher id.
+        match_id: The block's stable id.
+        entity_a_id: The endpoint with the lower id.
+        entity_b_id: The endpoint with the higher id.
         source: Whether a user or the model created the block.
         reason: Optional explanation stored with the block.
         created_at: When the block was created.
     """
 
-    id: UUID
-    first_entity_id: UUID
-    second_entity_id: UUID
+    match_id: UUID
+    entity_a_id: UUID
+    entity_b_id: UUID
     source: BlockSource
     reason: str | None
     created_at: datetime
@@ -48,18 +48,18 @@ class MatchRecord(BaseModel):
     """A stored match decision between two entities.
 
     Attributes:
-        id: The match edge's id.
-        first_entity_id: The endpoint with the lower id.
-        second_entity_id: The endpoint with the higher id.
+        match_id: The match edge's id.
+        entity_a_id: The endpoint with the lower id.
+        entity_b_id: The endpoint with the higher id.
         active: Whether the match is currently in force.
         comparator: Name of the comparator that confirmed the match.
         score: Comparator score, when one was reported.
         decided_at: When the match was decided.
     """
 
-    id: UUID
-    first_entity_id: UUID
-    second_entity_id: UUID
+    match_id: UUID
+    entity_a_id: UUID
+    entity_b_id: UUID
     active: bool
     comparator: str
     score: float | None

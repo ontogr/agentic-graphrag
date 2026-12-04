@@ -34,11 +34,11 @@ from agrag.ingestion.merge import (
     _resolve_property,
     apply_merge,
     compute_merge,
-    has_part_id,
     mentioned_in_id,
     merge_properties,
     next_chunk_id,
     no_llm_descriptions,
+    part_edge_id,
     relation_id,
     resolve_description,
     select_canonical,
@@ -171,7 +171,7 @@ class TestResolveProperty:
         assert value == "b"
         assert conflicted is True
 
-    def test_keep_last(self) -> None:
+    def test_keep_last_strategy_picks_the_last_distinct_value(self) -> None:
         """KEEP_LAST picks the last distinct."""
         rules = PropertyRules(default=PropertyStrategy.KEEP_LAST)
         value, conflicted = _resolve_property("f", ["first", "second"], rules)
@@ -226,12 +226,12 @@ class TestResolveDescription:
     async def test_single_distinct_no_llm(self) -> None:
         """Single distinct candidate returns without LLM call."""
 
-        class _FailClient:
+        class UnreachableSummaryClient:
             async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
                 raise AssertionError("should not be called")
 
         value, conflicted, failure = await resolve_description(
-            ["only one"], client=_FailClient()
+            ["only one"], client=UnreachableSummaryClient()
         )
         assert value == "only one"
         assert conflicted is False
@@ -240,22 +240,24 @@ class TestResolveDescription:
     async def test_no_llm_setting_skips_the_provider_without_a_failure(self) -> None:
         """The no-LLM setting concatenates conflicts without calling a provider."""
 
-        class _FailClient:
+        class UnreachableSummaryClient:
             async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
                 raise AssertionError("provider must not be called")
 
         with no_llm_descriptions():
             value, conflicted, failure = await resolve_description(
-                ["d1", "d2"], client=_FailClient()
+                ["d1", "d2"], client=UnreachableSummaryClient()
             )
         assert value == "d1 | d2"
         assert conflicted is True
         assert failure is None
 
-    async def test_multiple_distinct_with_mock_client_success(self) -> None:
-        """Multiple distinct calls the mock client and returns its result."""
+    async def test_returns_client_summary_when_multiple_distinct_descriptions(
+        self,
+    ) -> None:
+        """Multiple distinct descriptions return the summary from the client."""
 
-        class MockClient:
+        class ConstantSummaryClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -264,7 +266,7 @@ class TestResolveDescription:
                 return "summarized"
 
         value, conflicted, failure = await resolve_description(
-            ["d1", "d2"], client=MockClient()
+            ["d1", "d2"], client=ConstantSummaryClient()
         )
         assert value == "summarized"
         assert conflicted is True
@@ -273,7 +275,7 @@ class TestResolveDescription:
     async def test_non_string_candidates_converted_before_summarization(self) -> None:
         """Non-string candidates are converted for the BAML string array."""
 
-        class MockClient:
+        class ConstantSummaryClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -283,7 +285,7 @@ class TestResolveDescription:
                 return "summarized"
 
         value, conflicted, failure = await resolve_description(
-            [42, {"source": "import"}], client=MockClient()
+            [42, {"source": "import"}], client=ConstantSummaryClient()
         )
         assert value == "summarized"
         assert conflicted is True
@@ -310,7 +312,7 @@ class TestResolveDescription:
         """Duplicate descriptions are deduped before LLM call."""
         seen: list[list[object]] = []
 
-        class MockClient:
+        class RecordingSummaryClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -318,12 +320,12 @@ class TestResolveDescription:
                 return "ok"
 
         value, _, _ = await resolve_description(
-            ["a", "b", "a", "b"], client=MockClient()
+            ["a", "b", "a", "b"], client=RecordingSummaryClient()
         )
         assert seen == [["a", "b"]]
         assert value == "ok"
 
-    async def test_settings_path_success(self) -> None:
+    async def test_calls_default_client_with_registry_built_from_settings(self) -> None:
         """Settings path builds registry and calls default client."""
         settings = SimpleNamespace(
             clients=[LLMClientConfig(name="c", provider="openai", model="gpt-4o")],
@@ -332,7 +334,7 @@ class TestResolveDescription:
         )
         mock_registry = object()
 
-        class MockDefaultClient:
+        class RegistryCheckingDefaultClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -344,7 +346,7 @@ class TestResolveDescription:
                 "agrag.llm.client_registry.build_client_registry",
                 return_value=mock_registry,
             ),
-            patch("agrag.llm.baml_client.b", MockDefaultClient()),
+            patch("agrag.llm.baml_client.b", RegistryCheckingDefaultClient()),
         ):
             value, conflicted, failure = await resolve_description(
                 ["a", "b"], client=None, settings=settings
@@ -410,7 +412,7 @@ class TestResolveDescriptionSpans:
     async def test_success_marks_summarized(self) -> None:
         """A client summary marks the span summarized."""
 
-        class MockClient:
+        class ConstantSummaryClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -418,7 +420,7 @@ class TestResolveDescriptionSpans:
 
         exporter = InMemorySpanExporter()
         value, conflicted, failure = await resolve_description(
-            ["d1", "d2"], client=MockClient(), tracer=self._tracer(exporter)
+            ["d1", "d2"], client=ConstantSummaryClient(), tracer=self._tracer(exporter)
         )
 
         assert value == "summarized"
@@ -439,7 +441,7 @@ class TestMergeProperties:
     async def test_description_field_uses_llm(self) -> None:
         """Description field is resolved via resolve_description."""
 
-        class MockClient:
+        class ConstantSummaryClient:
             async def SummarizeDescriptions(  # noqa: N802
                 self, descriptions, type_descriptions, baml_options
             ):
@@ -448,7 +450,7 @@ class TestMergeProperties:
         props, conflicts, failures = await merge_properties(
             [{"description": "d1"}, {"description": "d2"}],
             PropertyRules(),
-            description_client=MockClient(),
+            description_client=ConstantSummaryClient(),
         )
         assert props["description"] == "merged desc"
         assert len(conflicts) == 1
@@ -601,10 +603,12 @@ class TestComputeMerge:
 
     async def test_mismatched_labels_raise(self) -> None:
         """Mismatched labels raise ValueError."""
-        e = _entity(label="Person", name="Ada")
-        m = _mention(label="Organization", text="Ada")
+        entity = _entity(label="Person", name="Ada")
+        mention = _mention(label="Organization", text="Ada")
         with pytest.raises(ValueError, match="share one label"):
-            await compute_merge(existing_entities=[e], mentions=[m], schema=_schema())
+            await compute_merge(
+                existing_entities=[entity], mentions=[mention], schema=_schema()
+            )
 
     async def test_existing_mismatched_labels_raise(self) -> None:
         """Two existing with different labels raise."""
@@ -652,9 +656,9 @@ class TestComputeMerge:
 
     async def test_merge_count_at_least_one(self) -> None:
         """merge_count is at least 1 even with zero."""
-        e = _entity(name="Ada", merge_count=0)
+        entity = _entity(name="Ada", merge_count=0)
         plan, _ = await compute_merge(
-            existing_entities=[e], mentions=[], schema=_schema()
+            existing_entities=[entity], mentions=[], schema=_schema()
         )
         assert plan.survivor.merge_count == 1
 
@@ -662,9 +666,9 @@ class TestComputeMerge:
         """source_chunk_ids merges the existing entity's ids and mentions."""
         c1, c3 = uuid4(), uuid4()
         e1 = _entity(name="Ada", source_chunk_ids=[c1], merge_count=1)
-        m = _mention(text="Ada", chunk_id=c3)
+        mention = _mention(text="Ada", chunk_id=c3)
         plan, _ = await compute_merge(
-            existing_entities=[e1], mentions=[m], schema=_schema()
+            existing_entities=[e1], mentions=[mention], schema=_schema()
         )
         assert plan.survivor.source_chunk_ids == [c1, c3]
 
@@ -827,7 +831,7 @@ class TestRelationId:
     which only enforces uniqueness of id within a type, not of the triple).
     """
 
-    def test_deterministic(self) -> None:
+    def test_same_triple_returns_same_id(self) -> None:
         """Same triple returns same id, matching what a concurrent miss needs."""
         s, t = uuid4(), uuid4()
         assert relation_id(s, t, "KNOWS") == relation_id(s, t, "KNOWS")
@@ -846,7 +850,7 @@ class TestRelationId:
 class TestMentionedInId:
     """mentioned_in_id deterministic ids."""
 
-    def test_deterministic(self) -> None:
+    def test_same_pair_returns_same_id(self) -> None:
         """Same pair returns same id."""
         c, e = uuid4(), uuid4()
         assert mentioned_in_id(c, e) == mentioned_in_id(c, e)
@@ -863,24 +867,24 @@ class TestMentionedInId:
 class TestNextChunkId:
     """next_chunk_id deterministic ids."""
 
-    def test_deterministic(self) -> None:
+    def test_same_ordered_pair_returns_same_id(self) -> None:
         """Same ordered pair always returns the same id."""
         a, b = uuid4(), uuid4()
         assert next_chunk_id(a, b) == next_chunk_id(a, b)
 
 
-class TestHasPartId:
-    """has_part_id versioned deterministic ids."""
+class TestPartEdgeId:
+    """part_edge_id versioned deterministic ids."""
 
     def test_deterministic_for_same_version(self) -> None:
         """Same triple always returns the same id."""
         d, c = uuid4(), uuid4()
-        assert has_part_id(d, c, "v1") == has_part_id(d, c, "v1")
+        assert part_edge_id(d, c, "v1") == part_edge_id(d, c, "v1")
 
     def test_distinct_versions_differ(self) -> None:
         """Each document version gets a separate relationship id."""
         d, c = uuid4(), uuid4()
-        assert has_part_id(d, c, "v1") != has_part_id(d, c, "v2")
+        assert part_edge_id(d, c, "v1") != part_edge_id(d, c, "v2")
 
 
 class _WriteRecordingStore:

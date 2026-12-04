@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF_RELATION
+from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 from agrag.cypher.community_read import communities_for_entities_query
 from agrag.cypher.entities import validate_identifier
@@ -59,7 +59,7 @@ class TestCommunitiesForEntitiesOverlapIntegration:
             )
         await self.store.close()
 
-    async def test_overlap_ranking(self) -> None:
+    async def test_results_ranked_by_descending_overlap(self) -> None:
         """Creates C1([e1,e2]), C2([e2,e3]), C3([e3]) and checks ranking.
 
         Queries for [e2, e3]: C2 overlaps 2, C1 and C3 overlap 1.
@@ -134,35 +134,35 @@ class TestCommunitiesForEntitiesOverlapIntegration:
                 [
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=e1,
                         end_id=c1,
                         properties={},
                     ),
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=e2,
                         end_id=c1,
                         properties={},
                     ),
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=e2,
                         end_id=c2,
                         properties={},
                     ),
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=e3,
                         end_id=c2,
                         properties={},
                     ),
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=e3,
                         end_id=c3,
                         properties={},
@@ -183,8 +183,8 @@ class TestCommunitiesForEntitiesOverlapIntegration:
             # returned node as a plain dict of its properties (see
             # agrag.graphdb.neo4j.Neo4jGraphStore._run), so "id" is a
             # direct key.
-            top_c = rows[0]["c"]
-            top_id = top_c["id"]
+            top_community = rows[0]["c"]
+            top_id = top_community["id"]
             # Top community is C2 (the one with both e2 and e3).
             assert str(top_id) == str(c2)
             assert overlaps.count(1) == 2

@@ -56,15 +56,17 @@ class TestSentenceTransformerEmbedderIntegration:
         """normalize=True yields near-unit vectors and differs from False."""
         normalized = SentenceTransformerEmbedder()
         raw = SentenceTransformerEmbedder(settings=EmbeddingSettings(normalize=False))
-        nv = asyncio.run(normalized.embed(["a passage"]))[0]
-        rv = asyncio.run(raw.embed(["a passage"]))[0]
-        nv_norm = math.sqrt(sum(component * component for component in nv))
-        rv_norm = math.sqrt(sum(component * component for component in rv))
+        normalized_vector = asyncio.run(normalized.embed(["a passage"]))[0]
+        raw_vector = asyncio.run(raw.embed(["a passage"]))[0]
+        normalized_norm = math.sqrt(
+            sum(component * component for component in normalized_vector)
+        )
+        raw_norm = math.sqrt(sum(component * component for component in raw_vector))
         # sentence-transformers' normalize_embeddings yields vectors whose norm
         # is very close to 1.0; cosine search is scale-invariant, so the exact
         # scale is not load-bearing.
-        assert abs(nv_norm - 1.0) < 0.05
-        assert rv_norm > 5 * nv_norm
+        assert abs(normalized_norm - 1.0) < 0.05
+        assert raw_norm > 5 * normalized_norm
 
 
 class TestFastEmbedEmbedderIntegration:
@@ -99,11 +101,11 @@ class TestFastEmbedEmbedderIntegration:
         fp32 = TextEmbedding(
             model_name="ibm-granite/granite-embedding-small-english-r2"
         )
-        old_vector = np.asarray(list(fp32.embed([PROBE_TEXT]))[0])
+        fp32_vector = np.asarray(list(fp32.embed([PROBE_TEXT]))[0])
         embedder = FastEmbedEmbedder()
-        new_vector = np.asarray(asyncio.run(embedder.embed_one(PROBE_TEXT)))
-        cosine = np.dot(old_vector, new_vector) / (
-            np.linalg.norm(old_vector) * np.linalg.norm(new_vector)
+        fp16_vector = np.asarray(asyncio.run(embedder.embed_one(PROBE_TEXT)))
+        cosine = np.dot(fp32_vector, fp16_vector) / (
+            np.linalg.norm(fp32_vector) * np.linalg.norm(fp16_vector)
         )
         assert embedder.model == "ibm-granite/granite-embedding-small-english-r2"
         assert cosine >= 0.995

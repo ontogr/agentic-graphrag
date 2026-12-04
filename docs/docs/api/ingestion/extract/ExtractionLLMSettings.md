@@ -36,7 +36,7 @@ from_openai_compatible_env() -> ExtractionLLMSettings
 
 Build settings from a generic OpenAI-compatible endpoint.
 
-Reads `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_ID` from the
+Reads `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME` from the
 environment or `.env`, so the model name is never hardcoded. Raises
 `RuntimeError` when the required variables are not all set.
 

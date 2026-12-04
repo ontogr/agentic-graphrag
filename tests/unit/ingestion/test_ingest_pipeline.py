@@ -81,7 +81,9 @@ def _doc(*, key: str, text: str = "hello world") -> Document:
 def _chunk(document: Document, *, index: int = 0, text: str = "hello world") -> Chunk:
     return Chunk(
         id=uuid4(),
-        document_id=Document.node_id_for(document_key=document.resolved_document_key),
+        document_node_id=Document.node_id_for(
+            document_key=document.resolved_document_key
+        ),
         content_hash=document.content_hash,
         index=index,
         text=text,
@@ -94,7 +96,7 @@ def _placements(chunks: list[Chunk]) -> dict[UUID, ChunkPlacement]:
     return {
         chunk.id: ChunkPlacement(
             chunk_index=chunk.index,
-            parent_node_id=chunk.document_id,
+            parent_node_id=chunk.document_node_id,
             order=chunk.index,
         )
         for chunk in chunks
@@ -577,7 +579,7 @@ class TestHeadingContextEmbedding:
     def _chunk(self, path: list[str]) -> Chunk:
         return Chunk(
             id=uuid4(),
-            document_id=Document.node_id_for(document_key="h"),
+            document_node_id=Document.node_id_for(document_key="h"),
             content_hash=hashlib.sha256(b"body text").hexdigest(),
             text="body text",
             provenance=TextProvenance(char_start=0, char_end=9),

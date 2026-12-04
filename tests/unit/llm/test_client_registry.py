@@ -1,6 +1,6 @@
 """Tests for build_client_registry in agrag.llm.client_registry.
 
-Patches ``baml_py.ClientRegistry`` with a MockClientRegistry that records
+Patches ``baml_py.ClientRegistry`` with a RecordingClientRegistry that records
 added clients and the chosen primary, so no real BAML runtime is needed.
 Covers "fallback" and "round_robin" both registering a composite client over
 every name and making it primary, and an empty client list raising ValueError.
@@ -15,7 +15,7 @@ from agrag.llm.client_config import LLMClientConfig
 from agrag.llm.client_registry import build_client_registry
 
 
-class MockClientRegistry:
+class RecordingClientRegistry:
     """Records calls so the builder can be tested without a real BAML runtime."""
 
     def __init__(self) -> None:
@@ -42,7 +42,7 @@ class TestBuildClientRegistry:
     @staticmethod
     def test_registry_receives_unwrapped_api_key(monkeypatch) -> None:
         """The BAML registry receives a plain API key string."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         secret = "x" * 5
 
@@ -62,7 +62,7 @@ class TestBuildClientRegistry:
 
     def test_fallback_registers_a_composite_over_all_names(self, monkeypatch) -> None:
         """Fallback adds one composite client and makes it primary."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         build_client_registry(
             [_client("a"), _client("b")],
@@ -77,7 +77,7 @@ class TestBuildClientRegistry:
         self, monkeypatch
     ) -> None:
         """Round-robin adds one composite client and makes it primary."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         build_client_registry(
             [_client("a"), _client("b")],
@@ -90,14 +90,14 @@ class TestBuildClientRegistry:
 
     def test_empty_clients_raises_value_error(self, monkeypatch) -> None:
         """An empty client list is rejected."""
-        monkeypatch.setattr("baml_py.ClientRegistry", MockClientRegistry)
+        monkeypatch.setattr("baml_py.ClientRegistry", RecordingClientRegistry)
         with pytest.raises(ValueError):
             build_client_registry([], request_timeout_ms=300_000)
 
     @staticmethod
     def test_duplicate_client_names_raise_before_registration(monkeypatch) -> None:
         """Duplicate names are rejected without adding either client."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
 
         with pytest.raises(ValueError, match="primary"):
@@ -125,7 +125,7 @@ class TestBuildClientRegistry:
         monkeypatch, strategy, client_count, request_timeout_ms, expected_ms
     ) -> None:
         """BAML gets a per-client limit: the whole value, or a fallback's share."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
 
         build_client_registry(
@@ -144,7 +144,7 @@ class TestBuildClientRegistry:
     @staticmethod
     def test_explicit_http_options_win_and_are_left_unchanged(monkeypatch) -> None:
         """A client's own timeout wins, and its http dict is not modified."""
-        mock = MockClientRegistry()
+        mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         partial = {"connect_timeout_ms": 1_000}
         configs = [

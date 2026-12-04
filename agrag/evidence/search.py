@@ -67,7 +67,7 @@ _RowSequence = Sequence[Mapping[str, Any]]
 
 
 @dataclass(frozen=True)
-class _Visible:
+class _VisibleChunk:
     """One visible chunk as one search leg returned it."""
 
     evidence_id: str
@@ -81,22 +81,22 @@ class _Visible:
 class _Fused:
     """One visible chunk with its fused score and the legs that found it."""
 
-    item: _Visible
+    visible: _VisibleChunk
     score: float
     legs: list[EvidenceSearchLeg]
 
 
 def reciprocal_rank_fusion(
-    rankings: Sequence[Sequence[str]], *, constant: int = 60
+    rankings: Sequence[Sequence[str]], *, rrf_k: int = 60
 ) -> dict[str, float]:
     """Fuse ranked id lists into one score per id.
 
-    Each list adds ``1 / (constant + rank)`` to the score of every id it contains,
+    Each list adds ``1 / (rrf_k + rank)`` to the score of every id it contains,
     with ranks starting at 1. An id that several lists rank highly scores highest.
 
     Args:
         rankings: Lists of ids, best first. An id should appear once per list.
-        constant: The damping constant of the formula. The value 60 is the one
+        rrf_k: The damping constant of the formula. The value 60 is the one
             from the original RRF paper, and it damps the effect of the top
             ranks.
 
@@ -106,7 +106,7 @@ def reciprocal_rank_fusion(
     scores: dict[str, float] = defaultdict(float)
     for ranking in rankings:
         for rank, item in enumerate(ranking, start=1):
-            scores[item] += 1.0 / (constant + rank)
+            scores[item] += 1.0 / (rrf_k + rank)
     return dict(scores)
 
 
@@ -202,11 +202,11 @@ async def search_evidence(  # noqa: PLR0911
                 unmatched_scope=unmatched,
             )
 
-    index_state, error = await _readiness(
+    index_state, early_result = await _readiness(
         store, legs, vector_store=vector_store, indexes=indexes, timeout=timeout
     )
-    if error is not None:
-        return error.model_copy(update={"unmatched_scope": unmatched})
+    if early_result is not None:
+        return early_result.model_copy(update={"unmatched_scope": unmatched})
 
     wanted = (
         max(limit, retrieval.rerank_candidates)
@@ -317,7 +317,7 @@ async def _gather_legs(
     vector_store: VectorStore | None,
     alpha: float,
     timeout: float | None,
-) -> tuple[dict[EvidenceSearchLeg, list[_Visible]], list[LegFailure], bool]:
+) -> tuple[dict[EvidenceSearchLeg, list[_VisibleChunk]], list[LegFailure], bool]:
     """Run the legs together and collect their rankings, failures and truncation."""
     results = await asyncio.gather(
         *(
@@ -338,7 +338,7 @@ async def _gather_legs(
         ),
         return_exceptions=True,
     )
-    rankings: dict[EvidenceSearchLeg, list[_Visible]] = {}
+    rankings: dict[EvidenceSearchLeg, list[_VisibleChunk]] = {}
     leg_failures: list[LegFailure] = []
     truncated = False
     for leg, result in zip(legs, results, strict=True):
@@ -397,7 +397,7 @@ async def _rerank(
     try:
         async with asyncio.timeout(retrieval.rerank_timeout_seconds):
             scores = await reranker(
-                query, [entry.item.chunk.contextual_text for entry in top]
+                query, [entry.visible.chunk.contextual_text for entry in top]
             )
     except asyncio.CancelledError:
         raise
@@ -411,7 +411,7 @@ async def _rerank(
         replace(entry, score=float(score))
         for entry, score in zip(top, scores, strict=True)
     ]
-    rescored.sort(key=lambda entry: (-entry.score, entry.item.evidence_id))
+    rescored.sort(key=lambda entry: (-entry.score, entry.visible.evidence_id))
     return [*rescored, *fused[len(top) :]], True
 
 
@@ -461,7 +461,7 @@ def _index_specs(
             IndexSpec(
                 index_type=_FULLTEXT_TYPE,
                 label=CHUNK_LABEL,
-                props=CHUNK_FULLTEXT_PROPERTIES,
+                properties=CHUNK_FULLTEXT_PROPERTIES,
             )
         )
     if EvidenceSearchLeg.SEMANTIC in legs and vector_store is None:
@@ -469,7 +469,7 @@ def _index_specs(
             IndexSpec(
                 index_type=_VECTOR_TYPE,
                 label=CHUNK_LABEL,
-                props=(_EMBEDDING_PROPERTY,),
+                properties=(_EMBEDDING_PROPERTY,),
             )
         )
     return specs
@@ -488,7 +488,7 @@ async def _run_leg(
     vector_store: VectorStore | None,
     alpha: float,
     timeout: float | None,
-) -> tuple[list[_Visible], bool]:
+) -> tuple[list[_VisibleChunk], bool]:
     """Return the visible hits of one leg and whether the search hit its ceiling.
 
     The leg reads candidates at most twice: once at twice the wanted count, and
@@ -570,7 +570,7 @@ async def _bounded_read(
     first: int,
     ceiling: int,
     wanted: int,
-) -> tuple[list[_Visible], bool]:
+) -> tuple[list[_VisibleChunk], bool]:
     """Read graph candidates at most twice until ``wanted`` rows are visible.
 
     Args:
@@ -612,7 +612,7 @@ async def _run_external_semantic_leg(
     wanted: int,
     alpha: float,
     timeout: float | None,
-) -> tuple[list[_Visible], bool]:
+) -> tuple[list[_VisibleChunk], bool]:
     """Fetch external vector candidates at most twice, then join them to the graph.
 
     Out-of-scope store hits still take candidate slots. The leg refills up to a
@@ -675,14 +675,14 @@ def _candidate_count(rows: Sequence[Mapping[str, Any]]) -> int:
     return len({row["chunk_id"] for row in rows})
 
 
-def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_Visible]:
+def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
     """Return the visible chunks among candidate rows, best first and unique.
 
     A candidate is visible when the query found its document. Other rows
     have null document fields and are skipped.
     """
     seen: set[str] = set()
-    visible: list[_Visible] = []
+    visible: list[_VisibleChunk] = []
     for row in rows:
         chunk_id = str(row["chunk_id"])
         if chunk_id in seen or row["document_key"] is None:
@@ -690,7 +690,7 @@ def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_Visible]:
         seen.add(chunk_id)
         chunk = chunk_from_row(row["chunk"])
         visible.append(
-            _Visible(
+            _VisibleChunk(
                 evidence_id=encode_evidence_id(chunk_reference(chunk)),
                 chunk=chunk,
                 document_key=row["document_key"],
@@ -702,13 +702,13 @@ def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_Visible]:
 
 
 def _combine(
-    rankings: Mapping[EvidenceSearchLeg, list[_Visible]],
+    rankings: Mapping[EvidenceSearchLeg, list[_VisibleChunk]],
     *,
     mode: EvidenceSearchMode,
     wanted: int,
 ) -> list[_Fused]:
     """Merge the legs into fused hits, one per evidence id, best first."""
-    by_id: dict[str, _Visible] = {}
+    by_id: dict[str, _VisibleChunk] = {}
     legs_by_id: dict[str, list[EvidenceSearchLeg]] = defaultdict(list)
     for leg in EvidenceSearchLeg:
         for item in rankings.get(leg, []):
@@ -728,7 +728,7 @@ def _combine(
     ordered = sorted(by_id, key=lambda evidence_id: (-scores[evidence_id], evidence_id))
     return [
         _Fused(
-            item=by_id[evidence_id],
+            visible=by_id[evidence_id],
             score=scores[evidence_id],
             legs=legs_by_id[evidence_id],
         )
@@ -738,11 +738,11 @@ def _combine(
 
 def _hit(entry: _Fused) -> EvidenceSearchHit:
     """Build the public hit for one fused chunk."""
-    chunk = entry.item.chunk
+    chunk = entry.visible.chunk
     return EvidenceSearchHit(
-        evidence_id=entry.item.evidence_id,
-        document_key=entry.item.document_key,
-        title=entry.item.title,
+        evidence_id=entry.visible.evidence_id,
+        document_key=entry.visible.document_key,
+        title=entry.visible.title,
         content_hash=chunk.content_hash,
         location=chunk_location(chunk),
         heading_path=list(chunk.heading_path),

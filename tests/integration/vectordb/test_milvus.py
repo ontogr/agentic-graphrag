@@ -70,9 +70,9 @@ class TestMilvusVectorStore:
             assert rows[0]["text"] == "x" * 65534
         finally:
             await client.close()
-        info = await milvus_store.collection_info(VectorKind.ENTITY)
-        assert info is not None
-        assert info.count == 1
+        collection_details = await milvus_store.collection_info(VectorKind.ENTITY)
+        assert collection_details is not None
+        assert collection_details.count == 1
 
     async def test_label_literals_do_not_widen_filter(
         self, milvus_store: MilvusVectorStore
@@ -153,7 +153,7 @@ class TestMilvusVectorStore:
         finally:
             await client.close()
 
-    async def test_hybrid_endpoints_and_filters(
+    async def test_hybrid_alpha_extremes_respect_label_filter(
         self, milvus_store: MilvusVectorStore
     ) -> None:
         """Dense-only candidates cannot enter BM25-only results or bypass labels."""

@@ -68,9 +68,9 @@ async def test_recording_marks_consulted_source_stale_after_concurrent_activatio
 
     The activation cannot commit between the consulted read and its decision.
     """
-    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
-    await tasks.create_task("concurrent-source", "decide from sources")
-    event = await tasks.record_event(
+    task_history = ConversationHistory(store, project_id=project, agent_id="agent")
+    await task_history.create_task("concurrent-source", "decide from sources")
+    event = await task_history.record_event(
         "concurrent-source", EventKind.NOTE, payload="source checked"
     )
     found = await search_evidence(
@@ -89,7 +89,8 @@ async def test_recording_marks_consulted_source_stale_after_concurrent_activatio
     )
     outcome = fetched.outcomes[0]
     assert outcome.status is FetchStatus.OK
-    assert outcome.reference is not None
+    if outcome.reference is None:
+        pytest.fail("Expected outcome.reference to be present")
     document_id = str(outcome.reference.document_node_id)
     locked = asyncio.Event()
     release = asyncio.Event()
@@ -105,15 +106,19 @@ async def test_recording_marks_consulted_source_stale_after_concurrent_activatio
     )
     await locked.wait()
 
-    history = DecisionTraces(store, project_id=project, agent_id="agent")
+    decisions = DecisionTraces(store, project_id=project, agent_id="agent")
+    if event.event is None:
+        pytest.fail("Expected event.event to be present")
     recording = asyncio.create_task(
-        history.record_decision(
+        decisions.record_decision(
             "concurrent-source",
             "choice",
             "use source",
             "source was consulted",
             supports=[
-                EventSupportInput(task_name="concurrent-source", seq=event.event.seq)
+                EventSupportInput(
+                    task_name="concurrent-source", sequence=event.event.sequence
+                )
             ],
             consulted=fetched.outcomes,
         )
@@ -124,5 +129,9 @@ async def test_recording_marks_consulted_source_stale_after_concurrent_activatio
     result = await recording
 
     assert result.recorded
+    if result.decision is None:
+        pytest.fail("Expected result.decision to be present")
     assert result.decision.review_state.value == "needs_review"
+    if result.decision.review_reason is None:
+        pytest.fail("Expected result.decision.review_reason to be present")
     assert result.decision.review_reason.value == "consulted_source_changed"

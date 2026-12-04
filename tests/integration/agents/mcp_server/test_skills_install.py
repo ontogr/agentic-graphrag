@@ -61,9 +61,9 @@ class TestInstallSkills:
 
         packaged = _packaged_files()
         assert len(changes) == len(packaged) * len(INSTALL_TARGETS)
-        for name, data in packaged.items():
+        for relative_path, file_bytes in packaged.items():
             for target in INSTALL_TARGETS:
-                assert (project / target / name).read_bytes() == data
+                assert (project / target / relative_path).read_bytes() == file_bytes
 
     def test_second_run_reports_every_file_unchanged(self, tmp_path: Path) -> None:
         """A repeat install leaves every file alone."""
@@ -117,7 +117,7 @@ class TestInstallSkills:
         )
         (references / "old.md").write_text("Old note.\n", encoding="utf-8")
         project = tmp_path / "project"
-        install_skills(project, source=source)
+        install_skills(project, source_dir=source)
         edited = project / ".claude" / "skills" / "agrag-mcp" / "SKILL.md"
         edited.write_text("my own instructions\n", encoding="utf-8")
 
@@ -127,7 +127,7 @@ class TestInstallSkills:
         )
         (references / "old.md").unlink()
         (references / "new.md").write_text("New note.\n", encoding="utf-8")
-        changes = install_skills(project, source=source)
+        changes = install_skills(project, source_dir=source)
 
         by_path = {change.path: change.action for change in changes}
         assert by_path[project / ".agents" / "skills" / "agrag-mcp" / "SKILL.md"] == (
@@ -181,10 +181,10 @@ class TestInstallSkills:
         shared.mkdir(parents=True)
         (project / ".agents").mkdir()
         (project / ".agents" / "skills").symlink_to(shared, target_is_directory=True)
-        install_skills(project, source=source)
+        install_skills(project, source_dir=source)
         (references / "old.md").unlink()
 
-        changes = install_skills(project, source=source)
+        changes = install_skills(project, source_dir=source)
 
         assert not (shared / "agrag-mcp" / "references" / "old.md").exists()
         removed = [change for change in changes if change.action == "removed"]
@@ -212,7 +212,7 @@ class TestInstallSkills:
         (destination / RECORD_FILE).symlink_to(victim)
 
         with pytest.raises(ValueError, match="record path"):
-            install_skills(project, source=source)
+            install_skills(project, source_dir=source)
 
         assert victim.read_text(encoding="utf-8") == "leave me alone\n"
         assert not (project / ".agents" / "skills").exists()
@@ -258,7 +258,7 @@ class TestInstallSkills:
         project = tmp_path / "project"
 
         with pytest.raises(ValueError, match="escapes"):
-            install_skills(project, source=source)
+            install_skills(project, source_dir=source)
 
         assert not (project / ".claude" / "skills").exists()
         assert not (project / ".agents" / "skills").exists()

@@ -86,11 +86,11 @@ async def run_staged_transaction(
         staged = DeferredWrites() if deferred is not None else None
         return await work(transaction, staged)
 
-    result = await graph_store.run_in_transaction(attempt)
+    committed_result = await graph_store.run_in_transaction(attempt)
     if deferred is not None and staged is not None:
         deferred.entries.extend(staged.entries)
         deferred.vector_targets.extend(staged.vector_targets)
-    return result
+    return committed_result
 
 
 async def replay_deferred(
@@ -128,7 +128,7 @@ async def replay_deferred(
     """
     step = 0
 
-    async def finished() -> None:
+    async def finish_step() -> None:
         nonlocal step
         step += 1
         if job_id is not None:
@@ -150,7 +150,7 @@ async def replay_deferred(
             ):
                 rows = await txn.execute_write(query, _without_require_all(parameters))
                 _require_written(rows)
-            await finished()
+            await finish_step()
             continue
         records = parameters["records"]
         require_all = bool(parameters.get("require_all", True))
@@ -172,7 +172,7 @@ async def replay_deferred(
                     raise GraphStoreWriteConflictError(
                         "a deferred write lost its target row"
                     )
-            await finished()
+            await finish_step()
 
 
 def _without_require_all(parameters: Mapping[str, Any]) -> dict[str, Any]:

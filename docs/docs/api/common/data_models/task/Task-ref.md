@@ -15,8 +15,8 @@ A named unit of work inside one project.
 - [**project_id**](#agrag-common-data_models-task-Task-project_id) (<code>str</code>) – The project that owns the task.
 - [**name**](#agrag-common-data_models-task-Task-name) (<code>str</code>) – Task name, unique within the project.
 - [**goal**](#agrag-common-data_models-task-Task-goal) (<code>str</code>) – The goal given when the task was created.
-- [**status**](#agrag-common-data_models-task-Task-status) (<code>[TaskStatus](TaskStatus.md)</code>) – Lifecycle state.
-- [**event_seq**](#agrag-common-data_models-task-Task-event_seq) (<code>int</code>) – The sequence number of the last event appended, or 0.
+- [**state**](#agrag-common-data_models-task-Task-state) (<code>[TaskState](TaskState.md)</code>) – Lifecycle state.
+- [**event_sequence**](#agrag-common-data_models-task-Task-event_sequence) (<code>int</code>) – The sequence number of the last event appended, or 0.
 - [**author**](#agrag-common-data_models-task-Task-author) (<code>str</code>) – The agent that created the task.
 - [**created_at**](#agrag-common-data_models-task-Task-created_at) (<code>datetime</code>) – When the task was created.
 
@@ -32,10 +32,10 @@ author: str
 created_at: datetime
 ```
 
-## `event_seq` \{#agrag-common-data_models-task-Task-event_seq}
+## `event_sequence` \{#agrag-common-data_models-task-Task-event_sequence}
 
 ```python
-event_seq: int
+event_sequence: int
 ```
 
 ## `goal` \{#agrag-common-data_models-task-Task-goal}
@@ -68,8 +68,8 @@ name: str
 project_id: str
 ```
 
-## `status` \{#agrag-common-data_models-task-Task-status}
+## `state` \{#agrag-common-data_models-task-Task-state}
 
 ```python
-status: TaskStatus
+state: TaskState
 ```

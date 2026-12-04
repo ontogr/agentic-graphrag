@@ -81,8 +81,10 @@ class TestVectorStoreContract:
                     )
                 )
                 return [
-                    None if info is None else (info.dimensions, info.distance)
-                    for info in await asyncio.gather(
+                    None
+                    if collection_details is None
+                    else (collection_details.dimensions, collection_details.distance)
+                    for collection_details in await asyncio.gather(
                         *(
                             store.collection_info(VectorKind.ENTITY, exact_count=False)
                             for store in stores
@@ -106,9 +108,10 @@ class TestVectorStoreContract:
         try:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 futures = [executor.submit(run) for _ in range(2)]
-                infos = [future.result(timeout=60) for future in futures]
+                run_results = [future.result(timeout=60) for future in futures]
             assert all(
-                info == [(2, Distance.COSINE), (2, Distance.COSINE)] for info in infos
+                run_result == [(2, Distance.COSINE), (2, Distance.COSINE)]
+                for run_result in run_results
             )
         finally:
             asyncio.run(cleanup())
@@ -118,9 +121,13 @@ class TestVectorStoreContract:
         await vector_store.ensure_collection(
             VectorKind.ENTITY, dimensions=2, distance=Distance.COSINE
         )
-        info = await vector_store.collection_info(VectorKind.ENTITY)
-        assert info is not None
-        assert (info.dimensions, info.distance, info.count) == (2, Distance.COSINE, 0)
+        collection_details = await vector_store.collection_info(VectorKind.ENTITY)
+        assert collection_details is not None
+        assert (
+            collection_details.dimensions,
+            collection_details.distance,
+            collection_details.count,
+        ) == (2, Distance.COSINE, 0)
         shape = await vector_store.collection_info(VectorKind.ENTITY, exact_count=False)
         assert shape is not None
         assert (shape.dimensions, shape.distance) == (2, Distance.COSINE)
@@ -175,7 +182,7 @@ class TestVectorStoreContract:
         assert [hit.score for hit in hits] == pytest.approx(expected, abs=0.0005)
         assert [hit.id for hit in hits] == [UUID(int=index) for index in range(1, 5)]
 
-    async def test_hybrid_endpoints_match_dense_and_lexical_order(
+    async def test_hybrid_alpha_extremes_match_dense_and_lexical_order(
         self, vector_store
     ) -> None:
         """Alpha endpoints preserve dense and lexical ranking order exactly."""
@@ -298,9 +305,9 @@ class TestVectorStoreContract:
         assert await vector_store.list_ids(VectorKind.CHUNK, after=first.id) == [
             second.id
         ]
-        info = await vector_store.collection_info(VectorKind.CHUNK)
-        assert info is not None
-        assert info.count == 2
+        collection_details = await vector_store.collection_info(VectorKind.CHUNK)
+        assert collection_details is not None
+        assert collection_details.count == 2
         dense_hits = await vector_store.search(VectorKind.CHUNK, [0.0, 1.0], limit=2)
         assert [hit.id for hit in dense_hits] == [second.id, first.id]
         await vector_store.delete(VectorKind.CHUNK, [UUID(int=99)])

@@ -17,7 +17,7 @@ def _chunk(**fields: object) -> Chunk:
     fields.setdefault("content_hash", hashlib.sha256(b"hello").hexdigest())
     return Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         text="hello",
         provenance=TextProvenance(char_start=0, char_end=5),
         **fields,  # type: ignore[arg-type]
@@ -33,7 +33,7 @@ class TestChunkContentHash:
             Chunk.model_validate(
                 {
                     "id": uuid4(),
-                    "document_id": uuid4(),
+                    "document_node_id": uuid4(),
                     "text": "hello",
                     "provenance": TextProvenance(char_start=0, char_end=5),
                 }
@@ -99,7 +99,7 @@ class TestContextualText:
     ) -> Chunk:
         return Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             text=text,
             content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=len(text)),

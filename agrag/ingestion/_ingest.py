@@ -12,7 +12,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import partial as bind
+from functools import partial
 from typing import TypeVar
 from uuid import UUID
 
@@ -226,12 +226,12 @@ async def _no_pending_write(job_id: UUID) -> None:
 
 
 def _with_cleanup_failures(
-    result: AddResult, failures: list[StageFailure]
+    add_result: AddResult, failures: list[StageFailure]
 ) -> AddResult:
     """Record post-commit rebuild failures in the storage stats.
 
     Args:
-        result: The pending-write result of one document job.
+        add_result: The pending-write result of one document job.
         failures: Failures the cleanup phase recorded under a non-RAISE policy.
 
     Returns:
@@ -239,16 +239,17 @@ def _with_cleanup_failures(
         same result when there are none.
     """
     if not failures:
-        return result
-    capped = cap_failures([*result.storage.failures, *failures])
-    storage = result.storage.model_copy(
+        return add_result
+    capped = cap_failures([*add_result.storage.failures, *failures])
+    storage = add_result.storage.model_copy(
         update={
             "failures": capped.items,
-            "failures_total": result.storage.failures_total + len(failures),
-            "failures_truncated": result.storage.failures_truncated or capped.truncated,
+            "failures_total": add_result.storage.failures_total + len(failures),
+            "failures_truncated": add_result.storage.failures_truncated
+            or capped.truncated,
         }
     )
-    return result.model_copy(update={"storage": storage})
+    return add_result.model_copy(update={"storage": storage})
 
 
 def _without_extraction_stamps(
@@ -302,13 +303,13 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
         if key not in ordered_keys:
             ordered_keys.append(key)
     if not ordered_keys and chunks:
-        first_link = chunks[0].document_id
-        ordered_keys = [str(first_link)]
+        first_document_id = chunks[0].document_node_id
+        ordered_keys = [str(first_document_id)]
     key_by_node_id = {
         Document.node_id_for(document_key=key): key for key in ordered_keys
     }
 
-    def _or_first(found: str | None, *, kind: str) -> str:
+    def _key_or_first_slice(found: str | None, *, kind: str) -> str:
         if found is None:
             logger.warning(
                 "%s maps to no listed document; joining the first slice.", kind
@@ -319,7 +320,9 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
     chunks_by_key: dict[str, list[Chunk]] = {key: [] for key in ordered_keys}
     for chunk in chunks:
         chunks_by_key.setdefault(
-            _or_first(key_by_node_id.get(chunk.document_id), kind=f"Chunk {chunk.id}"),
+            _key_or_first_slice(
+                key_by_node_id.get(chunk.document_node_id), kind=f"Chunk {chunk.id}"
+            ),
             [],
         ).append(chunk)
     chunk_ids_by_key = {
@@ -335,7 +338,7 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
     }
     slice_position: list[tuple[str, int]] = []
     for entity in entities:
-        entity_key = _or_first(
+        entity_key = _key_or_first_slice(
             key_by_chunk_id.get(entity.chunk_id),
             kind=f"Mention of chunk {entity.chunk_id}",
         )
@@ -365,7 +368,7 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
         key: [] for key in ordered_keys
     }
     for candidate in candidates:
-        owner_key = _or_first(
+        owner_key = _key_or_first_slice(
             key_by_chunk_id.get(candidate.chunk_id),
             kind=f"Candidate of chunk {candidate.chunk_id}",
         )
@@ -377,15 +380,17 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
         except ValueError:
             failure_key = None
         failures_by_key.setdefault(
-            _or_first(failure_key, kind=f"Failure {failure.item_id}"), []
+            _key_or_first_slice(failure_key, kind=f"Failure {failure.item_id}"), []
         ).append(failure)
     dropped_by_key: dict[str, list[DroppedCount]] = {key: [] for key in ordered_keys}
-    for item in dropped:
-        owner_key = _or_first(
-            key_by_chunk_id.get(item.chunk_id) if item.chunk_id is not None else None,
-            kind=f"Dropped {item.kind} {item.label}",
+    for dropped_count in dropped:
+        owner_key = _key_or_first_slice(
+            key_by_chunk_id.get(dropped_count.chunk_id)
+            if dropped_count.chunk_id is not None
+            else None,
+            kind=f"Dropped {dropped_count.kind} {dropped_count.label}",
         )
-        dropped_by_key.setdefault(owner_key, []).append(item)
+        dropped_by_key.setdefault(owner_key, []).append(dropped_count)
     documents_by_key: dict[str, list[Document]] = {key: [] for key in ordered_keys}
     for document in documents:
         documents_by_key[document.resolved_document_key].append(document)
@@ -443,11 +448,13 @@ def _merge_add_results(
     """
 
     def _combine(
-        item_lists: list[list[StageFailure]], totals: list[int], truncs: list[bool]
+        item_lists: list[list[StageFailure]],
+        totals: list[int],
+        truncated_flags: list[bool],
     ) -> tuple[list[StageFailure], int, bool]:
         combined = [failure for items in item_lists for failure in items]
         capped = cap_failures(combined)
-        return capped.items, sum(totals), any(truncs) or capped.truncated
+        return capped.items, sum(totals), any(truncated_flags) or capped.truncated
 
     if not results:
         return AddResult(
@@ -590,8 +597,8 @@ async def document_entity_candidates(
 
 
 async def _commit_batch(  # noqa: PLR0913
-    flat_batch: list[Chunk],
-    batch: list[Document],
+    batch_chunks: list[Chunk],
+    batch_documents: list[Document],
     extracted: ExtractionBatch,
     *,
     graph_store: GraphStore,
@@ -617,9 +624,9 @@ async def _commit_batch(  # noqa: PLR0913
     """Write one extracted walk batch as one Cutover Job per document.
 
     Args:
-        flat_batch: The chunks of the walk batch.
-        batch: The stamped documents of the walk batch.
-        extracted: The extraction output for ``flat_batch``. Its relation
+        batch_chunks: The chunks of the walk batch.
+        batch_documents: The stamped documents of the walk batch.
+        extracted: The extraction output for ``batch_chunks``. Its relation
             indices are positions within its own entity list.
         graph_store: The store that receives the graph writes.
         embedder: The embedder for chunk and entity vectors.
@@ -676,7 +683,7 @@ async def _commit_batch(  # noqa: PLR0913
         deferred = DeferredWrites()
         created_entity_ids: list[UUID] = []
 
-        async def _pending(job_id: UUID) -> AddResult:
+        async def _pending_write(job_id: UUID) -> AddResult:
             ingested = await ingest_chunks(
                 slice_chunks,
                 slice_documents,
@@ -715,7 +722,7 @@ async def _commit_batch(  # noqa: PLR0913
             affected_entity_ids=[],
             graph_store=graph_store,
             settings=cutover_settings,
-            pending_write=_pending,
+            pending_write=_pending_write,
             cleanup=cleanup,
             components=components,
             deferred=deferred,
@@ -741,16 +748,16 @@ async def _commit_batch(  # noqa: PLR0913
     partials: list[AddResult] = []
     for (
         document_key,
-        doc_chunks,
-        doc_documents,
-        doc_entities,
-        doc_relations,
-        doc_candidates,
-        doc_failures,
-        doc_dropped,
+        document_chunks,
+        document_documents,
+        document_entities,
+        document_relations,
+        document_candidates,
+        document_failures,
+        document_dropped,
     ) in _group_by_document(
-        flat_batch,
-        batch,
+        batch_chunks,
+        batch_documents,
         extracted.entities,
         extracted.relations,
         extracted.candidates,
@@ -758,25 +765,25 @@ async def _commit_batch(  # noqa: PLR0913
         extracted.dropped,
     ):
         written_chunks, written_documents = (
-            _without_extraction_stamps(doc_chunks, doc_documents)
-            if doc_failures
-            else (doc_chunks, doc_documents)
+            _without_extraction_stamps(document_chunks, document_documents)
+            if document_failures
+            else (document_chunks, document_documents)
         )
         try:
-            partial, cleanup_failures, _ = await _retry_on_alias_conflict(
+            partial_result, cleanup_failures, _ = await _retry_on_alias_conflict(
                 graph_store,
-                bind(
+                partial(
                     _add_one,
                     document_key,
-                    doc_documents[0],
+                    document_documents[0],
                     (
                         written_chunks,
                         written_documents,
-                        doc_entities,
-                        doc_relations,
-                        doc_candidates,
-                        doc_failures,
-                        doc_dropped,
+                        document_entities,
+                        document_relations,
+                        document_candidates,
+                        document_failures,
+                        document_dropped,
                     ),
                 ),
                 document_key=document_key,
@@ -790,7 +797,7 @@ async def _commit_batch(  # noqa: PLR0913
                 AddResult(storage=StorageStats(failures=[failure], failures_total=1))
             )
             continue
-        partials.append(_with_cleanup_failures(partial, cleanup_failures))
+        partials.append(_with_cleanup_failures(partial_result, cleanup_failures))
     return partials
 
 
@@ -842,11 +849,11 @@ class SaveContext:
     on_progress: Callable[[AddResult], None] | None
 
 
-def _is_unsaved(result: AddResult) -> bool:
+def _is_unsaved(unit_result: AddResult) -> bool:
     """Return whether a unit's result reports its chunk as left unwritten."""
     return any(
         failure.error_type == GraphStoreAliasConflictError.__name__
-        for failure in result.storage.failures
+        for failure in unit_result.storage.failures
     )
 
 
@@ -904,10 +911,10 @@ def _chunk_slice(
             if candidate.chunk_id == chunk_id
         ],
         dropped=[
-            item
-            for item in extracted.dropped
-            if item.chunk_id == chunk_id
-            or (carries_unassigned and item.chunk_id not in batch_chunk_ids)
+            dropped_count
+            for dropped_count in extracted.dropped
+            if dropped_count.chunk_id == chunk_id
+            or (carries_unassigned and dropped_count.chunk_id not in batch_chunk_ids)
         ],
         llm_work={
             key: work for key, work in extracted.llm_work.items() if key == chunk_id
@@ -957,7 +964,7 @@ async def publish_units(
                 document,
                 [],
                 extracted,
-                first=True,
+                first_unit=True,
                 previous_content_hash=previous_content_hash,
                 placements=placements,
                 context=context,
@@ -978,13 +985,13 @@ async def publish_units(
         await write_unit(context.graph_store, key, attempted)
         chunk = chunks_by_id[attempted.chunk_id]
         try:
-            result = await _publish_unit(
+            unit_result = await _publish_unit(
                 document,
                 [chunk],
                 _chunk_slice(
                     extracted, attempted.chunk_id, batch_chunk_ids=batch_chunk_ids
                 ),
-                first=attempted.position == 0,
+                first_unit=attempted.position == 0,
                 previous_content_hash=previous_content_hash,
                 placements=placements,
                 context=context,
@@ -1000,8 +1007,8 @@ async def publish_units(
                 replace(attempted, error=str(exc)),
             )
             raise
-        results.append(result)
-        if _is_unsaved(result):
+        results.append(unit_result)
+        if _is_unsaved(unit_result):
             await write_unit(
                 context.graph_store,
                 key,
@@ -1038,7 +1045,7 @@ async def _publish_unit(
     chunks: list[Chunk],
     extracted: ExtractionBatch,
     *,
-    first: bool,
+    first_unit: bool,
     previous_content_hash: str | None,
     placements: Mapping[UUID, ChunkPlacement],
     context: SaveContext,
@@ -1054,7 +1061,7 @@ async def _publish_unit(
     document_key = document.resolved_document_key
     # Later units expect the content hash the first unit stored, so the
     # alias-conflict retry sees the document as unchanged.
-    expected_hash = previous_content_hash if first else document.content_hash
+    expected_hash = previous_content_hash if first_unit else document.content_hash
     partials = await _commit_batch(
         unit_chunks,
         [document],
@@ -1074,7 +1081,7 @@ async def _publish_unit(
         write_candidates=context.write_candidates,
         cleanup=context.cleanup,
         previous_hashes={document_key: expected_hash},
-        first_unit=first,
+        first_unit=first_unit,
         vector_store=context.vector_store,
         vector_sync=context.vector_sync,
         llm_enabled=context.llm_enabled,
@@ -1194,7 +1201,7 @@ async def stage_update_extraction(
 
 
 async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
-    source: SourcesType | None,
+    sources: SourcesType | None,
     *,
     text: str | None,
     documents: Sequence[Document] | None,
@@ -1225,15 +1232,16 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
 ) -> AddResult:
     """Add content to the graph. ``Graph.add`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.add"):
-        opts = read_options or ReadOptions()
-        given = sum(x is not None for x in (source, text, documents))
-        if given != 1:
+        resolved_read_options = read_options or ReadOptions()
+        provided_count = sum(x is not None for x in (sources, text, documents))
+        if provided_count != 1:
             raise ValueError(
-                f"Provide exactly one of 'source', 'text', or 'documents'; got {given}."
+                "Provide exactly one of 'sources', 'text', or 'documents'; "
+                f"got {provided_count}."
             )
-        if loader is not None and source is None:
+        if loader is not None and sources is None:
             raise ValueError(
-                "A loader override requires 'source'; it has no effect on "
+                "A loader override requires 'sources'; it has no effect on "
                 "'text' or 'documents'."
             )
 
@@ -1245,7 +1253,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
         routed_chunking: list[ChunkingStats] = []
         unchanged_documents = 0
 
-        def _call_chunking() -> ChunkingStats:
+        def _chunking_summary() -> ChunkingStats:
             return _sum_chunking(
                 [ChunkingStats.from_documents(documents_seen, chunks), *routed_chunking]
             )
@@ -1287,7 +1295,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
 
         # For on_progress partial result helper
         def _build_partial_add_result() -> AddResult:
-            ingest = IngestStats(
+            ingestion_stats = IngestStats(
                 documents=final_stats.documents,
                 sources=final_stats.sources,
                 skipped=final_stats.skipped,
@@ -1297,17 +1305,17 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             )
             return _merge_add_results(
                 partials,
-                ingestion=ingest,
-                chunking=_call_chunking(),
+                ingestion=ingestion_stats,
+                chunking=_chunking_summary(),
                 escalation=EscalationReport.merge(escalation_reports),
             )
 
         async for loaded_batch, stats in iter_document_batches(
-            source=source,
+            sources=sources,
             text=text,
             documents=documents,
             registry=registry,
-            opts=opts,
+            read_options=resolved_read_options,
             error_policy=error_policy,
             loader=loader,
             tracer=tracer,
@@ -1336,7 +1344,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 updated = await update_document(
                     document_key,
                     text=None,
-                    source=None,
+                    sources=None,
                     document=document,
                     loader=None,
                     error_policy=error_policy,
@@ -1368,18 +1376,18 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     routed_chunking.append(updated.add_result.chunking)
                     escalation_reports.append(updated.add_result.escalation)
             # Stamp before chunking: the schema fingerprint is part of the version id.
-            batch = [run.stamp(document) for document in new_documents]
+            stamped_documents = [run.stamp(document) for document in new_documents]
             chunk_batch = await asyncio.to_thread(
-                chunk_documents, batch, chunker=chunker, tracer=tracer
+                chunk_documents, stamped_documents, chunker=chunker, tracer=tracer
             )
-            documents_seen.extend(batch)
+            documents_seen.extend(stamped_documents)
             # Each new document is saved as a run, one chunk at a time. Every
             # chunk is its own Cutover Job, so the chunks saved before an
             # interruption stay in the graph.
-            flat_new = [chunk for chunked in chunk_batch for chunk in chunked.chunks]
-            chunks.extend(flat_new)
+            new_chunks = [chunk for chunked in chunk_batch for chunk in chunked.chunks]
+            chunks.extend(new_chunks)
             extracted_new = await extract_chunks(
-                flat_new,
+                new_chunks,
                 start_index=0,
                 extractor=extractor,
                 schema=schema,
@@ -1389,7 +1397,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 tracer=tracer,
             )
             escalation_reports.append(extracted_new.report)
-            for document, chunked in zip(batch, chunk_batch, strict=True):
+            for document, chunked in zip(stamped_documents, chunk_batch, strict=True):
                 saved = await create_run(
                     graph_store,
                     document=document,
@@ -1402,7 +1410,7 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                         chunked=chunked,
                         extracted=extracted_new,
                         batch_chunk_ids=[
-                            chunk.id for chunk in flat_new if chunk.id is not None
+                            chunk.id for chunk in new_chunks if chunk.id is not None
                         ],
                         previous_content_hash=previous_hashes.get(
                             document.resolved_document_key
@@ -1424,18 +1432,18 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             quarantined=final_stats.quarantined,
             quarantined_items=list(final_stats.quarantined_items),
         )
-        result = _merge_add_results(
+        add_result = _merge_add_results(
             partials,
             ingestion=ingestion,
-            chunking=_call_chunking(),
+            chunking=_chunking_summary(),
             escalation=EscalationReport.merge(escalation_reports),
         )
 
         if on_progress is not None:
             with contextlib.suppress(Exception):
-                on_progress(result)
+                on_progress(add_result)
 
-        return result
+        return add_result
 
 
 async def _discard_run(graph_store: GraphStore, document_key: str) -> None:
@@ -1473,7 +1481,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
     document_key: str,
     *,
     text: str | None,
-    source: SourcesType | None,
+    sources: SourcesType | None,
     document: Document | None,
     loader: Loader | None,
     error_policy: ErrorPolicy,
@@ -1501,13 +1509,14 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
 ) -> UpdateResult:
     """Replace one document version. ``Graph.update`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.update"):
-        given = sum(x is not None for x in (text, source, document))
-        if given != 1:
+        provided_count = sum(x is not None for x in (text, sources, document))
+        if provided_count != 1:
             raise ValueError(
-                f"Provide exactly one of 'text', 'source', or 'document'; got {given}."
+                "Provide exactly one of 'text', 'sources', or 'document'; "
+                f"got {provided_count}."
             )
 
-        opts = read_options or ReadOptions()
+        resolved_read_options = read_options or ReadOptions()
         if document is not None:
             if document.resolved_document_key != document_key:
                 raise ValueError(
@@ -1515,14 +1524,16 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     f"match the update key {document_key!r}."
                 )
         elif text is not None:
-            normalized, normalization = normalize_inline_text(text, opts)
+            normalized, normalization = normalize_inline_text(
+                text, resolved_read_options
+            )
             document = build_prose_document(
                 source=SourceRef(uri=document_key, extension=".txt"),
                 text=normalized,
                 encoding="utf-8",
                 source_format=SourceFormat.TXT,
                 loader_name="inline",
-                opts=opts,
+                read_options=resolved_read_options,
                 title="inline",
                 sections=text_sections(normalized),
             ).model_copy(
@@ -1531,9 +1542,9 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         else:
             documents_from_source: list[Document] = []
             async for batch, _stats in iter_document_batches(
-                source=source,
+                sources=sources,
                 registry=registry,
-                opts=opts,
+                read_options=resolved_read_options,
                 error_policy=error_policy,
                 loader=loader,
                 tracer=tracer,
@@ -1609,7 +1620,9 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         chunked = await asyncio.to_thread(
             chunk_documents, [document], chunker=chunker, tracer=tracer
         )
-        chunks = [chunk for cd in chunked for chunk in cd.chunks]
+        chunks = [
+            chunk for chunked_document in chunked for chunk in chunked_document.chunks
+        ]
         placements = _placements_of(chunked)
         client_results: dict[UUID, ExtractionResult] = {}
         client_work: dict[UUID, ChunkLlmWork] = {}
@@ -1758,8 +1771,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 chunk.id for chunk in chunks if chunk.id is not None
             ]
 
-            async def _pending(job_id: UUID) -> AddResult:
-                batch = await ingest_chunks(
+            async def _pending_write(job_id: UUID) -> AddResult:
+                ingested = await ingest_chunks(
                     chunks,
                     [document],
                     entities,
@@ -1787,8 +1800,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     vector_sync=vector_sync,
                     llm_enabled=llm_enabled,
                 )
-                keep_node_ids.extend(batch.structure_node_ids)
-                return batch.add_result
+                keep_node_ids.extend(ingested.structure_node_ids)
+                return ingested.add_result
 
             return await run_cutover_job(
                 verb="update",
@@ -1796,7 +1809,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 affected_entity_ids=candidates,
                 graph_store=graph_store,
                 settings=cutover_settings,
-                pending_write=_pending,
+                pending_write=_pending_write,
                 cleanup=cleanup,
                 components=components,
                 deferred=deferred,
@@ -1945,12 +1958,12 @@ async def purge_document(  # noqa: PLR0913
             **document_params,
             "limit": _PURGE_RECORD_LIMIT + 1,
         }
-        content = await graph_store.execute_read(
+        content_ids = await graph_store.execute_read(
             document_content_ids_query(), bounded_params
         )
-        if not content:
+        if not content_ids:
             return UpdateResult(document_key=document_key, no_op=True)
-        if len(content) > _PURGE_RECORD_LIMIT:
+        if len(content_ids) > _PURGE_RECORD_LIMIT:
             raise ValueError(
                 f"Cannot purge document {document_key!r}: it exceeds the "
                 f"safe limit of {_PURGE_RECORD_LIMIT} content records."
@@ -1963,10 +1976,10 @@ async def purge_document(  # noqa: PLR0913
                 f"Cannot purge document {document_key!r}: it exceeds the "
                 f"safe limit of {_PURGE_RECORD_LIMIT} cited relations."
             )
-        candidates = await graph_store.execute_read(
+        pending_candidates = await graph_store.execute_read(
             document_pending_candidate_ids_query(), bounded_params
         )
-        if len(candidates) > _PURGE_RECORD_LIMIT:
+        if len(pending_candidates) > _PURGE_RECORD_LIMIT:
             raise ValueError(
                 f"Cannot purge document {document_key!r}: it exceeds the "
                 f"safe limit of {_PURGE_RECORD_LIMIT} pending candidates."

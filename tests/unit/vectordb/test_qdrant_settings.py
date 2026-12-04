@@ -48,7 +48,7 @@ class TestQdrantSettings:
             ("http://qdrant.example.com", False, True, False),
         ],
     )
-    def test_connection_security(
+    def test_connection_validity_follows_credential_and_tls_policy(
         self, url: str, credential: bool, require_tls: bool, valid: bool
     ) -> None:
         """Connection validation covers credential and explicit TLS policies."""

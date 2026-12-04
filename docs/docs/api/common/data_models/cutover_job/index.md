@@ -9,9 +9,9 @@ Names and lifecycle states of the Cutover Job node.
 
 **Classes:**
 
-- [**CutoverJobStatus**](CutoverJobStatus.md) – Lifecycle phase of a Cutover Job.
+- [**CutoverJobState**](CutoverJobState.md) – Lifecycle phase of a Cutover Job.
 
 **Attributes:**
 
 - [**CUTOVER_JOB_LABEL**](CUTOVER_JOB_LABEL.md) –
-- [**CUTOVER_JOB_STATUS_INDEX**](CUTOVER_JOB_STATUS_INDEX.md) –
+- [**CUTOVER_JOB_STATE_INDEX**](CUTOVER_JOB_STATE_INDEX.md) –

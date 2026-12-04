@@ -256,7 +256,7 @@ async def _snapshot(
         {"labels": labels},
     )
     chunks = await store.execute_read(
-        "MATCH (c:Chunk) WHERE c.document_id IN $ids RETURN count(c) AS total",
+        "MATCH (c:Chunk) WHERE c.document_node_id IN $ids RETURN count(c) AS total",
         {"ids": document_ids},
     )
     return {"nodes": nodes, "relations": relations, "chunks": chunks}
@@ -274,7 +274,7 @@ async def _cleanup(
         {"labels": labels},
     )
     await store.execute_write(
-        "MATCH (c:Chunk) WHERE c.document_id IN $ids DETACH DELETE c",
+        "MATCH (c:Chunk) WHERE c.document_node_id IN $ids DETACH DELETE c",
         {"ids": document_ids},
     )
     await store.execute_write(
@@ -386,14 +386,16 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     env = seeded
     suffix = env["suffix"]
     labels = env["labels"]
-    full = await _core_tools(env, [env["main_key"], env["other_key"]], "full-scope")
-    main = await _core_tools(env, [env["main_key"]], "main-scope")
+    full_scope_tools = await _core_tools(
+        env, [env["main_key"], env["other_key"]], "full-scope"
+    )
+    main_scope_tools = await _core_tools(env, [env["main_key"]], "main-scope")
 
     alice = EvidenceSearchResult.model_validate_json(
-        await _tool(main, "search_evidence").ainvoke({"query": "Alice"})
+        await _tool(main_scope_tools, "search_evidence").ainvoke({"query": "Alice"})
     )
     fetched = FetchResult.model_validate_json(
-        await _tool(main, "fetch_evidence").ainvoke(
+        await _tool(main_scope_tools, "fetch_evidence").ainvoke(
             {"evidence_ids": [alice.hits[0].evidence_id]}
         )
     ).outcomes[0]
@@ -401,11 +403,11 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     assert "Alice founded Acme" in (fetched.text or "")
 
     zed_in_full = EvidenceSearchResult.model_validate_json(
-        await _tool(full, "search_evidence").ainvoke({"query": "Zed"})
+        await _tool(full_scope_tools, "search_evidence").ainvoke({"query": "Zed"})
     )
     zed_hit = next(hit for hit in zed_in_full.hits if "Zed" in hit.snippet)
     zed_from_main = FetchResult.model_validate_json(
-        await _tool(main, "fetch_evidence").ainvoke(
+        await _tool(main_scope_tools, "fetch_evidence").ainvoke(
             {"evidence_ids": [zed_hit.evidence_id]}
         )
     ).outcomes[0]
@@ -413,19 +415,19 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     assert zed_from_main.text is None
 
     orgs = EntityResult.model_validate_json(
-        await _tool(full, "entity_search").ainvoke(
+        await _tool(full_scope_tools, "entity_search").ainvoke(
             {"query": "Acme", "labels": [labels["org"]]}
         )
     )
     assert sorted(_names(orgs, suffix)) == ["Acme", "Globex", "Zeta"]
     scoped = EntityResult.model_validate_json(
-        await _tool(main, "entity_search").ainvoke(
+        await _tool(main_scope_tools, "entity_search").ainvoke(
             {"query": "Zed", "labels": list(labels.values())}
         )
     )
     assert not {"Zed", "Zeta"} & set(_names(scoped, suffix))
     scoped_alice = EntityResult.model_validate_json(
-        await _tool(main, "entity_search").ainvoke(
+        await _tool(main_scope_tools, "entity_search").ainvoke(
             {"query": "Alice", "labels": list(labels.values())}
         )
     )
@@ -434,14 +436,14 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     alice_entity = next(
         hit
         for hit in EntityResult.model_validate_json(
-            await _tool(full, "entity_search").ainvoke(
+            await _tool(full_scope_tools, "entity_search").ainvoke(
                 {"query": "Alice", "labels": [labels["person"]]}
             )
         ).hits
         if hit.name == "Alice"
     )
     explored = ExplorationResult.model_validate_json(
-        await _tool(full, "explore_relationships").ainvoke(
+        await _tool(full_scope_tools, "explore_relationships").ainvoke(
             {"entity_id": alice_entity.entity_id, "depth": 2}
         )
     )
@@ -449,7 +451,7 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     assert {"Acme", "Bob", "Globex"} <= reached
     assert not {"Zed", "Zeta"} & reached
 
-    limited = await _core_tools(env, [env["main_key"]], "budget", max_tool_calls=2)
+    budget_tools = await _core_tools(env, [env["main_key"]], "budget", max_tool_calls=2)
     budget_history = ConversationHistory(
         env["store"], project_id=env["project_id"], agent_id="e2e"
     )
@@ -466,7 +468,7 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
         request = SimpleNamespace(tool_call=call)
 
         async def invoke_tool(_request: Any) -> Any:
-            return await _tool(limited, "search_evidence").ainvoke(call["args"])
+            return await _tool(budget_tools, "search_evidence").ainvoke(call["args"])
 
         return await budget_middleware.awrap_tool_call(request, invoke_tool)
 

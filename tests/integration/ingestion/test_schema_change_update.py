@@ -201,7 +201,7 @@ class _Env:
         """Return the document key for a short name."""
         return f"schema_change://{self.run}/{name}"
 
-    def text(self, body: str) -> str:
+    def tagged_text(self, body: str) -> str:
         """Tag a body with the run id so its chunks are recognizable."""
         return f"{body} Reference {self.run}."
 
@@ -241,7 +241,7 @@ def _people(env: _Env) -> dict[str, tuple[str, str]]:
     return {"ada": (env.person, "Ada"), "bob": (env.person, "Bob")}
 
 
-def _full(env: _Env) -> dict[str, tuple[str, str]]:
+def _with_place(env: _Env) -> dict[str, tuple[str, str]]:
     """Return the keyword mentions that yield the two people and the place."""
     return {**_people(env), "paris": (env.place, "Paris")}
 
@@ -276,7 +276,7 @@ async def _relations(store: GraphStore, rel_type: str) -> list[dict[str, Any]]:
     )
 
 
-async def _open(
+async def _open_run_graph(
     env: _Env,
     schema: GraphSchema,
     extractor: _KeywordExtractor,
@@ -443,7 +443,9 @@ class TestSchemaChangeUpdate:
         """Opening a graph stores the exact schema the caller supplied."""
         schema = _schema(env)
 
-        await _open(env, schema, _KeywordExtractor(_full(env)), _RecordingEmbedder())
+        await _open_run_graph(
+            env, schema, _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
+        )
 
         assert await read_stored_schema(env.store) == schema
 
@@ -469,12 +471,12 @@ class TestSchemaChangeUpdate:
 
     async def test_removing_a_type_is_refused_without_replace(self, env: _Env) -> None:
         """A second open that removes a type raises with the removed name."""
-        await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
 
         with pytest.raises(SchemaChangeError) as caught:
-            await _open(
+            await _open_run_graph(
                 env,
                 _schema(env, with_place=False),
                 _KeywordExtractor(_people(env)),
@@ -486,10 +488,10 @@ class TestSchemaChangeUpdate:
 
     async def test_replace_schema_accepts_the_removal(self, env: _Env) -> None:
         """With replace_schema the removal is stored and the label is unknown."""
-        await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
-        await _open(
+        await _open_run_graph(
             env,
             _schema(env, with_place=False),
             _KeywordExtractor(_people(env)),
@@ -531,17 +533,17 @@ class TestSchemaChangeUpdate:
                 relations=[],
             )
 
-        await _open(
+        await _open_run_graph(
             env,
             with_status(["active", "retired"], "A person."),
-            _KeywordExtractor(_full(env)),
+            _KeywordExtractor(_with_place(env)),
             _RecordingEmbedder(),
         )
 
-        await _open(
+        await _open_run_graph(
             env,
             with_status(None, "A human being."),
-            _KeywordExtractor(_full(env)),
+            _KeywordExtractor(_with_place(env)),
             _RecordingEmbedder(),
         )
 
@@ -563,7 +565,7 @@ class TestSchemaChangeUpdate:
         person = EntityType(
             label=env.person, description="A person.", parents=[env.mentors]
         )
-        graph = await _open(
+        graph = await _open_run_graph(
             env,
             GraphSchema(
                 name="schema_change",
@@ -575,12 +577,12 @@ class TestSchemaChangeUpdate:
                 ],
                 relations=[],
             ),
-            _KeywordExtractor(_full(env)),
+            _KeywordExtractor(_with_place(env)),
             _RecordingEmbedder(),
         )
-        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
+        await graph.add(documents=[_document(env.key("doc"), env.tagged_text(_BODY))])
 
-        await _open(
+        await _open_run_graph(
             env,
             GraphSchema(
                 name="schema_change",
@@ -596,7 +598,7 @@ class TestSchemaChangeUpdate:
                 ],
                 relations=[],
             ),
-            _KeywordExtractor(_full(env)),
+            _KeywordExtractor(_with_place(env)),
             _RecordingEmbedder(),
         )
 
@@ -621,26 +623,26 @@ class TestSchemaChangeUpdate:
         self, env: _Env, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An add that started before a replacement writes no document."""
-        graph = await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        graph = await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
-        commit = _cutover._commit_pending_writes
+        real_commit = _cutover._commit_pending_writes
         held = asyncio.Event()
         released = asyncio.Event()
 
         async def hold_commit(**kwargs: Any) -> int:
             held.set()
             await asyncio.wait_for(released.wait(), timeout=120)
-            return await commit(**kwargs)
+            return await real_commit(**kwargs)
 
         monkeypatch.setattr(_cutover, "_commit_pending_writes", hold_commit)
         key = env.key("held")
         add = asyncio.create_task(
-            graph.add(documents=[_document(key, env.text(_BODY))])
+            graph.add(documents=[_document(key, env.tagged_text(_BODY))])
         )
         try:
             await asyncio.wait_for(held.wait(), timeout=120)
-            await _open(
+            await _open_run_graph(
                 env,
                 _schema(env, with_place=False),
                 _KeywordExtractor(_people(env)),
@@ -662,10 +664,10 @@ class TestSchemaChangeUpdate:
         self, env: _Env
     ) -> None:
         """A handle opened before a replacement cannot write under the old schema."""
-        stale = await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        stale = await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
-        await _open(
+        await _open_run_graph(
             env,
             _schema(env, with_place=False),
             _KeywordExtractor(_people(env)),
@@ -676,7 +678,9 @@ class TestSchemaChangeUpdate:
         with pytest.raises(StaleSchemaError, match="Reopen the graph"):
             await stale.add(text=f"Ada met Bob in Paris. ref {env.run}")
 
-    async def test_removed_type_shows_retained_ancestor(self, env: _Env) -> None:
+    async def test_nearest_retained_ancestor_wins_ties_by_declaration_order(
+        self, env: _Env
+    ) -> None:
         """Equally near retained ancestors are ordered by schema declaration."""
         nested = GraphSchema(
             name="schema_change",
@@ -692,10 +696,10 @@ class TestSchemaChangeUpdate:
             ],
             relations=[],
         )
-        graph = await _open(
-            env, nested, _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        graph = await _open_run_graph(
+            env, nested, _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
-        await graph.add(documents=[_document(env.key("doc"), env.text(_BODY))])
+        await graph.add(documents=[_document(env.key("doc"), env.tagged_text(_BODY))])
 
         reduced = GraphSchema(
             name="schema_change",
@@ -706,7 +710,7 @@ class TestSchemaChangeUpdate:
             ],
             relations=[],
         )
-        await _open(
+        await _open_run_graph(
             env,
             reduced,
             _KeywordExtractor(_people(env)),
@@ -731,16 +735,16 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """A changed schema structure replaces the chunks and drops old entities."""
         key = env.key("doc")
-        text = env.text(_BODY)
-        first = await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        text = env.tagged_text(_BODY)
+        first = await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
         await first.add(documents=[_document(key, text)])
         old_chunk_ids = _chunk_ids(await _open_chunks(env.store, key))
 
         second_schema = _schema(env, with_place=False)
         second_embedder = _RecordingEmbedder()
-        second = await _open(
+        second = await _open_run_graph(
             env,
             second_schema,
             _KeywordExtractor(_people(env)),
@@ -782,11 +786,11 @@ class TestSchemaChangeUpdate:
     async def test_description_change_re_extracts_in_place(self, env: _Env) -> None:
         """A changed description keeps the chunks and re-runs extraction only."""
         key = env.key("doc")
-        text = env.text(_BODY)
-        first = await _open(
+        text = env.tagged_text(_BODY)
+        first = await _open_run_graph(
             env,
             _schema(env, with_relations=True),
-            _KeywordExtractor(_full(env), [_knows(env), _mentors(env)]),
+            _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
             _RecordingEmbedder(),
         )
         await first.add(documents=[_document(key, text)])
@@ -794,7 +798,7 @@ class TestSchemaChangeUpdate:
         before = await _document_row(env.store, key)
 
         second_embedder = _RecordingEmbedder()
-        second = await _open(
+        second = await _open_run_graph(
             env,
             _schema(env, person_description="A human being.", with_relations=True),
             _KeywordExtractor(_people(env), [_knows(env)]),
@@ -842,12 +846,12 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """A changed extraction setting keeps the chunks, like a description."""
         key = env.key("doc")
-        text = env.text(_BODY)
+        text = env.tagged_text(_BODY)
         schema = _schema(env, with_relations=True)
-        first = await _open(
+        first = await _open_run_graph(
             env,
             schema,
-            _KeywordExtractor(_full(env), [_knows(env), _mentors(env)]),
+            _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
             _RecordingEmbedder(),
             extraction_settings=ExtractionSettings(mode="gliner", entity_threshold=0.5),
         )
@@ -858,10 +862,10 @@ class TestSchemaChangeUpdate:
         second_embedder = _RecordingEmbedder()
         without_paris = {
             keyword: mention
-            for keyword, mention in _full(env).items()
+            for keyword, mention in _with_place(env).items()
             if keyword != "paris"
         }
-        second = await _open(
+        second = await _open_run_graph(
             env,
             schema,
             _KeywordExtractor(without_paris, [_knows(env)]),
@@ -906,9 +910,9 @@ class TestSchemaChangeUpdate:
     async def test_settings_change_reapplies_applied_result(self, env: _Env) -> None:
         """A changed client threshold re-extracts in place and keeps applied work."""
         key = env.key("client_reapply")
-        text = env.text(_BODY)
+        text = env.tagged_text(_BODY)
         schema = _schema(env)
-        first = await _open(
+        first = await _open_run_graph(
             env,
             schema,
             _KeywordExtractor(_people(env), confidence=0.5),
@@ -932,7 +936,7 @@ class TestSchemaChangeUpdate:
         assert outcome.accepted == 1
         assert await _entity_names(env.store, env.person) == ["Ada", "Bob"]
 
-        second = await _open(
+        second = await _open_run_graph(
             env,
             schema,
             _KeywordExtractor(_people(env), confidence=0.85),
@@ -953,12 +957,12 @@ class TestSchemaChangeUpdate:
         """A relation another document evidences survives an in-place update."""
         key = env.key("doc")
         other_key = env.key("other")
-        text = env.text(_BODY)
-        other_text = env.text("Ada and Bob met again.")
-        first = await _open(
+        text = env.tagged_text(_BODY)
+        other_text = env.tagged_text("Ada and Bob met again.")
+        first = await _open_run_graph(
             env,
             _schema(env, with_relations=True),
-            _KeywordExtractor(_full(env), [_knows(env), _mentors(env)]),
+            _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
             _RecordingEmbedder(),
         )
         await first.add(
@@ -967,7 +971,7 @@ class TestSchemaChangeUpdate:
         own_chunk_ids = _chunk_ids(await _open_chunks(env.store, key))
         other_chunk_ids = _chunk_ids(await _open_chunks(env.store, other_key))
 
-        second = await _open(
+        second = await _open_run_graph(
             env,
             _schema(env, person_description="A human being.", with_relations=True),
             _KeywordExtractor(_people(env), [_knows(env)]),
@@ -1003,10 +1007,12 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """Updating a deleted document with its old text makes it searchable again."""
         key = env.key("doc")
-        text = env.text(_BODY)
+        text = env.tagged_text(_BODY)
         schema = _schema(env)
         embedder = _RecordingEmbedder()
-        graph = await _open(env, schema, _KeywordExtractor(_full(env)), embedder)
+        graph = await _open_run_graph(
+            env, schema, _KeywordExtractor(_with_place(env)), embedder
+        )
         await graph.add(documents=[_document(key, text)])
 
         deleted = await graph.delete_document(key)
@@ -1038,10 +1044,12 @@ class TestSchemaChangeUpdate:
     async def test_failed_update_keeps_committed_version(self, env: _Env) -> None:
         """A failed update keeps the old version, and a retry applies the change."""
         key = env.key("doc")
-        first_text = env.text(_BODY)
-        second_text = env.text("Bob met Ada. Explode.")
-        extractor = _KeywordExtractor(_full(env))
-        graph = await _open(env, _schema(env), extractor, _RecordingEmbedder())
+        first_text = env.tagged_text(_BODY)
+        second_text = env.tagged_text("Bob met Ada. Explode.")
+        extractor = _KeywordExtractor(_with_place(env))
+        graph = await _open_run_graph(
+            env, _schema(env), extractor, _RecordingEmbedder()
+        )
         await graph.add(documents=[_document(key, first_text)])
         before = await _document_row(env.store, key)
         before_chunk_ids = _chunk_ids(await _open_chunks(env.store, key))
@@ -1079,11 +1087,11 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """A chunk whose refresh fails keeps its evidence and is extracted again."""
         key = env.key("doc")
-        text = env.text(_BODY)
-        first = await _open(
+        text = env.tagged_text(_BODY)
+        first = await _open_run_graph(
             env,
             _schema(env, with_relations=True),
-            _KeywordExtractor(_full(env), [_knows(env), _mentors(env)]),
+            _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
             _RecordingEmbedder(),
         )
         await first.add(documents=[_document(key, text)])
@@ -1096,9 +1104,11 @@ class TestSchemaChangeUpdate:
         changed_schema = _schema(
             env, person_description="A human being.", with_relations=True
         )
-        failing = _KeywordExtractor(_full(env), [_knows(env), _mentors(env)])
+        failing = _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)])
         failing.fail_marker = env.run
-        failed_graph = await _open(env, changed_schema, failing, _RecordingEmbedder())
+        failed_graph = await _open_run_graph(
+            env, changed_schema, failing, _RecordingEmbedder()
+        )
         failed = await failed_graph.update(
             key, text=text, error_policy=ErrorPolicy.SKIP
         )
@@ -1113,7 +1123,9 @@ class TestSchemaChangeUpdate:
         assert {row["extraction_fingerprint"] for row in failed_stamps} == {stamp}
 
         healthy = _KeywordExtractor(_people(env), [_knows(env)])
-        retry_graph = await _open(env, changed_schema, healthy, _RecordingEmbedder())
+        retry_graph = await _open_run_graph(
+            env, changed_schema, healthy, _RecordingEmbedder()
+        )
         retried = await retry_graph.update(
             key, text=text, error_policy=ErrorPolicy.SKIP
         )
@@ -1145,16 +1157,18 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """A new version whose extraction failed is not treated as current."""
         key = env.key("doc")
-        first_text = env.text(_BODY)
-        second_text = env.text("Bob met Ada.")
-        graph = await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        first_text = env.tagged_text(_BODY)
+        second_text = env.tagged_text("Bob met Ada.")
+        graph = await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
         await graph.add(documents=[_document(key, first_text)])
 
-        failing = _KeywordExtractor(_full(env))
+        failing = _KeywordExtractor(_with_place(env))
         failing.fail_marker = env.run
-        failing_graph = await _open(env, _schema(env), failing, _RecordingEmbedder())
+        failing_graph = await _open_run_graph(
+            env, _schema(env), failing, _RecordingEmbedder()
+        )
         failed = await failing_graph.update(
             key, text=second_text, error_policy=ErrorPolicy.SKIP
         )
@@ -1186,10 +1200,12 @@ class TestSchemaChangeUpdate:
     ) -> None:
         """A first add whose extraction failed is not treated as current."""
         key = env.key("doc")
-        text = env.text(_BODY)
-        failing = _KeywordExtractor(_full(env))
+        text = env.tagged_text(_BODY)
+        failing = _KeywordExtractor(_with_place(env))
         failing.fail_marker = env.run
-        failing_graph = await _open(env, _schema(env), failing, _RecordingEmbedder())
+        failing_graph = await _open_run_graph(
+            env, _schema(env), failing, _RecordingEmbedder()
+        )
         added = await failing_graph.add(
             documents=[_document(key, text)], error_policy=ErrorPolicy.SKIP
         )
@@ -1198,8 +1214,8 @@ class TestSchemaChangeUpdate:
         added_rows = await _open_chunks(env.store, key)
         assert {row["extraction_fingerprint"] for row in added_rows} == {None}
 
-        graph = await _open(
-            env, _schema(env), _KeywordExtractor(_full(env)), _RecordingEmbedder()
+        graph = await _open_run_graph(
+            env, _schema(env), _KeywordExtractor(_with_place(env)), _RecordingEmbedder()
         )
         retried = await graph.update(key, text=text)
 

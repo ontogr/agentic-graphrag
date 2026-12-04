@@ -213,12 +213,12 @@ class Chunker:
         """Return the number of tokens in a text, counted with ``tokenizer``."""
         return self._count(text)
 
-    def split(self, text: str, *, size: int | None = None) -> list[TextPiece]:
-        """Split a text into pieces of at most ``size`` tokens.
+    def split(self, text: str, *, token_budget: int | None = None) -> list[TextPiece]:
+        """Split a text into pieces of at most ``token_budget`` tokens.
 
         Args:
             text: The text to split.
-            size: The token budget for this split. None uses ``self.size``.
+            token_budget: The token budget for this split. None uses ``self.size``.
 
         Returns:
             The pieces in order. Each piece's text is a slice of the input text.
@@ -227,7 +227,7 @@ class Chunker:
             ChunkingError: A piece does not match its slice, or the pieces do not
                 join back into the text.
         """
-        budget = self.size if size is None else size
+        budget = self.size if token_budget is None else token_budget
         parts = [
             TextPiece(
                 text=part.text,
@@ -363,7 +363,7 @@ class _Run:
         if tokens <= size:
             parts = [TextPiece(text, 0, len(text), tokens)]
         else:
-            parts = self._chunker.split(text, size=size)
+            parts = self._chunker.split(text, token_budget=size)
         return [
             _Piece(
                 text=part.text,
@@ -555,7 +555,7 @@ class _Run:
         self._chunks.append(
             Chunk(
                 id=chunk_id(self._document_id, self._version, fingerprint, index),
-                document_id=self._document_id,
+                document_node_id=self._document_id,
                 content_hash=self._content_hash,
                 index=index,
                 text=text,

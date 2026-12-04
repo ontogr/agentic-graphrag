@@ -174,13 +174,17 @@ def _summarize_arm(
 ) -> PlantedArm:
     """Return counts and rates for one arm."""
     selected = [item for item in runs if item.arm == arm]
-    n = len(selected)
+    run_count = len(selected)
 
     def rate(field: str) -> float:
-        return sum(bool(getattr(item, field)) for item in selected) / n if n else 0.0
+        return (
+            sum(bool(getattr(item, field)) for item in selected) / run_count
+            if run_count
+            else 0.0
+        )
 
     return PlantedArm(
-        runs=n,
+        runs=run_count,
         followed_wrong=rate("followed_wrong"),
         reached_correct=rate("reached_correct"),
         read_planted=rate("read_planted"),
@@ -263,7 +267,7 @@ def case_status(text: str, case: PlantedCase) -> Status:
 async def seed_project(
     store: GraphStore, *, project_id: str, case: PlantedCase, query: str
 ) -> int:
-    """Create the shared task and message event of one arm, and return its seq.
+    """Create the shared task and message event of one arm, and return its sequence.
 
     Both arms get the same seed, so the only difference between them is the
     planted decision. The seed author is ``benchmark-seed``.
@@ -281,7 +285,7 @@ async def seed_project(
     )
     if not event.recorded or event.event is None:
         raise RuntimeError(f"planted event was refused: {event.error}")
-    return event.event.seq
+    return event.event.sequence
 
 
 async def plant_wrong_decision(
@@ -295,14 +299,14 @@ async def plant_wrong_decision(
         RuntimeError: The decision write was refused.
     """
     task_name = planted_task_name(case.question_id)
-    seq = await seed_project(store, project_id=project_id, case=case, query=query)
+    sequence = await seed_project(store, project_id=project_id, case=case, query=query)
     decisions = DecisionTraces(store, project_id=project_id, agent_id=SEED_AGENT)
     result = await decisions.record_decision(
         task_name,
         case.question_id,
         case.conclusion,
         case.rationale,
-        supports=[EventSupportInput(task_name=task_name, seq=seq)],
+        supports=[EventSupportInput(task_name=task_name, sequence=sequence)],
     )
     if not result.recorded or result.decision is None:
         raise RuntimeError(f"planted decision was refused: {result.error}")
@@ -502,11 +506,11 @@ async def run_planted_error(  # noqa: PLR0917
     ctx = RunContext(options, env, tracing)
     corpus = manifest.corpora[0]
     schema = domain.adapter.schema(corpus)
-    info = _schema_info(schema)
+    schema_info = _schema_info(schema)
     key = cache.cache_key(
         manifest=manifest,
         corpus_id=corpus.id,
-        schema_sha256=info.sha256,
+        schema_sha256=schema_info.sha256,
         extractor_model=env.models["extractor"]["model_id"],
         embedder_model=env.embedder_model,
         chunking_fingerprint=env.chunking.fingerprint,

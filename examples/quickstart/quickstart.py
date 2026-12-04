@@ -42,7 +42,7 @@ FIXED_EXTRACTION: dict[str, object] = {
 }
 
 
-class StubEmbedder(Embedder):
+class ConstantVectorEmbedder(Embedder):
     """Give every text the same vector."""
 
     model = "quickstart-stub"
@@ -58,7 +58,7 @@ class StubEmbedder(Embedder):
 
 async def main() -> None:
     """Add the note, apply its fixed extraction, and print the matching passages."""
-    embedder = StubEmbedder()
+    embedder = ConstantVectorEmbedder()
     with tempfile.TemporaryDirectory() as folder:
         store = RelateGraphStore(settings=RelateSettings(graph_dir=Path(folder)))
         graph = await Graph.open(

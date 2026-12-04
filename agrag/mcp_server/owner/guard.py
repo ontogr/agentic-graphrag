@@ -8,11 +8,11 @@ from typing import Any
 
 import anyio
 
-from agrag.mcp_server.sessions import MCP_SESSION_HEADER, SESSION_HEADER
+from agrag.mcp_server.sessions import MCP_SESSION_HEADER, OWNER_SESSION_HEADER
 
 
-_SESSION_HEADER = MCP_SESSION_HEADER.encode("ascii")
-_DECLARATION_HEADER = SESSION_HEADER.encode("ascii")
+_MCP_SESSION_HEADER = MCP_SESSION_HEADER.encode("ascii")
+_DECLARATION_HEADER = OWNER_SESSION_HEADER.encode("ascii")
 _SESSION_TIMEOUT_SECONDS = 60.0
 
 Scope = MutableMapping[str, Any]
@@ -114,7 +114,7 @@ class OwnerGuard:
             await _respond(send, 400, b"the session declaration is missing")
             return
 
-        await self._serve_mcp(scope, receive, send, headers.get(_SESSION_HEADER))
+        await self._serve_mcp(scope, receive, send, headers.get(_MCP_SESSION_HEADER))
 
     async def _serve_mcp(
         self, scope: Scope, receive: Receive, send: Send, session_id: bytes | None
@@ -139,7 +139,7 @@ class OwnerGuard:
         async def watched_send(message: MutableMapping[str, Any]) -> None:
             if message["type"] == "http.response.start" and scope["method"] == "POST":
                 for name, value in message.get("headers", []):
-                    if name.lower() == _SESSION_HEADER:
+                    if name.lower() == _MCP_SESSION_HEADER:
                         async with self._lock:
                             self._sessions[value.decode("ascii")] = time.monotonic()
             await send(message)

@@ -34,7 +34,7 @@ class TestAgentLLMSettings:
         """from_openai_compatible_env reads env vars."""
         os.environ["AGENT_LLM_BASE_URL"] = "http://localhost:8080"
         os.environ["AGENT_LLM_API_KEY"] = "test-key"
-        os.environ["AGENT_LLM_MODEL_ID"] = "gpt-4o"
+        os.environ["AGENT_LLM_MODEL_NAME"] = "gpt-4o"
         try:
             settings = AgentLLMSettings.from_openai_compatible_env()
             assert len(settings.clients) == 1
@@ -44,13 +44,13 @@ class TestAgentLLMSettings:
         finally:
             del os.environ["AGENT_LLM_BASE_URL"]
             del os.environ["AGENT_LLM_API_KEY"]
-            del os.environ["AGENT_LLM_MODEL_ID"]
+            del os.environ["AGENT_LLM_MODEL_NAME"]
 
     def test_falls_back_to_shared_llm_env(self) -> None:
         """Shared LLM_* vars configure the agent when AGENT_LLM_* is unset."""
         os.environ["LLM_BASE_URL"] = "http://localhost:9000/v1"
         os.environ["LLM_API_KEY"] = "shared-key"
-        os.environ["LLM_MODEL_ID"] = "shared-model"
+        os.environ["LLM_MODEL_NAME"] = "shared-model"
         try:
             settings = AgentLLMSettings.from_openai_compatible_env()
             assert settings.clients[0].base_url == "http://localhost:9000/v1"
@@ -60,7 +60,7 @@ class TestAgentLLMSettings:
         finally:
             del os.environ["LLM_BASE_URL"]
             del os.environ["LLM_API_KEY"]
-            del os.environ["LLM_MODEL_ID"]
+            del os.environ["LLM_MODEL_NAME"]
 
     @staticmethod
     def test_reads_dotenv_from_the_working_directory(
@@ -70,16 +70,16 @@ class TestAgentLLMSettings:
         for name in (
             "AGENT_LLM_BASE_URL",
             "AGENT_LLM_API_KEY",
-            "AGENT_LLM_MODEL_ID",
+            "AGENT_LLM_MODEL_NAME",
             "LLM_BASE_URL",
             "LLM_API_KEY",
-            "LLM_MODEL_ID",
+            "LLM_MODEL_NAME",
         ):
             monkeypatch.setenv(name, "placeholder")
             monkeypatch.delenv(name)
         (tmp_path / ".env").write_text(
             "AGENT_LLM_BASE_URL=http://localhost:4000/v1\n"
-            "AGENT_LLM_MODEL_ID=from-dotenv\n"
+            "AGENT_LLM_MODEL_NAME=from-dotenv\n"
         )
         monkeypatch.chdir(tmp_path)
 

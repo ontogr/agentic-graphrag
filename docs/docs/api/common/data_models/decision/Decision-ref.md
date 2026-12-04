@@ -22,7 +22,7 @@ One recorded decision of a task.
 - [**assumptions**](#agrag-common-data_models-decision-Decision-assumptions) (<code>list\[str\]</code>) – Assumptions the decision relies on.
 - [**open_questions**](#agrag-common-data_models-decision-Decision-open_questions) (<code>list\[str\]</code>) – Questions left open.
 - [**author**](#agrag-common-data_models-decision-Decision-author) (<code>str</code>) – The agent that recorded the decision.
-- [**status**](#agrag-common-data_models-decision-Decision-status) (<code>[DecisionStatus](DecisionStatus.md)</code>) – Lifecycle state.
+- [**state**](#agrag-common-data_models-decision-Decision-state) (<code>[DecisionState](DecisionState.md)</code>) – Lifecycle state.
 - [**review_state**](#agrag-common-data_models-decision-Decision-review_state) (<code>[ReviewState](ReviewState.md)</code>) – Whether the supports still hold.
 - [**review_reason**](#agrag-common-data_models-decision-Decision-review_reason) (<code>[ReviewReason](ReviewReason.md) | None</code>) – Why the decision needs review, or None.
 - [**rejection_reason**](#agrag-common-data_models-decision-Decision-rejection_reason) (<code>str | None</code>) – The reason given when the decision was rejected.
@@ -121,10 +121,10 @@ review_state: ReviewState
 revision: int
 ```
 
-## `status` \{#agrag-common-data_models-decision-Decision-status}
+## `state` \{#agrag-common-data_models-decision-Decision-state}
 
 ```python
-status: DecisionStatus
+state: DecisionState
 ```
 
 ## `supports` \{#agrag-common-data_models-decision-Decision-supports}

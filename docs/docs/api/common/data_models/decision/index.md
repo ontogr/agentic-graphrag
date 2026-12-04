@@ -17,7 +17,8 @@ Models for decision records: choices, their evidence supports and reads.
 - [**DecisionPage**](DecisionPage.md) – A capped list of decisions with the total that matched.
 - [**DecisionPageLookup**](DecisionPageLookup.md) – The result of listing a task's decisions by name.
 - [**DecisionReviewList**](DecisionReviewList.md) – A bounded project-scoped page of decisions requiring review.
-- [**DecisionStatus**](DecisionStatus.md) – Lifecycle state of a decision. Only active decisions are reused.
+- [**DecisionSearchResult**](DecisionSearchResult.md) – The precedent hits of one decision search.
+- [**DecisionState**](DecisionState.md) – Lifecycle state of a decision. Only active decisions are reused.
 - [**DecisionSupport**](DecisionSupport.md) – A stored dependency on another decision.
 - [**DecisionSupportInput**](DecisionSupportInput.md) – An active decision that this decision depends on.
 - [**DocumentSupport**](DocumentSupport.md) – A stored document support, with the passage it names.
@@ -38,7 +39,6 @@ Models for decision records: choices, their evidence supports and reads.
 - [**DEPENDS_ON**](DEPENDS_ON.md) –
 - [**HAS_SUPPORT**](HAS_SUPPORT.md) –
 - [**MADE**](MADE.md) –
-- [**PRECEDENT_MARKER**](PRECEDENT_MARKER.md) –
 - [**SUPERSEDES**](SUPERSEDES.md) –
 - [**SUPPORT_LABEL**](SUPPORT_LABEL.md) –
 - [**Support**](Support.md) –

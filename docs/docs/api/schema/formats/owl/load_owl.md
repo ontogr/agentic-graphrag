@@ -6,7 +6,7 @@ sidebar_label: load_owl
 # `agrag.schema.formats.owl.load_owl` \{#agrag-schema-formats-owl-load_owl}
 
 ```python
-load_owl(source:str | Path, *, name:str | None = None, version:str | None = None) -> ImportResult
+load_owl(owl_source:str | Path, *, name:str | None = None, version:str | None = None) -> ImportResult
 ```
 
 Load the supported OWL/RDFS subset from a local UTF-8 Turtle file.

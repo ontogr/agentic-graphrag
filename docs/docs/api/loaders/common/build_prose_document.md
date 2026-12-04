@@ -6,7 +6,7 @@ sidebar_label: build_prose_document
 # `agrag.loaders.common.build_prose_document` \{#agrag-loaders-common-build_prose_document}
 
 ```python
-build_prose_document(*, source:SourceRef, text:str, encoding:str, source_format:SourceFormat, loader_name:str, opts:ReadOptions, title:str, sections:list[DocumentSection] | None = None, source_hash:str | None = None, loader_version:str | None = None) -> Document
+build_prose_document(*, source:SourceRef, text:str, encoding:str, source_format:SourceFormat, loader_name:str, read_options:ReadOptions, title:str, sections:list[DocumentSection] | None = None, source_hash:str | None = None, loader_version:str | None = None) -> Document
 ```
 
 Build a prose-family Document from final text.
@@ -21,7 +21,7 @@ text (the extracted main content for HTML, the raw decoded text otherwise).
 - **encoding** (<code>str</code>) – The encoding used to decode the source.
 - **source_format** (<code>[SourceFormat](../../common/data_models/document/SourceFormat.md)</code>) – The format the loader used.
 - **loader_name** (<code>str</code>) – The name to record for the loader.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options, used for the `store_text` flag.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options, used for the `store_text` flag.
 - **title** (<code>str</code>) – The document title.
 - **sections** (<code>list\[[DocumentSection](../../common/data_models/document/DocumentSection.md)\] | None</code>) – The sections of the document. Dropped when the read options do
   not store text, because their units point into the text.

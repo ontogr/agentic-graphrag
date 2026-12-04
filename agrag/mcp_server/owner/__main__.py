@@ -1,4 +1,4 @@
-"""Run the graph owner for the project graph named by ``AGRAG_GRAPH_DIR``."""
+"""Run the graph owner for the project graph named by ``RELATE_GRAPH_DIR``."""
 
 from functools import partial
 

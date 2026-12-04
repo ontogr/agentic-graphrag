@@ -30,10 +30,10 @@ class _JudgeEnvVariables(BaseSettings):
         default=None, validation_alias="EVAL_JUDGE_API_KEY"
     )
     llm_api_key: SecretStr | None = Field(default=None, validation_alias="LLM_API_KEY")
-    eval_judge_model_id: str | None = Field(
-        default=None, validation_alias="EVAL_JUDGE_MODEL_ID"
+    eval_judge_model_name: str | None = Field(
+        default=None, validation_alias="EVAL_JUDGE_MODEL_NAME"
     )
-    llm_model_id: str | None = Field(default=None, validation_alias="LLM_MODEL_ID")
+    llm_model_name: str | None = Field(default=None, validation_alias="LLM_MODEL_NAME")
 
     @property
     def base_url(self) -> str | None:
@@ -46,9 +46,9 @@ class _JudgeEnvVariables(BaseSettings):
         return self.eval_judge_api_key or self.llm_api_key
 
     @property
-    def model_id(self) -> str | None:
-        """Return the judge model id, falling back to the shared LLM one."""
-        return self.eval_judge_model_id or self.llm_model_id
+    def model_name(self) -> str | None:
+        """Return the judge model name, falling back to the shared LLM one."""
+        return self.eval_judge_model_name or self.llm_model_name
 
 
 class EvalJudgeSettings(BaseSettings):
@@ -87,7 +87,7 @@ class EvalJudgeSettings(BaseSettings):
         """Build settings from OpenAI-compatible env vars.
 
         Resolves ``EVAL_JUDGE_BASE_URL``, ``EVAL_JUDGE_API_KEY`` and
-        ``EVAL_JUDGE_MODEL_ID`` through
+        ``EVAL_JUDGE_MODEL_NAME`` through
         pydantic-settings. Each falls back to the shared ``LLM_*`` variable
         when unset or empty, so the judge is the agent's own model unless
         ``EVAL_JUDGE_*`` is set. That model grades its own answers, which
@@ -100,15 +100,15 @@ class EvalJudgeSettings(BaseSettings):
             ValueError: No model id resolves from either set of variables.
         """
         variables = _JudgeEnvVariables()
-        if not variables.model_id:
+        if not variables.model_name:
             raise ValueError(
-                "No judge model id: set EVAL_JUDGE_MODEL_ID or LLM_MODEL_ID."
+                "No judge model name: set EVAL_JUDGE_MODEL_NAME or LLM_MODEL_NAME."
             )
         return cls(
             client=LLMClientConfig(
                 name="eval-judge",
                 provider="openai-generic",
-                model=variables.model_id,
+                model=variables.model_name,
                 api_key=variables.api_key or "",
                 base_url=variables.base_url or "",
             )

@@ -6,7 +6,7 @@ sidebar_label: retrieval_span
 # `agrag.retrieval.tracing.retrieval_span` \{#agrag-retrieval-tracing-retrieval_span}
 
 ```python
-retrieval_span(tracer:Tracer | None, name:str, *, query:str, filters:SearchFilters | None, attributes:dict[str, Any] | None = None) -> Iterator[Span]
+retrieval_span(tracer:Tracer | None, name:str, *, query:str, filters:SearchFilters | None, attributes:dict[str, Any] | None = None) -> Generator[Span]
 ```
 
 Open a `RETRIEVER` span that records the query and the scope.
@@ -25,4 +25,4 @@ before it exits.
 
 **Yields:**
 
-- <code>Span</code> – The open span, for `record_results` and any later attributes.
+- <code>Generator\[Span\]</code> – The open span, for `record_results` and any later attributes.

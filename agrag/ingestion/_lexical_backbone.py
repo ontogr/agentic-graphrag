@@ -12,7 +12,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 from agrag.common.data_models.structure import HAS_PART
-from agrag.ingestion.merge import has_part_id, next_chunk_id
+from agrag.ingestion.merge import next_chunk_id, part_edge_id
 
 
 def distinct_documents(documents: list[Document]) -> list[Document]:
@@ -26,13 +26,13 @@ def distinct_documents(documents: list[Document]) -> list[Document]:
         One entry per distinct stable document key.
     """
     seen: set[str] = set()
-    result: list[Document] = []
+    unique_documents: list[Document] = []
     for document in documents:
         if document.resolved_document_key in seen:
             continue
         seen.add(document.resolved_document_key)
-        result.append(document)
-    return result
+        unique_documents.append(document)
+    return unique_documents
 
 
 def build_document_record(document: Document) -> NodeRecord:
@@ -46,7 +46,7 @@ def build_has_part_records(
     now = datetime.now(UTC).isoformat()
     return [
         RelationRecord(
-            id=has_part_id(document_node_id, node_id, version_id),
+            id=part_edge_id(document_node_id, node_id, version_id),
             type=HAS_PART,
             start_id=document_node_id,
             end_id=node_id,
@@ -63,7 +63,7 @@ def build_has_part_records(
 def build_next_chunk_records(chunks: list[Chunk]) -> list[RelationRecord]:
     by_document: dict[UUID, list[Chunk]] = {}
     for chunk in chunks:
-        by_document.setdefault(chunk.document_id, []).append(chunk)
+        by_document.setdefault(chunk.document_node_id, []).append(chunk)
 
     records: list[RelationRecord] = []
     for document_chunks in by_document.values():

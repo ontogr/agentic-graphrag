@@ -58,7 +58,7 @@ def _chunk_result(score: float = 0.5) -> SearchResult:
     return SearchResult(
         item=Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             index=0,
             text="a passage of source text",
             content_hash=hashlib.sha256(

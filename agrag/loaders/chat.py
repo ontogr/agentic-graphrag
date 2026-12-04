@@ -22,9 +22,9 @@ from agrag.loaders.types import ReadOptions, SourceRef
 _TURN_SEPARATOR = "\n\n"
 
 
-def _normalize_field(text: str, opts: ReadOptions) -> str:
+def _normalize_field(text: str, read_options: ReadOptions) -> str:
     """Apply the configured text normalization to one parsed message field."""
-    normalization = opts.normalization
+    normalization = read_options.normalization
     if normalization.bom == "strip":
         text = text.removeprefix("\ufeff")
     if normalization.newline == "lf":
@@ -81,7 +81,7 @@ class ChatLoader(ProseLoader):
         self,
         source: SourceRef,
         stream: BinaryIO,
-        opts: ReadOptions,
+        read_options: ReadOptions,
         *,
         start_at: int = 0,
     ) -> Iterator[Document]:
@@ -90,7 +90,7 @@ class ChatLoader(ProseLoader):
         Args:
             source: The source to read.
             stream: The open binary stream for the source.
-            opts: The read options.
+            read_options: The read options.
             start_at: Ignored by prose loaders.
 
         Yields:
@@ -101,8 +101,8 @@ class ChatLoader(ProseLoader):
                 string ``role`` and a string ``content``, an ``id`` repeats an
                 earlier one, or the source is not valid JSON of the expected shape.
         """
-        raw = read_within_limit(stream, source, opts)
-        decoded = decode_text(raw, opts)
+        raw = read_within_limit(stream, source, read_options)
+        decoded = decode_text(raw, read_options)
         messages = _messages(decoded.text, source)
         if not messages:
             return
@@ -112,8 +112,8 @@ class ChatLoader(ProseLoader):
         position = 0
         for index, message in enumerate(messages):
             role, content, turn_id = self._fields(message, index, source)
-            role = _normalize_field(role, opts)
-            content = _normalize_field(content, opts)
+            role = _normalize_field(role, read_options)
+            content = _normalize_field(content, read_options)
             if not role:
                 raise MalformedRecordError(
                     f"Message {index} of {source.uri} needs a non-empty string role"
@@ -144,7 +144,7 @@ class ChatLoader(ProseLoader):
                 SourceFormat.JSON if source.extension == ".json" else SourceFormat.JSONL
             ),
             loader_name="chat",
-            opts=opts,
+            read_options=read_options,
             title=source_title(source),
             sections=sections,
             source_hash=raw_source_hash(raw),

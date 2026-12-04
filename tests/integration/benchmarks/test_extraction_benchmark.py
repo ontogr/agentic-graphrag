@@ -52,7 +52,7 @@ def _entity(start: int, end: int) -> ExtractedEntity:
     )
 
 
-class _FakeExtractor(Extractor):
+class _FirstItemGoldExtractor(Extractor):
     """Return the first item's gold entities and nothing for later items."""
 
     def __init__(self, first: ExtractionGold) -> None:
@@ -106,7 +106,7 @@ class TestExtractionBenchmark:
 
         _, path = await run_extraction(
             "kpi_edgar",
-            _FakeExtractor(first),
+            _FirstItemGoldExtractor(first),
             extractor_model,
             [first, second],
             SCHEMA,
@@ -147,8 +147,13 @@ class TestExtractionBenchmark:
             "results_dir": tmp_path / "results",
             "reports_dir": tmp_path / "reports",
         }
-        original, _ = await run_extraction(
-            "kpi_edgar", _FakeExtractor(item), labels, [item], SCHEMA, **options
+        original_record, _ = await run_extraction(
+            "kpi_edgar",
+            _FirstItemGoldExtractor(item),
+            labels,
+            [item],
+            SCHEMA,
+            **options,
         )
         changed_schema = SCHEMA.model_copy(
             update={
@@ -157,17 +162,17 @@ class TestExtractionBenchmark:
                 ]
             }
         )
-        changed, _ = await run_extraction(
+        changed_record, _ = await run_extraction(
             "kpi_edgar",
-            _FakeExtractor(item),
+            _FirstItemGoldExtractor(item),
             labels,
             [item],
             changed_schema,
             **options,
         )
 
-        assert original.schema_sha256 != changed.schema_sha256
-        assert original.dataset_sha256 == changed.dataset_sha256
+        assert original_record.schema_sha256 != changed_record.schema_sha256
+        assert original_record.dataset_sha256 == changed_record.dataset_sha256
 
     async def test_reversed_endpoints_count_for_an_undirected_relation(
         self, tmp_path: Path
@@ -199,7 +204,7 @@ class TestExtractionBenchmark:
 
         record, _ = await run_extraction(
             "kpi_edgar",
-            _FakeExtractor(item.model_copy(update={"gold": reversed_gold})),
+            _FirstItemGoldExtractor(item.model_copy(update={"gold": reversed_gold})),
             {"model_id": "stub-model", "provider": "stub"},
             [item],
             SCHEMA,

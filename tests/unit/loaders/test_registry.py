@@ -17,7 +17,7 @@ class _StubLoader(Loader):
     extensions = frozenset({".stub"})
     family = DocumentFamily.PROSE
 
-    def load(self, source, stream, opts, *, start_at=0):  # type: ignore[no-untyped-def]
+    def load(self, source, stream, read_options, *, start_at=0):  # type: ignore[no-untyped-def]
         yield from ()
 
 
@@ -25,7 +25,7 @@ class _OtherStubLoader(Loader):
     extensions = frozenset({".stub"})
     family = DocumentFamily.PROSE
 
-    def load(self, source, stream, opts, *, start_at=0):  # type: ignore[no-untyped-def]
+    def load(self, source, stream, read_options, *, start_at=0):  # type: ignore[no-untyped-def]
         yield from ()
 
 
@@ -34,7 +34,7 @@ class _ExtraLoader(Loader):
     family = DocumentFamily.PROSE
     extra = "this_extra_does_not_exist"
 
-    def load(self, source, stream, opts, *, start_at=0):  # type: ignore[no-untyped-def]
+    def load(self, source, stream, read_options, *, start_at=0):  # type: ignore[no-untyped-def]
         yield from ()
 
 
@@ -44,7 +44,7 @@ class _DottedExtraLoader(Loader):
     extra = "dotted_extra"
     extra_module = "this_extra_parent_does_not_exist.module"
 
-    def load(self, source, stream, opts, *, start_at=0):  # type: ignore[no-untyped-def]
+    def load(self, source, stream, read_options, *, start_at=0):  # type: ignore[no-untyped-def]
         yield from ()
 
 
@@ -87,7 +87,7 @@ class TestLoaderRegistry:
             extensions = frozenset({".fresh", ".stub"})
             family = DocumentFamily.PROSE
 
-            def load(self, source, stream, opts, *, start_at=0):  # type: ignore[no-untyped-def]
+            def load(self, source, stream, read_options, *, start_at=0):  # type: ignore[no-untyped-def]
                 yield from ()
 
         with pytest.raises(ValueError):

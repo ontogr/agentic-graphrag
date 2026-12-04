@@ -44,8 +44,8 @@ from agrag.cypher.cutover_job_write import (
     commit_job_query,
     expire_dead_lease_query,
     finish_cleaning_query,
-    job_status_query,
-    record_parts_closed_query,
+    job_state_query,
+    record_docs_applied_query,
     record_refused_matches_query,
     release_abandoned_leases_query,
     renew_lease_query,
@@ -176,13 +176,15 @@ def _pid_is_dead(pid: int) -> bool:
         import _winapi  # noqa: PLC0415
 
         try:
-            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            process_handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
         except OSError as exc:
             return exc.winerror == 87  # ERROR_INVALID_PARAMETER
         try:
-            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0
+            return (
+                _winapi.WaitForSingleObject(process_handle, 0) == _winapi.WAIT_OBJECT_0
+            )
         finally:
-            _winapi.CloseHandle(handle)
+            _winapi.CloseHandle(process_handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -211,7 +213,7 @@ async def expire_dead_local_lease(
     """
     pid = row.get("lease_pid")
     if (
-        row.get("status") in ("done", "rolled_back")
+        row.get("state") in ("done", "rolled_back")
         or row.get("lease_expired")
         or row.get("lease_host") != socket.gethostname()
         or type(pid) is not int
@@ -284,7 +286,7 @@ async def _acquire_lease(
         rows[0]["lease_expired"] = True
     if (
         rows
-        and rows[0].get("status") in ("pending", "rolling_back")
+        and rows[0].get("state") in ("pending", "rolling_back")
         and rows[0].get("lease_expired")
     ):
         rollback_token = uuid4()
@@ -415,11 +417,12 @@ async def _rollback(
     Returns:
         Whether the job entered rollback and its graph rows were deleted.
     """
-    job_arg = str(job_id)
-    token_arg = str(token)
+    job_id_text = str(job_id)
+    lease_token_text = str(token)
     try:
         begun = await graph_store.execute_write(
-            begin_rollback_query(), {"job_id": job_arg, "lease_token": token_arg}
+            begin_rollback_query(),
+            {"job_id": job_id_text, "lease_token": lease_token_text},
         )
     except Exception:  # noqa: BLE001
         return False
@@ -433,13 +436,15 @@ async def _rollback(
         return False
 
 
-async def _read_job_row(graph_store: GraphStore, *, job_id: UUID) -> dict[str, Any]:
-    """Read one job's status row through the write-routed database path.
+async def _read_job_row_on_write_route(
+    graph_store: GraphStore, *, job_id: UUID
+) -> dict[str, Any]:
+    """Read one job's state row through the write-routed database path.
 
     The write path sees the effects of a failed attempt that a replica
     could still miss. Returns an empty dict when the job node is absent.
     """
-    rows = await graph_store.execute_write(job_status_query(), {"job_id": str(job_id)})
+    rows = await graph_store.execute_write(job_state_query(), {"job_id": str(job_id)})
     return rows[0] if rows else {}
 
 
@@ -449,9 +454,9 @@ def _applied_parts_closed(row: Mapping[str, Any], token: UUID) -> int | None:
     The commit is applied when recovery moved the job to cleaning or done, or
     when this token committed it. None means the commit is not applied.
     """
-    if row.get("status") in {"cleaning", "done"}:
+    if row.get("state") in {"cleaning", "done"}:
         return int(row.get("parts_closed") or 0)
-    if row.get("status") == "committed" and row.get("lease_token") == str(token):
+    if row.get("state") == "committed" and row.get("lease_token") == str(token):
         return int(row.get("parts_closed") or 0)
     return None
 
@@ -466,7 +471,7 @@ async def _commit_applied(
         or recovery has advanced it to cleaning or done. None when the job
         is absent, uncommitted, or still committed under another token.
     """
-    row = await _read_job_row(graph_store, job_id=job_id)
+    row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
     return _applied_parts_closed(row, token)
 
 
@@ -627,16 +632,20 @@ async def apply_plan_after_fold(
             },
         )
     if plan.in_place is not None:
-        items = [work.model_dump(mode="json") for work in plan.in_place.llm_work]
+        llm_work_items = [
+            work.model_dump(mode="json") for work in plan.in_place.llm_work
+        ]
         if plan.in_place.clear_missing_llm_work:
             present = {work.chunk_id for work in plan.in_place.llm_work}
-            items.extend(
+            llm_work_items.extend(
                 {"chunk_id": str(chunk_id)}
                 for chunk_id in plan.in_place.chunk_ids
                 if chunk_id not in present
             )
-        if items:
-            await txn.execute_write(set_chunk_llm_work_query(), {"items": items})
+        if llm_work_items:
+            await txn.execute_write(
+                set_chunk_llm_work_query(), {"items": llm_work_items}
+            )
     parts_closed = 0
     if plan.close_document_node_id is not None:
         parts_closed = await close_open_has_part_edges(
@@ -670,7 +679,7 @@ async def apply_plan_after_fold(
                 retire_document_version_query(),
                 {"document_node_id": str(change.document_node_id)},
             )
-    await txn.execute_write(record_parts_closed_query(), {"job_id": str(job_id)})
+    await txn.execute_write(record_docs_applied_query(), {"job_id": str(job_id)})
     return parts_closed
 
 
@@ -700,16 +709,16 @@ async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
         The ids of deferred match rewrites to skip, and the number of
         decisions the admission check refused.
     """
-    job_arg = str(job_id)
+    job_id_text = str(job_id)
     rows = await txn.execute_read(
-        fetch_pending_matches_query(), {"pending_job_id": job_arg}
+        fetch_pending_matches_query(), {"pending_job_id": job_id_text}
     )
     pending: dict[str, tuple[UUID, UUID]] = {}
     for row in rows:
         try:
             match_id = str(row["match_id"])
-            first = UUID(str(row["first_entity_id"]))
-            second = UUID(str(row["second_entity_id"]))
+            first = UUID(str(row["entity_a_id"]))
+            second = UUID(str(row["entity_b_id"]))
         except (KeyError, TypeError, ValueError):
             continue
         pending[match_id] = (first, second)
@@ -761,13 +770,13 @@ async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
     for entity_id in created_entity_ids:
         group_of.setdefault(entity_id, {entity_id})
 
-    for row in await fetch_active_component_members(txn, seed_ids, job_arg):
+    for row in await fetch_active_component_members(txn, seed_ids, job_id_text):
         entity = parse_entity_node(row.get("member"))
         if entity is not None:
             entity_by_id[entity.id] = entity
 
     blocked_partners = await fetch_blocked_partners(
-        txn, list(group_of), pending_job_id=job_arg
+        txn, list(group_of), pending_job_id=job_id_text
     )
     digit_tokens: dict[UUID, frozenset[str]] = {
         member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
@@ -806,7 +815,7 @@ async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
     if refused_pending_ids:
         await txn.execute_write(
             delete_pending_matches_query(),
-            {"match_ids": refused_pending_ids, "pending_job_id": job_arg},
+            {"match_ids": refused_pending_ids, "pending_job_id": job_id_text},
         )
         member_ids = list(
             dict.fromkeys(
@@ -818,7 +827,7 @@ async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
         )
         await txn.execute_write(
             delete_pending_refused_resolved_query(),
-            {"member_ids": member_ids, "pending_job_id": job_arg},
+            {"member_ids": member_ids, "pending_job_id": job_id_text},
         )
     return skip_ids, len(refused)
 
@@ -939,10 +948,10 @@ async def _commit_pending_writes(
     first failure. A write conflict retries only on a backend that rolls back
     a failed transaction.
     """
-    job_arg = str(job_id)
-    token_arg = str(token)
-    seed_args = [str(seed_id) for seed_id in component_seed_ids]
-    created_args = [str(entity_id) for entity_id in created_entity_ids]
+    job_id_text = str(job_id)
+    lease_token_text = str(token)
+    seed_id_strings = [str(seed_id) for seed_id in component_seed_ids]
+    created_id_strings = [str(entity_id) for entity_id in created_entity_ids]
     plan = CommitPlan(
         close_document_node_id=close_document_node_id,
         candidate_document_node_id=candidate_document_node_id,
@@ -969,15 +978,17 @@ async def _commit_pending_writes(
         started = await txn.execute_write(
             begin_commit_query(),
             {
-                "job_id": job_arg,
-                "lease_token": token_arg,
+                "job_id": job_id_text,
+                "lease_token": lease_token_text,
                 "commit_plan": plan_json,
-                "component_seed_ids": seed_args,
-                "created_entity_ids": created_args,
+                "component_seed_ids": seed_id_strings,
+                "created_entity_ids": created_id_strings,
             },
         )
         if not started:
-            raise CutoverJobLeaseError(f"Job {job_arg} lost its lease before commit.")
+            raise CutoverJobLeaseError(
+                f"Job {job_id_text} lost its lease before commit."
+            )
         return await apply_commit_steps(
             txn,
             plan=plan,
@@ -1002,11 +1013,11 @@ async def _commit_pending_writes(
             await acquire_match_write_lock(txn)
             fenced = await txn.execute_write(
                 resume_commit_fence_query(),
-                {"job_id": job_arg, "lease_token": token_arg},
+                {"job_id": job_id_text, "lease_token": lease_token_text},
             )
             if not fenced:
                 raise CutoverJobLeaseError(
-                    f"Job {job_arg} lost its lease before commit."
+                    f"Job {job_id_text} lost its lease before commit."
                 )
             parts_closed = await apply_commit_steps(
                 txn,
@@ -1053,7 +1064,7 @@ async def _commit_pending_writes(
             if time.monotonic() - first_failure_at >= lease_ttl_seconds:
                 raise
             delay = min(delay * 2, _COMMIT_RETRY_MAX_DELAY_SECONDS)
-        row = await _read_job_row(graph_store, job_id=job_id)
+        row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
         applied = _applied_parts_closed(row, token)
         if applied is not None:
             return applied
@@ -1307,15 +1318,15 @@ async def _run_leased(
             raise
         parts_closed = applied
     if isinstance(pending_result, AddResult):
-        row = await _read_job_row(graph_store, job_id=job_id)
+        row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
         pending_result.refused_matches += int(row.get("refused_matches") or 0)
-    job_arg = str(job_id)
-    token_arg = str(token)
+    job_id_text = str(job_id)
+    lease_token_text = str(token)
     started = await graph_store.execute_write(
-        start_cleaning_query(), {"job_id": job_arg, "lease_token": token_arg}
+        start_cleaning_query(), {"job_id": job_id_text, "lease_token": lease_token_text}
     )
     if not started:
-        raise CutoverJobLeaseError(f"Job {job_arg} lost its lease before cleanup.")
+        raise CutoverJobLeaseError(f"Job {job_id_text} lost its lease before cleanup.")
     cleanup_result = await cleanup(
         affected_entity_ids,
         component_seed_ids,
@@ -1331,8 +1342,9 @@ async def _run_leased(
     stop_renewal.set()
     await renewal_stopped.wait()
     finished = await graph_store.execute_write(
-        finish_cleaning_query(), {"job_id": job_arg, "lease_token": token_arg}
+        finish_cleaning_query(),
+        {"job_id": job_id_text, "lease_token": lease_token_text},
     )
     if not finished:
-        raise CutoverJobLeaseError(f"Job {job_arg} lost its lease after cleanup.")
+        raise CutoverJobLeaseError(f"Job {job_id_text} lost its lease after cleanup.")
     return pending_result, cleanup_result, parts_closed

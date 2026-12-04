@@ -22,7 +22,7 @@ from agrag.ingestion.resolved_entities import (
     compute_resolved_entity,
     deactivate_match_and_rebuild,
     decisions_by_component,
-    matches_id,
+    match_id_for,
     rebuild_resolved_entities,
     write_matches_and_rebuild,
 )
@@ -402,7 +402,7 @@ class TestDecisionsByComponent:
 
         assert len(components) == 1
         assert len(components[0]) == 1
-        assert matches_id(first, second) == matches_id(second, first)
+        assert match_id_for(first, second) == match_id_for(second, first)
 
     async def test_rejects_decisions_outside_the_component(self) -> None:
         """A write cannot create a match to a member it did not rebuild."""

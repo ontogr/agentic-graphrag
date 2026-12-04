@@ -49,7 +49,7 @@ from agrag.ingestion.resolve.resolver import (
 )
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
-    matches_id,
+    match_id_for,
     write_matches_and_rebuild,
 )
 from agrag.ingestion.settings import ExtractionSettings
@@ -136,7 +136,11 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
 
             items = await list_pending_matches(store, limit=10)
@@ -205,7 +209,12 @@ class TestClientEnrichmentWork:
                 llm_enabled=False,
             )
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+                store,
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.9
+                    )
+                ],
             )
             item = (await list_pending_matches(store, limit=10))[0]
             outcome = await apply_match_verdict(
@@ -265,7 +274,12 @@ class TestClientEnrichmentWork:
                 label, [first.to_node_record(), second.to_node_record()]
             )
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+                store,
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.9
+                    )
+                ],
             )
             item = (await list_pending_matches(store, limit=10))[0]
             kwargs = {
@@ -399,7 +413,11 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.7)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.7
+                    )
+                ],
             )
             items = await list_pending_matches(store, limit=10)
             outcome = await apply_match_verdict(
@@ -608,7 +626,7 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
-    async def test_detection_rerun_makes_listed_community_stale(self) -> None:
+    async def test_listed_community_replaced_by_rerun_is_not_found(self) -> None:
         """An item for a replaced community is reported as not found."""
         store = build_test_store()
         await store.connect()
@@ -667,11 +685,19 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=second.id, b_id=first.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=second.id, entity_b_id=first.id, similarity=0.91
+                    )
+                ],
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
             rows = await store.execute_read(
                 "MATCH (a)-[u:UNVERIFIED_MATCH]->(b) "
@@ -716,7 +742,11 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
             item = (await list_pending_matches(store, limit=10))[0]
             if verdict == "match":
@@ -809,7 +839,12 @@ class TestClientEnrichmentWork:
             if not appears:
                 await create_match()
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.9)]
+                store,
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.9
+                    )
+                ],
             )
             item = (await list_pending_matches(store, limit=10))[0]
             if appears:
@@ -834,7 +869,7 @@ class TestClientEnrichmentWork:
                     await create_match()
                 else:
                     await original_deactivate(
-                        matches_id(first.id, second.id),
+                        match_id_for(first.id, second.id),
                         graph_store=store,
                         schema=schema,
                         llm_enabled=False,
@@ -887,7 +922,11 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
             items = await list_pending_matches(store, limit=10)
             assert len(items) == 1
@@ -913,7 +952,7 @@ class TestClientEnrichmentWork:
                 delayed_verdict = "no_match"
                 early_verdict = "match"
 
-            async def apply(verdict: str) -> ItemOutcome:
+            async def submit_verdict(verdict: str) -> ItemOutcome:
                 return await apply_match_verdict(
                     store,
                     item_id=item["item_id"],
@@ -924,9 +963,9 @@ class TestClientEnrichmentWork:
                 )
 
             async with asyncio.timeout(20):
-                delayed = asyncio.create_task(apply(delayed_verdict))
+                delayed = asyncio.create_task(submit_verdict(delayed_verdict))
                 await entered_write.wait()
-                early = await apply(early_verdict)
+                early = await submit_verdict(early_verdict)
                 release_write.set()
                 late = await delayed
 
@@ -977,7 +1016,11 @@ class TestClientEnrichmentWork:
             await write_model_blocks(store, [(first.id, second.id)])
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
             items = await list_pending_matches(store, limit=10)
             outcome = await apply_match_verdict(
@@ -1035,7 +1078,7 @@ class TestClientEnrichmentWork:
             await store.upsert_nodes(label, [member.to_node_record()])
             await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
             items = await list_pending_communities(store, limit=8, schema=schema)
-            first = await apply_community_report(
+            original = await apply_community_report(
                 store,
                 item_id=items[0]["item_id"],
                 content_version=items[0]["content_version"],
@@ -1043,7 +1086,7 @@ class TestClientEnrichmentWork:
                 embedder=_FixedEmbedder(),
                 schema=schema,
             )
-            assert first["status"] == "applied"
+            assert original["status"] == "applied"
             conflicting = await apply_community_report(
                 store,
                 item_id=items[0]["item_id"],
@@ -1071,7 +1114,11 @@ class TestClientEnrichmentWork:
             )
             await store_unverified_matches(
                 store,
-                [UnverifiedPair(a_id=first.id, b_id=second.id, similarity=0.91)],
+                [
+                    UnverifiedPair(
+                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
+                    )
+                ],
             )
             items = await list_pending_matches(store, limit=10)
             names = sorted(
@@ -1308,7 +1355,7 @@ class TestClientEnrichmentWork:
             await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
             items = await list_pending_communities(store, limit=8, schema=schema)
             embedder = _FlakyEmbedder()
-            first = await apply_community_report(
+            failed_attempt = await apply_community_report(
                 store,
                 item_id=items[0]["item_id"],
                 content_version=items[0]["content_version"],
@@ -1316,10 +1363,10 @@ class TestClientEnrichmentWork:
                 embedder=embedder,
                 schema=schema,
             )
-            assert first["status"] == "failed"
+            assert failed_attempt["status"] == "failed"
             pending = await list_pending_communities(store, limit=8, schema=schema)
             assert [item["item_id"] for item in pending] == [str(community.id)]
-            second = await apply_community_report(
+            retry_outcome = await apply_community_report(
                 store,
                 item_id=items[0]["item_id"],
                 content_version=items[0]["content_version"],
@@ -1327,7 +1374,7 @@ class TestClientEnrichmentWork:
                 embedder=embedder,
                 schema=schema,
             )
-            assert second["status"] == "applied"
+            assert retry_outcome["status"] == "applied"
         finally:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
@@ -1363,23 +1410,23 @@ class TestClientEnrichmentWork:
             await store.upsert_nodes(label, [entity.to_node_record()])
             items = await list_pending_descriptions(store, limit=10)
             embedder = _FlakyEmbedder()
-            first = await apply_description_summary(
+            failed_attempt = await apply_description_summary(
                 store,
                 item_id=items[0]["item_id"],
                 content_version=items[0]["content_version"],
                 output={"description": "Acme builds things"},
                 embedder=embedder,
             )
-            assert first["status"] == "failed"
+            assert failed_attempt["status"] == "failed"
             assert len(await list_pending_descriptions(store, limit=10)) == 1
-            second = await apply_description_summary(
+            retry_outcome = await apply_description_summary(
                 store,
                 item_id=items[0]["item_id"],
                 content_version=items[0]["content_version"],
                 output={"description": "Acme builds things"},
                 embedder=embedder,
             )
-            assert second["status"] == "applied"
+            assert retry_outcome["status"] == "applied"
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
@@ -1401,8 +1448,12 @@ class TestClientEnrichmentWork:
             await store_unverified_matches(
                 store,
                 [
-                    UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9),
-                    UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
+                    ),
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.8
+                    ),
                 ],
             )
             graph = Graph(
@@ -1440,7 +1491,12 @@ class TestClientEnrichmentWork:
                 label, [ada.to_node_record(), grace.to_node_record()]
             )
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9)]
+                store,
+                [
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
+                    )
+                ],
             )
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=5
@@ -1520,7 +1576,12 @@ class TestClientEnrichmentWork:
                 ],
             )
             await store_unverified_matches(
-                store, [UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.9)]
+                store,
+                [
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.9
+                    )
+                ],
             )
             graph = Graph(
                 schema=schema,
@@ -1586,8 +1647,12 @@ class TestClientEnrichmentWork:
             await store_unverified_matches(
                 store,
                 [
-                    UnverifiedPair(a_id=ada.id, b_id=grace.id, similarity=0.9),
-                    UnverifiedPair(a_id=ada.id, b_id=linus.id, similarity=0.8),
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
+                    ),
+                    UnverifiedPair(
+                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.8
+                    ),
                 ],
             )
             graph = Graph(

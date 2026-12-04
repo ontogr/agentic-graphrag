@@ -411,7 +411,7 @@ class TestConcurrentAdds:
         )
         monkeypatch.setattr(_ingest, "_ALIAS_RETRY_WINDOW_SECONDS", 2)
         started = time.monotonic()
-        adds = {
+        key_by_task = {
             asyncio.create_task(
                 graph.add(
                     documents=[_document(key, f"{keyword} text. " * 40)],
@@ -422,7 +422,7 @@ class TestConcurrentAdds:
         }
         try:
             done, pending = await asyncio.wait(
-                adds, timeout=120, return_when=asyncio.FIRST_COMPLETED
+                key_by_task, timeout=120, return_when=asyncio.FIRST_COMPLETED
             )
             assert done, "neither add finished while the owner was held pending"
             assert time.monotonic() - started >= _ingest._ALIAS_RETRY_WINDOW_SECONDS, (
@@ -438,7 +438,7 @@ class TestConcurrentAdds:
                     loser.result()
             else:
                 failures = loser.result().storage.failures
-                assert [failure.item_id for failure in failures] == [adds[loser]]
+                assert [failure.item_id for failure in failures] == [key_by_task[loser]]
                 assert [failure.error_type for failure in failures] == [
                     GraphStoreAliasConflictError.__name__
                 ]
@@ -447,14 +447,14 @@ class TestConcurrentAdds:
                 "RETURN d.document_key AS key",
                 {"keys": keys},
             )
-            assert [row["key"] for row in stored] == [adds[winner]]
+            assert [row["key"] for row in stored] == [key_by_task[winner]]
             entities = await store.execute_read(
                 "MATCH (e:Person {name: $name}) RETURN e.id AS id", {"name": name}
             )
             assert len(entities) == 1
         finally:
             loser_finished.set()
-            await asyncio.gather(*adds, return_exceptions=True)
+            await asyncio.gather(*key_by_task, return_exceptions=True)
             await _delete_run(store, keys=keys, name=name)
 
     @staticmethod
@@ -579,7 +579,7 @@ class TestConcurrentAdds:
         try:
             await asyncio.wait_for(owner_held.wait(), timeout=120)
             await store.execute_write(
-                "MATCH (job:CutoverJob {id: $job_id}) SET job.lease_expires_at = 0",
+                "MATCH (job:CutoverJob {id: $job_id}) SET job.lease_expires_at_ms = 0",
                 {"job_id": held_jobs[0]},
             )
             started = time.monotonic()
@@ -640,6 +640,8 @@ class TestConcurrentAdds:
                 doc_key, text="seconddoc beta. " * 40, error_policy=ErrorPolicy.SKIP
             )
 
+            if result.add_result is None:
+                pytest.fail("The skipped graph update must report its storage failures")
             failures = result.add_result.storage.failures
             assert [failure.item_id for failure in failures] == [doc_key]
             assert [failure.error_type for failure in failures] == [

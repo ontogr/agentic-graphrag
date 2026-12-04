@@ -37,7 +37,7 @@ class SearchFilters(BaseModel):
         """
         result: dict[str, Any] = {}
         if self.document_ids:
-            result["document_id"] = self.document_ids
+            result["document_node_id"] = self.document_ids
         for key, value in self.properties.items():
             result[key] = value
         return result
@@ -58,14 +58,14 @@ class SearchFilters(BaseModel):
         """
         # Labels become native node-label checks.
         label_clauses: list[str] = []
-        for lbl in self.labels:
-            validate_identifier(lbl)
-            label_clauses.append(f"{node_var}:{lbl}")
+        for label in self.labels:
+            validate_identifier(label)
+            label_clauses.append(f"{node_var}:{label}")
 
         # Remaining filters go through filter_clause.
         combined: dict[str, Any] = {}
         if self.document_ids:
-            combined["document_id"] = self.document_ids
+            combined["document_node_id"] = self.document_ids
         for key, value in self.properties.items():
             combined[key] = value
         where, params = filter_clause(combined, node_var=node_var)

@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from mcp import Client
 from mcp.server import MCPServer
 
@@ -43,14 +44,15 @@ async def _seed_hidden_then_visible(
     hidden_chunk: UUID,
     relation: str,
     time_property: str,
+    visible_from: int = 3,
 ) -> list[str]:
-    """Seed matches or blocks whose first pages are all outside the scope."""
+    """Seed four matches or blocks; rows from ``visible_from`` on are in scope."""
     ids: list[str] = []
     base = datetime(2026, 1, 1, tzinfo=UTC)
     for index in range(4):
         edge_id = uuid4()
         first, second = uuid4(), uuid4()
-        chunk = hidden_chunk if index < 3 else visible_chunk
+        chunk = visible_chunk if index >= visible_from else hidden_chunk
         decided_at = (base + timedelta(seconds=index)).isoformat()
         await store.execute_write(
             f"CREATE (a:_Node {{id: $first, name: 'a'}})-"
@@ -96,15 +98,17 @@ class TestReadInventory:
 
         by_name = {tool.name: tool for tool in listing.tools}
         for name in (
-            "get_candidate_patch",
+            "build_candidate_patch",
             "list_matches",
             "preview_communities",
         ):
             assert name in by_name
-            assert by_name[name].annotations is not None
-            assert by_name[name].annotations.read_only_hint is True
+            annotations = by_name[name].annotations
+            if annotations is None:
+                pytest.fail(f"{name} must expose its tool annotations")
+            assert annotations.read_only_hint is True
             assert by_name[name].output_schema is not None
-        assert "format" in by_name["get_schema"].input_schema["properties"]
+        assert "schema_format" in by_name["get_schema"].input_schema["properties"]
 
     async def test_get_schema_exports_the_requested_format(
         self, evidence_env: EvidenceEnv
@@ -121,20 +125,22 @@ class TestReadInventory:
         async with Client(self._server(evidence_env)) as client:
             canonical = await _structured(client, "get_schema", {})
             json_schema = await _structured(
-                client, "get_schema", {"format": "json_schema"}
+                client, "get_schema", {"schema_format": "json_schema"}
             )
-            jsonld = await _structured(client, "get_schema", {"format": "jsonld"})
-            shacl = await _structured(client, "get_schema", {"format": "shacl"})
+            jsonld = await _structured(
+                client, "get_schema", {"schema_format": "jsonld"}
+            )
+            shacl = await _structured(client, "get_schema", {"schema_format": "shacl"})
 
-        assert canonical["format"] == "agrag"
+        assert canonical["schema_format"] == "canonical"
         assert [item["label"] for item in canonical["schema"]["entities"]] == [
             "Company"
         ]
-        assert json_schema["format"] == "json_schema"
+        assert json_schema["schema_format"] == "json_schema"
         assert json_schema["schema"]["title"] == "mcp-formats"
-        assert jsonld["format"] == "jsonld"
+        assert jsonld["schema_format"] == "jsonld"
         assert any(item["@type"] == "owl:Class" for item in jsonld["schema"]["@graph"])
-        assert shacl["format"] == "shacl"
+        assert shacl["schema_format"] == "shacl"
         assert "sh:NodeShape" in shacl["schema"]
 
     async def test_document_status_is_scope_checked(
@@ -154,7 +160,7 @@ class TestReadInventory:
         assert refused.is_error is True
         assert "outside the configured scope" in str(refused.content)
 
-    async def test_get_candidate_patch_uses_only_scoped_candidates(
+    async def test_build_candidate_patch_uses_only_scoped_candidates(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """Approved candidates from hidden documents do not enter the patch."""
@@ -172,7 +178,7 @@ class TestReadInventory:
                 reason="entity_band",
                 chunk_id=chunk_id,
                 state="approved",
-                count=3,
+                sighting_count=3,
             )
             for chunk_id in (visible, hidden)
         ]
@@ -180,7 +186,7 @@ class TestReadInventory:
             await evidence_env.store.upsert_candidates([record])
         try:
             async with Client(self._server(evidence_env)) as client:
-                patch = await _structured(client, "get_candidate_patch", {})
+                patch = await _structured(client, "build_candidate_patch", {})
 
             assert patch["candidate_ids"] == [str(records[0].id)]
             assert any(
@@ -193,7 +199,7 @@ class TestReadInventory:
                 {"ids": [str(record.id) for record in records]},
             )
 
-    async def test_get_candidate_patch_includes_all_approved_groups(
+    async def test_build_candidate_patch_includes_all_approved_groups(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """Include approved groups beyond the first page."""
@@ -211,7 +217,7 @@ class TestReadInventory:
                 reason="entity_band",
                 chunk_id=chunk_id,
                 state="approved",
-                count=3,
+                sighting_count=3,
             )
             for index in range(501)
         ]
@@ -220,7 +226,7 @@ class TestReadInventory:
             async with Client(
                 self._server(evidence_env, max_response_chars=1000000)
             ) as client:
-                patch = await _structured(client, "get_candidate_patch", {})
+                patch = await _structured(client, "build_candidate_patch", {})
             assert set(patch["candidate_ids"]) == {str(record.id) for record in records}
         finally:
             await evidence_env.store.execute_write(
@@ -228,7 +234,7 @@ class TestReadInventory:
                 {"ids": [str(record.id) for record in records]},
             )
 
-    async def test_list_matches_keeps_only_visible_endpoints(
+    async def test_list_matches_returns_empty_kinds_and_refuses_entity_id_on_blocks(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """List each kind with a bounded typed result and no scope argument."""
@@ -239,8 +245,8 @@ class TestReadInventory:
                 "list_matches", {"kind": "blocks", "entity_id": str(uuid4())}
             )
 
-        assert active == {"kind": "active", "result": []}
-        assert blocks == {"kind": "blocks", "result": []}
+        assert active == {"kind": "active", "matches": [], "next_after_key": None}
+        assert blocks == {"kind": "blocks", "matches": [], "next_after_key": None}
         assert refused.is_error is True
         assert "entity_id applies only to active matches" in str(refused.content)
 
@@ -280,8 +286,87 @@ class TestReadInventory:
                 "MATCH (n:_Node) WHERE n.name IN ['a', 'b'] DETACH DELETE n"
             )
 
-        assert [row["id"] for row in matches["result"]] == [match_ids[-1]]
-        assert [row["id"] for row in blocks["result"]] == [block_ids[-1]]
+        assert [row["match_id"] for row in matches["matches"]] == [match_ids[-1]]
+        assert [row["match_id"] for row in blocks["matches"]] == [block_ids[-1]]
+
+    async def test_list_matches_pages_by_next_after_key_past_hidden_rows(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Walking next_after_key returns every visible row exactly once.
+
+        The first row is hidden and the rest are visible, so a two-row page
+        holds rows that the scan read past the page limit. The cursor must
+        come from the last returned row, or the third match would be skipped.
+        """
+        store = evidence_env.store
+        visible = await _chunk_id(store, evidence_env.keep)
+        hidden = await _chunk_id(store, evidence_env.harbor)
+        match_ids = await _seed_hidden_then_visible(
+            store,
+            visible_chunk=visible,
+            hidden_chunk=hidden,
+            relation="MATCHES",
+            time_property="decided_at",
+            visible_from=1,
+        )
+        seen: list[str] = []
+        try:
+            async with Client(self._server(evidence_env)) as client:
+                arguments: dict[str, Any] = {"limit": 2}
+                for _ in range(len(match_ids)):
+                    page = await _structured(client, "list_matches", arguments)
+                    seen.extend(row["match_id"] for row in page["matches"])
+                    if page["next_after_key"] is None:
+                        break
+                    arguments = {"limit": 2, "after_key": page["next_after_key"]}
+        finally:
+            await store.execute_write(
+                "MATCH ()-[m:MATCHES]->() WHERE m.id IN $ids DELETE m",
+                {"ids": match_ids},
+            )
+            await store.execute_write(
+                "MATCH (n:_Node) WHERE n.name IN ['a', 'b'] DETACH DELETE n"
+            )
+
+        assert seen == match_ids[1:]
+
+    async def test_list_candidates_pages_groups_by_next_offset(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Walking next_offset lists each seeded pending group exactly once."""
+        token = uuid4().hex[:10]
+        labels = [f"PageLabel{token}{index}" for index in range(3)]
+        visible = await _chunk_id(evidence_env.store, evidence_env.keep)
+        records = [
+            CandidateRecord(
+                kind="entity",
+                label=label,
+                text=f"pagetext {token} {index}",
+                reason="entity_band",
+                chunk_id=visible,
+                sighting_count=3,
+            )
+            for index, label in enumerate(labels)
+        ]
+        await evidence_env.store.upsert_candidates(records)
+        seen: list[str] = []
+        try:
+            async with Client(self._server(evidence_env)) as client:
+                arguments: dict[str, Any] = {"limit": 1}
+                for _ in range(200):
+                    page = await _structured(client, "list_candidates", arguments)
+                    seen.extend(row["candidate"]["label"] for row in page["candidates"])
+                    if page["next_offset"] is None:
+                        break
+                    arguments = {"limit": 1, "offset": page["next_offset"]}
+        finally:
+            await evidence_env.store.execute_write(
+                "MATCH (c:Candidate) WHERE c.id IN $ids DETACH DELETE c",
+                {"ids": [str(record.id) for record in records]},
+            )
+
+        assert sorted(label for label in seen if token in label) == sorted(labels)
+        assert len(seen) == len(set(seen))
 
     async def test_preview_communities_is_a_dry_run(
         self, evidence_env: EvidenceEnv

@@ -29,10 +29,12 @@ def _ref(name: str, extension: str) -> SourceRef:
     return SourceRef(uri=str(path), extension=extension, byte_size=path.stat().st_size)
 
 
-def _docs(loader, name: str, extension: str, opts: ReadOptions | None = None):
+def _docs(loader, name: str, extension: str, read_options: ReadOptions | None = None):
     return list(
         loader.load(
-            _ref(name, extension), open(_FIXTURES / name, "rb"), opts or ReadOptions()
+            _ref(name, extension),
+            open(_FIXTURES / name, "rb"),
+            read_options or ReadOptions(),
         )
     )
 

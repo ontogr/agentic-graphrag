@@ -75,7 +75,7 @@ class TestCandidateStore:
                 confidence=0.4,
                 reason="entity_band",
                 chunk_id=chunks[0],
-                count=2,
+                sighting_count=2,
             ),
             CandidateRecord(
                 kind="entity",
@@ -84,7 +84,7 @@ class TestCandidateStore:
                 confidence=0.8,
                 reason="entity_band",
                 chunk_id=chunks[1],
-                count=3,
+                sighting_count=3,
             ),
         ]
         try:
@@ -93,7 +93,9 @@ class TestCandidateStore:
             for record in records:
                 assert (await store.upsert_candidates([record])).written == 1
 
-            await store.upsert_candidates([records[0].model_copy(update={"count": 99})])
+            await store.upsert_candidates(
+                [records[0].model_copy(update={"sighting_count": 99})]
+            )
             rows = await store.execute_read(
                 list_candidates_query(),
                 {
@@ -109,7 +111,7 @@ class TestCandidateStore:
 
             own_rows = [row for row in rows if row["text"] == text]
             assert len(own_rows) == 1
-            assert own_rows[0]["count"] == 5
+            assert own_rows[0]["sighting_count"] == 5
             assert own_rows[0]["confidence"] == 0.8
             assert set(own_rows[0]["chunk_ids"]) == {str(chunk) for chunk in chunks}
         finally:
@@ -203,14 +205,14 @@ class TestCandidateStore:
                     "limit": 1000,
                 },
             )
-            visible_ids = {item for row in visible for item in row["ids"]}
+            visible_ids = {item for row in visible for item in row["candidate_ids"]}
             assert str(records[0].id) in visible_ids
             assert str(records[1].id) not in visible_ids
 
             lease_token = str(uuid4())
             await store.execute_write(
                 "MATCH (job:CutoverJob {id: $job_id}) "
-                "SET job.status = 'rolling_back', job.lease_token = $lease_token",
+                "SET job.state = 'rolling_back', job.lease_token = $lease_token",
                 {"job_id": str(rollback_job), "lease_token": lease_token},
             )
             assert await rollback_job_rows(

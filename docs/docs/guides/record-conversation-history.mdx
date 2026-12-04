@@ -57,10 +57,10 @@ async def create_task(history: ConversationHistory) -> None:
             request_id="create-quarterly-summary",
         )
     )
-    print(created.task.status)
+    print(created.task.state)
 ```
 
-The task starts with the status `open`. Creating a task with the same name and the same goal returns the existing task. A different goal is refused with `task_exists`.
+The task starts in the `open` state. Creating a task with the same name and the same goal returns the existing task. A different goal is refused with `task_exists`.
 
 ## Record events
 
@@ -81,7 +81,7 @@ async def record_events(history: ConversationHistory) -> int:
         await history.record_event(
             TASK_NAME,
             EventKind.TOOL_CALL,
-            name="search_passages",
+            tool_name="search_passages",
             payload='{"query": "revenue by segment"}',
             request_id="event-search-call",
         )
@@ -90,12 +90,12 @@ async def record_events(history: ConversationHistory) -> int:
         await history.record_event(
             TASK_NAME,
             EventKind.TOOL_RESULT,
-            name="search_passages",
+            tool_name="search_passages",
             payload="Segment revenue is reported in the segment table.",
             request_id="event-search-result",
         )
     )
-    return result.event.seq
+    return result.event.sequence
 ```
 
 The function returns the sequence number of the tool result. A step can point to that number as the event that holds its result.
@@ -107,7 +107,7 @@ A payload longer than 32,000 characters is cut to that length in storage. The ev
 Set a step to `in_progress` before the work starts, and set it to `completed` with the event that holds its result when the work ends. A completed step needs that event. The write is refused without it.
 
 ```python notest
-async def record_steps(history: ConversationHistory, result_seq: int) -> None:
+async def record_steps(history: ConversationHistory, result_sequence: int) -> None:
     require_recorded(
         await history.set_step(
             TASK_NAME,
@@ -123,13 +123,13 @@ async def record_steps(history: ConversationHistory, result_seq: int) -> None:
             "collect-revenue",
             StepState.COMPLETED,
             kind=StepKind.READ,
-            result_event_seq=result_seq,
+            result_event_sequence=result_sequence,
             request_id="step-collect-revenue-done",
         )
     )
 ```
 
-The `result_event_seq` must name an event in the same task. Otherwise the write is refused with `event_not_found`.
+The `result_event_sequence` must name an event in the same task. Otherwise the write is refused with `event_not_found`.
 
 ## Read the task and its events
 
@@ -140,20 +140,22 @@ async def read_task(history: ConversationHistory) -> None:
     lookup = await history.get_task(TASK_NAME)
     if not lookup.found or lookup.view is None:
         raise RuntimeError(f"task {TASK_NAME!r} does not exist")
-    print("last event:", lookup.view.last_event_seq)
+    print("last event:", lookup.view.last_event_sequence)
     print("step counts:", lookup.view.step_counts)
 
-    after_seq = 0
+    after_sequence = None
     while True:
-        page = await history.list_events(TASK_NAME, after_seq=after_seq, limit=50)
+        page = await history.list_events(
+            TASK_NAME, after_sequence=after_sequence, limit=50
+        )
         for event in page.events:
-            print(event.seq, event.kind, event.payload[:60])
-        if page.next_after_seq is None:
+            print(event.sequence, event.kind, event.payload[:60])
+        if page.next_after_sequence is None:
             break
-        after_seq = page.next_after_seq
+        after_sequence = page.next_after_sequence
 ```
 
-Pass `after_seq` to continue from a sequence number that an earlier read already processed. The page size is at most 200.
+Pass `after_sequence` to continue from a sequence number that an earlier read already processed. `None` starts at the first event. The page size is at most 200.
 
 ## Resume in a later process
 
@@ -168,7 +170,7 @@ async def resume_task() -> None:
         lookup = await history.get_task(TASK_NAME)
         if not lookup.found or lookup.view is None:
             raise RuntimeError(f"task {TASK_NAME!r} does not exist")
-        print("resuming after event", lookup.view.last_event_seq)
+        print("resuming after event", lookup.view.last_event_sequence)
 
         for state in (
             StepState.IN_PROGRESS,
@@ -237,7 +239,7 @@ A refused write returns an error code. Use the table to find the cause.
 | --- | --- | --- |
 | `task_exists` | `create_task` used a name that exists with a different goal. | Use a new task name, or the original goal. |
 | `task_not_found` | The task name does not exist in the project, or the project id differs from the one that created it. | Call `create_task` first, and check the project id. |
-| `event_not_found` | `set_step` named a `result_event_seq` that is not in the task. | Pass the sequence number from `RecordEventResult.event.seq`. |
+| `event_not_found` | `set_step` named a `result_event_sequence` that is not in the task. | Pass the sequence number from `RecordEventResult.event.sequence`. |
 | `request_id_reused` | The same `request_id` was sent with different arguments. | Use a new `request_id` for the new write. |
 | `invalid_request_id` | The `request_id` is empty or longer than 64 characters. | Use an id of 1 to 64 characters. |
 

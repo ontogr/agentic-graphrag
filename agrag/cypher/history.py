@@ -59,7 +59,7 @@ def history_unique_constraints() -> list[tuple[str, tuple[str, ...]]]:
         (_TASK, (*marker, "id")),
         (_TASK, (*marker, "project_id", "name")),
         (_EVENT, (*marker, "id")),
-        (_EVENT, (*marker, "task_id", "seq")),
+        (_EVENT, (*marker, "task_id", "sequence")),
         (_STEP, (*marker, "id")),
         (_STEP, (*marker, "task_id", "name")),
         (_REQUEST, (*marker, "id")),
@@ -119,13 +119,13 @@ def decision_by_id_query() -> str:
     )
 
 
-def decision_status_query() -> str:
+def decision_state_query() -> str:
     """Build a project-scoped lifecycle update without changing decision text."""
     return (
         f"MATCH (:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: $id}}) "
-        "SET d.status = $status, d.rejection_reason = $reason, "
+        "SET d.state = $state, d.rejection_reason = $reason, "
         "d.rejected_by = $by, d.rejected_at = $rejected_at, "
         "d.review_state = 'clear', d.review_reason = null "
         f"WITH d MATCH (p:{_PROJECT} "
@@ -143,7 +143,7 @@ def decision_page_query() -> str:
         "project_id: $project_id, name: $task_name})"
         f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         f"WHERE ({visible_task_clause('t')}) "
-        "AND ($include_history OR d.status = 'active') "
+        "AND ($include_history OR d.state = 'active') "
         f"WITH t, d, $project_id AS project_id "
         f"OPTIONAL MATCH (p:{_PROJECT} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, project_id: project_id}}) "
@@ -163,7 +163,7 @@ def task_decision_page_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, id: $task_id})"
         f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active'}) "
+        "state: 'active'}) "
         f"MATCH (p:{_PROJECT} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id}) "
         f"WHERE {visible_task_clause('t')} "
@@ -183,7 +183,7 @@ def task_decision_count_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, id: $task_id})"
         f"-[:{_MADE}]->(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active'}) "
+        "state: 'active'}) "
         f"WHERE {visible_task_clause('t')} "
         "RETURN count(d) AS count"
     )
@@ -195,7 +195,7 @@ def task_review_decisions_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, id: $task_id})"
         f"-[:{_MADE}]->(d:{_DECISION} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, status: 'active'}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, state: 'active'}}) "
         f"MATCH (p:{_PROJECT} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id}) "
         f"WHERE {visible_task_clause('t')} "
@@ -216,11 +216,11 @@ def task_conflict_keys_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, id: $task_id})"
         f"-[:{_MADE}]->(d:{_DECISION} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, status: 'active'}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, state: 'active'}}) "
         f"MATCH (other:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(candidate:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active', choice_key: d.choice_key}) "
+        "state: 'active', choice_key: d.choice_key}) "
         f"WHERE {visible_task_clause('t')} "
         f"AND {visible_task_clause('other')} "
         "AND other.id <> t.id AND candidate.conclusion <> d.conclusion "
@@ -235,7 +235,7 @@ def task_conflict_decisions_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "status: 'active'}) "
+        "state: 'active'}) "
         f"WHERE {visible_task_clause('t')} AND d.choice_key IN $choice_keys "
         f"WITH t, d, $project_id AS project_id "
         f"OPTIONAL MATCH (p:{_PROJECT} "
@@ -263,7 +263,7 @@ def find_task_query() -> str:
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: $name}) "
         "RETURN t.id AS id, t.project_id AS project_id, t.name AS name, "
-        "t.goal AS goal, t.status AS status, t.event_seq AS event_seq, "
+        "t.goal AS goal, t.state AS state, t.event_sequence AS event_sequence, "
         "t.author AS author, t.created_at AS created_at, "
         f"{visible_task_clause('t')} AS visible"
     )
@@ -274,7 +274,7 @@ def create_task_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$id``, ``$name``,
-        ``$goal``, ``$status``, ``$author`` and ``$created_at``. A duplicate
+        ``$goal``, ``$state``, ``$author`` and ``$created_at``. A duplicate
         ``(project_id, name)`` fails the uniqueness constraint.
     """
     return (
@@ -284,7 +284,7 @@ def create_task_query() -> str:
         f"CREATE (t:{_TASK} "
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
-        "goal: $goal, status: $status, event_seq: 0, author: $author, "
+        "goal: $goal, state: $state, event_sequence: 0, author: $author, "
         "created_at: $created_at, read_document_keys: [], "
         "read_decision_ids: []}) "
         "RETURN t.id AS id"
@@ -300,22 +300,23 @@ def append_event_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$kind``,
-        ``$role``, ``$name``, ``$payload``, ``$payload_sha256``,
-        ``$truncated``, ``$author`` and ``$at``. Returns ``seq``, the number
-        given to the new event, or no row when the task does not match.
+        ``$role``, ``$tool_name``, ``$payload``, ``$payload_sha256``,
+        ``$truncated``, ``$author`` and ``$recorded_at``. Returns ``sequence``,
+        the number given to the new event, or no row when the task does not
+        match.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id}) "
         "SET t.id = t.id "
-        "SET t.event_seq = coalesce(t.event_seq, 0) + 1 "
-        "WITH t, t.event_seq AS seq "
+        "SET t.event_sequence = coalesce(t.event_sequence, 0) + 1 "
+        "WITH t, t.event_sequence AS sequence "
         f"CREATE (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, task_id: t.id, seq: seq, "
-        "kind: $kind, role: $role, name: $name, payload: $payload, "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, task_id: t.id, sequence: sequence, "
+        "kind: $kind, role: $role, tool_name: $tool_name, payload: $payload, "
         "payload_sha256: $payload_sha256, truncated: $truncated, "
-        "author: $author, at: $at}) "
-        "RETURN e.seq AS seq"
+        "author: $author, recorded_at: $recorded_at}) "
+        "RETURN e.sequence AS sequence"
     )
 
 
@@ -323,36 +324,38 @@ def set_event_id_query() -> str:
     """Build Cypher setting the id of the event with a given sequence number.
 
     Returns:
-        Parameterized Cypher expecting ``$task_id``, ``$seq`` and ``$id``.
+        Parameterized Cypher expecting ``$task_id``, ``$sequence`` and ``$id``.
     """
     return (
         f"MATCH (e:{_EVENT} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, task_id: $task_id, seq: $seq}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, task_id: $task_id, "
+        "sequence: $sequence}) "
         "SET e.id = $id RETURN e.id AS id"
     )
 
 
-def event_by_seq_query() -> str:
+def event_by_sequence_query() -> str:
     """Build Cypher finding one event of a task by its sequence number.
 
     The task must be visible under the scope parameters set by
     ``scope_parameters``.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$task_id``, ``$seq``
-        and the scope parameters. Returns no row when the event does not exist
-        in that project or its task is outside the scope.
+        Parameterized Cypher expecting ``$project_id``, ``$task_id``,
+        ``$sequence`` and the scope parameters. Returns no row when the event
+        does not exist in that project or its task is outside the scope.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, seq: $seq}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, sequence: $sequence}}) "
         f"WHERE {visible_task_clause('t')} "
-        "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
-        "e.role AS role, e.name AS name, e.payload AS payload, "
-        "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
-        "e.author AS author, e.at AS at, e.redacted_at AS redacted_at"
+        "RETURN e.id AS id, e.task_id AS task_id, e.sequence AS sequence, "
+        "e.kind AS kind, e.role AS role, e.tool_name AS tool_name, "
+        "e.payload AS payload, e.payload_sha256 AS payload_sha256, "
+        "e.truncated AS truncated, e.author AS author, "
+        "e.recorded_at AS recorded_at, e.redacted_at AS redacted_at"
     )
 
 
@@ -364,19 +367,22 @@ def events_page_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``,
-        ``$after_seq``, ``$limit`` and the scope parameters. Returns the event
-        fields in sequence order, starting after ``$after_seq``.
+        ``$after_sequence``, ``$limit`` and the scope parameters. Returns the
+        event fields in sequence order, starting after ``$after_sequence``, or
+        from the first event when it is null.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "id: $task_id, project_id: $project_id})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true}}) "
-        f"WHERE e.seq > $after_seq AND {visible_task_clause('t')} "
-        "RETURN e.id AS id, e.task_id AS task_id, e.seq AS seq, e.kind AS kind, "
-        "e.role AS role, e.name AS name, e.payload AS payload, "
-        "e.payload_sha256 AS payload_sha256, e.truncated AS truncated, "
-        "e.author AS author, e.at AS at, e.redacted_at AS redacted_at "
-        "ORDER BY e.seq LIMIT $limit"
+        "WHERE ($after_sequence IS NULL OR e.sequence > $after_sequence) "
+        f"AND {visible_task_clause('t')} "
+        "RETURN e.id AS id, e.task_id AS task_id, e.sequence AS sequence, "
+        "e.kind AS kind, e.role AS role, e.tool_name AS tool_name, "
+        "e.payload AS payload, e.payload_sha256 AS payload_sha256, "
+        "e.truncated AS truncated, e.author AS author, "
+        "e.recorded_at AS recorded_at, e.redacted_at AS redacted_at "
+        "ORDER BY e.sequence LIMIT $limit"
     )
 
 
@@ -388,8 +394,9 @@ def upsert_step_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_id``,
-        ``$step_id``, ``$name``, ``$kind``, ``$state``, ``$result_event_seq``
-        and ``$updated_seq``. Returns the stored step fields.
+        ``$step_id``, ``$name``, ``$kind``, ``$state``,
+        ``$result_event_sequence`` and ``$updated_sequence``. Returns the stored
+        step fields.
     """
     return (
         f"MATCH (t:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
@@ -399,11 +406,12 @@ def upsert_step_query() -> str:
         "ON CREATE SET s.task_id = $task_id, s.name = $name "
         f"MERGE (t)-[:{_HAS_STEP}]->(s) "
         "SET s.kind = $kind, s.state = $state, "
-        "s.result_event_seq = $result_event_seq, s.updated_seq = $updated_seq, "
+        "s.result_event_sequence = $result_event_sequence, "
+        "s.updated_sequence = $updated_sequence, "
         "s.result_basis = $result_basis, s.result_supports = $result_supports "
         "RETURN s.id AS id, s.task_id AS task_id, s.name AS name, s.kind AS kind, "
-        "s.state AS state, s.result_event_seq AS result_event_seq, "
-        "s.updated_seq AS updated_seq, s.result_basis AS result_basis, "
+        "s.state AS state, s.result_event_sequence AS result_event_sequence, "
+        "s.updated_sequence AS updated_sequence, s.result_basis AS result_basis, "
         "s.result_supports AS result_supports"
     )
 
@@ -450,9 +458,10 @@ def step_page_query() -> str:
         f"-[:{_HAS_STEP}]->(s:{_STEP} {{{HISTORY_RECORD_PROPERTY}: true}}) "
         f"WHERE {visible_task_clause('t')} "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, "
+        "sequence: s.result_event_sequence}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
-        "s.result_event_seq AS result_event_seq, "
+        "s.result_event_sequence AS result_event_sequence, "
         "coalesce(s.result_basis, 'unknown') AS result_basis, "
         "coalesce(s.result_supports, '[]') AS result_supports, "
         "CASE WHEN s.state <> 'completed' THEN 'unknown' "
@@ -485,9 +494,10 @@ def steps_in_state_page_query() -> str:
         f"WHERE {visible_task_clause('t')} AND s.state = $state "
         "AND ($after_name IS NULL OR s.name > $after_name) "
         f"OPTIONAL MATCH (t)-[:{_HAS_EVENT}]->(e:{_EVENT} "
-        f"{{{HISTORY_RECORD_PROPERTY}: true, seq: s.result_event_seq}}) "
+        f"{{{HISTORY_RECORD_PROPERTY}: true, "
+        "sequence: s.result_event_sequence}}) "
         "RETURN s.name AS name, s.kind AS kind, s.state AS state, "
-        "s.result_event_seq AS result_event_seq, "
+        "s.result_event_sequence AS result_event_sequence, "
         "coalesce(s.result_basis, 'unknown') AS result_basis, "
         "coalesce(s.result_supports, '[]') AS result_supports, "
         "CASE WHEN s.state <> 'completed' THEN 'unknown' "
@@ -649,7 +659,7 @@ def support_source_read_keys_query() -> str:
         f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: ref.task_name})"
         f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "seq: ref.seq}) "
+        "sequence: ref.sequence}) "
         "RETURN DISTINCT owner.read_document_keys AS keys"
     )
     decision_leg = (

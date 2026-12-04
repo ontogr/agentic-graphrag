@@ -57,7 +57,7 @@ counts.
 ## `load` \{#agrag-loaders-prose-TextLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield one prose Document from the source.
@@ -66,7 +66,7 @@ Yield one prose Document from the source.
 
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options for this call.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options for this call.
 - **start_at** (<code>int</code>) – Ignored by prose loaders.
 
 **Yields:**

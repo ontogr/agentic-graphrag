@@ -11,23 +11,11 @@ An entity pair resolution left undecided, stored for client review.
 
 **Attributes:**
 
-- [**a_id**](#agrag-common-data_models-client_enrichment-UnverifiedPair-a_id) (<code>UUID</code>) –
-- [**b_id**](#agrag-common-data_models-client_enrichment-UnverifiedPair-b_id) (<code>UUID</code>) –
 - [**comparator**](#agrag-common-data_models-client_enrichment-UnverifiedPair-comparator) (<code>str</code>) –
 - [**created_at**](#agrag-common-data_models-client_enrichment-UnverifiedPair-created_at) (<code>datetime</code>) –
+- [**entity_a_id**](#agrag-common-data_models-client_enrichment-UnverifiedPair-entity_a_id) (<code>UUID</code>) –
+- [**entity_b_id**](#agrag-common-data_models-client_enrichment-UnverifiedPair-entity_b_id) (<code>UUID</code>) –
 - [**similarity**](#agrag-common-data_models-client_enrichment-UnverifiedPair-similarity) (<code>float</code>) –
-
-## `a_id` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-a_id}
-
-```python
-a_id: UUID
-```
-
-## `b_id` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-b_id}
-
-```python
-b_id: UUID
-```
 
 ## `comparator` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-comparator}
 
@@ -39,6 +27,18 @@ comparator: str = 'EmbeddingCosine'
 
 ```python
 created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+```
+
+## `entity_a_id` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-entity_a_id}
+
+```python
+entity_a_id: UUID
+```
+
+## `entity_b_id` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-entity_b_id}
+
+```python
+entity_b_id: UUID
 ```
 
 ## `similarity` \{#agrag-common-data_models-client_enrichment-UnverifiedPair-similarity}

@@ -117,7 +117,7 @@ def _build_index(*, check: bool) -> int:
     return 1 if problems else 0
 
 
-def _domain(name: str):
+def _lookup_domain(name: str):
     """Look up a registered domain or exit with the list of known ones."""
     if name not in DOMAINS:
         known = ", ".join(sorted(DOMAINS)) or "none yet"
@@ -313,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         planted = PlantedFixture.model_validate_json(
             fixture_path.read_text(encoding="utf-8")
         )
-        domain = _domain(planted.domain)
+        domain = _lookup_domain(planted.domain)
         try:
             _, output = asyncio.run(
                 run_planted_error(
@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         print(f"wrote {path}")
         return 0
 
-    domain = _domain(args.domain)
+    domain = _lookup_domain(args.domain)
     try:
         limits = RUN_LIMITS.get((args.domain, args.mode))
         if args.command == "dry-run":

@@ -25,7 +25,7 @@ _SCALARS: dict[Any, str] = {
 _COLLECTIONS = (list, set, frozenset, Sequence)
 
 
-def _shape(annotation: Any) -> tuple[Any, bool, bool]:
+def _split_annotation(annotation: Any) -> tuple[Any, bool, bool]:
     """Split an annotation into (inner type, is a collection, is optional)."""
     optional = False
     if get_origin(annotation) in (Union, UnionType):
@@ -165,7 +165,7 @@ def _entity_properties(
     for field_name, field in model.model_fields.items():
         if field_name in inherited and field_name not in own:
             continue
-        inner, many, optional = _shape(field.annotation)
+        inner, many, optional = _split_annotation(field.annotation)
         if inner in known:
             _collect_relation(
                 relations,

@@ -47,7 +47,7 @@ async def main() -> None:
         with TemporaryDirectory() as folder:
             path = Path(folder) / "notes.md"
             path.write_text("# Notes\n\nAda Lovelace wrote the first published program.\n")
-            result = await graph.add(source=str(path))
+            result = await graph.add(sources=str(path))
             print(result.ingestion.documents)
     finally:
         await graph_store.close()
@@ -85,11 +85,11 @@ async def main() -> None:
             root = Path(folder)
             (root / "a.txt").write_text("Charles Babbage designed the Analytical Engine.")
             (root / "b.md").write_text("# Engine\n\nThe engine was never finished.")
-            result = await graph.add(source=folder)  # every file in the folder
+            result = await graph.add(sources=folder)  # every file in the folder
             print(result.ingestion.documents)
-            result = await graph.add(source=f"{folder}/**/*.md")  # glob pattern
+            result = await graph.add(sources=f"{folder}/**/*.md")  # glob pattern
             print(result.ingestion.documents)
-            result = await graph.add(source=[root / "a.txt", root / "b.md"])  # explicit list
+            result = await graph.add(sources=[root / "a.txt", root / "b.md"])  # explicit list
             print(result.ingestion.documents)
     finally:
         await graph_store.close()
@@ -98,7 +98,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`Graph.add` accepts exactly one of `source`, `text`, or `documents`.
+`Graph.add` accepts exactly one of `sources`, `text`, or `documents`.
 
 ## Add raw text
 
@@ -186,7 +186,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For most callers, `source=` or `text=` is simpler. Use `documents=` when you already hold `Document` objects.
+For most callers, `sources=` or `text=` is simpler. Use `documents=` when you already hold `Document` objects.
 
 ## Choose how documents are chunked
 
@@ -231,7 +231,7 @@ async def main() -> None:
                 '{"role": "user", "content": "Hi there", "id": 1}\n'
                 '{"role": "assistant", "content": "Hello! How can I help?", "id": 2}\n'
             )
-            result = await graph.add(source=str(path), loader=ChatLoader())
+            result = await graph.add(sources=str(path), loader=ChatLoader())
             print(result.ingestion.documents)
     finally:
         await graph_store.close()
@@ -271,7 +271,7 @@ async def main() -> None:
         with TemporaryDirectory() as folder:
             (Path(folder) / "good.txt").write_text("Ada Lovelace was born in London.")
             (Path(folder) / "unknown.xyz").write_text("No loader claims this extension.")
-            result = await graph.add(source=folder, error_policy=ErrorPolicy.SKIP)
+            result = await graph.add(sources=folder, error_policy=ErrorPolicy.SKIP)
             print(result.ingestion.skipped, result.ingestion.quarantined)
     finally:
         await graph_store.close()
@@ -313,7 +313,7 @@ async def main() -> None:
         with TemporaryDirectory() as folder:
             (Path(folder) / "good.txt").write_text("Ada Lovelace was born in London.")
             (Path(folder) / "unknown.xyz").write_text("No loader claims this extension.")
-            result = await graph.add(source=folder, error_policy=ErrorPolicy.QUARANTINE)
+            result = await graph.add(sources=folder, error_policy=ErrorPolicy.QUARANTINE)
             print(result.ingestion.documents)  # count of documents ingested
             print(result.ingestion.sources)  # count of sources processed
             print(result.ingestion.skipped)  # count of skipped sources
@@ -381,7 +381,7 @@ async def main() -> None:
 
         with TemporaryDirectory() as folder:
             (Path(folder) / "a.txt").write_text("Charles Babbage designed the Analytical Engine.")
-            result = await graph.add(source=folder, on_progress=report)
+            result = await graph.add(sources=folder, on_progress=report)
     finally:
         await graph_store.close()
 

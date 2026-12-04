@@ -51,7 +51,7 @@ def _chunk(text: str = "context") -> Chunk:
     """Build a minimal Chunk."""
     return Chunk(
         id=uuid4(),
-        document_id=_DOC_ID,
+        document_node_id=_DOC_ID,
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -201,8 +201,8 @@ class TestResolverIntegration:
         result = await resolver.resolve(entities)
 
         # Ada Lovelace pair should be grouped; Charles alone
-        all_indices = [g.entity_indices for g in result.groups]
-        ada_group = next(g for g in all_indices if 0 in g)
+        grouped_indices = [g.entity_indices for g in result.groups]
+        ada_group = next(g for g in grouped_indices if 0 in g)
         assert set(ada_group) == {0, 1}
-        charles_group = next(g for g in all_indices if 2 in g)
+        charles_group = next(g for g in grouped_indices if 2 in g)
         assert charles_group == [2]

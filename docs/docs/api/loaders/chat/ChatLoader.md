@@ -67,7 +67,7 @@ counts.
 ## `load` \{#agrag-loaders-chat-ChatLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield one prose Document that holds every message.
@@ -76,7 +76,7 @@ Yield one prose Document that holds every message.
 
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options.
 - **start_at** (<code>int</code>) – Ignored by prose loaders.
 
 **Yields:**

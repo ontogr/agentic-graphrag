@@ -2,14 +2,17 @@
 
 import pytest
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage
 
 from agrag.agents.middleware import RoundRobinModelMiddleware
 
 
-def _request(model: object) -> ModelRequest:
+def _request(model: BaseChatModel) -> ModelRequest:
     """Build a minimal model request."""
     return ModelRequest(
-        model=model,  # type: ignore[arg-type]
+        model=model,
         messages=[],
         system_message=None,
         tool_choice=None,
@@ -26,13 +29,14 @@ class TestRoundRobinModelMiddleware:
 
     def test_rotates_and_wraps_across_models(self) -> None:
         """Each request uses the next model and wraps to the first."""
-        first, second = object(), object()
+        first = FakeListChatModel(responses=["first"])
+        second = FakeListChatModel(responses=["second"])
         middleware = RoundRobinModelMiddleware([first, second])
-        seen: list[object] = []
+        seen: list[BaseChatModel] = []
 
         def handler(request: ModelRequest) -> ModelResponse:
             seen.append(request.model)
-            return "ok"  # ty: ignore[invalid-return-type]  # type: ignore[return-value]
+            return ModelResponse(result=[AIMessage(content="ok")])
 
         for _ in range(3):
             middleware.wrap_model_call(_request(first), handler)

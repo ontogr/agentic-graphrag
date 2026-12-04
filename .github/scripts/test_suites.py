@@ -51,10 +51,10 @@ def main() -> None:
         inventory[args.suite]
         if args.suite in inventory
         else [
-            s
-            for s in suites
-            if (args.suite == "all" and not s["id"].startswith("pr-"))
-            or args.suite == s["id"]
+            suite
+            for suite in suites
+            if (args.suite == "all" and not suite["id"].startswith("pr-"))
+            or args.suite == suite["id"]
         ]
     )
     if not selected:

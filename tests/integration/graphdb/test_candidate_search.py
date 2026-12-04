@@ -56,7 +56,7 @@ class TestSearchCandidates:
                 confidence=0.7,
                 reason="entity_band",
                 chunk_id=chunk_ids[0],
-                count=2,
+                sighting_count=2,
             ),
             CandidateRecord(
                 kind="entity",
@@ -65,7 +65,7 @@ class TestSearchCandidates:
                 confidence=0.8,
                 reason="entity_band",
                 chunk_id=chunk_ids[1],
-                count=3,
+                sighting_count=3,
             ),
             CandidateRecord(
                 kind="relation",
@@ -76,7 +76,7 @@ class TestSearchCandidates:
                 reason="off_pattern",
                 chunk_id=chunk_ids[2],
                 state="approved",
-                count=1,
+                sighting_count=1,
             ),
             CandidateRecord(
                 kind="entity",
@@ -86,7 +86,7 @@ class TestSearchCandidates:
                 reason="entity_band",
                 chunk_id=chunk_ids[3],
                 state="rejected",
-                count=100,
+                sighting_count=100,
             ),
             CandidateRecord(
                 id=candidate_ids[4],
@@ -148,7 +148,9 @@ class TestSearchCandidates:
 
             found = await search_candidates(store, f"ACME? {token}", limit=10)
 
-            assert [(record.kind, record.state, record.count) for record in found] == [
+            assert [
+                (record.kind, record.state, record.sighting_count) for record in found
+            ] == [
                 ("entity", "pending", 5),
                 ("relation", "approved", 1),
             ]

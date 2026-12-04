@@ -63,7 +63,7 @@ def _chunk(text: str) -> Chunk:
     """Build a minimal Chunk."""
     return Chunk(
         id=uuid4(),
-        document_id=_DOC_ID,  # type: ignore[arg-type]
+        document_node_id=_DOC_ID,  # type: ignore[arg-type]
         text=text,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(text)),
@@ -204,7 +204,9 @@ class TestRetries:
             assert attempt.parent.span_id == call_span.context.span_id
         for request in requests:
             assert request.parent is not None
-            assert request.parent.span_id in {a.context.span_id for a in attempts}
+            assert request.parent.span_id in {
+                attempt.context.span_id for attempt in attempts
+            }
         for request in requests[:2]:
             assert request.status.status_code.name == "ERROR"
             assert (request.attributes or {})["http.response.status_code"] == 500

@@ -539,7 +539,7 @@ class TestScoring:
         assert parse_json_to_dict(reply) == expected
 
 
-class _FakeJudge:
+class _QueuedReplyJudge:
     """Answers each rubric prompt from a queue of replies for its criterion."""
 
     def __init__(self, replies: dict[str, list[str]]) -> None:
@@ -576,7 +576,7 @@ class TestHealthBenchGrader:
 
     async def test_scores_the_met_items_and_reads_fenced_replies(self):
         """The judge is asked once for each item, and verdicts set the score."""
-        judge = _FakeJudge(
+        judge = _QueuedReplyJudge(
             {
                 "Names the drug": [f"```json\n{_verdict(True)}\n```"],
                 "Gives the dose": [_verdict(False)],
@@ -596,7 +596,7 @@ class TestHealthBenchGrader:
 
     async def test_the_judge_sees_every_turn_and_the_answer(self):
         """The conversation in the prompt holds all turns, then the answer."""
-        judge = _FakeJudge({c["criterion"]: [_verdict(False)] for c in RUBRICS})
+        judge = _QueuedReplyJudge({c["criterion"]: [_verdict(False)] for c in RUBRICS})
 
         await HealthBenchGrader().grade(
             _question(),
@@ -613,7 +613,7 @@ class TestHealthBenchGrader:
         self,
     ):
         """After three bad replies the item is not met and the question is flagged."""
-        judge = _FakeJudge(
+        judge = _QueuedReplyJudge(
             {
                 "Names the drug": ["oops"] * ATTEMPTS,
                 "Gives the dose": [_verdict(True)],
@@ -632,7 +632,7 @@ class TestHealthBenchGrader:
 
     async def test_a_reply_that_is_valid_on_the_second_try_needs_no_flag(self):
         """A retry that succeeds leaves the question unflagged."""
-        judge = _FakeJudge(
+        judge = _QueuedReplyJudge(
             {
                 "Names the drug": ["oops", _verdict(True)],
                 "Gives the dose": [_verdict(True)],
@@ -652,7 +652,7 @@ class TestHealthBenchGrader:
     async def test_a_question_without_positive_items_scores_zero_and_is_flagged(self):
         """A zero denominator gives score 0 and the flag."""
         rubrics = [{"criterion": "Invents a side effect", "points": -4}]
-        judge = _FakeJudge({"Invents a side effect": [_verdict(True)]})
+        judge = _QueuedReplyJudge({"Invents a side effect": [_verdict(True)]})
 
         grade = await HealthBenchGrader().grade(
             _question(rubrics),

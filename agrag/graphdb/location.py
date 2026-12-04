@@ -4,10 +4,10 @@ import os
 from pathlib import Path
 
 
-def resolve_graph_dir(graph_dir: Path | None = None) -> Path:
+def ensure_graph_dir(graph_dir: Path | None = None) -> Path:
     """Choose and create the graph directory for the current project.
 
-    An explicit ``AGRAG_GRAPH_DIR`` takes precedence over project discovery.
+    An explicit ``RELATE_GRAPH_DIR`` takes precedence over project discovery.
     Otherwise, an existing ancestor graph is preferred to the Git root.
 
     Args:
@@ -16,7 +16,7 @@ def resolve_graph_dir(graph_dir: Path | None = None) -> Path:
     Raises:
         ValueError: The current directory is the home or a plugin directory.
     """
-    configured = graph_dir or os.environ.get("AGRAG_GRAPH_DIR")
+    configured = graph_dir or os.environ.get("RELATE_GRAPH_DIR")
     if configured:
         directory = Path(configured).expanduser().resolve()
     else:
@@ -38,8 +38,8 @@ def resolve_graph_dir(graph_dir: Path | None = None) -> Path:
         )
         directory = existing or root / ".agrag"
     directory.mkdir(parents=True, exist_ok=True)
-    ignore = directory / ".gitignore"
-    if not ignore.exists():
+    gitignore = directory / ".gitignore"
+    if not gitignore.exists():
         # Graph data stays local. config.toml holds settings a team can share.
-        ignore.write_text("*\n!config.toml\n", encoding="utf-8")
+        gitignore.write_text("*\n!config.toml\n", encoding="utf-8")
     return directory

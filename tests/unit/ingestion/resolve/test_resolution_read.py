@@ -16,7 +16,7 @@ from agrag.ingestion.resolve.resolution import (
 from agrag.loaders.types import ErrorPolicy
 
 
-class _FakeEmbedder:
+class _StableVectorEmbedder:
     """Return stable vectors for the resolver's fuzzy comparison."""
 
     async def embed_one(self, text: str) -> list[float]:
@@ -55,8 +55,8 @@ class TestAlreadyDecidedPairs:
         first_id, second_id, other_id = uuid4(), uuid4(), uuid4()
         store = AsyncMock()
         store.execute_read.return_value = [
-            {"a_id": str(first_id), "b_id": str(second_id)},
-            {"a_id": str(first_id), "b_id": str(other_id)},
+            {"entity_a_id": str(first_id), "entity_b_id": str(second_id)},
+            {"entity_a_id": str(first_id), "entity_b_id": str(other_id)},
         ]
 
         decided, blocked = await _already_decided_pairs(
@@ -76,7 +76,11 @@ class TestAlreadyDecidedPairs:
         first_id, second_id = uuid4(), uuid4()
         store = AsyncMock()
         store.execute_read.return_value = [
-            {"a_id": str(first_id), "b_id": str(second_id), "kind": "block"}
+            {
+                "entity_a_id": str(first_id),
+                "entity_b_id": str(second_id),
+                "kind": "block",
+            }
         ]
 
         decided, blocked = await _already_decided_pairs(
@@ -120,7 +124,7 @@ class TestResolveBatchTelemetryRead:
                 [],
                 {},
                 graph_store=store,
-                embedder=_FakeEmbedder(),
+                embedder=_StableVectorEmbedder(),
                 entity_labels=["Person"],
                 tracer=provider.get_tracer(__name__),
                 max_llm_pairs=0,

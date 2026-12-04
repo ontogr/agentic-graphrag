@@ -16,10 +16,12 @@ from agrag.loaders.errors import MalformedRecordError
 from agrag.loaders.types import ReadOptions, SourceRef
 
 
-def _load(raw: str | bytes, extension: str = ".jsonl", opts: ReadOptions | None = None):
-    data = raw.encode() if isinstance(raw, str) else raw
-    ref = SourceRef(uri=f"chat{extension}", extension=extension, byte_size=len(data))
-    return list(ChatLoader().load(ref, BytesIO(data), opts or ReadOptions()))
+def _load(
+    raw: str | bytes, extension: str = ".jsonl", read_options: ReadOptions | None = None
+):
+    payload = raw.encode() if isinstance(raw, str) else raw
+    ref = SourceRef(uri=f"chat{extension}", extension=extension, byte_size=len(payload))
+    return list(ChatLoader().load(ref, BytesIO(payload), read_options or ReadOptions()))
 
 
 def _jsonl(*messages: object) -> str:
@@ -100,7 +102,8 @@ class TestChatLoader:
     def test_store_text_false_keeps_no_text(self) -> None:
         """With store_text off, the text and the sections are empty."""
         (doc,) = _load(
-            _jsonl({"role": "user", "content": "a"}), opts=ReadOptions(store_text=False)
+            _jsonl({"role": "user", "content": "a"}),
+            read_options=ReadOptions(store_text=False),
         )
 
         assert doc.text == ""

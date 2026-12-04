@@ -16,7 +16,7 @@ You need Python 3.11 or newer. Neo4j and FalkorDB require a running database ser
 ## Open a Relate graph store
 
 1. Install `agentic-graphrag`. The base package includes Relate.
-2. Run from the project directory or set `AGRAG_GRAPH_DIR` to the directory where you want to store the graph.
+2. Run from the project directory or set `RELATE_GRAPH_DIR` to the directory where you want to store the graph.
 3. Call `Graph.open` with your schema and embedder. The default opens Relate. Call `await graph.close()` when finished. To use the store directly, call `build_graph_store("relate")` and open it with `async with`.
 
 Relate allows one writable connection per graph. Close the application using that graph before you open it from another process. On a forward engine upgrade, agrag verifies a backup of the graph before opening it and logs the backup's path.
@@ -234,7 +234,7 @@ The example leaves the note and index in the database. It waits up to 60 seconds
 
 The MCP server ships with the base install. Relate needs no extra. Add `agentic-graphrag[neo4j]` for Neo4j or `agentic-graphrag[falkordb]` for FalkorDB. Set `MCP_GRAPH_STORE` in the MCP client environment to select Neo4j or FalkorDB. If vectors live in an external store, also set `MCP_VECTOR_STORE` to `qdrant`, `milvus`, or `weaviate`, matching ingestion. [Choose where vectors live](./choose-where-vectors-live.mdx) covers the store setup.
 
-MCP uses Relate by default. Set `AGRAG_GRAPH_DIR` when the server starts in a different directory from the project. If another process has the graph open, the server lists tools and reports `graph busy` when a client calls one.
+MCP uses Relate by default. Set `RELATE_GRAPH_DIR` when the server starts in a different directory from the project. If another process has the graph open, the server lists tools and reports `graph busy` when a client calls one.
 
 For a FalkorDB graph already populated by ingestion, add these values to the MCP server's environment. Replace the document key with the resolved path used at ingestion.
 
@@ -243,7 +243,7 @@ MCP_GRAPH_STORE=falkordb
 FALKORDB_URL=redis://localhost:6379
 FALKORDB_GRAPH=agrag
 MCP_SCOPE_DOCUMENT_KEYS=/full/path/to/your-document.md
-EMBEDDING_MODEL=ibm-granite/granite-embedding-small-english-r2
+EMBEDDING_MODEL_NAME=ibm-granite/granite-embedding-small-english-r2
 ```
 
 For Neo4j, set `MCP_GRAPH_STORE=neo4j` and use `NEO4J_*` connection values. Keep the database, document keys, and embedding model consistent with ingestion. [Run the MCP server](./run-the-mcp-server.mdx#choose-the-documents-the-server-can-read) for the scope grammar and to configure the client and enable history or decision writes when needed.

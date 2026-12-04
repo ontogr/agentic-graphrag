@@ -1,7 +1,7 @@
 """Cypher for community retrieval reads."""
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
-from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF_RELATION
+from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
@@ -47,7 +47,7 @@ def communities_for_entities_query(where_clause: str = "") -> str:
     return (
         "UNWIND $entity_ids AS entity_id "
         f"MATCH (e:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
-        f"-[r:{MEMBER_OF_RELATION}]->(c:{COMMUNITY_LABEL}) "
+        f"-[r:{MEMBER_OF}]->(c:{COMMUNITY_LABEL}) "
         f"WHERE {pending_filter_clause('r', 'job_id')} "
         f"{filter_suffix}"
         "WITH c, count(DISTINCT entity_id) AS overlap "
@@ -117,7 +117,7 @@ def theme_passages_query() -> str:
         f"WHERE {pending_filter_clause('community')} "
         "CALL { WITH community "
         f"MATCH (entity:{NODE_IDENTITY_LABEL})-"
-        f"[r:{MEMBER_OF_RELATION}]->(community) "
+        f"[r:{MEMBER_OF}]->(community) "
         f"WHERE {pending_filter_clause('r')} "
         f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"

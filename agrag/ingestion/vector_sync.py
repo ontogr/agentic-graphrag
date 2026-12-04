@@ -123,7 +123,7 @@ class VectorSync:
         if not items:
             return []
         job_id_value = str(job_id) if job_id is not None else None
-        records: list[UUID] = []
+        upserted_ids: list[UUID] = []
         for start in range(0, len(items), _BATCH_SIZE):
             batch = items[start : start + _BATCH_SIZE]
             rows = [
@@ -174,8 +174,8 @@ class VectorSync:
                 )
             ]
             await self.store.upsert(kind, vector_records, batch_size=_BATCH_SIZE)
-            records.extend(item.id for item in vector_records)
-        return records
+            upserted_ids.extend(item.id for item in vector_records)
+        return upserted_ids
 
     async def sync_committed(
         self, targets: Sequence[VectorTarget]
@@ -309,7 +309,7 @@ class VectorSync:
                         continue
                     labels = await self._labels(list(models))
                     items = [
-                        self._item(kind, model, labels.get(item_id, []))
+                        self._vector_item(kind, model, labels.get(item_id, []))
                         for item_id, model in models.items()
                     ]
                     written = await self.upsert_owned(
@@ -359,7 +359,7 @@ class VectorSync:
         return {
             community.id: community
             for row in rows
-            if (community := _community(row.get("n"))) is not None
+            if (community := _parse_community(row.get("n"))) is not None
         }
 
     async def _labels(self, ids: Sequence[UUID]) -> dict[UUID, list[str]]:
@@ -374,7 +374,7 @@ class VectorSync:
             for row in rows
         }
 
-    def _item(
+    def _vector_item(
         self,
         kind: VectorKind,
         model: Chunk | Entity | ResolvedEntity | Community,
@@ -498,7 +498,7 @@ def parse_resolved_entity(row: object) -> ResolvedEntity | None:
         return None
 
 
-def _community(row: object) -> Community | None:
+def _parse_community(row: object) -> Community | None:
     """Parse a community row for external vector synchronization."""
     properties = node_properties(row)
     item_id = properties.get("id")

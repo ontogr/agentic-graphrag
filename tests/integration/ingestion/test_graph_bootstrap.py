@@ -43,7 +43,7 @@ class TestGraphBootstrap:
                     embedder=BagOfWordsEmbedder(),
                     extractor=NoEntityExtractor(),
                     extraction_settings=ExtractionSettings(mode="gliner"),
-                    expect_absent=True,
+                    require_no_stored_schema=True,
                     close_stores_on_error=False,
                 )
 
@@ -58,7 +58,7 @@ class TestGraphBootstrap:
                 embedder=BagOfWordsEmbedder(),
                 extractor=NoEntityExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
-                expect_absent=True,
+                require_no_stored_schema=True,
             )
 
             stored = await read_stored_schema(store)

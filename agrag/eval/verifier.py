@@ -98,7 +98,7 @@ async def run_verifier(
         raise ValueError(f"concurrency must be at least 1, got {concurrency}")
     semaphore = asyncio.Semaphore(concurrency)
 
-    async def run(item: VerdictItem) -> str:
+    async def verify_item(item: VerdictItem) -> str:
         async with semaphore:
             try:
                 result = await verify_findings(
@@ -108,7 +108,7 @@ async def run_verifier(
                 return _ERROR
         return result.status
 
-    return list(await asyncio.gather(*(run(item) for item in items)))
+    return list(await asyncio.gather(*(verify_item(item) for item in items)))
 
 
 def verdict_case(item: VerdictItem, predicted: str) -> LLMTestCase:

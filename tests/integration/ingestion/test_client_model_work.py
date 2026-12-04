@@ -53,7 +53,7 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 _BODY = "Ada met Bob in Paris."
 
 
-class _FakeLLMExtractor(LLMExtractor):
+class _UnusedLLMExtractor(LLMExtractor):
     """LLM slot that fails if client mode ever calls it."""
 
     async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
@@ -516,7 +516,7 @@ class TestClientModelWork:
         await graph.add(documents=[_document(key, f"Ada. {env.run}")])
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         item = batch.items[0]
-        await graph.update(key, text=env.text("Ada met Bob."))
+        await graph.update(key, text=env.tagged_text("Ada met Bob."))
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
             [
@@ -765,7 +765,7 @@ class TestClientModelWork:
                 env,
                 _RecordingEmbedder(),
                 _KeywordExtractor({"ada": (env.person, "Ada")}),
-                llm_extractor=_FakeLLMExtractor(),
+                llm_extractor=_UnusedLLMExtractor(),
                 close_stores_on_error=False,
             )
 
@@ -960,7 +960,7 @@ class TestClientModelWork:
         graph = await _open(env, embedder, extractor)
         key = env.key("new-version")
         await graph.add(documents=[_document(key, f"Ada. {env.run}")])
-        await graph.update(key, text=env.text("Ada met Bob."))
+        await graph.update(key, text=env.tagged_text("Ada met Bob."))
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         texts = [str(item.input["text"]) for item in batch.items]
         assert any("Bob" in text and env.run in text for text in texts)

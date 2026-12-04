@@ -60,7 +60,7 @@ counts.
 ## `load` \{#agrag-loaders-records-CsvLoader-load}
 
 ```python
-load(source:SourceRef, stream:BinaryIO, opts:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
+load(source:SourceRef, stream:BinaryIO, read_options:ReadOptions, *, start_at:int = 0) -> Iterator[Document]
 ```
 
 Yield one record Document per row, or one prose Document for a table.
@@ -69,8 +69,9 @@ Yield one record Document per row, or one prose Document for a table.
 
 - **source** (<code>[SourceRef](../types/SourceRef.md)</code>) – The source to read.
 - **stream** (<code>BinaryIO</code>) – The open binary stream for the source.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `csv_delimiter` overrides the separator.
-  `csv_mode=TABLE` reads the whole source as one prose Document.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `csv_delimiter` overrides the
+  separator. `csv_mode=TABLE` reads the whole source as one prose
+  Document.
 - **start_at** (<code>int</code>) – The record index to resume from.
 
 **Yields:**

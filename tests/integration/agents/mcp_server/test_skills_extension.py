@@ -13,7 +13,7 @@ import pytest
 from mcp import Client
 from mcp.server import MCPServer
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS
+from mcp.types import INVALID_PARAMS, TextResourceContents
 from pydantic import BaseModel, TypeAdapter
 
 import agrag.mcp_server
@@ -77,11 +77,11 @@ class TestSkillsExtension:
             advertised = client.server_capabilities.extensions
             assert advertised is not None
             assert advertised[SKILLS_EXTENSION_ID] == {}
-            result = await _request(client, "skills/list")
-            assert result["ttlMs"] == SKILL_CACHE_TTL_MS
-            assert result["cacheScope"] == "public"
+            listing = await _request(client, "skills/list")
+            assert listing["ttlMs"] == SKILL_CACHE_TTL_MS
+            assert listing["cacheScope"] == "public"
             entries = {
-                entry["frontmatter"]["name"]: entry for entry in result["skills"]
+                entry["frontmatter"]["name"]: entry for entry in listing["skills"]
             }
             expected = sorted(
                 folder.name for folder in _SKILLS.iterdir() if folder.is_dir()
@@ -91,13 +91,16 @@ class TestSkillsExtension:
                 assert entry["uri"] == f"skill://{name}/SKILL.md"
                 for resource in entry["resources"]:
                     relative = resource["uri"].removeprefix(f"skill://{name}/")
-                    data = (_SKILLS / name / relative).read_bytes()
-                    assert resource["size"] == len(data)
+                    file_bytes = (_SKILLS / name / relative).read_bytes()
+                    assert resource["size"] == len(file_bytes)
                     assert resource["digest"] == (
-                        f"sha256:{hashlib.sha256(data).hexdigest()}"
+                        f"sha256:{hashlib.sha256(file_bytes).hexdigest()}"
                     )
                     page = await client.read_resource(resource["uri"])
-                    assert page.contents[0].text.encode("utf-8") == data
+                    [contents] = page.contents
+                    if not isinstance(contents, TextResourceContents):
+                        pytest.fail("The skill resource must be served as text")
+                    assert contents.text.encode("utf-8") == file_bytes
 
     async def test_cache_fields_are_absent_on_legacy_connections(self) -> None:
         """Legacy clients get skill data without modern cache hints."""

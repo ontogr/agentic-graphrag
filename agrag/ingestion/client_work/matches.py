@@ -38,7 +38,7 @@ from agrag.ingestion.match_blocks import (
     write_keep_apart_blocks,
 )
 from agrag.ingestion.resolve.candidate_source import fetch_persisted_neighbors
-from agrag.ingestion.resolve.resolution import SYSTEM_RELATION_TYPES
+from agrag.ingestion.resolve.resolution import BUILTIN_RELATION_TYPES
 from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
@@ -88,12 +88,12 @@ def pairs_from_resolution(
     result = getattr(batch, "result", None)
     if result is None:
         return []
-    ids = dict(mention_to_entity)
-    ids.update(getattr(batch, "persisted_ids", {}) or {})
+    entity_id_by_index = dict(mention_to_entity)
+    entity_id_by_index.update(getattr(batch, "persisted_ids", {}) or {})
     pairs: list[UnverifiedPair] = []
     seen: set[UUID] = set()
     for left, right in getattr(result, "unresolved_pairs", []):
-        a_id, b_id = ids.get(left), ids.get(right)
+        a_id, b_id = entity_id_by_index.get(left), entity_id_by_index.get(right)
         if a_id is None or b_id is None or a_id == b_id:
             continue
         pair_id = unverified_pair_id(a_id, b_id)
@@ -103,8 +103,8 @@ def pairs_from_resolution(
         key = (min(left, right), max(left, right))
         pairs.append(
             UnverifiedPair(
-                a_id=a_id,
-                b_id=b_id,
+                entity_a_id=a_id,
+                entity_b_id=b_id,
                 similarity=(similarity_by_pair or {}).get(key, 0.0),
             )
         )
@@ -112,9 +112,11 @@ def pairs_from_resolution(
 
 
 async def _active_match_id(
-    handle: GraphStore | GraphStoreTransaction, a_id: UUID, b_id: UUID
+    store_or_transaction: GraphStore | GraphStoreTransaction,
+    a_id: UUID,
+    b_id: UUID,
 ) -> str | None:
-    rows = await handle.execute_read(
+    rows = await store_or_transaction.execute_read(
         fetch_active_matches_among_ids_query(),
         {"ids": [str(a_id), str(b_id)], "job_id": None},
     )
@@ -146,9 +148,13 @@ async def store_unverified_matches(
         {
             "pairs": [
                 {
-                    "id": str(unverified_pair_id(pair.a_id, pair.b_id)),
-                    "a_id": str(min(pair.a_id, pair.b_id, key=str)),
-                    "b_id": str(max(pair.a_id, pair.b_id, key=str)),
+                    "id": str(unverified_pair_id(pair.entity_a_id, pair.entity_b_id)),
+                    "entity_a_id": str(
+                        min(pair.entity_a_id, pair.entity_b_id, key=str)
+                    ),
+                    "entity_b_id": str(
+                        max(pair.entity_a_id, pair.entity_b_id, key=str)
+                    ),
                     "similarity": pair.similarity,
                     "comparator": pair.comparator,
                     "created_at": pair.created_at.isoformat(),
@@ -205,7 +211,7 @@ async def _pair_facts(
     neighbors = await fetch_persisted_neighbors(
         [a_id, b_id],
         graph_store=graph_store,
-        exclude_relation_types=SYSTEM_RELATION_TYPES,
+        exclude_relation_types=BUILTIN_RELATION_TYPES,
     )
     return {
         "pair": [str(a_id), str(b_id)],
@@ -237,7 +243,7 @@ async def list_pending_matches(
     rows = await graph_store.execute_read(pending_match_pairs_query(), {"limit": limit})
     items: list[PendingItem] = []
     for row in rows:
-        a_id, b_id = UUID(str(row["a_id"])), UUID(str(row["b_id"]))
+        a_id, b_id = UUID(str(row["entity_a_id"])), UUID(str(row["entity_b_id"]))
         similarity = float(row["similarity"] or 0.0)
         facts = await _pair_facts(graph_store, a_id, b_id, similarity)
         items.append(
@@ -298,7 +304,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
     if not rows:
         return _outcome(item_id, ItemStatus.NOT_FOUND, "the pair no longer exists")
     row = rows[0]
-    a_id, b_id = UUID(str(row["a_id"])), UUID(str(row["b_id"]))
+    a_id, b_id = UUID(str(row["entity_a_id"])), UUID(str(row["entity_b_id"]))
     similarity = float(row["similarity"] or 0.0)
     facts = await _pair_facts(graph_store, a_id, b_id, similarity)
     if fingerprint_of(facts) != content_version:
@@ -315,14 +321,16 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
                     fetch_entity_cluster_memberships_query(),
                     {"ids": [str(a_id), str(b_id)], "job_id": None},
                 )
-                resolved_ids = list({str(row["resolved_id"]) for row in memberships})
+                resolved_ids = list(
+                    {str(membership["resolved_id"]) for membership in memberships}
+                )
                 resolved_rows = await graph_store.execute_read(
                     load_resolved_entities_for_sync_query(), {"ids": resolved_ids}
                 )
                 entities = [
                     entity
-                    for row in resolved_rows
-                    if (entity := parse_resolved_entity(row.get("resolved")))
+                    for resolved_row in resolved_rows
+                    if (entity := parse_resolved_entity(resolved_row.get("resolved")))
                     is not None
                 ]
                 await embed_resolved_entities(
@@ -355,7 +363,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
         if len(member_list) != 2:
             return _outcome(item_id, ItemStatus.STALE, "an endpoint no longer exists")
         try:
-            written = await write_matches_and_rebuild(
+            rebuild = await write_matches_and_rebuild(
                 [
                     MatchDecision(
                         entity_a_id=a_id,
@@ -380,14 +388,14 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             )
         except _PairInputsChangedError:
             return _outcome(item_id, ItemStatus.STALE, "the pair's inputs have changed")
-        if written.refused_decisions:
+        if rebuild.refused_decisions:
             return _outcome(
                 item_id,
                 ItemStatus.FAILED,
                 "the match would join entities kept apart",
             )
         await embed_resolved_entities(
-            written.resolved_entities,
+            rebuild.resolved_entities,
             embedder=embedder,
             graph_store=graph_store,
             error_policy=ErrorPolicy.RAISE,
@@ -445,7 +453,7 @@ async def apply_match_verdict(  # noqa: PLR0911, PLR0912, PLR0915
             await write_keep_apart_blocks(
                 transaction,
                 [(a_id, b_id)],
-                source=BlockSource.MODEL,
+                block_source=BlockSource.MODEL,
                 pending_job_id=None,
             )
             updated = await transaction.execute_write(

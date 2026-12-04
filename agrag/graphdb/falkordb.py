@@ -5,7 +5,7 @@ import contextlib
 import contextvars
 import re
 from collections.abc import (
-    AsyncIterator,
+    AsyncGenerator,
     Awaitable,
     Callable,
     Iterable,
@@ -241,7 +241,7 @@ class _ReentrantGuard:
         )
 
     @asynccontextmanager
-    async def hold(self) -> AsyncIterator[None]:
+    async def hold(self) -> AsyncGenerator[None]:
         """Hold the lock, or pass straight through when this task holds it."""
         if self._held.get():
             yield
@@ -661,26 +661,32 @@ class FalkorDBGraphStore(CypherGraphStore):
             for row in constraints
         }
         wanted: list[tuple[bool, str, tuple[str, ...]]] = []
-        for obj in objects:
-            for prop in obj.properties:
-                index_key = (obj.relationship, obj.target, prop)
+        for schema_object in objects:
+            for prop in schema_object.properties:
+                index_key = (schema_object.relationship, schema_object.target, prop)
                 if index_key not in indexed:
-                    await self._create_index(obj, prop)
+                    await self._create_index(schema_object, prop)
                     indexed.add(index_key)
-            if not obj.unique:
+            if not schema_object.unique:
                 continue
-            key = (obj.relationship, obj.target, tuple(sorted(obj.properties)))
+            key = (
+                schema_object.relationship,
+                schema_object.target,
+                tuple(sorted(schema_object.properties)),
+            )
             if key not in constrained:
-                await self._create_constraint(obj)
+                await self._create_constraint(schema_object)
                 constrained.add(key)
             wanted.append(key)
         if wanted:
             await self._wait_for_constraints(wanted)
 
-    async def _create_index(self, obj: _SchemaObject, prop: str) -> None:
+    async def _create_index(self, schema_object: _SchemaObject, prop: str) -> None:
         """Create one exact-match index, ignoring one that already exists."""
         query = falkordb_range_index_query(
-            obj.target, prop, relationship=obj.relationship
+            schema_object.target,
+            prop,
+            is_relationship_index=schema_object.relationship,
         )
         try:
             await self.execute_write(query)
@@ -688,10 +694,10 @@ class FalkorDBGraphStore(CypherGraphStore):
             if "already indexed" not in str(exc):
                 raise
 
-    async def _create_constraint(self, obj: _SchemaObject) -> None:
+    async def _create_constraint(self, schema_object: _SchemaObject) -> None:
         """Create one uniqueness constraint, ignoring one that already exists."""
         await self._ensure_client()
-        kind = "RELATIONSHIP" if obj.relationship else "NODE"
+        kind = "RELATIONSHIP" if schema_object.relationship else "NODE"
         try:
             await self._client.connection.execute_command(
                 "GRAPH.CONSTRAINT",
@@ -699,10 +705,13 @@ class FalkorDBGraphStore(CypherGraphStore):
                 self._settings.graph,
                 "UNIQUE",
                 kind,
-                validate_identifier_syntax(obj.target),
+                validate_identifier_syntax(schema_object.target),
                 "PROPERTIES",
-                len(obj.properties),
-                *(validate_identifier_syntax(prop) for prop in obj.properties),
+                len(schema_object.properties),
+                *(
+                    validate_identifier_syntax(prop)
+                    for prop in schema_object.properties
+                ),
             )
         except Exception as exc:
             if "already exists" not in str(exc):
@@ -924,18 +933,18 @@ class FalkorDBGraphStore(CypherGraphStore):
                     )
                 )
             if by_kind.get(_FULLTEXT):
-                props = [
+                properties = [
                     prop.removeprefix(FULLTEXT_COPY_PREFIX)
                     for prop in by_kind[_FULLTEXT]
                 ]
                 found.append(
                     IndexInfo(
-                        name=fulltext_index_name(label, props),
+                        name=fulltext_index_name(label, properties),
                         state=state,
                         population_percent=percent,
                         type=_FULLTEXT,
                         labels=[label],
-                        properties=props,
+                        properties=properties,
                     )
                 )
             for prop in by_kind.get(_RANGE, []):

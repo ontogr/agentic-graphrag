@@ -92,7 +92,7 @@ def _legacy_chunk() -> Chunk:
     """Build a chunk with no Document node and no HAS_PART edge."""
     return Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         index=0,
         text="legacy chunk without a document backbone",
         content_hash=hashlib.sha256(

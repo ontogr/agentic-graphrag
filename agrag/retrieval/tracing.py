@@ -5,7 +5,7 @@ trace answers "what came back" without a second lookup.
 """
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -113,7 +113,7 @@ def retrieval_span(
     query: str,
     filters: SearchFilters | None,
     attributes: dict[str, Any] | None = None,
-) -> Iterator[Span]:
+) -> Generator[Span]:
     """Open a ``RETRIEVER`` span that records the query and the scope.
 
     Use it for retriever spans and for root spans that return

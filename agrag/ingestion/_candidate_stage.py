@@ -47,7 +47,7 @@ def _mention_positions(
     return positions
 
 
-def _end(
+def _resolve_endpoint(
     chunk_id: UUID,
     text: str | None,
     entities: Sequence[ExtractedEntity],
@@ -72,7 +72,7 @@ def _end(
     return endpoints.pop()
 
 
-def _link(
+def _link_candidate(
     candidate: CandidateRecord,
     entities: Sequence[ExtractedEntity],
     positions: Mapping[tuple[UUID, str], list[int]],
@@ -81,7 +81,7 @@ def _link(
     """Link one candidate to final entities, or skip a merged self-loop."""
     if candidate.kind == "entity":
         return candidate
-    source_id, source_label = _end(
+    source_id, source_label = _resolve_endpoint(
         candidate.chunk_id,
         candidate.source_text,
         entities,
@@ -90,7 +90,7 @@ def _link(
         label=candidate.source_label,
     )
     target_id, target_label = (
-        _end(
+        _resolve_endpoint(
             candidate.chunk_id,
             candidate.target_text,
             entities,
@@ -140,7 +140,7 @@ def _aggregate(
         ]
         merged[key] = held.model_copy(
             update={
-                "count": held.count + candidate.count,
+                "sighting_count": held.sighting_count + candidate.sighting_count,
                 "confidence": max(scores, default=None),
             }
         )
@@ -162,7 +162,7 @@ async def candidate_stage(
     candidates: Sequence[CandidateRecord],
     entities: Sequence[ExtractedEntity],
     mention_to_entity: Mapping[int, UUID],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     schema_fingerprint: str,
     enabled: bool,
@@ -176,7 +176,7 @@ async def candidate_stage(
         candidates: Items the extractor discarded in this batch.
         entities: Mentions indexed by the merge stage's final entity map.
         mention_to_entity: Final entity IDs keyed by mention index.
-        ctx: Storage, job, tracing and failure policy for this batch.
+        stage_context: Storage, job, tracing and failure policy for this batch.
         schema_fingerprint: Schema used to extract the candidates.
         enabled: Whether to write candidates. False performs no storage calls.
 
@@ -193,40 +193,49 @@ async def candidate_stage(
     linked: list[CandidateRecord] = []
     skipped = 0
     for candidate in candidates:
-        item = _link(candidate, entities, positions, mention_to_entity)
-        if item is None:
-            skipped += candidate.count
+        linked_candidate = _link_candidate(
+            candidate, entities, positions, mention_to_entity
+        )
+        if linked_candidate is None:
+            skipped += candidate.sighting_count
         else:
-            linked.append(item)
+            linked.append(linked_candidate)
     merged = _aggregate(
-        linked, job_id=ctx.job_id, schema_fingerprint=schema_fingerprint
+        linked, job_id=stage_context.job_id, schema_fingerprint=schema_fingerprint
     )
     if not merged:
         return CandidateStageResult(skipped=skipped)
-    with ctx.tracer.start_as_current_span(
+    with stage_context.tracer.start_as_current_span(
         "agrag.storage.upsert_candidates",
         attributes={"agrag.record_count": len(merged)},
     ) as span:
         try:
-            blocked = await ctx.graph_store.blocked_candidate_keys(list(merged))
+            blocked = await stage_context.graph_store.blocked_candidate_keys(
+                list(merged)
+            )
             fresh = [record for key, record in merged.items() if key not in blocked]
             skipped += sum(
-                record.count for key, record in merged.items() if key in blocked
+                record.sighting_count
+                for key, record in merged.items()
+                if key in blocked
             )
             if not fresh:
                 return CandidateStageResult(skipped=skipped)
-            outcome = await ctx.graph_store.upsert_candidates(
-                fresh, pending_job_id=ctx.job_id
+            outcome = await stage_context.graph_store.upsert_candidates(
+                fresh, pending_job_id=stage_context.job_id
             )
         except Exception as exc:
             # A partial candidate refresh must not replace committed evidence.
-            if ctx.job_id is not None or ctx.error_policy is ErrorPolicy.RAISE:
+            if (
+                stage_context.job_id is not None
+                or stage_context.error_policy is ErrorPolicy.RAISE
+            ):
                 raise
             return CandidateStageResult(
                 skipped=skipped, failures=[_failure("candidates", exc)]
             )
         span.set_attribute("agrag.candidates_written", outcome.written)
-    if outcome.failures and ctx.job_id is not None:
+    if outcome.failures and stage_context.job_id is not None:
         raise RuntimeError(
             f"Candidate refresh failed: {outcome.failures[0].error_message}"
         )

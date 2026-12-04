@@ -1,12 +1,12 @@
 ---
-title: agrag.ingestion.merge.has_child_id
-sidebar_label: has_child_id
+title: agrag.ingestion.merge.child_edge_id
+sidebar_label: child_edge_id
 ---
 
-# `agrag.ingestion.merge.has_child_id` \{#agrag-ingestion-merge-has_child_id}
+# `agrag.ingestion.merge.child_edge_id` \{#agrag-ingestion-merge-child_edge_id}
 
 ```python
-has_child_id(parent_id:UUID, child_id:UUID, version_id:UUID | str) -> UUID
+child_edge_id(parent_id:UUID, child_id:UUID, version_id:UUID | str) -> UUID
 ```
 
 Return the id for one versioned parent -[:HAS_CHILD]-> child edge.

@@ -26,8 +26,8 @@ class TestLedgerCitationLifecycle:
         """Entity citation keys start with 'E'."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r = SearchResult(item=ent, score=0.9, method="entity")
-        key = ledger.cite(r)
+        search_result = SearchResult(item=ent, score=0.9, method="entity")
+        key = ledger.cite(search_result)
         assert key.startswith("E")
         assert key[1:].isdigit()
 
@@ -36,14 +36,14 @@ class TestLedgerCitationLifecycle:
         ledger = Ledger()
         ch = Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             index=0,
             text="Some text",
             content_hash=hashlib.sha256("Some text".encode("utf-8")).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=9),
         )
-        r = SearchResult(item=ch, score=0.8, method="chunk")
-        key = ledger.cite(r)
+        search_result = SearchResult(item=ch, score=0.8, method="chunk")
+        key = ledger.cite(search_result)
         assert key.startswith("C")
         assert key[1:].isdigit()
 
@@ -56,32 +56,32 @@ class TestLedgerCitationLifecycle:
             source_id=uuid4(),
             target_id=uuid4(),
         )
-        r = SearchResult(item=rel, score=0.7, method="bfs")
-        key = ledger.cite(r)
+        search_result = SearchResult(item=rel, score=0.7, method="bfs")
+        key = ledger.cite(search_result)
         assert key.startswith("R")
 
     def test_same_entity_gets_same_key_every_time(self) -> None:
         """Citing the same entity twice returns the same key."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r1 = SearchResult(item=ent, score=0.9, method="entity")
-        r2 = SearchResult(item=ent, score=0.8, method="chunk")
-        assert ledger.cite(r1) == ledger.cite(r2)
+        entity_result = SearchResult(item=ent, score=0.9, method="entity")
+        chunk_method_result = SearchResult(item=ent, score=0.8, method="chunk")
+        assert ledger.cite(entity_result) == ledger.cite(chunk_method_result)
 
     def test_different_entities_get_different_keys(self) -> None:
         """Different entities get different citation keys."""
         ledger = Ledger()
-        r1 = SearchResult(
+        alice_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="Alice"),
             score=0.9,
             method="entity",
         )
-        r2 = SearchResult(
+        bob_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="Bob"),
             score=0.8,
             method="entity",
         )
-        assert ledger.cite(r1) != ledger.cite(r2)
+        assert ledger.cite(alice_result) != ledger.cite(bob_result)
 
     def test_entity_and_chunk_get_different_prefixes(self) -> None:
         """An entity and a chunk get different key prefixes."""
@@ -89,47 +89,47 @@ class TestLedgerCitationLifecycle:
         ent = Entity(id=uuid4(), label="Person", name="Alice")
         ch = Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             index=0,
             text="Some text",
             content_hash=hashlib.sha256("Some text".encode("utf-8")).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=9),
         )
-        k1 = ledger.cite(SearchResult(item=ent, score=0.9, method="test"))
-        k2 = ledger.cite(SearchResult(item=ch, score=0.8, method="test"))
-        assert k1[0] != k2[0]
+        entity_key = ledger.cite(SearchResult(item=ent, score=0.9, method="test"))
+        chunk_key = ledger.cite(SearchResult(item=ch, score=0.8, method="test"))
+        assert entity_key[0] != chunk_key[0]
 
     def test_cite_assigns_sequential_keys(self) -> None:
         """Keys are assigned sequentially within each type."""
         ledger = Ledger()
-        e1 = SearchResult(
+        first_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="A"),
             score=0.9,
             method="test",
         )
-        e2 = SearchResult(
+        second_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="B"),
             score=0.8,
             method="test",
         )
-        e3 = SearchResult(
+        third_result = SearchResult(
             item=Entity(id=uuid4(), label="Person", name="C"),
             score=0.7,
             method="test",
         )
-        k1 = ledger.cite(e1)
-        k2 = ledger.cite(e2)
-        k3 = ledger.cite(e3)
-        assert k1 == "E1"
-        assert k2 == "E2"
-        assert k3 == "E3"
+        first_key = ledger.cite(first_result)
+        second_key = ledger.cite(second_result)
+        third_key = ledger.cite(third_result)
+        assert first_key == "E1"
+        assert second_key == "E2"
+        assert third_key == "E3"
 
     def test_render_entity_includes_name_and_label(self) -> None:
         """render() for an entity includes name and label."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r = SearchResult(item=ent, score=0.9, method="test")
-        text = ledger.render(r)
+        search_result = SearchResult(item=ent, score=0.9, method="test")
+        text = ledger.render(search_result)
         assert "Alice" in text
         assert "Person" in text
         assert "[E1]" in text
@@ -139,7 +139,7 @@ class TestLedgerCitationLifecycle:
         ledger = Ledger()
         ch = Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             index=0,
             text="Aspirin treats headaches effectively",
             content_hash=hashlib.sha256(
@@ -147,8 +147,8 @@ class TestLedgerCitationLifecycle:
             ).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=36),
         )
-        r = SearchResult(item=ch, score=0.8, method="test")
-        text = ledger.render(r)
+        search_result = SearchResult(item=ch, score=0.8, method="test")
+        text = ledger.render(search_result)
         assert "Aspirin" in text
         assert "[C1]" in text
 
@@ -161,8 +161,8 @@ class TestLedgerCitationLifecycle:
             source_id=uuid4(),
             target_id=uuid4(),
         )
-        r = SearchResult(item=rel, score=0.7, method="test")
-        text = ledger.render(r)
+        search_result = SearchResult(item=rel, score=0.7, method="test")
+        text = ledger.render(search_result)
         assert "WORKS_AT" in text
         assert "[R1]" in text
 
@@ -175,10 +175,10 @@ class TestLedgerCitationLifecycle:
         """resolve() returns the original SearchResult."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r = SearchResult(item=ent, score=0.9, method="test")
-        key = ledger.cite(r)
+        search_result = SearchResult(item=ent, score=0.9, method="test")
+        key = ledger.cite(search_result)
         resolved = ledger.resolve(key)
-        assert resolved is r
+        assert resolved is search_result
 
     def test_keys_returns_all_assigned_keys(self) -> None:
         """Keys returns all citation keys assigned so far."""
@@ -200,30 +200,30 @@ class TestLedgerCitationLifecycle:
         ent = Entity(id=uuid4(), label="Person", name="Alice")
         ch = Chunk(
             id=uuid4(),
-            document_id=uuid4(),
+            document_node_id=uuid4(),
             index=0,
             text="Some text",
             content_hash=hashlib.sha256("Some text".encode("utf-8")).hexdigest(),
             provenance=TextProvenance(char_start=0, char_end=9),
         )
-        k1 = ledger.cite(SearchResult(item=ent, score=0.9, method="test"))
-        k2 = ledger.cite(SearchResult(item=ch, score=0.8, method="test"))
-        k3 = ledger.cite(
+        first_key = ledger.cite(SearchResult(item=ent, score=0.9, method="test"))
+        second_key = ledger.cite(SearchResult(item=ch, score=0.8, method="test"))
+        third_key = ledger.cite(
             SearchResult(
                 item=Entity(id=uuid4(), label="Person", name="Bob"),
                 score=0.7,
                 method="test",
             )
         )
-        assert k1 == "E1"
-        assert k2 == "C1"
-        assert k3 == "E2"
+        assert first_key == "E1"
+        assert second_key == "C1"
+        assert third_key == "E2"
 
     def test_cite_same_item_from_different_methods(self) -> None:
         """Citing the same item from different methods returns same key."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
-        r1 = SearchResult(item=ent, score=0.9, method="entity")
-        r2 = SearchResult(item=ent, score=0.6, method="bfs")
-        assert ledger.cite(r1) == ledger.cite(r2)
+        entity_result = SearchResult(item=ent, score=0.9, method="entity")
+        bfs_result = SearchResult(item=ent, score=0.6, method="bfs")
+        assert ledger.cite(entity_result) == ledger.cite(bfs_result)
         assert len(ledger.keys) == 1

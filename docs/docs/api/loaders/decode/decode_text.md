@@ -6,18 +6,19 @@ sidebar_label: decode_text
 # `agrag.loaders.decode.decode_text` \{#agrag-loaders-decode-decode_text}
 
 ```python
-decode_text(raw:bytes, opts:ReadOptions) -> DecodedText
+decode_text(raw:bytes, read_options:ReadOptions) -> DecodedText
 ```
 
 Decode raw source bytes into normalized text.
 
-This function detects the encoding, applies `opts.normalization` and hashes the
-result. It raises `DecodeError` instead of returning garbled text.
+This function detects the encoding, applies `read_options.normalization` and
+hashes the result. It raises `DecodeError` instead of returning garbled text.
 
 **Parameters:**
 
 - **raw** (<code>bytes</code>) – The raw source bytes.
-- **opts** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `opts.encoding` forces a specific codec when set.
+- **read_options** (<code>[ReadOptions](../types/ReadOptions.md)</code>) – The read options. `read_options.encoding` forces a specific
+  codec when set.
 
 **Returns:**
 

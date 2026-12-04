@@ -10,10 +10,9 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from agrag.common.data_models.decision import (
-    Decision,
     DocumentSupportInput,
     ReaffirmDecisionResult,
     RecordDecisionResult,
@@ -21,7 +20,7 @@ from agrag.common.data_models.decision import (
     SupportInput,
 )
 from agrag.common.data_models.evidence import FetchOutcome
-from agrag.common.data_models.retention import RetentionErrorCode, RetentionResult
+from agrag.common.data_models.retention import RetentionResult
 from agrag.common.data_models.task import (
     CreateTaskResult,
     EventKind,
@@ -32,13 +31,13 @@ from agrag.common.data_models.task import (
     StepState,
     TaskLookup,
 )
-from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import decision_revision
 from agrag.graphdb.base import GraphStore
 from agrag.history.retention import event_revision
 from agrag.mcp_server.confirm import (
     ConfirmAction,
     ConfirmationResult,
+    DestructiveOutcome,
     PreviewOnly,
     gate_confirmation,
     run_destructive,
@@ -60,19 +59,6 @@ _DESTRUCTIVE = ToolAnnotations(
     idempotent_hint=False,
     open_world_hint=False,
 )
-
-
-class DestructiveOutcome(BaseModel):
-    """A destructive result: an applied change, a preview, or a decline."""
-
-    recorded: bool | None = None
-    error: WriteErrorCode | RetentionErrorCode | None = None
-    decision: Decision | None = None
-    affected_decision_ids: list[str] = Field(default_factory=list)
-    operation: str | None = None
-    preview: str | None = None
-    confirmation_token: str | None = None
-    declined: bool | None = None
 
 
 def _require_writable(settings: McpServerSettings) -> None:
@@ -138,7 +124,7 @@ def register_write_tools(  # noqa: PLR0915
         payload: Annotated[str, Field(max_length=1_000_000)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         role: Annotated[str | None, Field(max_length=100)] = None,
-        name: Annotated[str | None, Field(max_length=200)] = None,
+        tool_name: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, RecordEventResult]:
         """Append one message, tool call, tool result or note."""
         state = sessions.state(ctx)
@@ -151,7 +137,7 @@ def register_write_tools(  # noqa: PLR0915
                 task_name,
                 kind,
                 role=role,
-                name=name,
+                tool_name=tool_name,
                 payload=payload,
                 request_id=request_id,
             ),
@@ -165,7 +151,7 @@ def register_write_tools(  # noqa: PLR0915
         state: StepState,
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         kind: StepKind = StepKind.OTHER,
-        result_event_seq: Annotated[int | None, Field(ge=1)] = None,
+        result_event_sequence: Annotated[int | None, Field(ge=1)] = None,
         result_basis: StepResultBasis = StepResultBasis.UNKNOWN,
         supports: Annotated[list[SupportInput] | None, Field(max_length=20)] = None,
     ) -> Annotated[CallToolResult, SetStepResult]:
@@ -182,7 +168,7 @@ def register_write_tools(  # noqa: PLR0915
                 name,
                 state,
                 kind=kind,
-                result_event_seq=result_event_seq,
+                result_event_sequence=result_event_sequence,
                 result_basis=result_basis,
                 supports=supports or (),
                 fetched_evidence=fetched,
@@ -240,7 +226,7 @@ def register_write_tools(  # noqa: PLR0915
         decision_id: UUID,
         conclusion: Annotated[str, Field(min_length=1, max_length=4000)],
         rationale: Annotated[str, Field(min_length=1, max_length=8000)],
-        explanation: Annotated[str, Field(min_length=1, max_length=4000)],
+        reason: Annotated[str, Field(min_length=1, max_length=4000)],
         supports: Annotated[list[SupportInput], Field(min_length=1, max_length=20)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         assumptions: Annotated[list[str], Field(max_length=20)],
@@ -257,7 +243,7 @@ def register_write_tools(  # noqa: PLR0915
                 decision_id,
                 conclusion,
                 rationale,
-                explanation=explanation,
+                reason=reason,
                 supports=supports,
                 fetched_evidence=list(fetched_evidence_for(ctx)),
                 consulted=list(consulted_for(ctx)),
@@ -277,7 +263,7 @@ def register_write_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         decision_id: UUID,
         evidence_ids: Annotated[list[str], Field(min_length=1, max_length=20)],
-        explanation: Annotated[str, Field(min_length=1, max_length=4000)],
+        reason: Annotated[str, Field(min_length=1, max_length=4000)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
     ) -> Annotated[CallToolResult, ReaffirmDecisionResult]:
         """Reaffirm a decision with evidence fetched in this server session."""
@@ -292,7 +278,7 @@ def register_write_tools(  # noqa: PLR0915
                 decision_id,
                 supports,
                 fetched_evidence=list(fetched_evidence_for(ctx)),
-                explanation=explanation,
+                reason=reason,
                 request_id=request_id,
             ),
         )
@@ -321,8 +307,8 @@ def register_write_tools(  # noqa: PLR0915
         """Describe the decision to reject and bind approval to its state."""
         state = sessions.state(ctx)
         lookup = await state.decisions.get_decision(decision_id)
-        state = lookup.model_dump(mode="json")
-        status = (state.get("decision") or {}).get("status") or "not found"
+        payload = lookup.model_dump(mode="json")
+        status = (payload.get("decision") or {}).get("status") or "not found"
         return (
             f"Reject decision {decision_id}: {reason}. Current status: {status}.",
             decision_revision(lookup),
@@ -391,23 +377,23 @@ def register_write_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=lambda: decision_rejection_preview(ctx, decision_id, reason),
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
 
     async def event_redaction_preview(
-        ctx: Context[Any, Any], task_name: str, seq: int
+        ctx: Context[Any, Any], task_name: str, sequence: int
     ) -> tuple[str, str, str]:
         """Resolve an event, describe its redaction and bind the preview state."""
         state = sessions.state(ctx)
-        lookup = await state.history.fetch_event(task_name, seq)
+        lookup = await state.history.fetch_event(task_name, sequence)
         if not lookup.found or lookup.event is None:
             raise ToolError("event not found")
         event = lookup.event
         revision = event_revision(event)
         text = (
-            f"Redact event {seq} of task {task_name} ({event.kind.value}). "
+            f"Redact event {sequence} of task {task_name} ({event.kind.value}). "
             "Its body will be replaced and decisions resting on it will be flagged."
         )
         return str(event.id), text, revision
@@ -415,7 +401,7 @@ def register_write_tools(  # noqa: PLR0915
     async def redact_event_gate(
         ctx: Context[Any, Any],
         task_name: str,
-        seq: int,
+        sequence: int,
         request_id: str,
         confirmation_token: str | None = None,
     ) -> Elicit[ConfirmAction] | ConfirmAction | PreviewOnly:
@@ -425,7 +411,7 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
 
         async def preview() -> tuple[str, str]:
-            _, text, revision = await event_redaction_preview(ctx, task_name, seq)
+            _, text, revision = await event_redaction_preview(ctx, task_name, sequence)
             return text, revision
 
         return await gate_confirmation(
@@ -434,7 +420,7 @@ def register_write_tools(  # noqa: PLR0915
             operation="redact_event",
             arguments={
                 "task_name": task_name,
-                "seq": seq,
+                "sequence": sequence,
                 "request_id": request_id,
             },
             scope=settings.scope,
@@ -450,7 +436,7 @@ def register_write_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         confirmation: Annotated[ConfirmationResult, Resolve(redact_event_gate)],
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
-        seq: Annotated[int, Field(ge=1)],
+        sequence: Annotated[int, Field(ge=1)],
         request_id: Annotated[str, Field(min_length=1, max_length=64)],
         confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
     ) -> Annotated[CallToolResult, DestructiveOutcome]:
@@ -460,11 +446,11 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
 
         async def preview() -> tuple[str, str]:
-            _, text, revision = await event_redaction_preview(ctx, task_name, seq)
+            _, text, revision = await event_redaction_preview(ctx, task_name, sequence)
             return text, revision
 
         async def apply(revision: str) -> RetentionResult:
-            event_id, _, _ = await event_redaction_preview(ctx, task_name, seq)
+            event_id, _, _ = await event_redaction_preview(ctx, task_name, sequence)
             return await state.retention.redact_event(
                 event_id, request_id=request_id, expected_revision=revision
             )
@@ -476,13 +462,13 @@ def register_write_tools(  # noqa: PLR0915
             operation="redact_event",
             arguments={
                 "task_name": task_name,
-                "seq": seq,
+                "sequence": sequence,
                 "request_id": request_id,
             },
             scope=settings.scope,
             preview=preview,
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )
@@ -573,7 +559,7 @@ def register_write_tools(  # noqa: PLR0915
             scope=settings.scope,
             preview=lambda: task_deletion_preview(ctx, task_name, include_decisions),
             confirmation_token=confirmation_token,
-            deadline=settings.request_deadline_seconds,
+            timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,
             apply=apply,
         )

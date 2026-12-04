@@ -1,6 +1,6 @@
 """Tests for FastEmbedEmbedder in agrag.embedding.fastembed_dense.
 
-A MockFastEmbedModel (records the thread each ``embed`` ran on and the texts it
+A RecordingFastEmbedModel (records the thread each ``embed`` ran on and the texts it
 received) is injected through the ``model`` parameter, and a
 _RecordingCache implements EmbeddingCache, so no model is downloaded and no network
 is used. Covers output normalization, that ``embed`` runs off the event-loop thread,
@@ -29,7 +29,7 @@ from agrag.embedding.settings import EmbeddingSettings
 GRANITE = "ibm-granite/granite-embedding-small-english-r2"
 
 
-class MockFastEmbedModel:
+class RecordingFastEmbedModel:
     """A stand-in for a FastEmbed ``TextEmbedding`` model in tests.
 
     Records the thread each ``embed`` runs on, the texts it received, and the
@@ -95,7 +95,7 @@ class TestFastEmbedEmbedderOutput:
     async def test_normalize_scales_vectors_to_unit_length(self) -> None:
         """With normalize on, each vector has length 1."""
         embedder = FastEmbedEmbedder(
-            model=MockFastEmbedModel(), settings=EmbeddingSettings(normalize=True)
+            model=RecordingFastEmbedModel(), settings=EmbeddingSettings(normalize=True)
         )
         (vector,) = await embedder.embed(["a"])
         assert vector == pytest.approx([0.6, 0.8])
@@ -104,14 +104,14 @@ class TestFastEmbedEmbedderOutput:
     async def test_raw_vectors_are_unchanged_when_normalize_is_off(self) -> None:
         """With normalize off, the model's raw vector comes back as it is."""
         embedder = FastEmbedEmbedder(
-            model=MockFastEmbedModel(), settings=EmbeddingSettings(normalize=False)
+            model=RecordingFastEmbedModel(), settings=EmbeddingSettings(normalize=False)
         )
         assert await embedder.embed(["a"]) == [[3.0, 4.0]]
 
     async def test_zero_vector_is_not_divided_by_zero(self) -> None:
         """A zero vector stays zero instead of becoming NaN."""
         embedder = FastEmbedEmbedder(
-            model=MockFastEmbedModel(vector=(0.0, 0.0)),
+            model=RecordingFastEmbedModel(vector=(0.0, 0.0)),
             settings=EmbeddingSettings(normalize=True),
         )
         assert await embedder.embed(["a"]) == [[0.0, 0.0]]
@@ -123,7 +123,7 @@ class TestEmbedEventLoop:
     async def test_embed_runs_off_loop_thread(self) -> None:
         """The model runs in a worker thread, not on the event loop thread."""
         loop_thread = threading.current_thread()
-        model = MockFastEmbedModel()
+        model = RecordingFastEmbedModel()
         embedder = FastEmbedEmbedder(model=model)
         await embedder.embed(["a", "b"])
         assert model.embed_thread is not None
@@ -145,12 +145,12 @@ class TestLazyModelLoad:
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: FastEmbedEmbedder) -> MockFastEmbedModel:
+        def slow_build(_self: FastEmbedEmbedder) -> RecordingFastEmbedModel:
             nonlocal build_calls
             build_calls += 1
             entered.set()
             release.wait(timeout=5)
-            return MockFastEmbedModel()
+            return RecordingFastEmbedModel()
 
         embedder = FastEmbedEmbedder()
         with mock.patch.object(
@@ -175,7 +175,7 @@ class TestLazyModelLoad:
         ):
             await embedder.embed(["a"])
         with mock.patch.object(
-            FastEmbedEmbedder, "_build_model", return_value=MockFastEmbedModel()
+            FastEmbedEmbedder, "_build_model", return_value=RecordingFastEmbedModel()
         ):
             assert len(await embedder.embed(["a"])) == 1
 
@@ -185,7 +185,7 @@ class TestEmbedCaching:
 
     async def test_miss_then_hit_uses_cache(self) -> None:
         """A second identical embed hits the cache and encodes nothing."""
-        model = MockFastEmbedModel()
+        model = RecordingFastEmbedModel()
         embedder = FastEmbedEmbedder(model=model, cache=_RecordingCache())
         first = await embedder.embed(["a", "b"])
         assert model.embed_calls == [["a", "b"]]
@@ -194,7 +194,7 @@ class TestEmbedCaching:
 
     async def test_partial_miss_batches_only_misses(self) -> None:
         """A partial miss encodes only the missing texts in one call."""
-        model = MockFastEmbedModel()
+        model = RecordingFastEmbedModel()
         embedder = FastEmbedEmbedder(model=model, cache=_RecordingCache())
         await embedder.embed(["a", "b"])
         await embedder.embed(["a", "c"])
@@ -204,7 +204,7 @@ class TestEmbedCaching:
         self,
     ) -> None:
         """Embedders that differ only in normalize stay apart in one cache."""
-        model = MockFastEmbedModel()
+        model = RecordingFastEmbedModel()
         cache = _RecordingCache()
         normalized = FastEmbedEmbedder(
             model=model, cache=cache, settings=EmbeddingSettings(normalize=True)
@@ -228,10 +228,10 @@ class TestFastEmbedTracing:
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: FastEmbedEmbedder) -> MockFastEmbedModel:
+        def slow_build(_self: FastEmbedEmbedder) -> RecordingFastEmbedModel:
             entered.set()
             release.wait(timeout=5)
-            return MockFastEmbedModel()
+            return RecordingFastEmbedModel()
 
         embedder = FastEmbedEmbedder(tracer=provider.get_tracer("test"))
         with mock.patch.object(
@@ -254,7 +254,7 @@ class TestFastEmbedTracing:
         """A fully cached embed opens one embed span and no encode span."""
         provider, exporter = _tracing_provider()
         embedder = FastEmbedEmbedder(
-            model=MockFastEmbedModel(),
+            model=RecordingFastEmbedModel(),
             cache=_RecordingCache(),
             tracer=provider.get_tracer("test"),
         )

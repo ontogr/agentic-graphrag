@@ -466,13 +466,13 @@ class CypherGraphStore(GraphStore):
                 max((len(group) for group in by_type.values()), default=0),
                 batch_size,
             )
-            for rel_type, params in by_type.items():
+            for rel_type, records in by_type.items():
                 await self._ensure_relation_constraint(rel_type)
                 self._known_relation_types.add(rel_type)
                 query = upsert_relation_query(rel_type)
                 batch_result = await self._batch_write(
                     query,
-                    params,
+                    records,
                     batch_size,
                     require_returned_ids=True,
                     deferred=deferred,
@@ -733,7 +733,9 @@ class CypherGraphStore(GraphStore):
         return applied
 
     @staticmethod
-    def _record_batch_size(span: Span | None, records: int, batch_size: int) -> None:
+    def _record_batch_size(
+        span: Span | None, record_count: int, batch_size: int
+    ) -> None:
         """Record the size of the batch a write actually submits.
 
         The value describes records sent in one round trip, not the
@@ -749,7 +751,7 @@ class CypherGraphStore(GraphStore):
         """
         if span is None:
             return
-        if records == 0:
+        if record_count == 0:
             span.set_attribute(DB_OPERATION_BATCH_SIZE, 0)
-        elif records > 1:
-            span.set_attribute(DB_OPERATION_BATCH_SIZE, min(records, batch_size))
+        elif record_count > 1:
+            span.set_attribute(DB_OPERATION_BATCH_SIZE, min(record_count, batch_size))

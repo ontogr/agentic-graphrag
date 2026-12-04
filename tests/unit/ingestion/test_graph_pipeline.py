@@ -43,7 +43,7 @@ from agrag.cypher.stored_schema import (
     write_stored_schema_query,
 )
 from agrag.cypher.vector_placement import (
-    has_graph_vectors_query,
+    graph_vectors_exist_query,
     read_placement_query,
 )
 from agrag.embedding.base import Embedder
@@ -64,8 +64,8 @@ from tests.unit.ingestion._index_fake import NoIndexesMixin
 from tests.unit.ingestion._lease_fake import CutoverJobLeaseFake
 
 
-class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
-    """In-memory GraphStore that records calls for assertions."""
+class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
+    """In-memory graph store that records calls for assertions."""
 
     def __init__(self) -> None:
         """Create a fresh fake store."""
@@ -121,7 +121,7 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         if query in {
             find_incomplete_jobs_query(),
             committed_chunk_ids_query(),
-            has_graph_vectors_query(),
+            graph_vectors_exist_query(),
             read_placement_query(),
             read_stored_schema_query(),
             read_stored_fingerprint_query(),
@@ -213,7 +213,7 @@ class MockStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         self.register_types_calls.append(list(types))
 
 
-class MockEmbedder(Embedder):
+class FixedVectorEmbedder(Embedder):
     """Embedder that returns a fixed vector."""
 
     model = "fake"
@@ -227,7 +227,7 @@ class MockEmbedder(Embedder):
         return [[1.0, 2.0, 3.0] for _ in texts]
 
 
-class MockExtractor(Extractor):
+class RecordingExtractor(Extractor):
     """Extractor that returns a canned result and records calls."""
 
     def __init__(self, result: ExtractionResult | None = None) -> None:
@@ -337,7 +337,7 @@ class TestGlobalRelationLookup:
 
     async def test_groups_by_type_and_maps_rows(self) -> None:
         """One query per distinct type."""
-        store = MockStore()
+        store = RecordingGraphStore()
         s1, t1 = uuid4(), uuid4()
         s2, t2 = uuid4(), uuid4()
         triples = [(s1, t1, "WORKS_AT"), (s2, t2, "WORKS_AT"), (s1, t1, "LIVES_AT")]
@@ -367,7 +367,7 @@ class TestGlobalRelationLookup:
 
     async def test_raises_on_malformed_row_instead_of_hiding_its_edge(self) -> None:
         """A malformed row fails the lookup, so no duplicate edge is written."""
-        store = MockStore()
+        store = RecordingGraphStore()
         s, t = uuid4(), uuid4()
         store.execute_read_responses = [
             [{"source_id": "bad-uuid", "target_id": str(t), "id": str(uuid4())}]
@@ -381,8 +381,8 @@ class TestGlobalRelationLookup:
             )
 
 
-class _GuardedNodeStore(MockStore):
-    """MockStore whose execute_write honors the embedding write/clear guard.
+class _GuardedNodeStore(RecordingGraphStore):
+    """Graph store whose execute_write honors the embedding write/clear guard.
 
     ``set_embedding_query`` / ``clear_property_query`` apply a record
     only when the target node's current name/description match the
@@ -470,7 +470,7 @@ class TestEmbedAndUpsertSurvivors:
         text.
         """
 
-        class _FailingEmbedder(MockEmbedder):
+        class _FailingEmbedder(FixedVectorEmbedder):
             async def embed(self, texts: Sequence[str]) -> list[list[float]]:
                 raise RuntimeError("embed backend down")
 
@@ -503,7 +503,7 @@ class TestGraphOpenHierarchyLabels:
         """A child type's own label and its parent's label both get registered."""
         indexed_labels: list[str] = []
 
-        class IndexRecordingStore(MockStore):
+        class IndexRecordingStore(RecordingGraphStore):
             async def ensure_vector_index(self, **kw: Any) -> None:
                 indexed_labels.append(kw["label"])
 
@@ -522,8 +522,8 @@ class TestGraphOpenHierarchyLabels:
         await Graph.open(
             schema=schema,
             graph_store=store,
-            embedder=MockEmbedder(),
-            extractor=MockExtractor(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         registered = store.register_labels_calls[0]
@@ -536,17 +536,17 @@ class TestGraphOpenHierarchyLabels:
 class TestResolvePaths:
     """Tests for resolve_paths."""
 
-    def test_directory(self, tmp_path: Path) -> None:
+    def test_directory_expands_to_its_files(self, tmp_path: Path) -> None:
         """Directory expands to files and single_file False."""
-        d = tmp_path / "d"
-        d.mkdir()
-        (d / "a.txt").write_text("a")
-        (d / "b.txt").write_text("b")
-        paths, single = resolve_paths(str(d))
+        directory = tmp_path / "d"
+        directory.mkdir()
+        (directory / "a.txt").write_text("a")
+        (directory / "b.txt").write_text("b")
+        paths, single = resolve_paths(str(directory))
         assert len(paths) == 2
         assert single is False
 
-    def test_glob(self, tmp_path: Path) -> None:
+    def test_glob_pattern_expands_to_matching_files(self, tmp_path: Path) -> None:
         """Glob pattern expands."""
         (tmp_path / "a.txt").write_text("a")
         (tmp_path / "sub").mkdir()
@@ -574,7 +574,11 @@ class TestGraphAddPipeline:
         from agrag.loaders.prose import TextLoader  # noqa: PLC0415
 
         (tmp_path / "a.txt").write_text("a")
-        store, embed, extractor = MockStore(), MockEmbedder(), MockExtractor()
+        store, embed, extractor = (
+            RecordingGraphStore(),
+            FixedVectorEmbedder(),
+            RecordingExtractor(),
+        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -621,8 +625,8 @@ class TestGraphAddPipeline:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=MockEmbedder(),
-            extractor=MockExtractor(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
@@ -640,7 +644,7 @@ class TestGraphAddPipeline:
     async def test_non_uuid_chunk_failure_id_does_not_abort_add(self) -> None:
         """Backend failure ids remain failures even when they are not UUIDs."""
 
-        class NonUuidFailureStore(MockStore):
+        class NonUuidFailureStore(RecordingGraphStore):
             """Return a backend-specific chunk failure id."""
 
             async def upsert_nodes(
@@ -670,8 +674,8 @@ class TestGraphAddPipeline:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=NonUuidFailureStore(),
-            embedder=MockEmbedder(),
-            extractor=MockExtractor(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
@@ -682,9 +686,13 @@ class TestGraphAddPipeline:
         ]
         assert all(failure.item_id != "chunks" for failure in result.storage.failures)
 
-    async def test_add_includes_next_chunk_records(self) -> None:
-        """add() includes NEXT_CHUNK edges alongside HAS_PART records."""
-        store, embed, extractor = MockStore(), MockEmbedder(), MockExtractor()
+    async def test_single_chunk_add_has_no_next_chunk_edge(self) -> None:
+        """A single-chunk add has no NEXT_CHUNK edge."""
+        store, embed, extractor = (
+            RecordingGraphStore(),
+            FixedVectorEmbedder(),
+            RecordingExtractor(),
+        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -699,13 +707,16 @@ class TestGraphAddPipeline:
             for rec in batch
             if rec.type == "NEXT_CHUNK"
         ]
-        chunk_ids = [chunk.id for chunk in result.chunks]
-        assert len(next_records) == max(len(chunk_ids) - 1, 0)
-        assert all(rec.properties == {} for rec in next_records)
+        assert len(result.chunks) == 1
+        assert next_records == []
 
     async def test_on_progress_fires_batches_plus_final(self) -> None:
         """on_progress fires per batch plus final."""
-        store, embed, extractor = MockStore(), MockEmbedder(), MockExtractor()
+        store, embed, extractor = (
+            RecordingGraphStore(),
+            FixedVectorEmbedder(),
+            RecordingExtractor(),
+        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -734,7 +745,11 @@ class TestGraphAddPipeline:
         def bad_cb(_: AddResult) -> None:
             raise RuntimeError("boom")
 
-        store, embed, extractor = MockStore(), MockEmbedder(), MockExtractor()
+        store, embed, extractor = (
+            RecordingGraphStore(),
+            FixedVectorEmbedder(),
+            RecordingExtractor(),
+        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -754,7 +769,7 @@ class TestGraphAddPipeline:
             ) -> ExtractionResult:
                 raise ValueError("fail extract")
 
-        store, embed = MockStore(), MockEmbedder()
+        store, embed = RecordingGraphStore(), FixedVectorEmbedder()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -776,7 +791,7 @@ class TestGraphAddPipeline:
             ) -> ExtractionResult:
                 raise ValueError("fail")
 
-        store, embed = MockStore(), MockEmbedder()
+        store, embed = RecordingGraphStore(), FixedVectorEmbedder()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -789,7 +804,11 @@ class TestGraphAddPipeline:
 
     async def test_empty_chunks_writes_only_document_and_section_nodes(self) -> None:
         """No chunks writes the Document and Section nodes and no embeddings."""
-        store, embed, extractor = MockStore(), MockEmbedder(), MockExtractor()
+        store, embed, extractor = (
+            RecordingGraphStore(),
+            FixedVectorEmbedder(),
+            RecordingExtractor(),
+        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -812,7 +831,7 @@ class TestGraphAddPipeline:
         """Exact match hits populate resolution stats."""
         eid = uuid4()
         cid = uuid4()
-        store = MockStore()
+        store = RecordingGraphStore()
         # The first read is the add's document lookup, which finds no stored key.
         store.execute_read_responses = [
             [],
@@ -851,7 +870,7 @@ class TestGraphAddPipeline:
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=MockEmbedder(),
+            embedder=FixedVectorEmbedder(),
             extractor=AliceExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -861,7 +880,7 @@ class TestGraphAddPipeline:
 
     async def test_mentioned_in_dedup(self) -> None:
         """Same entity mentioned twice in same chunk yields one MENTIONED_IN."""
-        store, embed = MockStore(), MockEmbedder()
+        store, embed = RecordingGraphStore(), FixedVectorEmbedder()
 
         class DupExtractor(Extractor):
             async def extract(
@@ -908,24 +927,24 @@ class TestGraphAddPipeline:
 
     async def test_relation_dedup_global_and_within(self) -> None:
         """Relation dedup within-call and global."""
-        store = MockStore()
+        store = RecordingGraphStore()
         s, t = uuid4(), uuid4()
         existing_rel_id = uuid4()
         existing_cid = uuid4()
 
         async def fake_read(
             query: str,
-            params: Mapping[str, Any] | None = None,
+            parameters: Mapping[str, Any] | None = None,
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
-            handled = store.handle_cutover_query(query, params)
+            handled = store.handle_cutover_query(query, parameters)
             if handled is not None:
                 return handled
             if "merge_key" in query:
                 return []
             if "UNWIND $pairs" in query:
-                pairs = params.get("pairs", []) if params else []
+                pairs = parameters.get("pairs", []) if parameters else []
                 for p in pairs:
                     if p["source_id"] == str(s) and p["target_id"] == str(t):
                         return [
@@ -941,7 +960,7 @@ class TestGraphAddPipeline:
                 return []
             return []
 
-        store.execute_read = fake_read  # type: ignore[method-assign]
+        store.execute_read = fake_read
 
         from agrag.common.data_models.entity import Entity  # noqa: PLC0415
 
@@ -1011,7 +1030,7 @@ class TestGraphAddPipeline:
         graph = await Graph.open(
             schema=schema,
             graph_store=store,
-            embedder=MockEmbedder(),
+            embedder=FixedVectorEmbedder(),
             extractor=RelExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1054,7 +1073,7 @@ class TestGraphAddPipeline:
         fresh mentioned_in_id() for the same (chunk, entity) pair and create
         a second, parallel edge instead of reusing the one already there.
         """
-        store = MockStore()
+        store = RecordingGraphStore()
         survivor_id = uuid4()
         stale_edge_id = uuid4()
         captured_chunk_id: dict[str, Any] = {}
@@ -1080,17 +1099,17 @@ class TestGraphAddPipeline:
 
         async def fake_read(
             query: str,
-            params: Mapping[str, Any] | None = None,
+            parameters: Mapping[str, Any] | None = None,
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
-            handled = store.handle_cutover_query(query, params)
+            handled = store.handle_cutover_query(query, parameters)
             if handled is not None:
                 return handled
             if "merge_key" in query:
                 return []
             if "UNWIND $pairs" in query:
-                pairs = params.get("pairs", []) if params else []
+                pairs = parameters.get("pairs", []) if parameters else []
                 for pair in pairs:
                     matches_chunk = pair["source_id"] == captured_chunk_id.get("id")
                     matches_survivor = pair["target_id"] == str(survivor_id)
@@ -1106,14 +1125,14 @@ class TestGraphAddPipeline:
                 return []
             return []
 
-        store.execute_read = fake_read  # type: ignore[method-assign]
+        store.execute_read = fake_read
 
         survivor = Entity(id=survivor_id, label="Person", name="Alice", properties={})
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=MockEmbedder(),
+            embedder=FixedVectorEmbedder(),
             extractor=AliceExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1150,9 +1169,9 @@ class TestGraphAddPipeline:
         over from before this call's update would rank the entity by
         outdated text. It must be cleared, not left in place.
         """
-        store = MockStore()
+        store = RecordingGraphStore()
 
-        class _FailingEmbedder(MockEmbedder):
+        class _FailingEmbedder(FixedVectorEmbedder):
             fail = False
 
             async def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -1165,7 +1184,7 @@ class TestGraphAddPipeline:
             schema=DEFAULT_SCHEMA,
             graph_store=store,
             embedder=embedder,
-            extractor=MockExtractor(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         embedder.fail = True
@@ -1202,9 +1221,9 @@ class TestGraphAddPipeline:
 
     async def test_embedding_failure_clears_before_raising(self) -> None:
         """Under RAISE policy, the stale embedding is still cleared first."""
-        store = MockStore()
+        store = RecordingGraphStore()
 
-        class _FailingEmbedder(MockEmbedder):
+        class _FailingEmbedder(FixedVectorEmbedder):
             async def embed_one(self, text: str) -> list[float]:
                 return [1.0, 2.0, 3.0]
 
@@ -1215,7 +1234,7 @@ class TestGraphAddPipeline:
             schema=DEFAULT_SCHEMA,
             graph_store=store,
             embedder=_FailingEmbedder(),
-            extractor=MockExtractor(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
@@ -1251,7 +1270,7 @@ class TestGraphAddPipeline:
 
     async def test_all_entities_by_label_pagination(self) -> None:
         """Pagination via skip/limit."""
-        store = MockStore()
+        store = RecordingGraphStore()
         eid = uuid4()
         row = {
             "n": {
@@ -1267,10 +1286,13 @@ class TestGraphAddPipeline:
         call_count = 0
 
         async def fake_read(
-            q: str, p: Any = None, *, timeout: float | None = None
+            query: str,
+            parameters: Mapping[str, Any] | None = None,
+            *,
+            timeout: float | None = None,
         ) -> list[dict[str, Any]]:
             nonlocal call_count
-            if "RETURN n ORDER BY" in q:
+            if "RETURN n ORDER BY" in query:
                 idx = call_count
                 call_count += 1
                 if idx < len(store.execute_read_responses):
@@ -1278,7 +1300,7 @@ class TestGraphAddPipeline:
                 return []
             return []
 
-        store.execute_read = fake_read  # type: ignore[method-assign]
+        store.execute_read = fake_read
         ents = await all_entities_by_label(store, "Person")
         assert len(ents) == 257
         assert call_count == 2
@@ -1295,9 +1317,9 @@ class TestGraphAddPipeline:
         )
         graph = await Graph.open(
             schema=small_schema,
-            graph_store=MockStore(),
-            embedder=MockEmbedder(),
-            extractor=MockExtractor(),
+            graph_store=RecordingGraphStore(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         import agrag.ingestion.resolve.candidate_source as source_module  # noqa: PLC0415
@@ -1332,7 +1354,7 @@ class TestGraphAddPipeline:
 
     async def test_consolidate_reports_rebuild_failure(self) -> None:
         """A failed rebuild keeps raw entities intact and reports the error."""
-        store = MockStore()
+        store = RecordingGraphStore()
         e1 = Entity(
             id=uuid4(),
             label="Person",
@@ -1356,8 +1378,8 @@ class TestGraphAddPipeline:
         graph = await Graph.open(
             schema=small_schema,
             graph_store=store,
-            embedder=MockEmbedder(),
-            extractor=MockExtractor(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 

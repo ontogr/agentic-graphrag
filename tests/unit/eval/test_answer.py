@@ -75,7 +75,7 @@ def _result(answer: str) -> AgentRunResult:
         "invalid_citations": [],
         "recording_failures": [],
         "decisions_read": [],
-        "task": {"name": "test", "last_event_seq": 0},
+        "task": {"name": "test", "last_event_sequence": 0},
         "messages": [{"role": "assistant", "content": answer}],
     }
 
@@ -151,7 +151,15 @@ class TestCitationAccuracyMetric:
         assert metric.score == pytest.approx(2 / 3)
         assert metric.score_breakdown["cited_sentences"] == 1
         assert metric.score_breakdown["sentences"] == 2
-        assert metric.score_breakdown["sentence_rows"][0]["keys"] == [evidence_id]
+        rows = metric.score_breakdown["sentence_rows"]
+        if not isinstance(rows, list):
+            pytest.fail("Citation accuracy must report the cited sentences")
+        [row] = rows
+        if not isinstance(row, dict):
+            pytest.fail("Each cited sentence must report its evidence and verdict")
+        assert row["keys"] == [evidence_id]
+        assert row["supported"] is True
+        assert row["fabricated"] is False
 
     @pytest.mark.parametrize(
         "answer",

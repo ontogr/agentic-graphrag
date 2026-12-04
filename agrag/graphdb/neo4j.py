@@ -31,7 +31,7 @@ from agrag.cypher.schema import (
     candidate_key_index_query,
     candidate_state_index_query,
     cutover_job_document_key_constraint_query,
-    cutover_job_status_index_query,
+    cutover_job_state_index_query,
     fulltext_index_name,
     fulltext_index_query,
     list_indexes_query,
@@ -270,12 +270,12 @@ class _Neo4jTransaction(GraphStoreTransaction):
             by_type[rel.type].append(
                 relation_params(rel, pending_job_id=pending_job_id)
             )
-        for rel_type, params in by_type.items():
+        for rel_type, records in by_type.items():
             await self._store.ensure_relation_constraint(rel_type)
             await self._store.register_relation_types([rel_type])
             query = upsert_relation_query(rel_type)
-            for start in range(0, len(params), batch_size):
-                batch = params[start : start + batch_size]
+            for start in range(0, len(records), batch_size):
+                batch = records[start : start + batch_size]
                 rows = await self.execute_write(query, {"records": batch, **fence})
                 _settle_transaction_rows(query, batch, rows, deferred=deferred)
 
@@ -316,8 +316,8 @@ class Neo4jGraphStore(CypherGraphStore):
         self._merge_alias_constraint_lock = asyncio.Lock()
         self._cutover_job_constraint_ready = False
         self._cutover_job_constraint_lock = asyncio.Lock()
-        self._cutover_job_status_index_ready = False
-        self._cutover_job_status_index_lock = asyncio.Lock()
+        self._cutover_job_state_index_ready = False
+        self._cutover_job_state_index_lock = asyncio.Lock()
         self._pending_tag_indexes_ready = False
         self._pending_tag_indexes_lock = asyncio.Lock()
         self._candidate_schema_ready = False
@@ -422,14 +422,14 @@ class Neo4jGraphStore(CypherGraphStore):
             kind=SpanKind.CLIENT,
             attributes=attributes,
         ):
-            async with self.session() as s:
+            async with self.session() as session:
                 if timeout is None:
-                    return await s.execute_read(
+                    return await session.execute_read(
                         self._run, scoped_subqueries(query), parameters or {}
                     )
                 from neo4j import unit_of_work  # noqa: PLC0415
 
-                return await s.execute_read(
+                return await session.execute_read(
                     unit_of_work(timeout=timeout)(self._run),
                     scoped_subqueries(query),
                     parameters or {},
@@ -460,9 +460,11 @@ class Neo4jGraphStore(CypherGraphStore):
             kind=SpanKind.CLIENT,
             attributes=attributes,
         ):
-            async with self.session() as s:
+            async with self.session() as session:
                 try:
-                    return await s.execute_write(_run_write, query, parameters or {})
+                    return await session.execute_write(
+                        _run_write, query, parameters or {}
+                    )
                 except ConstraintError as exc:
                     raise GraphStoreConstraintViolationError(str(exc)) from exc
 
@@ -501,7 +503,7 @@ class Neo4jGraphStore(CypherGraphStore):
             await self._ensure_identity_constraint()
             await self._ensure_merge_alias_constraint()
             await self._ensure_cutover_job_constraint()
-            await self._ensure_cutover_job_status_index()
+            await self._ensure_cutover_job_state_index()
             await self._ensure_pending_tag_indexes()
             await self._ensure_candidate_schema()
             async with self.session() as session:
@@ -540,7 +542,7 @@ class Neo4jGraphStore(CypherGraphStore):
         await self._ensure_identity_constraint()
         await self._ensure_merge_alias_constraint()
         await self._ensure_cutover_job_constraint()
-        await self._ensure_cutover_job_status_index()
+        await self._ensure_cutover_job_state_index()
         await self._ensure_pending_tag_indexes()
         await self._ensure_candidate_schema()
         # Read the existing names once so the cost does not grow with the
@@ -613,22 +615,22 @@ class Neo4jGraphStore(CypherGraphStore):
             await self.execute_write(cutover_job_document_key_constraint_query())
             self._cutover_job_constraint_ready = True
 
-    async def _ensure_cutover_job_status_index(self) -> None:
-        """Create the CutoverJob status index and id constraint once.
+    async def _ensure_cutover_job_state_index(self) -> None:
+        """Create the CutoverJob state index and id constraint once.
 
-        Recovery scans by status. Lease transitions and fenced pending writes
+        Recovery scans by state. Lease transitions and fenced pending writes
         look a job up by id, through the index behind the id constraint. The
         constraint is the one ``setup_constraints`` creates for every label, so
         the two never conflict.
         """
-        if self._cutover_job_status_index_ready:
+        if self._cutover_job_state_index_ready:
             return
-        async with self._cutover_job_status_index_lock:
-            if self._cutover_job_status_index_ready:
+        async with self._cutover_job_state_index_lock:
+            if self._cutover_job_state_index_ready:
                 return
-            await self.execute_write(cutover_job_status_index_query())
+            await self.execute_write(cutover_job_state_index_query())
             await self.execute_write(node_id_constraint_query(CUTOVER_JOB_LABEL))
-            self._cutover_job_status_index_ready = True
+            self._cutover_job_state_index_ready = True
 
     async def _ensure_pending_tag_indexes(self) -> None:
         """Create the pending-tag node indexes once for commit and rollback."""

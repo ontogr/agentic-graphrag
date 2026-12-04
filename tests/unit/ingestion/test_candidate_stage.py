@@ -31,7 +31,7 @@ def _candidate(
     kind: Literal["entity", "relation", "property"] = "entity",
     label: str = "Organization",
     text: str = "Acme",
-    count: int = 1,
+    sighting_count: int = 1,
     confidence: float | None = 0.5,
     source_text: str | None = None,
     target_text: str | None = None,
@@ -45,7 +45,7 @@ def _candidate(
         confidence=confidence,
         reason="off_pattern",
         chunk_id=chunk_id,
-        count=count,
+        sighting_count=sighting_count,
         source_text=source_text,
         target_text=target_text,
         source_label=source_label,
@@ -151,8 +151,8 @@ class TestCandidateStage:
     ) -> None:
         """Combine repeated sightings and assign stable identity metadata."""
         chunk_id, job_id = uuid4(), uuid4()
-        first = _candidate(chunk_id, text="Acme", count=2, confidence=0.4)
-        second = _candidate(chunk_id, text="ACME", count=3, confidence=0.9)
+        first = _candidate(chunk_id, text="Acme", sighting_count=2, confidence=0.4)
+        second = _candidate(chunk_id, text="ACME", sighting_count=3, confidence=0.9)
         store = AsyncMock()
         store.blocked_candidate_keys.return_value = set()
         store.upsert_candidates.return_value = UpsertResult(written=1)
@@ -168,7 +168,7 @@ class TestCandidateStage:
 
         stored = store.upsert_candidates.await_args.args[0]
         assert len(stored) == 1
-        assert stored[0].count == 5
+        assert stored[0].sighting_count == 5
         assert stored[0].confidence == 0.9
         assert stored[0].id == uuid5(
             NAMESPACE_OID, f"Candidate:{job_id}:{chunk_id}:{first.key}"
@@ -178,8 +178,8 @@ class TestCandidateStage:
     async def test_aggregation_keeps_a_score_when_one_sighting_has_none(self) -> None:
         """An unscored sighting does not erase the score of a repeated one."""
         chunk_id = uuid4()
-        scored = _candidate(chunk_id, text="Acme", confidence=0.7, count=2)
-        unscored = _candidate(chunk_id, text="ACME", confidence=None, count=3)
+        scored = _candidate(chunk_id, text="Acme", confidence=0.7, sighting_count=2)
+        unscored = _candidate(chunk_id, text="ACME", confidence=None, sighting_count=3)
         store = AsyncMock()
         store.blocked_candidate_keys.return_value = set()
         store.upsert_candidates.return_value = UpsertResult(written=1)
@@ -194,7 +194,7 @@ class TestCandidateStage:
         )
 
         [stored] = store.upsert_candidates.await_args.args[0]
-        assert (stored.count, stored.confidence) == (5, 0.7)
+        assert (stored.sighting_count, stored.confidence) == (5, 0.7)
         assert result.written == 1
 
     async def test_aggregation_leaves_confidence_none_without_any_score(self) -> None:
@@ -206,8 +206,8 @@ class TestCandidateStage:
 
         await candidate_stage(
             [
-                _candidate(chunk_id, text="Acme", confidence=None, count=2),
-                _candidate(chunk_id, text="ACME", confidence=None, count=3),
+                _candidate(chunk_id, text="Acme", confidence=None, sighting_count=2),
+                _candidate(chunk_id, text="ACME", confidence=None, sighting_count=3),
             ],
             [],
             {},
@@ -217,12 +217,12 @@ class TestCandidateStage:
         )
 
         [stored] = store.upsert_candidates.await_args.args[0]
-        assert (stored.count, stored.confidence) == (5, None)
+        assert (stored.sighting_count, stored.confidence) == (5, None)
 
     async def test_blocked_keys_skip_all_occurrences_without_write(self) -> None:
         """A blocked key contributes its full occurrence count to skipped."""
         chunk_id = uuid4()
-        candidate = _candidate(chunk_id, count=4)
+        candidate = _candidate(chunk_id, sighting_count=4)
         store = AsyncMock()
         store.blocked_candidate_keys.return_value = {candidate.key}
 
@@ -247,7 +247,7 @@ class TestCandidateStage:
             kind="relation",
             label="KNOWS",
             text="",
-            count=3,
+            sighting_count=3,
             source_text="Alex",
             target_text="Alex",
             source_label="Person",

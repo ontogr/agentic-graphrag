@@ -46,7 +46,7 @@ def list_candidates_query(*, scoped: bool = False, keyed: bool = False) -> str:
         f"{'AND c.key IN $keys ' if keyed else ''}"
         f"{candidate_scope}"
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
-        "sum(c.count) AS total, max(c.confidence) AS best "
+        "sum(c.sighting_count) AS total, max(c.confidence) AS best "
         "WHERE total >= $min_count "
         "CALL { WITH nodes UNWIND nodes AS n "
         f"OPTIONAL MATCH (n)-[evidence:{EVIDENCED_BY}]->"
@@ -63,10 +63,11 @@ def list_candidates_query(*, scoped: bool = False, keyed: bool = False) -> str:
         "WHEN n.reason = 'proposed_type' AND first.reason <> 'proposed_type' THEN n "
         "WHEN (n.reason = 'proposed_type') = (first.reason = 'proposed_type') "
         "AND n.id < first.id THEN n ELSE first END) AS first "
-        "RETURN key, state, total AS count, [n IN nodes | n.id] AS ids, "
+        "RETURN key, state, total AS sighting_count, "
+        "[n IN nodes | n.id] AS candidate_ids, "
         "properties(first) AS candidate, best AS confidence, chunk_ids, "
         "size(document_ids) AS document_count "
-        "ORDER BY count DESC, confidence DESC, key SKIP $skip LIMIT $limit"
+        "ORDER BY sighting_count DESC, confidence DESC, key SKIP $offset LIMIT $limit"
     )
 
 
@@ -77,7 +78,7 @@ def select_candidate_keys_query() -> str:
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
-        "WITH c.key AS key, sum(c.count) AS total WHERE total >= $min_count "
+        "WITH c.key AS key, sum(c.sighting_count) AS total WHERE total >= $min_count "
         "RETURN key ORDER BY key"
     )
 
@@ -89,7 +90,7 @@ def select_candidate_ids_query() -> str:
         "AND ($kind IS NULL OR c.kind = $kind) "
         "AND ($label IS NULL OR c.label = $label) "
         "AND ($state IS NULL OR c.state = $state) "
-        "WITH c.key AS key, collect(c) AS nodes, sum(c.count) AS total "
+        "WITH c.key AS key, collect(c) AS nodes, sum(c.sighting_count) AS total "
         "WHERE total >= $min_count UNWIND nodes AS c RETURN c.id AS id ORDER BY id"
     )
 
@@ -191,12 +192,12 @@ def alias_owners_query() -> str:
     )
 
 
-def match_prunable_query() -> str:
+def count_prunable_query() -> str:
     """Count rejected and stale or low-count pending candidate groups."""
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
-        "sum(c.count) AS total, max(c.created_at) AS newest "
+        "sum(c.sighting_count) AS total, max(c.created_at) AS newest "
         "WHERE state <> 'approved' AND (($rejected AND state = 'rejected') OR "
         "(state = 'pending' AND (($older_than IS NOT NULL AND "
         "newest < $older_than) OR ($below_count IS NOT NULL AND "
@@ -209,7 +210,7 @@ def delete_prunable_query() -> str:
     return (
         f"MATCH (c:{CANDIDATE_LABEL}) WHERE {pending_filter_clause('c')} "
         "WITH c.key AS key, c.state AS state, collect(c) AS nodes, "
-        "sum(c.count) AS total, max(c.created_at) AS newest "
+        "sum(c.sighting_count) AS total, max(c.created_at) AS newest "
         "WHERE state <> 'approved' AND (($rejected AND state = 'rejected') OR "
         "(state = 'pending' AND (($older_than IS NOT NULL AND "
         "newest < $older_than) OR ($below_count IS NOT NULL AND "

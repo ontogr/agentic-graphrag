@@ -356,8 +356,6 @@ class CitationAccuracyMetric(BaseMetric):
         score_breakdown: Precision, recall, and sentence counts for the score.
     """
 
-    score_breakdown: CitationScoreBreakdown
-
     def __init__(self, judge: DeepEvalBaseLLM, *, threshold: float = 0.5) -> None:
         """Bind the judge and the threshold."""
         self.judge = judge
@@ -382,9 +380,9 @@ class CitationAccuracyMetric(BaseMetric):
         for sentence in cited:
             if sentence.fabricated:
                 continue
-            sub = _support_metric(self.judge, self._cutoff)
-            sentence.supported = sub.measure(sentence.case()) >= self._cutoff
-            sentence.reason = sub.reason or ""
+            support_metric = _support_metric(self.judge, self._cutoff)
+            sentence.supported = support_metric.measure(sentence.case()) >= self._cutoff
+            sentence.reason = support_metric.reason or ""
         return self._finish(cited, eligible)
 
     async def a_measure(
@@ -410,10 +408,10 @@ class CitationAccuracyMetric(BaseMetric):
             if sentence.fabricated:
                 return
             async with gate:
-                sub = _support_metric(self.judge, self._cutoff)
-                score = await sub.a_measure(sentence.case())
+                support_metric = _support_metric(self.judge, self._cutoff)
+                score = await support_metric.a_measure(sentence.case())
             sentence.supported = score >= self._cutoff
-            sentence.reason = sub.reason or ""
+            sentence.reason = support_metric.reason or ""
 
         await asyncio.gather(*(judge_one(sentence) for sentence in cited))
         return self._finish(cited, eligible)
@@ -488,6 +486,6 @@ class CitationAccuracyMetric(BaseMetric):
     ) -> float:
         self.score = score
         self.reason = reason
-        self.score_breakdown = breakdown
+        self.score_breakdown = dict(breakdown)
         self.success = self.is_successful()
         return score

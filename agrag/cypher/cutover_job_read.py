@@ -28,8 +28,8 @@ def find_incomplete_jobs_query() -> str:
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL}) "
-        "WHERE job.status IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
-        "RETURN job.id AS id, job.status AS status, "
+        "WHERE job.state IN ['pending', 'rolling_back', 'committed', 'cleaning'] "
+        "RETURN job.id AS id, job.state AS state, "
         "job.lease_token AS lease_token, "
         "job.lease_pid AS lease_pid, job.lease_host AS lease_host, "
         "job.affected_entity_ids AS affected_entity_ids, "
@@ -39,5 +39,5 @@ def find_incomplete_jobs_query() -> str:
         "coalesce(job.commit_docs_applied, false) AS commit_docs_applied, "
         "job.commit_plan AS commit_plan, "
         "coalesce(job.commit_replayed, 0) AS commit_replayed, "
-        "job.lease_expires_at < timestamp() AS lease_expired"
+        "job.lease_expires_at_ms < timestamp() AS lease_expired"
     )

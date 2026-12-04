@@ -139,7 +139,7 @@ _OUTPUT_MODELS: dict[EnrichmentKind, type[BaseModel]] = {
     EnrichmentKind.COMMUNITY_REPORT: CommunityReportResult,
 }
 
-_COUNTS = {
+_COUNT_QUERIES = {
     EnrichmentKind.MATCH_VERIFICATION: count_pending_match_pairs_query,
     EnrichmentKind.DESCRIPTION_MERGE: count_pending_descriptions_query,
     EnrichmentKind.COMMUNITY_REPORT: count_pending_communities_query,
@@ -169,7 +169,7 @@ async def count_enrichment_items(kind: EnrichmentKind, graph_store: GraphStore) 
         kind: The enrichment kind to count.
         graph_store: Store to read.
     """
-    rows = await graph_store.execute_read(_COUNTS[kind](), {})
+    rows = await graph_store.execute_read(_COUNT_QUERIES[kind](), {})
     return int(rows[0]["remaining"]) if rows else 0
 
 

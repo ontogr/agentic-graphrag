@@ -219,7 +219,10 @@ async def _escalate(
         the LLM calls, and the batch report (``primary_seconds`` is left for
         the caller).
     """
-    results = [o if isinstance(o, ExtractionResult) else None for o in outcomes]
+    results = [
+        outcome if isinstance(outcome, ExtractionResult) else None
+        for outcome in outcomes
+    ]
     with tracer.start_as_current_span("agrag.extraction.escalate") as span:
         plan = plan_escalation(
             results,
@@ -456,7 +459,10 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                 report = EscalationReport(total=len(chunks), eligible=len(chunks))
             else:
                 plan = plan_escalation(
-                    [o if isinstance(o, ExtractionResult) else None for o in outcomes],
+                    [
+                        outcome if isinstance(outcome, ExtractionResult) else None
+                        for outcome in outcomes
+                    ],
                     client_settings,
                     chunks=chunks,
                     property_labels=labels_with_properties(schema),
@@ -471,12 +477,12 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                 outcome = outcomes[position]
                 if not isinstance(outcome, ExtractionResult):
                     continue
-                group, score = rank[position]
+                rank_group, rank_score = rank[position]
                 llm_work[chunk.id] = ChunkLlmWork(
                     chunk_id=chunk.id,
                     state="pending",
-                    rank_group=group,
-                    rank_score=score,
+                    rank_group=rank_group,
+                    rank_score=rank_score,
                     local_result=outcome.model_dump_json(),
                     client_prompt=CLIENT_EXTRACTION_PROMPT_ID,
                 )
@@ -515,15 +521,15 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
         entities.extend(outcome.entities)
         candidates.extend(outcome.candidates)
         dropped.extend(outcome.dropped)
-        for rel in outcome.relations:
+        for relation in outcome.relations:
             try:
-                new_rel = ExtractedRelation(
-                    chunk_id=rel.chunk_id,
-                    label=rel.label,
-                    source_index=rel.source_index + offset,
-                    target_index=rel.target_index + offset,
-                    confidence=rel.confidence,
-                    extractors=rel.extractors,
+                shifted_relation = ExtractedRelation(
+                    chunk_id=relation.chunk_id,
+                    label=relation.label,
+                    source_index=relation.source_index + offset,
+                    target_index=relation.target_index + offset,
+                    confidence=relation.confidence,
+                    extractors=relation.extractors,
                 )
             except Exception as exc:  # noqa: BLE001
                 if error_policy is ErrorPolicy.RAISE:
@@ -543,7 +549,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                     )
                 )
                 continue
-            relations.append(new_rel)
+            relations.append(shifted_relation)
     failures.extend(escalation_failures)
     return ExtractionBatch(
         entities=entities,
@@ -589,7 +595,7 @@ async def embed_chunks_stage(
     chunks: list[Chunk],
     chunk_ids: set[UUID],
     chunk_writes: WriteOutcome,
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     embed_heading_path: bool,
 ) -> EmbedStageResult:
@@ -604,7 +610,7 @@ async def embed_chunks_stage(
         chunks: The chunks of this batch.
         chunk_ids: The ids of the chunks this batch tried to write.
         chunk_writes: The outcome of the Chunk node write.
-        ctx: The stores, embedder, error policy, job and tracer.
+        stage_context: The stores, embedder, error policy, job and tracer.
         embed_heading_path: Whether the embedder gets each heading path above
             the chunk text.
 
@@ -618,22 +624,24 @@ async def embed_chunks_stage(
     embeddable_ids = chunk_ids - chunk_writes.failed_ids
     failures: list[StageFailure] = []
     if not chunk_writes.wrote_any:
-        embeddable_ids, lookup_failures = await _persisted_chunk_ids(ctx, chunk_ids)
+        embeddable_ids, lookup_failures = await _persisted_chunk_ids(
+            stage_context, chunk_ids
+        )
         failures.extend(lookup_failures)
     if not embeddable_ids:
         return EmbedStageResult(failures=failures)
-    with ctx.tracer.start_as_current_span(
+    with stage_context.tracer.start_as_current_span(
         "agrag.storage.embed_chunks",
         attributes={"agrag.embedding.heading_context": embed_heading_path},
     ):
         embed_failures = await _embed_and_upsert_chunks(
             [chunk for chunk in chunks if chunk.id in embeddable_ids],
-            embedder=ctx.embedder,
-            graph_store=ctx.graph_store,
-            error_policy=ctx.error_policy,
-            pending_job_id=ctx.job_id,
-            deferred=ctx.deferred,
-            vector_sync=ctx.vector_sync,
+            embedder=stage_context.embedder,
+            graph_store=stage_context.graph_store,
+            error_policy=stage_context.error_policy,
+            pending_job_id=stage_context.job_id,
+            deferred=stage_context.deferred,
+            vector_sync=stage_context.vector_sync,
             embed_heading_path=embed_heading_path,
         )
     return EmbedStageResult(failures=[*failures, *embed_failures])
@@ -641,13 +649,13 @@ async def embed_chunks_stage(
 
 async def embed_survivors_stage(
     survivors: dict[UUID, Entity],
-    ctx: StageContext,
+    stage_context: StageContext,
 ) -> EmbedStageResult:
     """Refresh the embedding of each survivor that this batch merged.
 
     Args:
         survivors: The merged entities written by this call, keyed by id.
-        ctx: The stores, embedder, error policy, job and tracer. The tracer
+        stage_context: The stores, embedder, error policy, job and tracer. The tracer
             opens its span only when there are survivors.
 
     Returns:
@@ -659,15 +667,15 @@ async def embed_survivors_stage(
     """
     if not survivors:
         return EmbedStageResult(failures=[])
-    with ctx.tracer.start_as_current_span("agrag.storage.embed_survivors"):
+    with stage_context.tracer.start_as_current_span("agrag.storage.embed_survivors"):
         failures = await _embed_and_upsert_survivors(
             survivors,
-            embedder=ctx.embedder,
-            graph_store=ctx.graph_store,
-            error_policy=ctx.error_policy,
-            pending_job_id=ctx.job_id,
-            deferred=ctx.deferred,
-            vector_sync=ctx.vector_sync,
+            embedder=stage_context.embedder,
+            graph_store=stage_context.graph_store,
+            error_policy=stage_context.error_policy,
+            pending_job_id=stage_context.job_id,
+            deferred=stage_context.deferred,
+            vector_sync=stage_context.vector_sync,
         )
     return EmbedStageResult(failures=failures)
 
@@ -676,7 +684,7 @@ async def _resolve_and_merge(
     entities: list[ExtractedEntity],
     relations: list[ExtractedRelation],
     chunks: list[Chunk],
-    ctx: StageContext,
+    stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
     rebuilt_components: list[MatchComponent] | None,
@@ -704,7 +712,7 @@ async def _resolve_and_merge(
         entities,
         relations,
         chunks,
-        ctx,
+        stage_context,
         graph_schema=graph_schema,
         max_llm_pairs=max_llm_pairs,
         llm_concurrency=llm_concurrency,
@@ -715,7 +723,7 @@ async def _resolve_and_merge(
         entities,
         relations,
         resolution.batch,
-        ctx,
+        stage_context,
         graph_schema=graph_schema,
         rebuilt_components=rebuilt_components,
         llm_enabled=llm_enabled,
@@ -807,7 +815,7 @@ async def ingest_chunks(
     if job_id is not None and deferred is None:
         raise ValueError("deferred is required when job_id is set")
     job_uuid = UUID(str(job_id)) if job_id is not None else None
-    ctx = StageContext(
+    stage_context = StageContext(
         graph_store=graph_store,
         embedder=embedder,
         error_policy=error_policy,
@@ -817,12 +825,12 @@ async def ingest_chunks(
         vector_store=vector_store,
         vector_sync=vector_sync,
     )
-    with ctx.tracer.start_as_current_span("agrag.ingestion.ingest_chunks"):
+    with stage_context.tracer.start_as_current_span("agrag.ingestion.ingest_chunks"):
         resolution_stats, merge = await _resolve_and_merge(
             entities,
             relations,
             chunks,
-            ctx,
+            stage_context,
             graph_schema=graph_schema,
             rebuilt_components=rebuilt_components,
             max_llm_pairs=max_llm_pairs,
@@ -831,7 +839,7 @@ async def ingest_chunks(
             llm_enabled=llm_enabled,
         )
         nodes = await write_nodes_stage(
-            chunks, documents, placements, ctx, document_only=reuse_chunks
+            chunks, documents, placements, stage_context, document_only=reuse_chunks
         )
         if reuse_chunks:
             chunk_embeds = EmbedStageResult(failures=[])
@@ -840,25 +848,25 @@ async def ingest_chunks(
                 chunks,
                 nodes.chunk_ids,
                 nodes.chunk_writes,
-                ctx,
+                stage_context,
                 embed_heading_path=embed_heading_path,
             )
         relation_writes = await write_relations_stage(
             [*merge.relation_records, *nodes.structure_relation_records],
             merge.mentioned_in_records,
-            ctx,
+            stage_context,
         )
         candidate_writes = await candidate_stage(
             candidates,
             entities,
             merge.mention_to_entity,
-            ctx,
+            stage_context,
             schema_fingerprint=schema_fingerprint(graph_schema),
             enabled=write_candidates,
         )
         survivor_embeds = await embed_survivors_stage(
             merge.survivors,
-            ctx,
+            stage_context,
         )
         storage_capped = cap_failures(
             [
@@ -926,7 +934,7 @@ async def ingest_chunks(
 
 
 async def _persisted_chunk_ids(
-    ctx: StageContext, chunk_ids: set[UUID]
+    stage_context: StageContext, chunk_ids: set[UUID]
 ) -> tuple[set[UUID], list[StageFailure]]:
     """Return the subset of chunk_ids that exist as Chunk nodes.
 
@@ -936,9 +944,9 @@ async def _persisted_chunk_ids(
     never landed out of the vector index.
 
     Args:
-        ctx: Where the chunk nodes are read. The job id counts chunks this same
-            job just wrote, which still carry its pending tag. With no job,
-            only committed chunks are read.
+        stage_context: Where the chunk nodes are read. The job id counts
+            chunks this same job just wrote, which still carry its pending
+            tag. With no job, only committed chunks are read.
         chunk_ids: The ids this call tried to write.
 
     Returns:
@@ -952,15 +960,17 @@ async def _persisted_chunk_ids(
     if not chunk_ids:
         return set(), []
     try:
-        rows = await ctx.graph_store.execute_read(
+        rows = await stage_context.graph_store.execute_read(
             load_chunks_by_id_query(),
             {
                 "ids": [str(cid) for cid in chunk_ids],
-                "job_id": str(ctx.job_id) if ctx.job_id is not None else None,
+                "job_id": str(stage_context.job_id)
+                if stage_context.job_id is not None
+                else None,
             },
         )
     except Exception as exc:
-        if ctx.error_policy is ErrorPolicy.RAISE:
+        if stage_context.error_policy is ErrorPolicy.RAISE:
             raise
         trace_id, span_id = record_stage_failure(exc)
         return set(), [
@@ -1047,21 +1057,24 @@ async def _embed_and_upsert_chunks(
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
     """
-    job = str(pending_job_id) if pending_job_id is not None else None
+    job_id_text = str(pending_job_id) if pending_job_id is not None else None
     try:
-        texts = [ch.contextual_text if embed_heading_path else ch.text for ch in chunks]
+        texts = [
+            chunk.contextual_text if embed_heading_path else chunk.text
+            for chunk in chunks
+        ]
         if vector_sync is not None:
             await vector_sync.upsert_owned(
                 VectorKind.CHUNK,
                 [
                     (
-                        ch.id,
+                        chunk.id,
                         ["Chunk"],
                         text,
-                        {"expected_text": ch.text},
+                        {"expected_text": chunk.text},
                     )
-                    for ch, text in zip(chunks, texts, strict=True)
-                    if ch.id is not None
+                    for chunk, text in zip(chunks, texts, strict=True)
+                    if chunk.id is not None
                 ],
                 job_id=pending_job_id,
                 deferred=deferred,
@@ -1069,14 +1082,14 @@ async def _embed_and_upsert_chunks(
             return []
         vectors = await embedder.embed(texts)
         records = []
-        for ch, vec in zip(chunks, vectors, strict=True):
-            ch.embedding = vec
+        for chunk, vector in zip(chunks, vectors, strict=True):
+            chunk.embedding = vector
             records.append(
                 {
-                    "id": str(ch.id),
-                    "pending_job_id": job,
-                    "vector": vec,
-                    "expected_text": ch.text,
+                    "id": str(chunk.id),
+                    "pending_job_id": job_id_text,
+                    "vector": vector,
+                    "expected_text": chunk.text,
                 }
             )
         await write_or_defer(
@@ -1086,7 +1099,7 @@ async def _embed_and_upsert_chunks(
             ),
             records,
             deferred=deferred,
-            pending_job_id=job,
+            pending_job_id=job_id_text,
         )
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(Exception):
@@ -1095,13 +1108,13 @@ async def _embed_and_upsert_chunks(
                 {
                     "records": [
                         {
-                            "id": str(ch.id),
-                            "pending_job_id": job,
-                            "expected_text": ch.text,
+                            "id": str(chunk.id),
+                            "pending_job_id": job_id_text,
+                            "expected_text": chunk.text,
                         }
-                        for ch in chunks
+                        for chunk in chunks
                     ],
-                    "pending_job_id": job,
+                    "pending_job_id": job_id_text,
                 },
             )
         if error_policy is ErrorPolicy.RAISE or isinstance(exc, _JOB_LEVEL_ERRORS):
@@ -1178,20 +1191,20 @@ async def _embed_and_upsert_survivors(
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
     """
-    job = str(pending_job_id) if pending_job_id is not None else None
+    job_id_text = str(pending_job_id) if pending_job_id is not None else None
     try:
-        texts = [ent.embedding_text for ent in survivors.values()]
+        texts = [entity.embedding_text for entity in survivors.values()]
         if vector_sync is not None:
             await vector_sync.upsert_owned(
                 VectorKind.ENTITY,
                 [
                     (
-                        ent.id,
-                        [ent.label],
-                        ent.embedding_text,
-                        _embedding_guard_fields(ent),
+                        entity.id,
+                        [entity.label],
+                        entity.embedding_text,
+                        _embedding_guard_fields(entity),
                     )
-                    for ent in survivors.values()
+                    for entity in survivors.values()
                 ],
                 job_id=pending_job_id,
                 deferred=deferred,
@@ -1199,10 +1212,14 @@ async def _embed_and_upsert_survivors(
             return []
         vectors = await embedder.embed(texts)
         records = []
-        for ent, vec in zip(survivors.values(), vectors, strict=True):
-            ent.embedding = vec
+        for entity, vector in zip(survivors.values(), vectors, strict=True):
+            entity.embedding = vector
             records.append(
-                {**_embedding_guard_fields(ent), "pending_job_id": job, "vector": vec}
+                {
+                    **_embedding_guard_fields(entity),
+                    "pending_job_id": job_id_text,
+                    "vector": vector,
+                }
             )
         await write_or_defer(
             graph_store,
@@ -1211,7 +1228,7 @@ async def _embed_and_upsert_survivors(
             ),
             records,
             deferred=deferred,
-            pending_job_id=job,
+            pending_job_id=job_id_text,
         )
     except Exception as exc:  # noqa: BLE001
         # Best-effort: a failure here must not mask error_policy.
@@ -1220,10 +1237,13 @@ async def _embed_and_upsert_survivors(
                 clear_property_query("embedding"),
                 {
                     "records": [
-                        {**_embedding_guard_fields(ent), "pending_job_id": job}
-                        for ent in survivors.values()
+                        {
+                            **_embedding_guard_fields(entity),
+                            "pending_job_id": job_id_text,
+                        }
+                        for entity in survivors.values()
                     ],
-                    "pending_job_id": job,
+                    "pending_job_id": job_id_text,
                 },
             )
         if error_policy is ErrorPolicy.RAISE or isinstance(exc, _JOB_LEVEL_ERRORS):

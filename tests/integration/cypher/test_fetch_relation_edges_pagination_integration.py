@@ -90,8 +90,8 @@ class TestFetchRelationEdgesPaginationIntegration:
             page_sizes: list[int] = []
             original_read = self.store.execute_read
 
-            async def counting_read(query, parameters=None, **kw):  # type: ignore[no-untyped-def]
-                rows = await original_read(query, parameters, **kw)
+            async def counting_read(query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+                rows = await original_read(query, parameters, **kwargs)
                 page_sizes.append(len(rows))
                 return rows
 

@@ -8,3 +8,5 @@ sidebar_label: registry
 ```python
 registry = default_registry()
 ```
+
+The default public loader registry, built by `default_registry()`.

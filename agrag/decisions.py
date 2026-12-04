@@ -25,7 +25,7 @@ from agrag.common.data_models.decision import (
     DecisionPage,
     DecisionPageLookup,
     DecisionReviewList,
-    DecisionStatus,
+    DecisionState,
     DecisionSupport,
     DecisionSupportInput,
     DocumentSupport,
@@ -81,7 +81,7 @@ from agrag.cypher.history import (
     create_decision_query,
     decision_by_id_query,
     decision_page_query,
-    decision_status_query,
+    decision_state_query,
     find_task_query,
     forget_task_read_keys_query,
     history_unique_constraints,
@@ -170,7 +170,7 @@ async def _add_source_provenance(
     Cited work without a document list makes this task's list unknown too.
     """
     event_refs = [
-        {"task_name": item.task_name, "seq": item.seq}
+        {"task_name": item.task_name, "sequence": item.sequence}
         for item in supports
         if isinstance(item, EventSupportInput)
     ]
@@ -287,7 +287,7 @@ class DecisionTraces:
                 assumptions=assumptions,
                 open_questions=open_questions,
                 supersedes=None,
-                explanation=None,
+                reason=None,
             ),
         )
 
@@ -297,7 +297,7 @@ class DecisionTraces:
         conclusion: str,
         rationale: str,
         *,
-        explanation: str,
+        reason: str,
         supports: Sequence[SupportInput],
         fetched_evidence: Sequence[FetchOutcome] = (),
         consulted: Sequence[FetchOutcome] = (),
@@ -310,9 +310,9 @@ class DecisionTraces:
         ``fetched_evidence`` is used to validate cited documents. ``consulted``
         records every text-bearing outcome that informed the replacement.
         """
-        if not explanation.strip():
+        if not reason.strip():
             return RecordDecisionResult(
-                recorded=False, error=WriteErrorCode.EXPLANATION_REQUIRED
+                recorded=False, error=WriteErrorCode.REASON_REQUIRED
             )
         old = await self.get_decision(decision_id)
         if not old.found or old.decision is None:
@@ -324,7 +324,7 @@ class DecisionTraces:
             "old_id": str(decision_id),
             "conclusion": conclusion,
             "rationale": rationale,
-            "explanation": explanation,
+            "reason": reason,
             "supports": [s.model_dump(mode="json") for s in supports],
             "assumptions": list(assumptions),
             "open_questions": list(open_questions),
@@ -346,7 +346,7 @@ class DecisionTraces:
                 assumptions=assumptions,
                 open_questions=open_questions,
                 supersedes=decision_id,
-                explanation=explanation,
+                reason=reason,
             ),
         )
 
@@ -379,7 +379,7 @@ class DecisionTraces:
         evidence: Sequence[DocumentSupportInput],
         *,
         fetched_evidence: Sequence[FetchOutcome] = (),
-        explanation: str = "Reaffirmed after review.",
+        reason: str = "Reaffirmed after review.",
         request_id: str | None = None,
     ) -> ReaffirmDecisionResult:
         """Confirm a decision still stands on the current version of its documents.
@@ -403,7 +403,7 @@ class DecisionTraces:
             evidence: The new document supports, one or more per cited document.
             fetched_evidence: Fetch outcomes from this session. They must cover
                 the current version of each cited document.
-            explanation: The reason the reviewer accepts the current supports.
+            reason: The reason the reviewer accepts the current supports.
             request_id: An optional key that makes a retry return the stored
                 result of the first call.
 
@@ -416,7 +416,7 @@ class DecisionTraces:
             "fetched_evidence": [
                 item.model_dump(mode="json") for item in fetched_evidence
             ],
-            "explanation": explanation,
+            "reason": reason,
         }
         return await self._write(
             "reaffirm_decision",
@@ -428,7 +428,7 @@ class DecisionTraces:
                 decision_id,
                 evidence=evidence,
                 fetched=fetched_evidence,
-                explanation=explanation,
+                reason=reason,
             ),
         )
 
@@ -451,7 +451,7 @@ class DecisionTraces:
         processed = 0
         for _ in range(max(0, min(limit, 100))):
 
-            async def process(tx: GraphStoreTransaction) -> bool:
+            async def expand_next_review_unit(tx: GraphStoreTransaction) -> bool:
                 claimed = await tx.execute_write(
                     claim_review_unit_query(), {"project_id": self._project_id}
                 )
@@ -474,13 +474,13 @@ class DecisionTraces:
                 )
                 return bool(decision_id)
 
-            if not await self._store.run_in_transaction(process):
+            if not await self._store.run_in_transaction(expand_next_review_unit):
                 break
             processed += 1
         return processed
 
     async def list_support_history(
-        self, decision_id: UUID, *, after_ordinal: int = -1, limit: int = 20
+        self, decision_id: UUID, *, after_ordinal: int | None = None, limit: int = 20
     ) -> SupportHistoryPage:
         """Read exact historical support associations and who reviewed them."""
         size = max(1, min(limit, 100))
@@ -506,7 +506,7 @@ class DecisionTraces:
         )
 
     async def list_decisions_for_review(
-        self, *, task_name: str | None = None, limit: int = 20
+        self, *, task_name: str | None = None, limit: int = 20, offset: int = 0
     ) -> DecisionReviewList:
         """List active decisions that need a look, within this project's bounds.
 
@@ -518,23 +518,30 @@ class DecisionTraces:
         Args:
             task_name: Only list decisions of this task, or all tasks if None.
             limit: The number of decisions to return, capped at the page limit.
+            offset: The number of decisions to skip, from the previous page's
+                ``next_offset``.
 
         Returns:
-            The decisions in the page, the total count, and whether more exist.
+            The decisions in the page, the total count, whether more exist, and
+            the offset of the next page.
         """
         size = max(1, min(limit, DECISION_PAGE_LIMIT))
         scoped = {"project_id": self._project_id, **scope_parameters(self._scope)}
         rows = await self._store.execute_read(
             decision_review_page_query(),
-            {**scoped, "task_name": task_name, "limit": size + 1},
+            {**scoped, "task_name": task_name, "offset": offset, "limit": size + 1},
         )
         count_rows = await self._store.execute_read(
             decision_review_count_query(), {**scoped, "task_name": task_name}
         )
         count = int(count_rows[0]["count"])
+        truncated = len(rows) > size
         decisions = [_decision_from_row(row) for row in rows[:size]]
         return DecisionReviewList(
-            decisions=decisions, count=count, truncated=count > size
+            decisions=decisions,
+            decision_count=count,
+            truncated=truncated,
+            next_offset=offset + size if truncated else None,
         )
 
     async def list_decisions(
@@ -562,7 +569,7 @@ class DecisionTraces:
             found=True,
             page=DecisionPage(
                 decisions=decisions[:DECISION_PAGE_LIMIT],
-                count=count,
+                decision_count=count,
                 truncated=count > DECISION_PAGE_LIMIT,
             ),
         )
@@ -601,10 +608,23 @@ class DecisionTraces:
             for row in rows[:size]
         ]
 
-    async def list_conflicts(self) -> ConflictList:
-        """List active same-choice decisions with different conclusions."""
+    async def list_conflicts(
+        self, *, after_choice_key: str | None = None
+    ) -> ConflictList:
+        """List active same-choice decisions with different conclusions.
+
+        Args:
+            after_choice_key: The ``next_after_choice_key`` of the previous page,
+                or None for the first page.
+
+        Returns:
+            Up to 50 conflict groups in choice-key order, and the cursor for the
+            next page when more groups follow.
+        """
         scoped = {"project_id": self._project_id, **scope_parameters(self._scope)}
-        rows = await self._store.execute_read(conflict_keys_query(), scoped)
+        rows = await self._store.execute_read(
+            conflict_keys_query(), {**scoped, "after_choice_key": after_choice_key}
+        )
         groups = []
         for row in rows[:50]:
             ids = row["ids"][:50]
@@ -621,7 +641,12 @@ class DecisionTraces:
                     truncated=row["count"] > len(ids),
                 )
             )
-        return ConflictList(groups=groups, truncated=len(rows) > 50)
+        truncated = len(rows) > 50
+        return ConflictList(
+            groups=groups,
+            truncated=truncated,
+            next_after_choice_key=groups[-1].choice_key if truncated else None,
+        )
 
     async def _record(
         self,
@@ -637,7 +662,7 @@ class DecisionTraces:
         assumptions: Sequence[str],
         open_questions: Sequence[str],
         supersedes: UUID | None,
-        explanation: str | None,
+        reason: str | None,
     ) -> RecordDecisionResult:
         task_rows = await tx.execute_read(
             find_task_query(),
@@ -651,7 +676,7 @@ class DecisionTraces:
             raise _DecisionRefusedError(WriteErrorCode.TASK_NOT_FOUND)
         task = task_rows[0]
         await tx.execute_write(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+            f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) "
             "SET t.id = t.id RETURN t.id AS id",
             {"id": task["id"], "project_id": self._project_id},
@@ -689,7 +714,7 @@ class DecisionTraces:
                 },
             )
             revisions = choice_rows[0]["decisions"] if choice_rows else []
-        active = [decision for decision in revisions if decision["status"] == "active"]
+        active = [decision for decision in revisions if decision["state"] == "active"]
         old_decision = (
             max(active, key=lambda decision: decision["revision"]) if active else None
         )
@@ -714,7 +739,7 @@ class DecisionTraces:
         cited_versions = {
             (
                 support["document_node_id"],
-                support["recorded_activation_seq"],
+                support["recorded_activation_sequence"],
                 support["content_hash"],
             )
             for support in support_props
@@ -745,14 +770,14 @@ class DecisionTraces:
             "assumptions": list(assumptions),
             "open_questions": list(open_questions),
             "author": self._agent_id,
-            "status": DecisionStatus.ACTIVE.value,
+            "state": DecisionState.ACTIVE.value,
             "review_state": status_review.value,
             "review_reason": review_reason.value if review_reason else None,
             "consulted_refs": consulted_refs,
             "rejection_reason": None,
             "rejected_by": None,
             "created_at": created.isoformat(),
-            "supersession_explanation": explanation,
+            "supersession_reason": reason,
         }
         await tx.execute_write(
             create_decision_query(
@@ -809,14 +834,14 @@ class DecisionTraces:
         if lookup is None:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
         task_rows = await tx.execute_read(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+            f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) RETURN t.id AS id",
             {"id": str(lookup.task_id), "project_id": self._project_id},
         )
         if not task_rows:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
         await tx.execute_write(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+            f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
             "id: $id, project_id: $project_id}) "
             "SET t.id = t.id RETURN t.id AS id",
             {"id": str(lookup.task_id), "project_id": self._project_id},
@@ -835,14 +860,14 @@ class DecisionTraces:
             != expected_revision
         ):
             raise _DecisionRefusedError(WriteErrorCode.REVISION_CHANGED)
-        if lookup.status is not DecisionStatus.ACTIVE:
+        if lookup.state is not DecisionState.ACTIVE:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_ACTIVE)
         await tx.execute_write(
-            decision_status_query(),
+            decision_state_query(),
             {
                 "project_id": self._project_id,
                 "id": str(decision_id),
-                "status": DecisionStatus.REJECTED.value,
+                "state": DecisionState.REJECTED.value,
                 "reason": reason,
                 "by": self._agent_id,
                 "rejected_at": datetime.now(UTC).isoformat(),
@@ -862,12 +887,12 @@ class DecisionTraces:
         *,
         evidence: Sequence[DocumentSupportInput],
         fetched: Sequence[FetchOutcome],
-        explanation: str,
+        reason: str,
     ) -> ReaffirmDecisionResult:
         lookup = await self._get_decision_tx(tx, str(decision_id))
         if lookup is None:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_FOUND)
-        if lookup.status is not DecisionStatus.ACTIVE:
+        if lookup.state is not DecisionState.ACTIVE:
             raise _DecisionRefusedError(WriteErrorCode.DECISION_NOT_ACTIVE)
         keys = _outcome_keys(fetched)
         if keys:
@@ -896,14 +921,17 @@ class DecisionTraces:
         for support in lookup.supports:
             if isinstance(support, EventSupport):
                 await self._event_support(
-                    tx, EventSupportInput(task_name=support.task_name, seq=support.seq)
+                    tx,
+                    EventSupportInput(
+                        task_name=support.task_name, sequence=support.sequence
+                    ),
                 )
             if not isinstance(support, DecisionSupport):
                 continue
             parent = await self._get_decision_tx(tx, str(support.decision_id))
             if (
                 parent is None
-                or parent.status is not DecisionStatus.ACTIVE
+                or parent.state is not DecisionState.ACTIVE
                 or parent.review_state is not ReviewState.CLEAR
             ):
                 raise _DecisionRefusedError(WriteErrorCode.CANNOT_REVALIDATE)
@@ -939,7 +967,7 @@ class DecisionTraces:
                 "decision_id": str(decision_id),
                 "reviewer": self._agent_id,
                 "reviewed_at": created.isoformat(),
-                "explanation": explanation,
+                "reason": reason,
                 "supports": [
                     {
                         **support,
@@ -957,7 +985,7 @@ class DecisionTraces:
                         "current": True,
                         "reviewed_by": self._agent_id,
                         "reviewed_at": created.isoformat(),
-                        "review_explanation": explanation,
+                        "review_explanation": reason,
                     }
                     for index, support in enumerate(support_props)
                 ],
@@ -1006,21 +1034,21 @@ class DecisionTraces:
                 "task_id": str(task_id),
                 "kind": EventKind.NOTE.value,
                 "role": None,
-                "name": None,
+                "tool_name": None,
                 "payload": payload,
                 "payload_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
                 "truncated": False,
                 "author": self._agent_id,
-                "at": datetime.now(UTC).isoformat(),
+                "recorded_at": datetime.now(UTC).isoformat(),
             },
         )
-        seq = int(rows[0]["seq"])
+        sequence = int(rows[0]["sequence"])
         await tx.execute_write(
             set_event_id_query(),
             {
                 "task_id": str(task_id),
-                "seq": seq,
-                "id": str(_uuid("Event", task_id, seq)),
+                "sequence": sequence,
+                "id": str(_uuid("Event", task_id, sequence)),
             },
         )
 
@@ -1065,7 +1093,7 @@ class DecisionTraces:
                     raise _DecisionRefusedError(
                         WriteErrorCode.SUPPORT_DECISION_NOT_FOUND
                     )
-                if decision.status is not DecisionStatus.ACTIVE:
+                if decision.state is not DecisionState.ACTIVE:
                     raise _DecisionRefusedError(
                         WriteErrorCode.SUPPORT_DECISION_NOT_ACTIVE
                     )
@@ -1100,9 +1128,9 @@ class DecisionTraces:
             or not outcome.content_hash
         ):
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
-        if outcome.status_of_version is VersionStatus.SUPERSEDED:
+        if outcome.version_status is VersionStatus.SUPERSEDED:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_CURRENT)
-        if outcome.status_of_version is not VersionStatus.CURRENT:
+        if outcome.version_status is not VersionStatus.CURRENT:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
         doc_id = str(ref.document_node_id)
         docs = await tx.execute_read(
@@ -1111,18 +1139,19 @@ class DecisionTraces:
         )
         if not docs or docs[0]["key"] != outcome.document_key:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_DOCUMENT_NOT_FOUND)
-        if outcome.observed_activation_seq is None:
+        if outcome.observed_activation_sequence is None:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
         current = (
             await tx.execute_read(
                 "MATCH (doc:Document {id: $id}) RETURN doc.document_key AS key, "
-                "doc.current_content_hash AS hash, doc.activation_seq AS seq",
+                "doc.current_content_hash AS hash, "
+                "doc.activation_sequence AS sequence",
                 {"id": doc_id},
             )
         )[0]
         changed = (
             current["hash"] != outcome.content_hash
-            or current["seq"] != outcome.observed_activation_seq
+            or current["sequence"] != outcome.observed_activation_sequence
         )
         support = DocumentSupport(
             kind=SupportKind.DOCUMENT,
@@ -1135,7 +1164,7 @@ class DecisionTraces:
             char_start=ref.char_start,
             char_end=ref.char_end,
             chunk_id=ref.chunk_id,
-            recorded_activation_seq=outcome.observed_activation_seq,
+            recorded_activation_sequence=outcome.observed_activation_sequence,
         ).model_dump(mode="json")
         return support, changed
 
@@ -1147,7 +1176,7 @@ class DecisionTraces:
     ) -> tuple[list[str], bool]:
         """Record the versions of documents read but not cited, and detect changes.
 
-        Each entry is ``document_node_id:activation_seq`` for the version that
+        Each entry is ``document_node_id:activation_sequence`` for the version that
         was read. The flag is True when one of those versions is no longer
         the current version at record time.
         """
@@ -1161,18 +1190,18 @@ class DecisionTraces:
             for outcome in fetched
             if outcome.text is not None
             and outcome.reference is not None
-            and outcome.observed_activation_seq is not None
+            and outcome.observed_activation_sequence is not None
         ]
         candidates.sort(key=lambda item: item[1])
         for outcome, document_id in candidates:
             version = (
                 document_id,
-                outcome.observed_activation_seq,
+                outcome.observed_activation_sequence,
                 outcome.content_hash,
             )
             if version in cited_versions:
                 continue
-            refs.add(f"{document_id}:{outcome.observed_activation_seq}")
+            refs.add(f"{document_id}:{outcome.observed_activation_sequence}")
             current_rows = await tx.execute_write(
                 lock_current_document_query(), {"id": document_id}
             )
@@ -1182,7 +1211,7 @@ class DecisionTraces:
             current = current_rows[0]
             changed |= (
                 current["hash"] != outcome.content_hash
-                or current["seq"] != outcome.observed_activation_seq
+                or current["sequence"] != outcome.observed_activation_sequence
             )
         return sorted(refs), changed
 
@@ -1195,17 +1224,17 @@ class DecisionTraces:
         dependents between the redaction check and the decision write.
         """
         rows = await tx.execute_write(
-            f"MATCH (t:Task {{{HISTORY_RECORD_PROPERTY}: true, "
+            f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true, "
             "project_id: $project_id, name: $name})"
-            f"-[:HAS_EVENT]->(e:Event {{{HISTORY_RECORD_PROPERTY}: true, "
-            "seq: $seq}) "
+            f"-[:HAS_EVENT]->(e:HistoryEvent {{{HISTORY_RECORD_PROPERTY}: true, "
+            "sequence: $sequence}) "
             f"WHERE {visible_task_clause('t')} "
             "SET e.id = e.id "
             "RETURN e.id AS id, e.redacted_at AS redacted_at",
             {
                 "project_id": self._project_id,
                 "name": source.task_name,
-                "seq": source.seq,
+                "sequence": source.sequence,
                 **scope_parameters(self._scope),
             },
         )
@@ -1217,7 +1246,7 @@ class DecisionTraces:
             kind=SupportKind.EVENT,
             event_id=rows[0]["id"],
             task_name=source.task_name,
-            seq=source.seq,
+            sequence=source.sequence,
         ).model_dump(mode="json")
 
     async def _get_decision_tx(
@@ -1246,7 +1275,7 @@ class DecisionTraces:
         await self._ensure_schema()
         digest = _digest(operation, arguments)
 
-        async def work(tx: GraphStoreTransaction) -> Any:
+        async def run_write_in_transaction(tx: GraphStoreTransaction) -> Any:
             if request_id is None:
                 return await effect(tx)
             rows = await tx.execute_write(
@@ -1295,12 +1324,12 @@ class DecisionTraces:
             return result
 
         try:
-            return await self._store.run_in_transaction(work)
+            return await self._store.run_in_transaction(run_write_in_transaction)
         except _DecisionRefusedError as error:
             return result_type(recorded=False, error=error.code)
         except GraphStoreConstraintViolationError:
             try:
-                return await self._store.run_in_transaction(work)
+                return await self._store.run_in_transaction(run_write_in_transaction)
             except _DecisionRefusedError as error:
                 return result_type(recorded=False, error=error.code)
 

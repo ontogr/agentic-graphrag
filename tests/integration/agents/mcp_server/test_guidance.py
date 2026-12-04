@@ -9,8 +9,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 from mcp import Client
 from mcp.server import MCPServer
+from mcp.types import TextResourceContents
 
 import agrag.mcp_server
 from agrag.mcp_server.guidance import register_guide_tool
@@ -66,7 +68,7 @@ class TestGuideTool:
                 expected = (_SKILLS / topic / "SKILL.md").read_text(encoding="utf-8")
                 assert _text(result) == expected
 
-    async def test_guide_reference_returns_a_manifest_file_only(
+    async def test_guide_reference_returns_its_file_and_refuses_other_paths(
         self, evidence_env: EvidenceEnv
     ) -> None:
         """A reference name returns its file; a path or unknown name is refused."""
@@ -137,8 +139,11 @@ class TestGuideTool:
             assert any(str(item.uri) == uri for item in resources.resources)
             page = await client.read_resource(uri)
 
+        [resource] = page.contents
+        if not isinstance(resource, TextResourceContents):
+            pytest.fail("The skill must be served as text")
         assert (
-            page.contents[0].text.encode("utf-8")
+            resource.text.encode("utf-8")
             == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_bytes()
         )
 

@@ -6,7 +6,7 @@ sidebar_label: relation_id
 # `agrag.ingestion.merge.relation_id` \{#agrag-ingestion-merge-relation_id}
 
 ```python
-relation_id(source_id:UUID, target_id:UUID, rel_type:str) -> UUID
+relation_id(source_id:UUID, target_id:UUID, relationship_type:str) -> UUID
 ```
 
 Return the committed id for a domain relationship triple.
@@ -19,7 +19,7 @@ commit folds it into this id.
 
 - **source_id** (<code>UUID</code>) – The relationship's source Entity id.
 - **target_id** (<code>UUID</code>) – The relationship's target Entity id.
-- **rel_type** (<code>str</code>) – The relationship's type.
+- **relationship_type** (<code>str</code>) – The relationship's type.
 
 **Returns:**
 

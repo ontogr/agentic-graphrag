@@ -39,10 +39,10 @@ embedding: OwnerReadinessState
 error: str | None = None
 ```
 
-## `id` \{#agrag-common-data_models-mcp_job-McpJobReply-id}
+## `job_id` \{#agrag-common-data_models-mcp_job-McpJobReply-job_id}
 
 ```python
-id: str
+job_id: str
 ```
 
 ## `kind` \{#agrag-common-data_models-mcp_job-McpJobReply-kind}
@@ -51,10 +51,10 @@ id: str
 kind: str
 ```
 
-## `lease_expires_at` \{#agrag-common-data_models-mcp_job-McpJobReply-lease_expires_at}
+## `lease_expires_at_ms` \{#agrag-common-data_models-mcp_job-McpJobReply-lease_expires_at_ms}
 
 ```python
-lease_expires_at: int = Field(default=0, ge=0)
+lease_expires_at_ms: int = Field(default=0, ge=0)
 ```
 
 ## `model_config` \{#agrag-common-data_models-mcp_job-McpJobReply-model_config}

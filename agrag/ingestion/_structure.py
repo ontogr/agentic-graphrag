@@ -30,7 +30,7 @@ from agrag.common.data_models.structure import (
     version_id,
 )
 from agrag.ingestion._lexical_backbone import build_has_part_records
-from agrag.ingestion.merge import has_child_id, relation_id
+from agrag.ingestion.merge import child_edge_id, relation_id
 
 
 logger = logging.getLogger(__name__)
@@ -72,9 +72,11 @@ def _require_chunk_ids(chunks: list[Chunk]) -> list[UUID]:
     return ids
 
 
-def _link(parent: UUID, child: UUID, order: int, *, version: str) -> RelationRecord:
+def _has_child_record(
+    parent: UUID, child: UUID, order: int, *, version: str
+) -> RelationRecord:
     return RelationRecord(
-        id=has_child_id(parent, child, version),
+        id=child_edge_id(parent, child, version),
         type=HAS_CHILD,
         start_id=parent,
         end_id=child,
@@ -95,7 +97,7 @@ def _section_records(
     relations: list[RelationRecord] = []
     for i, section in enumerate(document.sections):
         properties: dict[str, object] = {
-            "document_id": str(document_id),
+            "document_node_id": str(document_id),
             "section_key": str(keys[i]),
             "index": i,
             "heading": section.heading,
@@ -111,7 +113,9 @@ def _section_records(
         )
         parent = document_id if section.parent is None else section_ids[section.parent]
         relations.append(
-            _link(parent, section_ids[i], heading_positions[i], version=version)
+            _has_child_record(
+                parent, section_ids[i], heading_positions[i], version=version
+            )
         )
     return sections, relations
 
@@ -137,7 +141,7 @@ def _unit_records(
             unit_id = unit_ids[i, j]
             pages = PageProvenance(page_spans=unit.pages).model_dump(mode="json")
             properties = {
-                "document_id": str(document_id),
+                "document_node_id": str(document_id),
                 "section_key": str(keys[i]),
                 "provenance": json.dumps(pages),
                 "version_id": version,
@@ -157,7 +161,9 @@ def _unit_records(
                     NodeRecord(id=unit_id, labels=[FIGURE_LABEL], properties=properties)
                 )
             relations.append(
-                _link(section_ids[i], unit_id, unit_positions[i][j], version=version)
+                _has_child_record(
+                    section_ids[i], unit_id, unit_positions[i][j], version=version
+                )
             )
     return tables, figures, relations, table_by_position
 
@@ -191,7 +197,9 @@ def _chunk_links(
                 f"table chunk {chunk.index} has no table unit in the document"
             )
         links.append(
-            _link(placement.parent_node_id, chunk.id, placement.order, version=version)
+            _has_child_record(
+                placement.parent_node_id, chunk.id, placement.order, version=version
+            )
         )
     return links
 
@@ -205,7 +213,8 @@ def build_structure(
     keys = section_keys(document)
     section_ids = [node_id(key, version) for key in keys]
     unit_ids = {
-        at: node_id(key, version) for at, key in unit_keys(document, keys).items()
+        unit_location: node_id(key, version)
+        for unit_location, key in unit_keys(document, keys).items()
     }
     heading_positions, unit_positions = reading_positions(document)
     document_id = Document.node_id_for(document_key=document.resolved_document_key)
@@ -258,13 +267,15 @@ def build_source_records(
                 },
             ),
         )
-        row_id = Document.node_id_for(document_key=document.resolved_document_key)
+        document_node_id = Document.node_id_for(
+            document_key=document.resolved_document_key
+        )
         relations.append(
             RelationRecord(
-                id=relation_id(source_id, row_id, HAS_DOCUMENT),
+                id=relation_id(source_id, document_node_id, HAS_DOCUMENT),
                 type=HAS_DOCUMENT,
                 start_id=source_id,
-                end_id=row_id,
+                end_id=document_node_id,
                 properties={},
             )
         )
@@ -283,14 +294,14 @@ def build_document_structure(
     chunks_by_document_id: dict[UUID, list[Chunk]] = defaultdict(list)
     ignored = 0
     for chunk in chunks:
-        if chunk.document_id in selected:
-            chunks_by_document_id[chunk.document_id].append(chunk)
+        if chunk.document_node_id in selected:
+            chunks_by_document_id[chunk.document_node_id].append(chunk)
         else:
             ignored += 1
     if ignored:
         logger.debug("Ignoring %d chunks of documents outside this call.", ignored)
 
-    out = StructureRecords()
+    combined = StructureRecords()
     for document in documents:
         document_node_id = Document.node_id_for(
             document_key=document.resolved_document_key
@@ -299,12 +310,12 @@ def build_document_structure(
         document_chunks = chunks_by_document_id.get(document_node_id, [])
         chunk_ids = _require_chunk_ids(document_chunks)
         records = build_structure(document, document_chunks, placements)
-        out.sections.extend(records.sections)
-        out.tables.extend(records.tables)
-        out.figures.extend(records.figures)
-        out.structure_node_ids.extend(records.structure_node_ids)
-        out.relations.extend(records.relations)
-        out.relations.extend(
+        combined.sections.extend(records.sections)
+        combined.tables.extend(records.tables)
+        combined.figures.extend(records.figures)
+        combined.structure_node_ids.extend(records.structure_node_ids)
+        combined.relations.extend(records.relations)
+        combined.relations.extend(
             build_has_part_records(
                 document_node_id,
                 [
@@ -315,6 +326,6 @@ def build_document_structure(
             )
         )
     source_nodes, source_relations = build_source_records(documents)
-    out.sources = source_nodes
-    out.relations.extend(source_relations)
-    return out
+    combined.sources = source_nodes
+    combined.relations.extend(source_relations)
+    return combined

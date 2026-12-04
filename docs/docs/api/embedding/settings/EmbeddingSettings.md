@@ -14,9 +14,9 @@ All fields accept overrides through environment variables with the
 
 **Attributes:**
 
-- [**model**](#agrag-embedding-settings-EmbeddingSettings-model) (<code>str</code>) – The model name. The FastEmbed embedder takes a model that FastEmbed
-  supports. The sentence-transformers embedder takes a model name or
-  path. Env: `EMBEDDING_MODEL`.
+- [**model_name**](#agrag-embedding-settings-EmbeddingSettings-model_name) (<code>str</code>) – The model name. The FastEmbed embedder takes a model that
+  FastEmbed supports. The sentence-transformers embedder takes a model
+  name or path. Env: `EMBEDDING_MODEL_NAME`.
 - [**device**](#agrag-embedding-settings-EmbeddingSettings-device) (<code>str | None</code>) – The device to load the model on, such as `"cpu"` or `"cuda"`.
   Only the sentence-transformers embedder uses it, and `None` uses its
   own default detection. The FastEmbed embedder ignores it. Env:
@@ -46,16 +46,16 @@ cache_folder: str | None = None
 device: str | None = None
 ```
 
-## `model` \{#agrag-embedding-settings-EmbeddingSettings-model}
-
-```python
-model: str = 'ibm-granite/granite-embedding-small-english-r2'
-```
-
 ## `model_config` \{#agrag-embedding-settings-EmbeddingSettings-model_config}
 
 ```python
-model_config = SettingsConfigDict(env_prefix='EMBEDDING_', env_file='.env', extra='ignore', hide_input_in_errors=True)
+model_config = SettingsConfigDict(env_prefix='EMBEDDING_', env_file='.env', extra='ignore', hide_input_in_errors=True, protected_namespaces=())
+```
+
+## `model_name` \{#agrag-embedding-settings-EmbeddingSettings-model_name}
+
+```python
+model_name: str = 'ibm-granite/granite-embedding-small-english-r2'
 ```
 
 ## `normalize` \{#agrag-embedding-settings-EmbeddingSettings-normalize}

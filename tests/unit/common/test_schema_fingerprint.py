@@ -115,9 +115,9 @@ def _schema(*, name: str = "people", version: str = "1") -> GraphSchema:
 
 
 def _variant(mutate: Callable[[dict[str, Any]], None]) -> GraphSchema:
-    data = _schema().model_dump(mode="json")
-    mutate(data)
-    return GraphSchema.model_validate(data)
+    schema_dict = _schema().model_dump(mode="json")
+    mutate(schema_dict)
+    return GraphSchema.model_validate(schema_dict)
 
 
 def _fingerprint(

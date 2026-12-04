@@ -210,10 +210,10 @@ def _die_on_ingest(monkeypatch: pytest.MonkeyPatch, *, at: int) -> None:
 def _always_die(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every pending write fail, so no unit can ever commit."""
 
-    async def _fail(*args: Any, **kwargs: Any) -> Any:
+    async def _die_on_every_write(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("worker died before commit")
 
-    monkeypatch.setattr(ingest_module, "ingest_chunks", _fail)
+    monkeypatch.setattr(ingest_module, "ingest_chunks", _die_on_every_write)
 
 
 class TestInterruptedAdd:
@@ -431,6 +431,8 @@ class TestCancelRun:
             monkeypatch.undo()
 
             paused = await graph.cancel_document_run(key)
+            if paused is None:
+                pytest.fail("Canceling the interrupted run must return its status")
             assert paused.state is DocumentRunState.PAUSED
             assert paused.chunks_done == 1
             assert "resume_document_runs" in (paused.next_call or "")

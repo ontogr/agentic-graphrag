@@ -31,7 +31,7 @@ from mcp.types import (
     TextContent,
 )
 
-from agrag.graphdb.location import resolve_graph_dir
+from agrag.graphdb.location import ensure_graph_dir
 from agrag.mcp_server.confirm import supports_form_elicitation
 from agrag.mcp_server.owner.elicitation import ElicitationRelay
 from agrag.mcp_server.owner.layout import (
@@ -42,7 +42,7 @@ from agrag.mcp_server.owner.layout import (
     owner_layout,
     read_discovery,
 )
-from agrag.mcp_server.sessions import SESSION_HEADER, encode_declaration
+from agrag.mcp_server.sessions import OWNER_SESSION_HEADER, encode_declaration
 from agrag.mcp_server.settings import McpServerSettings
 
 
@@ -287,7 +287,7 @@ class OwnerLink:
                     httpx2.AsyncClient(
                         headers={
                             "Authorization": f"Bearer {discovery.bearer}",
-                            SESSION_HEADER: self._declaration,
+                            OWNER_SESSION_HEADER: self._declaration,
                         },
                         trust_env=False,
                         timeout=None,
@@ -379,7 +379,7 @@ class OwnerLink:
         """Start the owner process and wait for its READY line."""
         if self._child is not None:
             self._child.poll()
-        environment = {**os.environ, "AGRAG_GRAPH_DIR": str(self._graph_dir)}
+        environment = {**os.environ, "RELATE_GRAPH_DIR": str(self._graph_dir)}
         with self._layout.log.open("ab") as log:
             child = subprocess.Popen(
                 self._command,
@@ -445,7 +445,7 @@ async def run_proxy(
 
     Args:
         owner_command: The command that runs the graph owner. It inherits this
-            process's environment with ``AGRAG_GRAPH_DIR`` set to the graph.
+            process's environment with ``RELATE_GRAPH_DIR`` set to the graph.
         protocol_version: The owner protocol supported by this proxy.
 
     Raises:
@@ -453,7 +453,7 @@ async def run_proxy(
     """
     declaration = encode_declaration(McpServerSettings(), Path.cwd())
     link = OwnerLink(
-        resolve_graph_dir(),
+        ensure_graph_dir(),
         owner_command,
         declaration,
         protocol_version=protocol_version,

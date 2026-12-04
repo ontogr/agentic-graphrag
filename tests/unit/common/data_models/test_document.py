@@ -58,16 +58,18 @@ class TestDocumentId:
     """Document.id is the persisted Document node id of its document key."""
 
     @pytest.mark.parametrize(
-        "fields",
+        ("fields", "expected_key"),
         [
-            pytest.param({"uri": "inline://abc"}, id="inline"),
-            pytest.param({"uri": "notes.txt"}, id="file"),
+            pytest.param({"uri": "inline://abc"}, "inline://abc", id="inline"),
+            pytest.param({"uri": "notes.txt"}, "notes.txt", id="file"),
             pytest.param(
                 {
                     "uri": "rows.csv",
                     "family": DocumentFamily.RECORD,
-                    "record_index": 3,
+                    "record_index": "003",
+                    "id": None,
                 },
+                "rows.csv:3",
                 id="record-row",
             ),
             pytest.param(
@@ -77,17 +79,20 @@ class TestDocumentId:
                     "record_index": 3,
                     "record_id": "row-3",
                 },
+                "rows.csv:row-3",
                 id="record-with-id",
             ),
         ],
     )
-    def test_id_is_the_node_id_of_the_document_key(self, fields: dict) -> None:
+    def test_id_is_the_node_id_of_the_document_key(
+        self, fields: dict[str, object], expected_key: str
+    ) -> None:
         """The id of every kind of document is its node id."""
         document = _doc(**fields)
 
-        assert document.id == Document.node_id_for(
-            document_key=document.resolved_document_key
-        )
+        assert document.resolved_document_key == expected_key
+        assert document.id == Document.node_id_for(document_key=expected_key)
+        assert document.to_node_record().id == document.id
 
     def test_identical_text_under_different_keys_gets_different_ids(self) -> None:
         """Two documents with the same text but different keys keep distinct ids."""

@@ -86,7 +86,7 @@ async def fetch_persisted_neighbors(
         exclude_relation_types: Relation types to omit, such as resolution's
             own system relation types (``MATCHES``, ``RESOLVED_AS``, etc.) —
             passed by the caller rather than imported here, since importing
-            ``SYSTEM_RELATION_TYPES`` from ``agrag.ingestion.resolve.resolution``
+            ``BUILTIN_RELATION_TYPES`` from ``agrag.ingestion.resolve.resolution``
             into this module would create an import cycle (that module already
             imports from this one).
         max_neighbors: Maximum neighbor strings kept per entity id.
@@ -140,7 +140,7 @@ class GraphCandidateSource(CandidateSource):
         graph_store: GraphStore,
         embedder: Embedder,
         entity_labels: Sequence[str] = (),
-        top_k: int = 50,
+        limit: int = 50,
         vector_store: VectorStore | None = None,
     ) -> None:
         """Create a candidate source backed by the configured graph indexes."""
@@ -148,7 +148,7 @@ class GraphCandidateSource(CandidateSource):
         self.embedder = embedder
         self.vector_store = vector_store
         self.entity_labels = tuple(entity_labels)
-        self.top_k = top_k
+        self.limit = limit
 
     async def candidates_for(
         self, index: int, entities: list[ExtractedEntity]
@@ -188,7 +188,7 @@ class GraphCandidateSource(CandidateSource):
             embedder=self.embedder,
             graph_store=self.graph_store,
             labels=(mention.label,),
-            limit=self.top_k,
+            limit=self.limit,
             filters=SearchFilters(labels=[mention.label]),
             vector_store=self.vector_store,
             hybrid=False,

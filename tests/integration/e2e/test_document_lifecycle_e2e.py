@@ -375,7 +375,7 @@ class TestDocumentLifecycleE2E:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         """The default graph can release its connection and reopen saved data."""
-        monkeypatch.setenv("AGRAG_GRAPH_DIR", str(tmp_path / "graph"))
+        monkeypatch.setenv("RELATE_GRAPH_DIR", str(tmp_path / "graph"))
         schema = GraphSchema(
             name="lifecycle",
             version="1",
@@ -437,15 +437,15 @@ class TestDocumentLifecycleE2E:
         # with the same text must report a no-op.
         await env.graph.add(documents=[_document(key_a, text_a1)])
         assert await env.snapshot() == added
-        same = await env.graph.update(key_a, text=text_a1)
-        assert same.no_op is True
-        assert same.parts_closed == 0
-        assert same.add_result is None
-        assert same.previous_content_hash == same.new_content_hash
+        unchanged = await env.graph.update(key_a, text=text_a1)
+        assert unchanged.no_op is True
+        assert unchanged.parts_closed == 0
+        assert unchanged.add_result is None
+        assert unchanged.previous_content_hash == unchanged.new_content_hash
         assert await env.snapshot() == added
         artifact["2_readd_unchanged"] = {
             "graph_unchanged": True,
-            "update_no_op": same.no_op,
+            "update_no_op": unchanged.no_op,
         }
 
         # Step 3: change document a. The old version closes, entities only the
@@ -506,7 +506,7 @@ class TestDocumentLifecycleE2E:
             max_chars=1000,
         )
         assert before_delete.outcomes[0].status is FetchStatus.OK
-        assert before_delete.outcomes[0].status_of_version is VersionStatus.CURRENT
+        assert before_delete.outcomes[0].version_status is VersionStatus.CURRENT
         assert before_delete.outcomes[0].text is not None
         assert "Ibuprofen" in before_delete.outcomes[0].text
         deleted = await env.graph.delete_document(key_b)
@@ -539,7 +539,7 @@ class TestDocumentLifecycleE2E:
             max_chars=1000,
         )
         assert historical_fetch.outcomes[0].status is FetchStatus.UNAVAILABLE
-        assert historical_fetch.outcomes[0].status_of_version is None
+        assert historical_fetch.outcomes[0].version_status is None
         assert historical_fetch.outcomes[0].text is None
         assert (await env.graph.source_status(key_b)).state is SourceState.DELETED
         assert "Ibuprofen" not in await env.entity_hits("Ibuprofen")
@@ -597,7 +597,7 @@ class TestDocumentLifecycleE2E:
             await env.graph.add(documents=[_document(key, text)])
         await env.store.execute_write(
             "MATCH (job:CutoverJob {document_key: $key}) "
-            "SET job.lease_expires_at = timestamp() - 1000",
+            "SET job.lease_expires_at_ms = timestamp() - 1000",
             {"key": key},
         )
 
@@ -619,12 +619,12 @@ class TestDocumentLifecycleE2E:
 
         status = await reopened.source_status(key)
         assert status.state is SourceState.CURRENT
-        assert status.activation_seq == 1
+        assert status.activation_sequence == 1
         jobs = await env.store.execute_read(
-            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.status AS status",
+            "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS state",
             {"key": key},
         )
-        assert jobs == [{"status": "done"}]
+        assert jobs == [{"state": "done"}]
 
     async def test_open_rolls_back_pending_job_before_commit(self, env: _Env) -> None:
         """Reopening removes pending writes without changing committed state."""
@@ -636,8 +636,8 @@ class TestDocumentLifecycleE2E:
         job_id, pending_id, token = str(uuid4()), str(uuid4()), str(uuid4())
         await env.store.execute_write(
             "MATCH (job:CutoverJob {document_key: $key}) "
-            "SET job.id = $job, job.status = 'pending', job.verb = 'update', "
-            "job.lease_token = $token, job.lease_expires_at = "
+            "SET job.id = $job, job.state = 'pending', job.verb = 'update', "
+            "job.lease_token = $token, job.lease_expires_at_ms = "
             "timestamp() - 1000, job.affected_entity_ids = [] "
             "WITH job MATCH (document:Document {document_key: $key}) "
             "CREATE (chunk:Chunk:_Node {id: $pending, text: $text, "
@@ -671,7 +671,7 @@ class TestDocumentLifecycleE2E:
         recovered = await env.graph.source_status(key)
         assert recovered.state is SourceState.CURRENT
         assert recovered.content_hash == prior.content_hash
-        assert recovered.activation_seq == prior.activation_seq
+        assert recovered.activation_sequence == prior.activation_sequence
         assert recovered.job_id is None
         rows = await env.store.execute_read(
             "MATCH (n) WHERE n.id = $pending OR n._pending_job_id = $job "
@@ -733,7 +733,7 @@ class TestDocumentLifecycleE2E:
         failed_status = await env.graph.source_status(env.key("d"))
         assert failed_status.state is SourceState.FAILED
         assert failed_status.content_hash == _content_hash(bad)
-        assert failed_status.activation_seq == 1
+        assert failed_status.activation_sequence == 1
         env.extractor.fail_marker = None
         rerun = await env.graph.add(
             documents=[_document(env.key("c"), good), _document(env.key("d"), bad)],

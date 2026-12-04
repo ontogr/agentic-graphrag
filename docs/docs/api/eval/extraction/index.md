@@ -28,8 +28,8 @@ weights a short chunk the same as a long one.
 - [**ExtractionGold**](ExtractionGold.md) – One gold-annotated chunk of text.
 - [**LabelCounts**](LabelCounts.md) – True positives, false positives and false negatives for one entity label.
 - [**MicroScores**](MicroScores.md) – Dataset scores pooled over every item, for entities and relations.
+- [**PrecisionRecallF1**](PrecisionRecallF1.md) – Precision, recall and F1.
 - [**RelationBreakdown**](RelationBreakdown.md) – The `score_breakdown` of a relation quality metric for one case.
-- [**Scores**](Scores.md) – Precision, recall and F1.
 - [**TypeScores**](TypeScores.md) – Exact-match precision, recall, F1 and example count for one entity type.
 
 **Functions:**

@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF_RELATION
+from agrag.common.data_models.community import COMMUNITY_LABEL, MEMBER_OF
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 from agrag.cypher.entities import validate_identifier
 from agrag.ingestion.community import delete_all_communities
@@ -58,7 +58,7 @@ class TestDeleteCommunitiesBatchIntegration:
             )
         await self.store.close()
 
-    async def test_delete_communities_batch_real(self) -> None:
+    async def test_delete_all_communities_removes_in_bounded_batches(self) -> None:
         """Writes 3 Community + MEMBER_OF, deletes with batch_size=2.
 
         Asserts every batch deletes at most ``batch_size`` nodes, at least
@@ -104,7 +104,7 @@ class TestDeleteCommunitiesBatchIntegration:
                 [
                     RelationRecord(
                         id=uuid4(),
-                        type=MEMBER_OF_RELATION,
+                        type=MEMBER_OF,
                         start_id=entity_ids[i],
                         end_id=community_ids[i],
                         properties={},
@@ -123,8 +123,8 @@ class TestDeleteCommunitiesBatchIntegration:
             deleted_counts: list[int] = []
             original_write = self.store.execute_write
 
-            async def counting_write(query, parameters=None, **kw):  # type: ignore[no-untyped-def]
-                rows = await original_write(query, parameters, **kw)
+            async def counting_write(query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+                rows = await original_write(query, parameters, **kwargs)
                 if rows and "deleted" in rows[0]:
                     deleted_counts.append(rows[0]["deleted"])
                 return rows

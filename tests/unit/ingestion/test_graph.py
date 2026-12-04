@@ -93,7 +93,7 @@ from tests.unit.ingestion._lease_fake import CutoverJobLeaseFake
 _FIXTURES = Path(__file__).parents[1] / "loaders" / "fixtures"
 
 
-class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
+class _NoOpGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
     """A no-op GraphStore for ingestion-only unit tests."""
 
     def __init__(self) -> None:
@@ -109,7 +109,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         self.close_calls += 1
 
     def session(self) -> AbstractAsyncContextManager[Any]:
-        class _MockSession:
+        class _NoOpSession:
             async def __aenter__(self) -> Any:
                 return self
 
@@ -122,7 +122,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
             async def execute_write(self, *a: Any, **kw: Any) -> list[dict[str, Any]]:
                 return []
 
-        return _MockSession()  # type: ignore[return-value]
+        return _NoOpSession()  # type: ignore[return-value]
 
     async def execute_read(
         self,
@@ -223,7 +223,7 @@ class _MockGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         return None
 
 
-class _MockEmbedder(Embedder):
+class _ZeroVectorEmbedder(Embedder):
     """A fake embedder returning zero vectors."""
 
     model = "fake"
@@ -235,7 +235,7 @@ class _MockEmbedder(Embedder):
         return [[0.0, 0.0, 0.0, 0.0] for _ in texts]
 
 
-class _MockExtractor(Extractor):
+class _EmptyExtractor(Extractor):
     """A fake extractor returning no entities."""
 
     async def extract(self, chunk: Chunk, schema) -> ExtractionResult:  # type: ignore[no-untyped-def]
@@ -266,8 +266,8 @@ async def _schema_seen_by_extractor(source: SchemaSource) -> GraphSchema:
     extractor = _SchemaRecordingExtractor()
     graph = await Graph.open(
         schema=source,
-        graph_store=_MockGraphStore(),
-        embedder=_MockEmbedder(),
+        graph_store=_NoOpGraphStore(),
+        embedder=_ZeroVectorEmbedder(),
         extractor=extractor,
         extraction_settings=ExtractionSettings(mode="gliner"),
     )
@@ -275,13 +275,13 @@ async def _schema_seen_by_extractor(source: SchemaSource) -> GraphSchema:
     return extractor.received_schemas[0]
 
 
-async def _open_graph(store: _MockGraphStore | None = None) -> Graph:
+async def _open_graph(store: _NoOpGraphStore | None = None) -> Graph:
     """Open a graph with fake dependencies for ingestion-only tests."""
     return await Graph.open(
         schema=DEFAULT_SCHEMA,
-        graph_store=store if store is not None else _MockGraphStore(),
-        embedder=_MockEmbedder(),
-        extractor=_MockExtractor(),
+        graph_store=store if store is not None else _NoOpGraphStore(),
+        embedder=_ZeroVectorEmbedder(),
+        extractor=_EmptyExtractor(),
         extraction_settings=ExtractionSettings(mode="gliner"),
     )
 
@@ -295,7 +295,7 @@ def _graph_record(graph: Graph) -> RunRecord:
         DEFAULT_SCHEMA,
         graph.extraction_settings,
         effective_mode=graph.effective_mode,
-        llm_model=graph.llm_model_name,
+        llm_model=graph.llm_identity,
         prompt_id=EXTRACTION_PROMPT_ID,
     )
 
@@ -309,7 +309,7 @@ def _stored_version_id(graph: Graph, text: str) -> str:
         encoding="utf-8",
         source_format=SourceFormat.TXT,
         loader_name="inline",
-        opts=ReadOptions(),
+        read_options=ReadOptions(),
         title="inline",
         sections=text_sections(normalized),
     )
@@ -328,7 +328,7 @@ def _matching_chunk_row(graph: Graph, text: str) -> dict[str, str | None]:
 
 
 def _stored_version_reader(
-    store: _MockGraphStore,
+    store: _NoOpGraphStore,
     node_row: dict[str, str],
     chunk_rows: list[dict[str, str | None]],
 ) -> AsyncMock:
@@ -353,7 +353,7 @@ def _stored_version_reader(
     return AsyncMock(side_effect=_read)
 
 
-class _RecordingOpenStore(_MockGraphStore):
+class _RecordingOpenStore(_NoOpGraphStore):
     """Records the Graph.open provisioning calls it receives."""
 
     def __init__(self) -> None:
@@ -384,8 +384,8 @@ class TestGraphOpenRegistration:
         await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            embedder=_ZeroVectorEmbedder(),
+            extractor=_EmptyExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
@@ -400,7 +400,7 @@ class _NeverBuiltGliner:
         raise AssertionError("GLiNER built in llm mode")
 
 
-class _MockLLMExtractor(LLMExtractor):
+class _EmptyLLMExtractor(LLMExtractor):
     """An LLM slot fake for graph configuration tests."""
 
     async def extract(
@@ -424,7 +424,7 @@ def _clear_llm_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "EXTRACTION_LLM_CLIENTS",
         "LLM_BASE_URL",
         "LLM_API_KEY",
-        "LLM_MODEL_ID",
+        "LLM_MODEL_NAME",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -469,9 +469,9 @@ class TestGraphExtractionSettings:
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            extractor=_EmptyExtractor(),
             extraction_settings=settings,
         )
 
@@ -483,8 +483,8 @@ class TestGraphExtractionSettings:
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=GlinerExtractor(settings=settings, model=object()),
         )
 
@@ -500,8 +500,8 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="same ExtractionSettings"):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extractor=extractor,
                 extraction_settings=ExtractionSettings(
                     mode="gliner", entity_threshold=0.9
@@ -516,9 +516,9 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="needs an LLM"):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="hybrid"),
             )
 
@@ -529,8 +529,8 @@ class TestGraphExtractionSettings:
         with caplog.at_level(logging.WARNING):
             await Graph.open(
                 schema=_PERSON_WITH_PROPERTIES,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extractor=GlinerExtractor(
                     settings=ExtractionSettings(mode="gliner"), model=object()
                 ),
@@ -548,8 +548,8 @@ class TestGraphExtractionSettings:
         with caplog.at_level(logging.WARNING):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extractor=GlinerExtractor(
                     settings=ExtractionSettings(mode="gliner"), model=object()
                 ),
@@ -564,12 +564,12 @@ class TestGraphExtractionSettings:
         with caplog.at_level(logging.WARNING):
             graph = await Graph.open(
                 schema=_PERSON_WITH_PROPERTIES,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extractor=GlinerExtractor(
                     settings=ExtractionSettings(mode="hybrid"), model=object()
                 ),
-                llm_extractor=_MockLLMExtractor(),
+                llm_extractor=_EmptyLLMExtractor(),
             )
 
         assert graph.effective_mode == "hybrid"
@@ -584,8 +584,8 @@ class TestGraphExtractionSettings:
         with pytest.raises(ExtractorMissingExtraError, match="extract.*extra"):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
@@ -595,7 +595,7 @@ class TestGraphExtractionSettings:
         """An invalid explicit client fails instead of selecting another model."""
         _clear_llm_env(monkeypatch, tmp_path)
         monkeypatch.setenv("LLM_BASE_URL", "http://localhost:8000/v1")
-        monkeypatch.setenv("LLM_MODEL_ID", "shared-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "shared-model")
         monkeypatch.setenv(
             "EXTRACTION_LLM_CLIENTS",
             '[{"name":"extraction","provider":"openai-generic"}]',
@@ -604,8 +604,8 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValidationError):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extraction_settings=ExtractionSettings(mode="llm"),
             )
 
@@ -617,12 +617,12 @@ class TestGraphExtractionSettings:
     ) -> None:
         """An LLM passed as llm_extractor is available without environment settings."""
         _clear_llm_env(monkeypatch, tmp_path)
-        llm = _MockLLMExtractor()
+        llm = _EmptyLLMExtractor()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            extractor=_EmptyExtractor(),
             extraction_settings=ExtractionSettings(mode="hybrid"),
             llm_extractor=llm,
         )
@@ -639,8 +639,8 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="EXTRACTION_LLM_CLIENTS"):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extraction_settings=ExtractionSettings(mode="llm"),
             )
 
@@ -649,10 +649,10 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="extractor="):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
-                llm_extractor=_MockLLMExtractor(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
+                llm_extractor=_EmptyLLMExtractor(),
                 extraction_settings=ExtractionSettings(mode="llm"),
             )
 
@@ -661,9 +661,9 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="llm_extractor="):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
-                extractor=_MockLLMExtractor(),  # type: ignore[arg-type]
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyLLMExtractor(),  # type: ignore[arg-type]
                 extraction_settings=ExtractionSettings(mode="hybrid"),
             )
 
@@ -672,10 +672,10 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="extractor="):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
-                llm_extractor=_MockExtractor(),  # type: ignore[arg-type]
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
+                llm_extractor=_EmptyExtractor(),  # type: ignore[arg-type]
                 extraction_settings=ExtractionSettings(mode="hybrid"),
             )
 
@@ -686,10 +686,10 @@ class TestGraphExtractionSettings:
         with pytest.raises(ValueError, match="llm_extractor="):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
                 extractor=GlinerExtractor(settings=settings, model=object()),
-                llm_extractor=_MockLLMExtractor(),
+                llm_extractor=_EmptyLLMExtractor(),
                 extraction_settings=settings,
             )
 
@@ -708,9 +708,9 @@ class TestGraphExtractionSettings:
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            llm_extractor=_MockLLMExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            llm_extractor=_EmptyLLMExtractor(),
             extraction_settings=ExtractionSettings(mode="llm"),
         )
 
@@ -722,13 +722,13 @@ class TestGraphExtractionSettings:
         """Configured LLM environment settings create the BAML slot."""
         _clear_llm_env(monkeypatch, tmp_path)
         monkeypatch.setenv("LLM_BASE_URL", "http://localhost:8000/v1")
-        monkeypatch.setenv("LLM_MODEL_ID", "test-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            extractor=_EmptyExtractor(),
             extraction_settings=ExtractionSettings(mode="hybrid"),
         )
 
@@ -741,13 +741,13 @@ class TestGraphExtractionSettings:
         """LLM mode builds BAML from environment without constructing GLiNER."""
         _clear_llm_env(monkeypatch, tmp_path)
         monkeypatch.setenv("LLM_BASE_URL", "http://localhost:8000/v1")
-        monkeypatch.setenv("LLM_MODEL_ID", "test-model")
+        monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
         monkeypatch.setattr(graph_module, "GlinerExtractor", _NeverBuiltGliner)
 
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extraction_settings=ExtractionSettings(mode="llm"),
         )
 
@@ -762,13 +762,13 @@ class TestGraphExtractionSettings:
         settings = ExtractionSettings(mode="gliner")
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=GlinerExtractor(settings=settings, model=object()),
             extraction_settings=settings,
         )
 
-        assert graph.llm_model_name is None
+        assert graph.llm_identity is None
 
     async def test_model_name_joins_baml_client_models(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -787,33 +787,33 @@ class TestGraphExtractionSettings:
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             llm_extractor=BAMLExtractor(settings=settings),
             extraction_settings=ExtractionSettings(mode="llm"),
         )
 
-        assert graph.llm_model_name == "m1,m2"
+        assert graph.llm_identity == "m1,m2"
 
     async def test_custom_llm_extractor_uses_its_class_name_for_model(self) -> None:
         """A custom LLM slot reports its class name as the model name."""
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            llm_extractor=_MockLLMExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            llm_extractor=_EmptyLLMExtractor(),
             extraction_settings=ExtractionSettings(mode="llm"),
         )
 
-        assert graph.llm_model_name == "_MockLLMExtractor"
+        assert graph.llm_identity == "_EmptyLLMExtractor"
 
     async def test_llm_only_graph_can_add_content(self) -> None:
         """LLM-only graphs still run through the existing ingestion pipeline."""
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
-            llm_extractor=_MockLLMExtractor(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
+            llm_extractor=_EmptyLLMExtractor(),
             extraction_settings=ExtractionSettings(mode="llm"),
         )
 
@@ -891,7 +891,7 @@ class TestGraphAdd:
         first_chunk = chunker.chunk(first).chunks[0]
         second_chunk = chunker.chunk(second).chunks[0]
 
-        assert first_chunk.document_id == second_chunk.document_id
+        assert first_chunk.document_node_id == second_chunk.document_node_id
         assert first_chunk.id != second_chunk.id
 
     async def test_on_progress_receives_stats(self) -> None:
@@ -965,8 +965,8 @@ class TestGraphAddWritesEachBatch:
         events: list[str] = []
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=_RecordingExtractor(events),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -996,8 +996,8 @@ class TestGraphAddWritesEachBatch:
         events: list[str] = []
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=_RecordingExtractor(events, fail_on="beta"),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1026,8 +1026,8 @@ class TestGraphAddWritesEachBatch:
         events: list[str] = []
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=_RecordingExtractor(events, fail_on="doc100"),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1056,8 +1056,8 @@ class TestGraphAddWritesEachBatch:
         """Each progress result counts the writes of the batches committed so far."""
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=_MockGraphStore(),
-            embedder=_MockEmbedder(),
+            graph_store=_NoOpGraphStore(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=_RecordingExtractor([]),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1083,7 +1083,7 @@ class TestGraphUpdate:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An NFKC-equivalent update does not replace the current version."""
-        store = _MockGraphStore()
+        store = _NoOpGraphStore()
         graph = await _open_graph(store)
         node_row = {
             "id": str(uuid4()),
@@ -1107,7 +1107,7 @@ class TestGraphUpdate:
         graph = await _open_graph()
 
         with pytest.raises(ValueError, match="exactly one"):
-            await graph.update("memory://doc", text="new", source="other.txt")
+            await graph.update("memory://doc", text="new", sources="other.txt")
 
     async def test_update_rejects_a_prebuilt_document_with_another_key(self) -> None:
         """A prebuilt document must carry the key that the update names."""
@@ -1136,7 +1136,7 @@ class TestGraphUpdate:
 
         result = await graph.update(
             "memory://doc",
-            source=_FIXTURES / "sample.txt",
+            sources=_FIXTURES / "sample.txt",
         )
 
         assert result.no_op is False
@@ -1147,13 +1147,13 @@ class TestGraphUpdate:
         graph = await _open_graph()
 
         with pytest.raises(ValueError, match="exactly one document"):
-            await graph.update("memory://doc", source=_FIXTURES / "sample.csv")
+            await graph.update("memory://doc", sources=_FIXTURES / "sample.csv")
 
     async def test_delete_missing_document_is_a_no_op(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Deleting an unknown document does not write graph state."""
-        store = _MockGraphStore()
+        store = _NoOpGraphStore()
         graph = await _open_graph(store)
         monkeypatch.setattr(store, "execute_read", AsyncMock(return_value=[]))
         writes = AsyncMock(return_value=[{"closed": 1}])
@@ -1173,7 +1173,7 @@ class TestGraphFailurePolicies:
         self, monkeypatch: pytest.MonkeyPatch, verb: str
     ) -> None:
         """A skipped rebuild failure appears in the result storage stats."""
-        store = _MockGraphStore()
+        store = _NoOpGraphStore()
         graph = await _open_graph(store)
         member = Entity(
             id=uuid4(), label="Person", name="Alice", properties={}, source_chunk_ids=[]
@@ -1222,11 +1222,11 @@ class TestGraphFailurePolicies:
             char_count=len(note),
             line_count=1,
         )
-        store = _MockGraphStore()
+        store = _NoOpGraphStore()
         failing_graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=_FailingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1251,7 +1251,7 @@ class TestGraphFailurePolicies:
         retry_graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
+            embedder=_ZeroVectorEmbedder(),
             extractor=healthy,
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
@@ -1286,7 +1286,7 @@ class TestGraphOpen:
         close() instead of leaking that driver's connection pool.
         """
 
-        class _FailingStore(_MockGraphStore):
+        class _FailingStore(_NoOpGraphStore):
             async def connect(self) -> None:
                 raise RuntimeError("boom")
 
@@ -1295,8 +1295,8 @@ class TestGraphOpen:
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
                 graph_store=store,
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
         assert store.close_calls == 1
@@ -1361,7 +1361,7 @@ class TestGraphSchemaSources:
     async def test_open_rejects_invalid_dict_before_connecting(self) -> None:
         """An invalid dict raises SchemaLoadError and the store never connects."""
 
-        class _ConnectTrackingStore(_MockGraphStore):
+        class _ConnectTrackingStore(_NoOpGraphStore):
             def __init__(self) -> None:
                 super().__init__()
                 self.connect_calls = 0
@@ -1374,8 +1374,8 @@ class TestGraphSchemaSources:
             await Graph.open(
                 schema={"entites": {"Person": "A person."}},
                 graph_store=store,
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
         assert store.connect_calls == 0
@@ -1386,9 +1386,9 @@ class TestGraphSchemaSources:
         with pytest.raises(SchemaLoadError):
             Graph(
                 schema={"entites": {"Person": "A person."}},
-                graph_store=_MockGraphStore(),
-                embedder=_MockEmbedder(),
-                extractor=_MockExtractor(),
+                graph_store=_NoOpGraphStore(),
+                embedder=_ZeroVectorEmbedder(),
+                extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
@@ -1400,14 +1400,14 @@ class TestGraphChunking:
 
     async def _open(
         self, chunker: Chunker | None = None
-    ) -> tuple[Graph, _MockGraphStore]:
+    ) -> tuple[Graph, _NoOpGraphStore]:
         kwargs = {} if chunker is None else {"chunker": chunker}
-        store = _MockGraphStore()
+        store = _NoOpGraphStore()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=_MockEmbedder(),
-            extractor=_MockExtractor(),
+            embedder=_ZeroVectorEmbedder(),
+            extractor=_EmptyExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
             **kwargs,
         )
@@ -1459,7 +1459,7 @@ class TestGraphChunking:
     async def _update(
         self,
         graph: Graph,
-        store: _MockGraphStore,
+        store: _NoOpGraphStore,
         *,
         chunk_rows: list[dict[str, str | None]],
     ) -> bool:
@@ -1571,8 +1571,8 @@ async def _open_escalating_graph(
     """
     return await Graph.open(
         schema=DEFAULT_SCHEMA,
-        graph_store=_MockGraphStore(),
-        embedder=_MockEmbedder(),
+        graph_store=_NoOpGraphStore(),
+        embedder=_ZeroVectorEmbedder(),
         extractor=_ScoreByChunk(),
         llm_extractor=llm,
         extraction_settings=ExtractionSettings(

@@ -50,28 +50,32 @@ class TestSourceLimits:
     def test_oversized_source_raises_before_conversion(self) -> None:
         """A source over the limit never reaches the converter."""
         with patch("agrag.loaders.docling.loader.slim_converter") as converter:
-            opts = ReadOptions(max_document_bytes=len(_RAW) - 1)
+            read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
             with pytest.raises(DocumentTooLargeError):
-                list(DoclingLoader().load(_source(), BytesIO(_RAW), opts))
+                list(DoclingLoader().load(_source(), BytesIO(_RAW), read_options))
 
         converter.assert_not_called()
 
     def test_unknown_byte_size_is_still_capped_at_the_limit(self) -> None:
         """A source with no reported size cannot be read past the limit."""
         with patch("agrag.loaders.docling.loader.slim_converter") as converter:
-            opts = ReadOptions(max_document_bytes=len(_RAW) - 1)
+            read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
             with pytest.raises(DocumentTooLargeError):
-                list(DoclingLoader().load(_source(size=None), BytesIO(_RAW), opts))
+                list(
+                    DoclingLoader().load(
+                        _source(size=None), BytesIO(_RAW), read_options
+                    )
+                )
 
         converter.assert_not_called()
 
     @pytest.mark.parametrize("limit", [0, -1, True])
     def test_rejects_a_limit_that_is_not_a_positive_integer(self, limit: int) -> None:
         """A bad limit is a caller error, not a conversion error."""
-        opts = ReadOptions(max_document_bytes=limit)
+        read_options = ReadOptions(max_document_bytes=limit)
 
         with pytest.raises(ValueError, match="positive integer"):
-            list(DoclingLoader().load(_source(), BytesIO(_RAW), opts))
+            list(DoclingLoader().load(_source(), BytesIO(_RAW), read_options))
 
 
 class TestConversionFailure:

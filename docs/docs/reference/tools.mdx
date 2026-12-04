@@ -49,7 +49,18 @@ The Python functions, the built-in agent, and the MCP server use the same name f
 | Continue review propagation | `continue_decision_review` | Agent and MCP server |
 | Reject a decision | `reject_decision` | MCP server only. The agent cannot reject a human decision. |
 
-The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `fetch_evidence` takes `max_chars`, and `set_step` takes `result_event_seq`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
+The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `fetch_evidence` takes `max_chars`, and `set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
+
+### Graph tool names and library methods
+
+Four MCP graph tools have a different name from the Python method they call. The Python method does the same work.
+
+| MCP tool | Python method | Arguments |
+| --- | --- | --- |
+| `apply_communities` | `Graph.detect_communities` | `apply=True` |
+| `consolidate_entities` | `Graph.consolidate` | `apply=True` after the dry run |
+| `reevaluate_matches` | `Graph.reevaluate` | `entity_ids` |
+| `prune_vectors` | `Graph.repair_vectors` | `prune=True` |
 
 ## Tool access
 
@@ -94,7 +105,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `list_decisions_for_review` | Decision read | Yes | On MCP, `task_name` is optional. |
 | `create_task` | Task write | No, MCP only | |
 | `record_event` | Task write | No, MCP only | |
-| `set_step` | Task write | Yes | Takes `result_event_seq` on MCP. |
+| `set_step` | Task write | Yes | Takes `result_event_sequence` on MCP. |
 | `record_decision` | Decision write | Yes | |
 | `supersede_decision` | Decision write | Yes | |
 | `reaffirm_decision` | Decision write | Yes | |
@@ -105,7 +116,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. Replies carry `embedding`. |
 | `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
 | `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
-| `get_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
+| `build_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
 | `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
 | `get_job` | Job read | No, MCP only | Reports status, progress and document runs. `wait_seconds` holds the call open for up to 20 seconds. Larger values wait 20 seconds, and negative values wait for nothing. |
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
@@ -118,11 +129,11 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
 | `replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |
 | `apply_schema_patch` | Graph destructive | No, MCP only | Publishes an approved schema patch and converts its candidates. Asks for confirmation. Runs as a job. |
-| `review_candidates` | Graph destructive | No, MCP only | Moves candidate groups to approved, or rejects them. Asks for confirmation. Runs as a job. Requires scope `*`. |
+| `review_candidates` | Graph destructive | No, MCP only | Approves candidate groups, or rejects them. Asks for confirmation. Runs as a job. Requires scope `*`. |
 | `convert_candidates` | Graph destructive | No, MCP only | Converts approved candidates under a patch. Asks for confirmation. Runs as a job. |
 | `prune_candidates` | Graph destructive | No, MCP only | Deletes candidate groups that match a criterion. The first call is a dry run. Asks for confirmation. Runs as a job. |
 | `deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. Runs as a job. |
-| `allow_match` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. Runs as a job. |
+| `lift_keep_apart` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. Runs as a job. |
 | `consolidate_entities` | Graph destructive | No, MCP only | Merges matching entities into resolved groups. The first call is a dry run. Asks for confirmation. Runs as a job. |
 | `reevaluate_matches` | Graph destructive | No, MCP only | Reevaluates matches among the given entities. Asks for confirmation. Runs as a job. |
 | `apply_communities` | Graph destructive | No, MCP only | Recomputes and writes communities, replacing the stored ones. Asks for confirmation. Runs as a job. |
@@ -167,7 +178,7 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 | `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. On MCP, at most `MCP_MAX_FETCH_IDS`, default 20. |
 | `max_chars` | integer | agent `max_result_characters`, MCP `MCP_MAX_FETCH_CHARS` | The agent setting defaults to 12000. MCP accepts the argument and caps it at `MCP_MAX_FETCH_CHARS`, default 4000. Python uses 4000 when the argument is omitted, and raises `ValueError` when it is not positive. |
 
-Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `status_of_version`, `partial`, and `citation_markdown`.
+Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_status`, `partial`, and `citation_markdown`.
 
 ### Document tree navigation
 
@@ -180,7 +191,7 @@ Returns passages near a known passage, in the same document version. [Document t
 | `limit` | integer | 10 | 1 to 50. Larger values are rejected. |
 | `max_chars` | integer | 12000 | 1 to 20000. Larger values are rejected. |
 
-Returns a `NavigationResult` with `status`, `items`, `truncated`, `truncation_reason`, `version_status`, and `multi_section`.
+Returns a `NavigationResult` with `status`, `items`, `truncated`, `truncated_by`, `version_status`, and `multi_section`.
 
 ### Entity search
 
@@ -241,7 +252,7 @@ On MCP, `list_documents` returns the status of one document when you pass `docum
 | `vector_store` | `VectorStore` | None | External vector store. None reads the graph-native indexes. |
 | `dimensions` | integer | None | Expected embedding dimension, checked against an external store. |
 
-Returns a `SourceStatus` with `document_key`, `state`, `content_hash`, `activation_seq`, `version_id`, `job_id`, `job_status`, `lease_expires_at`, `job_age_seconds`, `job_error`, and `indexes`. Each entry in `indexes` has `name`, `state`, and `population_percent`.
+Returns a `SourceStatus` with `document_key`, `state`, `content_hash`, `activation_sequence`, `version_id`, `job_id`, `job_state`, `lease_expires_at`, `job_age_seconds`, `job_error`, and `indexes`. `job_state` uses the `McpJobState` values. `lease_expires_at` is an ISO timestamp. Each entry in `indexes` has `name`, `state`, and `population_percent`.
 
 | `state` | Meaning |
 |---|---|
@@ -259,17 +270,20 @@ These MCP tools read graph state without writing or calling a model. They take n
 
 | Tool | Parameter | Type | Default | Range and notes |
 |---|---|---|---|---|
-| `list_documents` | `document_key` | string | None | Lists all visible documents, or reads the status of one visible key. Out-of-scope keys are refused. |
+| `list_documents` | `document_key` | string | None | Lists all visible documents, or reads the status of one visible key. Out-of-scope keys are refused. Without a key, the visible documents are in `documents`. With a key, `documents` is unset. |
+| `list_candidates` | `query` | string | None | Filters groups by a word query. With a query, the reply holds lexical hits and does not page. |
+| `list_candidates` | `limit` | integer | 100 | 1 to 200. |
+| `list_candidates` | `offset` | integer | 0 | 0 or more. Pass the `next_offset` of the previous page to continue. |
 | `list_matches` | `kind` | `active` or `blocks` | `active` | `blocks` lists keep apart records and does not accept `entity_id`. |
 | `list_matches` | `entity_id` | UUID | None | Limits active matches to one entity. |
 | `list_matches` | `limit` | integer | 100 | 1 to 500. |
-| `list_matches` | `after` | two strings | None | Keyset cursor from a previous page. |
-| `get_candidate_patch` | none | | | Builds the patch from approved candidates in scope. |
+| `list_matches` | `after_key` | two strings | None | Keyset cursor. Pass the `next_after_key` of the previous page, or leave it out for the first page. |
+| `build_candidate_patch` | none | | | Builds the patch from approved candidates in scope. |
 | `preview_communities` | `max_cluster_size` | integer | 10 | 2 to 50. |
 | `preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
-| `get_schema` | `format` | `agrag`, `json_schema`, `jsonld`, `shacl` | `agrag` | Returns `format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
+| `get_schema` | `schema_format` | `canonical`, `json_schema`, `jsonld`, `shacl` | `canonical` | Returns `schema_format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
 
-`get_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. Its Python counterpart is `candidate_patch` in `agrag.candidates.patch`, so the MCP name differs from the Python name. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
+`build_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. Its Python counterpart is `candidate_patch` in `agrag.candidates.patch`, so the MCP name differs from the Python name. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
 
 ## Task and decision tools
 
@@ -283,7 +297,7 @@ The task and decision tools act on the configured project, and the document scop
 | `list_events` | One bounded page of a task's events after a sequence number. | You need the order of messages, tool calls, and results. |
 | `fetch_event` | One event by task name and sequence number. | You need the full body of one event. |
 | `list_steps` | One bounded page of steps in a given state, with a cursor. | You need the completed, in-progress, or failed steps. |
-| `search_decisions` | Current decisions in the project that can serve as precedents. The agent version leaves out decisions that need review or have non-current supports. | A choice may already be covered by an earlier decision. |
+| `search_decisions` | Current decisions in the project that can serve as precedents, in `hits`. The agent version leaves out decisions that need review or have non-current supports. | A choice may already be covered by an earlier decision. |
 | `list_conflicts` | Active decisions of the same choice that reached different conclusions. MCP only. | You look for disagreement across tasks. |
 | `get_decision` | One decision with its typed supports. | You need one decision in full. |
 | `list_support_history` | One page of a decision's original and refreshed supports. | You need to see why a decision was flagged. |
@@ -315,25 +329,26 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 |---|---|---|---|---|
 | `get_task` | `task_name` | string | required | 1 to 200 characters. The agent takes no `task_name`. |
 | `list_events` | `task_name` | string | required | 1 to 200 characters. |
-| `list_events` | `after_seq` | integer | 0 | 0 or more. |
+| `list_events` | `after_sequence` | integer | None | 0 or more. None starts at the first event. Pass the `next_after_sequence` of the previous page to continue. |
 | `list_events` | `limit` | integer | 50 | 1 to 200. The agent allows 1 to 50. |
 | `fetch_event` | `task_name` | string | required | 1 to 200 characters. |
-| `fetch_event` | `seq` | integer | required | 1 or more. |
+| `fetch_event` | `sequence` | integer | required | 1 or more. |
 | `list_steps` | `task_name` | string | required | 1 to 200 characters. The agent takes no `task_name`. |
 | `list_steps` | `state` | string | required | `not_started`, `in_progress`, `completed`, `failed`, or `unknown`. |
 | `list_steps` | `after_name` | string | None | Continuation cursor, at most 200 characters. |
 | `list_steps` | `limit` | integer | 50 | 1 to 200. The agent allows 1 to 50. |
 | `search_decisions` | `query` | string | required | 1 to 1000 characters. |
 | `search_decisions` | `limit` | integer | 20 | 1 to 100, capped at `MCP_MAX_HITS`. The agent allows 1 to 20. |
-| `list_conflicts` | none | | | No parameters. |
+| `list_conflicts` | `after_choice_key` | string | None | 1 to 200 characters. Pass the `next_after_choice_key` of the previous page to continue. |
 | `get_decision` | `decision_id` | UUID | required | |
 | `list_support_history` | `decision_id` | UUID | required | |
-| `list_support_history` | `after_ordinal` | integer | -1 | Starts after this ordinal. |
+| `list_support_history` | `after_ordinal` | integer | None | 0 or more. None starts at the first support. Pass the `next_after_ordinal` of the previous page to continue. |
 | `list_support_history` | `limit` | integer | 20 | 1 to 100. The agent allows 1 to 50. |
 | `list_decisions` | `task_name` | string | required | 1 to 200 characters. The agent takes `include_history` instead. |
 | `list_decisions` | `include_history` | boolean | true | Agent only. Set false to leave out superseded history. |
 | `list_decisions_for_review` | `task_name` | string | None | 1 to 200 characters. Limits the list to one task. The agent takes no `task_name`. |
 | `list_decisions_for_review` | `limit` | integer | 20 | 1 to 100. The agent allows 1 to 50. |
+| `list_decisions_for_review` | `offset` | integer | 0 | 0 or more. Pass the `next_offset` of the previous page to continue. |
 
 #### Write tools
 
@@ -346,13 +361,13 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | `record_event` | `kind` | string | required | `message`, `tool_call`, `tool_result`, or `note`. |
 | `record_event` | `payload` | string | required | Up to 1,000,000 characters as input. Stored text is cut to 32000 characters, and the event records the hash of the full text. |
 | `record_event` | `role` | string | None | 100 characters at most. |
-| `record_event` | `name` | string | None | 200 characters at most. |
+| `record_event` | `tool_name` | string | None | 200 characters at most. |
 | `record_event` | `request_id` | string | required | 1 to 64 characters. |
 | `set_step` | `task_name` | string | required | 1 to 200 characters. The agent takes no `task_name`. |
 | `set_step` | `name` | string | required | 1 to 200 characters. |
 | `set_step` | `state` | string | required | The step states listed for `list_steps`. |
 | `set_step` | `kind` | string | `other` | `read`, `analysis`, or `other`. |
-| `set_step` | `result_event_seq` | integer | None | MCP only. 1 or more. The sequence number of the event that holds the result. |
+| `set_step` | `result_event_sequence` | integer | None | MCP only. 1 or more. The sequence number of the event that holds the result. |
 | `set_step` | `result_basis` | string | `unknown` | `independent`, `supported`, or `unknown`. |
 | `set_step` | `supports` | list | None | 20 items at most. |
 | `set_step` | `request_id` | string | required | MCP only. 1 to 64 characters. |
@@ -368,14 +383,14 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | `supersede_decision` | `decision_id` | UUID | required | |
 | `supersede_decision` | `conclusion` | string | required | 1 to 4000 characters. |
 | `supersede_decision` | `rationale` | string | required | 1 to 8000 characters. |
-| `supersede_decision` | `explanation` | string | required | 1 to 4000 characters. |
+| `supersede_decision` | `reason` | string | required | 1 to 4000 characters. |
 | `supersede_decision` | `supports` | list | required | 1 to 20 typed supports. |
 | `supersede_decision` | `assumptions` | list of strings | required on MCP, None on the agent | 20 items at most. Send an empty list for none on MCP. |
 | `supersede_decision` | `open_questions` | list of strings | required on MCP, None on the agent | 20 items at most. Send an empty list for none on MCP. |
 | `supersede_decision` | `request_id` | string | required | MCP only. 1 to 64 characters. |
 | `reaffirm_decision` | `decision_id` | UUID | required | |
 | `reaffirm_decision` | `evidence_ids` | list of strings | required | 1 to 20 ids, fetched in this session. |
-| `reaffirm_decision` | `explanation` | string | required on MCP, default text on the agent | 1 to 4000 characters on MCP. The agent default is `Reaffirmed after current evidence review.` |
+| `reaffirm_decision` | `reason` | string | required on MCP, default text on the agent | 1 to 4000 characters on MCP. The agent default is `Reaffirmed after current evidence review.` |
 | `reaffirm_decision` | `request_id` | string | required | MCP only. 1 to 64 characters. |
 | `continue_decision_review` | `limit` | integer | 20 | 1 to 100. The agent allows 0 to 50. |
 | `reject_decision` | `decision_id` | UUID | required | MCP only. Requires confirmation. |

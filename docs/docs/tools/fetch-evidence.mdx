@@ -39,7 +39,7 @@ Read the passage and print its status, its version, and its text:
 ```python notest
 outcomes = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
 for outcome in outcomes:
-    print(outcome.status.value, outcome.status_of_version.value, outcome.title)
+    print(outcome.status.value, outcome.version_status.value, outcome.title)
     print(outcome.text)
     print(outcome.citation_markdown)
 ```
@@ -76,14 +76,14 @@ A `truncated` result stops at `max_chars` and does not make the id citable. Fetc
 Change `10 business days` to `7 business days` in `acme-notes.md`, and add the file again:
 
 ```python notest
-await graph.add(source="acme-notes.md")
+await graph.add(sources="acme-notes.md")
 ```
 
 The old id still returns the old text, and the outcome says that the version is superseded:
 
 ```python notest
 old = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
-print(old[0].status.value, old[0].status_of_version.value)
+print(old[0].status.value, old[0].version_status.value)
 print(old[0].citation_markdown)
 print(old[0].text.split("\n")[-1])
 ```
@@ -149,7 +149,7 @@ An outcome has these fields.
 | `location` | Page numbers, and character offsets when the loader recorded them. |
 | `heading_path` | The headings above the text, from the outermost to the innermost. For a span, the heading path of the chunk where the range starts. |
 | `content_hash` | The full content hash of the version. |
-| `status_of_version` | `current` when the hash is the document's current hash, and `superseded` when the document has changed since. |
+| `version_status` | `current` when the hash is the document's current hash, and `superseded` when the document has changed since. |
 | `covered_range` | The offsets of the returned text, when it is a range. |
 | `partial` | True when the requested range was not fully covered. |
 | `citation_markdown` | A source reference for a complete fetch, or `null`. |
@@ -189,8 +189,8 @@ This is `outcomes[0].model_dump_json(indent=2)` for the first example.
   "location": { "char_start": null, "char_end": null, "page_numbers": [] },
   "heading_path": ["Acme Robotics engineering notes", "Data retention"],
   "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
-  "status_of_version": "current",
-  "observed_activation_seq": 1,
+  "version_status": "current",
+  "observed_activation_sequence": 1,
   "covered_range": null,
   "partial": false,
   "detail": null,

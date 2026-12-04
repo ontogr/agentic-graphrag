@@ -86,7 +86,7 @@ def _server_environment(
         "OPENAI_API_KEY": "",
         "LLM_API_KEY": "",
         "LLM_BASE_URL": "",
-        "LLM_MODEL_ID": "",
+        "LLM_MODEL_NAME": "",
     }
 
 
@@ -107,7 +107,7 @@ class TestStdioSession:
                 env={
                     **_server_environment("*", environment),
                     "XDG_RUNTIME_DIR": str(tmp_path),
-                    "AGRAG_OWNER_IDLE_SECONDS": "1",
+                    "MCP_OWNER_IDLE_SECONDS": "1",
                 },
                 cwd=os.getcwd(),
             )
@@ -155,7 +155,7 @@ class TestStdioSession:
         assert sorted(tool.name for tool in listing.tools) == [
             "add_document",
             "add_file",
-            "allow_match",
+            "lift_keep_apart",
             "apply_communities",
             "apply_schema_additions",
             "apply_schema_patch",
@@ -172,7 +172,7 @@ class TestStdioSession:
             "explore_relationships",
             "fetch_event",
             "fetch_evidence",
-            "get_candidate_patch",
+            "build_candidate_patch",
             "get_decision",
             "get_job",
             "get_schema",

@@ -7,7 +7,7 @@ separate step.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -46,7 +46,7 @@ _NO_LLM_DESCRIPTIONS: ContextVar[bool] = ContextVar(
 
 
 @contextmanager
-def no_llm_descriptions() -> Iterator[None]:
+def no_llm_descriptions() -> Generator[None]:
     """Keep description merges inside this context free of provider calls.
 
     Conflicting descriptions are joined instead of sent to a summarization
@@ -262,13 +262,13 @@ async def resolve_description(
                 if active_settings is None:
                     raise RuntimeError(
                         "Description merging needs LLM settings: set "
-                        "EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_ID."
+                        "EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_NAME."
                     )
-                retry_obj = active_settings.retry
+                configured_retry = active_settings.retry
                 registry = build_client_registry(
                     active_settings.clients,
                     strategy=active_settings.strategy,
-                    request_timeout_ms=retry_obj.request_timeout_ms,
+                    request_timeout_ms=configured_retry.request_timeout_ms,
                 )
                 baml_options["client_registry"] = cast("ClientRegistry", registry)
                 from agrag.llm.baml_client import (  # noqa: PLC0415
@@ -276,7 +276,7 @@ async def resolve_description(
                 )
 
                 active_client = default_client
-                retry = retry_obj if retry_obj is not None else NO_RETRY
+                retry = configured_retry if configured_retry is not None else NO_RETRY
 
             descriptions = [str(candidate) for candidate in distinct]
             type_inputs = cast("list[SchemaTypeInput]", list(type_descriptions or []))
@@ -286,7 +286,7 @@ async def resolve_description(
                     type_inputs,
                     cast("BamlCallOptions", options),
                 ),
-                retry,  # type: ignore[misc]
+                retry,
                 options=baml_options,
                 tracer=tracer,
                 function="SummarizeDescriptions",
@@ -294,7 +294,7 @@ async def resolve_description(
             span.set_attribute("agrag.summarized", True)
             return result, True, None
         except Exception as exc:  # noqa: BLE001
-            fallback = " | ".join(str(v) for v in distinct)
+            fallback = " | ".join(str(candidate) for candidate in distinct)
             trace_id, span_id = record_stage_failure(exc)
             span.set_attribute("agrag.summarized", False)
             failure = StageFailure(
@@ -351,7 +351,7 @@ async def merge_properties(
                 type_descriptions=type_descriptions,
                 llm_enabled=llm_enabled,
             )
-            resolved[field_name] = value  # type: ignore[assignment]
+            resolved[field_name] = value
             if conflicted:
                 conflicts.append(
                     ConflictRecord(
@@ -452,13 +452,20 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         raise ValueError("compute_merge needs at least one entity or mention.")
 
     label = existing_entities[0].label if existing_entities else mentions[0].label
-    if any(e.label != label for e in existing_entities) or any(
-        m.label != label for m in mentions
+    if any(entity.label != label for entity in existing_entities) or any(
+        mention.label != label for mention in mentions
     ):
         raise ValueError("compute_merge requires every input to share one label.")
 
     rules = rules or PropertyRules()
-    entity_type = next((t for t in schema.entities if t.label == label), None)
+    entity_type = next(
+        (
+            declared_type
+            for declared_type in schema.entities
+            if declared_type.label == label
+        ),
+        None,
+    )
 
     if len(existing_entities) >= 2:
         survivor_base, _ = select_canonical(existing_entities, entity_type)
@@ -499,7 +506,7 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             default=rules.default,
         )
 
-    resolved_fields, conflicts, desc_failures = await merge_properties(
+    resolved_fields, conflicts, description_failures = await merge_properties(
         field_sources,
         rules,
         description_settings=description_settings,
@@ -557,7 +564,7 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             id=survivor_id,
             created_at=created_at,
             label=label,
-            name=name,  # type: ignore[arg-type]
+            name=name,
             properties=properties,
             merge_count=merge_count,
             source_chunk_ids=source_chunk_ids,
@@ -566,7 +573,7 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         survivor = Entity(
             id=survivor_id,
             label=label,
-            name=name,  # type: ignore[arg-type]
+            name=name,
             properties=properties,
             merge_count=merge_count,
             source_chunk_ids=source_chunk_ids,
@@ -586,10 +593,10 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         new_source_chunk_ids=new_source_chunk_ids,
         merge_count_delta=merge_count_delta,
     )
-    return plan, desc_failures
+    return plan, description_failures
 
 
-def relation_id(source_id: UUID, target_id: UUID, rel_type: str) -> UUID:
+def relation_id(source_id: UUID, target_id: UUID, relationship_type: str) -> UUID:
     """Return the committed id for a domain relationship triple.
 
     This is the identity a relation has once committed. While a Cutover Job is
@@ -599,12 +606,12 @@ def relation_id(source_id: UUID, target_id: UUID, rel_type: str) -> UUID:
     Args:
         source_id: The relationship's source Entity id.
         target_id: The relationship's target Entity id.
-        rel_type: The relationship's type.
+        relationship_type: The relationship's type.
 
     Returns:
         The relationship id. Same triple always returns the same id.
     """
-    return uuid5(NAMESPACE_OID, f"{rel_type}:{source_id}:{target_id}")
+    return uuid5(NAMESPACE_OID, f"{relationship_type}:{source_id}:{target_id}")
 
 
 def pending_relation_id(job_id: UUID, canonical_id: UUID) -> UUID:
@@ -624,7 +631,7 @@ def pending_relation_id(job_id: UUID, canonical_id: UUID) -> UUID:
     return uuid5(NAMESPACE_OID, f"PendingRelation:{job_id}:{canonical_id}")
 
 
-def has_part_id(document_node_id: UUID, node_id: UUID, version_id: UUID | str) -> UUID:
+def part_edge_id(document_node_id: UUID, node_id: UUID, version_id: UUID | str) -> UUID:
     """Return the id for one versioned edge from a Document node to a part.
 
     Args:
@@ -638,7 +645,7 @@ def has_part_id(document_node_id: UUID, node_id: UUID, version_id: UUID | str) -
     return uuid5(NAMESPACE_OID, f"{HAS_PART}:{document_node_id}:{node_id}:{version_id}")
 
 
-def has_child_id(parent_id: UUID, child_id: UUID, version_id: UUID | str) -> UUID:
+def child_edge_id(parent_id: UUID, child_id: UUID, version_id: UUID | str) -> UUID:
     """Return the id for one versioned parent -[:HAS_CHILD]-> child edge.
 
     Args:
@@ -725,7 +732,9 @@ async def apply_merge(
         stored_labels, extra_set=graph_store.node_write_extra_set()
     )
 
-    async def write(txn: GraphStoreTransaction, staged: DeferredWrites | None) -> None:
+    async def write_aliases_and_survivor(
+        txn: GraphStoreTransaction, staged: DeferredWrites | None
+    ) -> None:
         # Everything except source_chunk_ids/merge_count is applied as-is;
         # those two go through upsert_survivor_query's atomic accumulation
         # instead, using node_params only to get their driver-safe encoding,
@@ -775,7 +784,9 @@ async def apply_merge(
         if staged is not None:
             staged.add_unwritten(survivor_query, [params], rows)
 
-    await run_staged_transaction(graph_store, write, deferred=deferred)
+    await run_staged_transaction(
+        graph_store, write_aliases_and_survivor, deferred=deferred
+    )
 
 
 def mentioned_in_id(chunk_id: UUID, entity_id: UUID) -> UUID:

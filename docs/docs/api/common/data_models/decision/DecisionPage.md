@@ -12,13 +12,13 @@ A capped list of decisions with the total that matched.
 **Attributes:**
 
 - [**decisions**](#agrag-common-data_models-decision-DecisionPage-decisions) (<code>list\[[Decision](Decision-ref.md)\]</code>) – The first decisions in the page order, at most the cap.
-- [**count**](#agrag-common-data_models-decision-DecisionPage-count) (<code>int</code>) – The number of decisions that matched, including hidden ones.
+- [**decision_count**](#agrag-common-data_models-decision-DecisionPage-decision_count) (<code>int</code>) – The number of decisions that matched, including hidden ones.
 - [**truncated**](#agrag-common-data_models-decision-DecisionPage-truncated) (<code>bool</code>) – Whether some matching decisions are not in `decisions`.
 
-## `count` \{#agrag-common-data_models-decision-DecisionPage-count}
+## `decision_count` \{#agrag-common-data_models-decision-DecisionPage-decision_count}
 
 ```python
-count: int = 0
+decision_count: int = 0
 ```
 
 ## `decisions` \{#agrag-common-data_models-decision-DecisionPage-decisions}

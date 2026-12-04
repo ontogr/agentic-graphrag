@@ -90,7 +90,7 @@ def _decode(
     """Decode raw gliner2 output for the fixed chunk text."""
     chunk = Chunk(
         id=uuid4(),
-        document_id=uuid4(),
+        document_node_id=uuid4(),
         text=_TEXT,
         content_hash=hashlib.sha256(_TEXT.encode("utf-8")).hexdigest(),
         provenance=TextProvenance(char_start=0, char_end=len(_TEXT)),
