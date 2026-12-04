@@ -346,6 +346,9 @@ class FalkorDBGraphStore(CypherGraphStore):
     rollback, so callers keep every statement of such a group safe to repeat.
     """
 
+    # Full-text input is reduced to words joined by "|", so no operator is read.
+    fulltext_uses_plain_terms = True
+
     def __init__(
         self,
         *,

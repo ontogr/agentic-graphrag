@@ -19,6 +19,7 @@ import pytest
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.evidence import SourceState
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
@@ -26,6 +27,7 @@ from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.cypher.relations import relationship_types_from_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.errors import DocumentRunInProgressError
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -289,7 +291,7 @@ class TestDocumentActivation:
         assert activations[1]["content_hash"] == _content_hash(changed)
 
     async def test_failed_pending_phase_leaves_no_activation(self, env: _Env) -> None:
-        """A failed update records nothing, and its retry records one change."""
+        """A failed update records nothing, and resuming it records one change."""
         key = env.key("doc")
         before = env.tagged_text("Foxtrot activation probe, committed.")
         bad = env.tagged_text("Golf activation probe. Explode.")
@@ -304,11 +306,14 @@ class TestDocumentActivation:
         assert len(await env.activations("doc")) == 1
 
         env.embedder.fail_marker = None
-        await env.graph.update(key, text=after)
+        with pytest.raises(DocumentRunInProgressError):
+            await env.graph.update(key, text=after)
+        resumed = await env.graph.resume_document_runs(document_key=key)
 
+        assert [run.state for run in resumed] == [DocumentRunState.COMPLETE]
         activations = await env.activations("doc")
         assert [row["activation_sequence"] for row in activations] == [1, 2]
-        assert activations[1]["content_hash"] == _content_hash(after)
+        assert activations[1]["content_hash"] == _content_hash(bad)
         assert await env.activation_sequence("doc") == 2
 
     async def test_in_place_refresh_and_metadata_update_write_no_activation(

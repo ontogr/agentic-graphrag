@@ -552,7 +552,12 @@ class TestDocumentPurge:
     async def test_purge_removes_pending_candidates_but_preserves_reviewed_ones(
         self,
     ) -> None:
-        """Purge removes pending candidates but retains approved and rejected ones."""
+        """Purge removes every pending candidate but retains reviewed ones.
+
+        The structured document puts the probe in two chunks, so the extractor
+        proposes one pending candidate per chunk. Each pending candidate must be
+        evidenced by its own probe-bearing chunk, and all of them must go.
+        """
         store = build_test_store()
         await store.connect()
         probe = f"purgeprobe{uuid4().hex[:8]}"
@@ -587,12 +592,18 @@ class TestDocumentPurge:
             assert not written.failures
             candidate_ids = [str(record.id) for record in reviewed]
             pending = await store.execute_read(
-                "MATCH (candidate:Candidate) "
+                "MATCH (candidate:Candidate)-[:EVIDENCED_BY]->(chunk:Chunk) "
                 "WHERE candidate.text = $text AND candidate.state = 'pending' "
-                "RETURN candidate.id AS id",
+                "RETURN candidate.id AS id, chunk.id AS chunk_id, chunk.text AS text",
                 {"text": f"{probe} candidate"},
             )
-            assert len(pending) == 1
+            pending_ids = {str(row["id"]) for row in pending}
+            pending_chunk_ids = [str(row["chunk_id"]) for row in pending]
+            assert len(pending_ids) >= 2
+            assert len(pending) == len(pending_ids)
+            assert len(set(pending_chunk_ids)) == len(pending_chunk_ids)
+            assert set(pending_chunk_ids) <= chunk_ids
+            assert all(probe in row["text"] for row in pending)
 
             await graph.purge_document(key)
 
@@ -606,8 +617,9 @@ class TestDocumentPurge:
                 str(reviewed[1].id): "rejected",
             }
             removed_pending = await store.execute_read(
-                "MATCH (candidate:Candidate {id: $id}) RETURN count(candidate) AS n",
-                {"id": pending[0]["id"]},
+                "MATCH (candidate:Candidate) WHERE candidate.id IN $ids "
+                "RETURN count(candidate) AS n",
+                {"ids": sorted(pending_ids)},
             )
             assert removed_pending[0]["n"] == 0
         finally:

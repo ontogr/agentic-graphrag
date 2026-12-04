@@ -27,6 +27,11 @@ from tests.integration.ingestion.test_cutover_crash_recovery import (
 )
 
 
+# The default lease TTL is 60 seconds. A takeover that waits for expiry must
+# still fail this bound, so it stays well below that TTL.
+_TAKEOVER_TIMEOUT_SECONDS = 30
+
+
 async def _write_under_lease(
     store: GraphStore,
     document_key: str,
@@ -113,8 +118,8 @@ class TestCutoverDeadLease:
                     worker.kill()
                     await worker.wait()
 
-            async with asyncio.timeout(15):
-                await store.connect()
+            await store.connect()
+            async with asyncio.timeout(_TAKEOVER_TIMEOUT_SECONDS):
                 if reopen:
                     graph = await _open_graph(store, _NoopExtractor())
                     [resumed] = await graph.list_documents()

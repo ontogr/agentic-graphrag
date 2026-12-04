@@ -418,9 +418,7 @@ class TestMcpGraphOperations:
                 "document_key": "notes/stale.txt",
                 "verb": "add",
                 "lease_token": str(uuid4()),
-                "lease_expires_at_ms": int(
-                    (now - timedelta(hours=1)).timestamp() * 1000
-                ),
+                "lease_expires_at": int((now - timedelta(hours=1)).timestamp() * 1000),
                 "affected_entity_ids": [],
                 "created_at": now.isoformat(),
             },
