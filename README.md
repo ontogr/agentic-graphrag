@@ -23,10 +23,10 @@
 
 Agentic GraphRAG is an open source framework that builds one graph connecting your enterprise knowledge to the conversations your agents have and the decisions they make. Each decision links back to the passages and task events behind it, so agents can look up earlier decisions with their evidence, resume work across sessions, and review a decision when its sources change.
 
-- **Evidence you can cite:** Documents become a graph shaped by your schema. Agents search it, read the exact passage behind each result, and cite it. A citation check flags any source the agent never read. Each passage keeps its source and location, a relation links to the passages that support it, and a citation to an older version of a document still leads to the text that was cited.
-- **Work that resumes:** A task stores its goal, an ordered log of messages, tool calls, and tool results, and its named steps in the graph. A later run, even in another process, continues from the stored steps and reruns only the unfinished ones.
+- **Cited evidence:** Documents become a graph shaped by your schema. Agents search it, read the passage behind each result, and cite it. A citation check flags any source the agent did not fetch. Each passage keeps its source and location, a relation links to the passages that support it, and a citation to an older version of a document still leads to the text that was cited.
+- **Resumable tasks:** A task stores its goal, an ordered log of messages, tool calls, and tool results, and its named steps in the graph. A later run, even in another process, continues from the stored steps and reruns only the unfinished ones.
 - **Decisions tied to their sources:** A decision stores its conclusion, rationale, and assumptions with links to the passages, task events, and earlier decisions it relies on. A decision can cite only a currently fetched passage, and a decision that needs review cannot support another decision. When a cited document gets a new version, the decision is flagged for review, and the built-in agent leaves it out of its search for earlier decisions until a reviewer reaffirms, replaces, or rejects it. A decision is also flagged when a document that it read, but did not cite, is replaced or removed.
-- **Fits your stack:** Use it from Python, run the built-in agent, or connect Codex, Claude Code, or any other agent through MCP. The graph lives in an embedded [Relate](https://github.com/relatedb/relate) database in your project folder, so there is no database server to run. It also runs on [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can live in the graph or in [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
+- **Interfaces and storage:** Use it from Python, run the built-in agent, or connect Codex, Claude Code, or any other agent through MCP. The graph lives in an embedded [Relate](https://github.com/relatedb/relate) database in your project folder, so there is no database server to run. It also runs on [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can live in the graph or in [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/context-graph.png" alt="Three connected graph layers. Enterprise knowledge contains documents, sections, chunks, entities, and relations. Conversation history contains tasks, events, and steps. Decision traces link conclusions to document passages, task events, and other decisions." width="860">
@@ -40,7 +40,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 
 <h3>I use a coding agent</h3>
 
-Give Claude Code or Codex a graph of your project's documents. Your agent adds files, searches them, and cites the exact passages it read.
+Give Claude Code or Codex a graph of your project's documents. Your agent adds files, searches them, and cites the passages it read.
 
 You need no database server and no separate API key.
 
@@ -83,7 +83,7 @@ To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag`
 
 1. Your agent adds a file. The server stores it as a graph in your project's `.agrag` folder, which holds an embedded [Relate](https://github.com/relatedb/relate) database.
 2. Your agent reads each new chunk and returns its entities and relations. The server checks each result against your schema before it saves it.
-3. Your agent searches the graph, reads the exact passages, and cites them. `check_citations` confirms that the agent fetched each passage it cites.
+3. Your agent searches the graph, reads the passages behind the results, and cites them. `check_citations` confirms that the agent fetched each passage it cites.
 
 ### Use it from Python
 
@@ -172,7 +172,7 @@ To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/document-to-graph.svg" alt="A file is read by Docling into typed parts with heading levels: a title at level 0, headings at levels 1 and 2, then paragraphs, lists, tables, and figures. Agentic GraphRAG stores them as a Document, nested Sections, Tables, Figures, and Chunks joined by HAS_CHILD, with NEXT_CHUNK between neighboring chunks." width="860">
 </p>
 
-[Docling](https://github.com/docling-project/docling) reads each file and reports its parts with their type and level. Agentic GraphRAG does not cut the text into arbitrary windows. It keeps the hierarchy and stores it in the graph, so an agent can use a match at any level.
+[Docling](https://github.com/docling-project/docling) reads each file and reports its parts with their type and level. Agentic GraphRAG stores that hierarchy in the graph, so an agent can use a match at any level.
 
 - **Docling loading:** It reads Markdown, HTML, AsciiDoc, Word, PowerPoint, and Excel files, and PDFs and images with an optional install. Plain text, XML, CSV, TSV, JSON, and JSON Lines have their own loaders, and a CSV row or a JSON record becomes a document of its own. Running page headers and footers are left out.
 - **Hierarchy levels:** A title is level 0, and headings run from level 1 downward, so a level 2 heading sits under a level 1 heading. Paragraphs, lists, code, formulas, tables, and figures sit under the heading that introduces them. Where a source does not report heading depth, as a PDF often does not, the depth comes from its outline or from numbered headings.
@@ -182,7 +182,7 @@ To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra
 
 ### Schema and ontology
 
-*Your ontology is the base for the whole pipeline.*
+*Extraction, storage, retrieval, and agents all use the types and relations that your schema declares.*
 
 Enterprise knowledge already has a defined structure. Platforms such as Palantir Foundry and Microsoft Fabric IQ describe a business as object or entity types, their properties, and the links between them, and industry standards such as FIBO do the same for finance. Agentic GraphRAG takes that ontology as its starting point, and the whole pipeline is grounded in it.
 
@@ -216,7 +216,7 @@ Each entity type and relation, with the pairs it joins, is defined in the [defau
 
 ### Entity and relationship extraction
 
-*LLM extraction constrained by your schema, with a local model when you want no LLM calls.*
+*An LLM extracts what your schema declares, and a local model can do the work on your machine.*
 
 Extraction reads each chunk and returns typed entities and the relationships between them, all declared in your schema.
 
@@ -230,7 +230,7 @@ Extraction reads each chunk and returns typed entities and the relationships bet
 
 ### Entity resolution
 
-*Deduplication that checks the cheapest signal first, and links near duplicates instead of merging them.*
+*Cheap checks decide most pairs, and an LLM reviews only the unclear ones. A match links two entities and keeps both.*
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution.svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, clustering, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." width="860">
@@ -271,7 +271,7 @@ The steps, in order:
 
 ### Retrieval
 
-*Search the documents you allow, read the exact text, and check every citation.*
+*Search the documents you allow, fetch the stored text, and check every citation.*
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/retrieval.svg" alt="A question goes to passage search, entity search with relationships, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and navigation returns neighboring ids. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." width="860">
@@ -314,10 +314,10 @@ The same records are available from Python without the built-in agent. The [deci
 </p>
 
 - **Answers cite numbered sources:** The built-in agent searches your documents, reads passages, and answers with numbered sources.
-- **Every citation is checked:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
-- **Every run ends with a status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.
+- **Checked citations:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
+- **Run status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.
 - **Choose your model:** Use Anthropic, OpenAI, Google, or any OpenAI-compatible model, alone, in a fallback chain, or in rotation.
-- **Connect your own agent:** One command registers the MCP server with Codex or Claude Code, and a plugin is available for both. The server gives the agent the evidence tools, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
+- **Connect your own agent:** One command registers the MCP server with Claude Code or Codex, and a plugin is available for both. The server gives the agent the evidence tools, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
 - **One graph per project:** Every agent session in a project shares one graph. The first session starts a background owner process, and later sessions attach to it, so two agent windows can search and write at the same time.
 - **Your agent does the LLM work:** The connected agent reads the work that the graph left pending, such as extraction, match checks, merged descriptions, and community reports, and returns its own results. The server checks the results before it saves them, and an extraction result must use declared types and text copied from its chunk.
 - **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
@@ -345,7 +345,7 @@ The same records are available from Python without the built-in agent. The [deci
 
 | Tools | What they do |
 | --- | --- |
-| `search_evidence`, `fetch_evidence`, `navigate_document_tree` | Find passages, return their exact text, and move to the text around them. |
+| `search_evidence`, `fetch_evidence`, `navigate_document_tree` | Find passages, return their stored text, and move to the text around them. |
 | `entity_search`, `explore_relationships`, `search_themes` | Find entities, follow their relations, and match broad questions to community themes. |
 | `check_citations` | Compares the cited passages with the passages the agent fetched. |
 | `add_file`, `add_document`, `update_document`, `get_job` | Add or change documents. Each write runs as a job that `get_job` follows. |
@@ -382,7 +382,7 @@ Set `RELATE_GRAPH_DIR` when the client starts the server outside your project fo
 
 The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Destructive tools ask for confirmation.
 
-Every session in a project shares one graph through a background owner process. A Python script cannot open the same `.agrag` folder while the owner runs, because Relate allows one writer per graph.
+A Python script cannot open a project's `.agrag` folder while the MCP owner process holds it, because Relate allows one writer per graph.
 
 To extract on your machine instead of through your agent, install `agentic-graphrag[extract]` and set `EXTRACTION_MODE=gliner`. To use Neo4j or FalkorDB, set `MCP_GRAPH_STORE` and the connection settings in [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends). The [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) lists every setting.
 
