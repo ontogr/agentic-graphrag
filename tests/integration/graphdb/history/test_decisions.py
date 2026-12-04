@@ -227,6 +227,8 @@ async def test_supersede_reject_search_conflicts_and_task_view(store, project):
         "The rejection time is missing"
     )
     assert before <= rejected_at <= after
+    # Superseded and rejected decisions no longer conflict with the active one.
+    assert (await history.list_conflicts()).groups == []
 
 
 async def test_concurrent_same_choice_records_only_one_active_decision(store, project):
