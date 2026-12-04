@@ -34,29 +34,66 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 
 ## Quickstart
 
-Both paths keep the graph in an embedded Relate database in a `.agrag` folder, so there is no database server to start.
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<h3>I use a coding agent</h3>
+
+Give Claude Code or Codex a graph of your project's documents. Your agent adds files, searches them, and cites the exact passages it read.
+
+You need no database server and no LLM key.
+
+[Set up Claude Code or Codex](#set-up-codex-or-claude-code)
+
+</td>
+<td width="50%" valign="top">
+
+<h3>I build with Python</h3>
+
+Build the graph from your own code, then ask the built-in agent a question and get an answer with numbered sources.
+
+You need Python 3.11 or newer and an OpenAI-compatible LLM endpoint.
+
+[Use it from Python](#use-it-from-python)
+
+</td>
+</tr>
+</table>
 
 ### Set up Codex or Claude Code
 
-You need [uv](https://docs.astral.sh/uv/) and the `claude` or `codex` command. Run:
+Install [uv](https://docs.astral.sh/uv/), then run:
 
 ```bash
 uvx agentic-graphrag setup claude
 ```
 
-Use `setup codex` for Codex. The command installs the server as a uv tool and registers it with the client. The server never calls an LLM, because your agent does the extraction, so you need no LLM key. Open the client in your project and ask it to add a file to the graph and answer a question about it with sources.
+For Codex, run `uvx agentic-graphrag setup codex`. The command installs the server as a uv tool and registers it with the client's command-line tool, which must be on your `PATH`.
 
-You can install the plugin instead. In Claude Code, add the marketplace with `/plugin marketplace add ontogr/agentic-graphrag`, then install `agentic-graphrag`. Codex reads the same marketplace from `.agents/plugins/marketplace.json`. Use one of the two for each client.
+Open your project in the client and ask:
+
+```text
+Add README.md to the graph, then tell me how to install this project and cite your sources.
+```
+
+To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag` in Claude Code and install `agentic-graphrag`. Codex reads the same marketplace from `.agents/plugins/marketplace.json`. Install the plugin only in a client that you did not set up with the command.
+
+#### How it works
+
+1. Your agent adds a file. The server stores it as a graph in your project's `.agrag` folder, which holds an embedded [Relate](https://github.com/relatedb/relate) database.
+2. Your agent extracts entities and relations from each new chunk. The server never calls an LLM, and it checks every result against your schema before it saves it.
+3. Your agent searches the graph, reads the exact passages, and cites them. The `check_citations` tool flags any cited passage that the agent never read.
 
 ### Use it from Python
 
-This path adds one document with local extraction and asks the built-in agent a question. You need Python 3.11 or newer and an OpenAI-compatible LLM endpoint for the agent.
+Install the package with local extraction and the built-in agent:
 
 ```bash
 uv pip install "agentic-graphrag[extract,agents]" --torch-backend=auto
 ```
 
-Create a `.env` file with your endpoint. The address ends at `/v1`.
+Add your OpenAI-compatible endpoint to a `.env` file. The address ends at `/v1`.
 
 ```dotenv
 AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
@@ -64,7 +101,7 @@ AGENT_LLM_API_KEY=your-api-key
 AGENT_LLM_MODEL_NAME=your-model-name
 ```
 
-Put a Markdown or text file named `your-document.md` next to it, save the following as `example.py`, and run `python example.py`. The first run downloads the embedding and extraction models.
+Put a Markdown or text file named `your-document.md` in the same folder. Save the script below as `example.py` and run `python example.py`. The first run downloads the embedding and extraction models.
 
 ```python
 import asyncio
@@ -119,21 +156,13 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The script prints the answer and a numbered Sources list. The [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) also inspects the graph, and [Installation](https://ontogr.github.io/agentic-graphrag/stable/get-started/installation) lists the optional parts.
+The script prints the answer with a numbered Sources list. The graph stays in a `.agrag` folder, so there is no database server to start.
 
-## Choose your path
-
-| Goal | Start here |
-| --- | --- |
-| Use the graph from Codex or Claude Code | [Set up Codex or Claude Code](#set-up-codex-or-claude-code) |
-| Connect another MCP client | [Other MCP clients](#other-mcp-clients) |
-| Build and query the graph from Python | [Use it from Python](#use-it-from-python), then the [guides](https://ontogr.github.io/agentic-graphrag/stable/guides/ingest-documents) |
-| Store the graph in Neo4j or FalkorDB | [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) |
-| Upgrade from 0.0.9 | [Upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-9) |
+To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra and call `build_graph_store("neo4j")` or `build_graph_store("falkordb")`. [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) lists the connection settings, and the [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) inspects the graph after the add. If you used 0.0.9, follow the [upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-9) first.
 
 ## Features
 
-[Ingestion](#structure-aware-ingestion) · [Schema](#schema-and-ontology) · [Extraction](#entity-and-relationship-extraction) · [Resolution](#entity-resolution) · [Communities](#communities) · [Retrieval](#retrieval) · [History and decisions](#history-and-decision-traces) · [Agents and MCP](#agents-and-mcp) · [Tracing](#tracing)
+[Ingestion](#structure-aware-ingestion) | [Schema](#schema-and-ontology) | [Extraction](#entity-and-relationship-extraction) | [Resolution](#entity-resolution) | [Communities](#communities) | [Retrieval](#retrieval) | [History and decisions](#history-and-decision-traces) | [Agents and MCP](#agents-and-mcp) | [Tracing](#tracing)
 
 ### Structure-aware ingestion
 
@@ -310,11 +339,25 @@ The same records are available from Python without the built-in agent. The [deci
 
 ## MCP
 
-Run `agrag-mcp` to give an MCP client tools that search your documents, read exact passages, check citations, inspect documents, matches, candidates and schema, and access conversation history and decision traces. [Set up Codex or Claude Code](#set-up-codex-or-claude-code) covers those two clients. Every session in a project shares one graph through a background owner process, so a Python script cannot open the same `.agrag` folder while the owner runs.
+`agrag-mcp` gives any MCP client your graph as tools. Claude Code and Codex [register it with one command](#set-up-codex-or-claude-code).
+
+### What your agent gets
+
+| Tools | What they do |
+| --- | --- |
+| `search_evidence`, `fetch_evidence`, `navigate_document_tree` | Find passages, return their exact text, and move to the text around them. |
+| `entity_search`, `explore_relationships`, `search_themes` | Find entities, follow their relations, and match broad questions to community themes. |
+| `check_citations` | Flags cited passages that the agent never read. |
+| `add_file`, `add_document`, `update_document`, `get_job` | Add or change documents. Each write runs as a job that `get_job` follows. |
+| `list_pending_work`, `submit_work_results` | Hand extraction and other model work to your agent, then check and save its results. |
+| `create_task`, `record_event`, `record_decision`, `search_decisions` | Record conversation history and decisions, and search earlier decisions. |
+| `guide` | Returns a workflow guide for a topic, such as ingestion jobs or destructive changes. |
+
+The [tools reference](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) lists all of them, including the destructive tools that ask you to confirm.
 
 ### Other MCP clients
 
-Install the package and add the server to your MCP client. Set `RELATE_GRAPH_DIR` to the `.agrag` folder of your project when the client starts the server in another folder.
+Install the package and add the server to your client's configuration:
 
 ```bash
 uv pip install agentic-graphrag
@@ -333,15 +376,15 @@ uv pip install agentic-graphrag
 }
 ```
 
-If your client cannot find `agrag-mcp`, use its full path inside the virtual environment. The server must read the graph with the same embedding model that ingestion used, so set `EMBEDDING_MODEL_NAME` if you changed the default. To use Neo4j or FalkorDB, set `MCP_GRAPH_STORE` and the connection settings described in [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends).
+Set `RELATE_GRAPH_DIR` when the client starts the server outside your project folder. If the client cannot find `agrag-mcp`, use its full path inside the virtual environment. Set `EMBEDDING_MODEL_NAME` when ingestion used a model other than the default, because the server must read the graph with the same model.
 
-### Access and writes
+### Access
 
-The server reads all documents by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`. A file document's key is its resolved absolute path. Write tools are enabled by default, and destructive operations ask for confirmation. Set `MCP_READ_ONLY=true` to restrict the server to reads.
+The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Destructive tools ask for confirmation.
 
-The server never calls an LLM. Each new chunk waits for the connected agent, which reads pending work with `list_pending_work` and returns entities and relations with `submit_work_results`. [Extract with your agent](https://ontogr.github.io/agentic-graphrag/stable/guides/extract-with-your-agent) shows the loop. To extract on your machine instead, install `agentic-graphrag[extract]` and set `EXTRACTION_MODE=gliner`.
+Every session in a project shares one graph through a background owner process. A Python script cannot open the same `.agrag` folder while the owner runs, because Relate allows one writer per graph.
 
-Writes run as jobs that you follow with `get_job`. The `guide` tool returns workflow guides for ingestion, client work, retrieval, decisions, review, and destructive changes. The [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) covers jobs, `add_file` roots, skills, and the other settings.
+To extract on your machine instead of through your agent, install `agentic-graphrag[extract]` and set `EXTRACTION_MODE=gliner`. To use Neo4j or FalkorDB, set `MCP_GRAPH_STORE` and the connection settings in [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends). The [MCP server guide](https://ontogr.github.io/agentic-graphrag/stable/guides/run-the-mcp-server) lists every setting.
 
 ## Contributing
 
