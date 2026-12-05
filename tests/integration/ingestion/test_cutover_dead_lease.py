@@ -31,6 +31,10 @@ from tests.integration.ingestion.test_cutover_crash_recovery import (
 # still fail this bound, so it stays well below that TTL.
 _TAKEOVER_TIMEOUT_SECONDS = 30
 
+# A contender that waits for a live lease to expire would hang on its holder's
+# renewal, so this bound stays below the 60-second TTL.
+_LEASE_REFUSAL_TIMEOUT_SECONDS = 30
+
 
 async def _write_under_lease(
     store: GraphStore,
@@ -151,17 +155,17 @@ class TestCutoverDeadLease:
 
         async with isolated_test_store() as (store, _):
             await _open_graph(store, _NoopExtractor())
-            async with asyncio.timeout(15):
-                async with asyncio.TaskGroup() as group:
-                    group.create_task(_write_under_lease(store, document_key, hold))
-                    try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(_write_under_lease(store, document_key, hold))
+                try:
+                    async with asyncio.timeout(_LEASE_REFUSAL_TIMEOUT_SECONDS):
                         await acquired.wait()
                         with pytest.raises(CutoverJobLeaseError):
                             await _write_under_lease(
                                 store, document_key, unexpected_write
                             )
-                    finally:
-                        finish.set()
+                finally:
+                    finish.set()
 
 
 if __name__ == "__main__":
