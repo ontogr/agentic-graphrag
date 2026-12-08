@@ -160,7 +160,9 @@ async def _run_extractor(
                     )
                 span.set_attribute("agrag.entities_extracted", len(result.entities))
                 span.set_attribute("agrag.relations_extracted", len(result.relations))
-                span.set_attribute("agrag.dropped_extracted", len(result.dropped))
+                span.set_attribute(
+                    "agrag.dropped_extracted", sum(d.count for d in result.dropped)
+                )
                 span.set_attribute(
                     "agrag.long_entity_names",
                     sum(

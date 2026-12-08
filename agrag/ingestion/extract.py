@@ -875,7 +875,9 @@ class GlinerExtractor(Extractor):
             result = decode_gliner(raw, band_raw, chunk, schema, settings)
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))
-            span.set_attribute("agrag.dropped_extracted", len(result.dropped))
+            span.set_attribute(
+                "agrag.dropped_extracted", sum(d.count for d in result.dropped)
+            )
             return result
 
     async def _load_model(self) -> object:
@@ -1138,7 +1140,9 @@ class BAMLExtractor(LLMExtractor):
             )
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))
-            span.set_attribute("agrag.dropped_extracted", len(result.dropped))
+            span.set_attribute(
+                "agrag.dropped_extracted", sum(d.count for d in result.dropped)
+            )
             return result
 
     def _default_client(self) -> object:
