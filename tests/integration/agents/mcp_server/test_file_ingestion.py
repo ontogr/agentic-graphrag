@@ -116,6 +116,27 @@ class TestMcpFileIngestion:
             "Ferries",
         ]
 
+    async def test_unreadable_files_store_nothing_and_publish_no_schema(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A corrupt DOCX fails its job and a binary text file is refused."""
+        corrupt = tmp_path / "corrupt.docx"
+        corrupt.write_bytes(b"\xff\x00 not a document")
+        binary = tmp_path / "binary.txt"
+        binary.write_bytes(b"\xff\x00")
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(corrupt)})
+            refused = await client.call_tool("add_file", {"path": str(binary)})
+            schema = await client.call_tool("get_schema", {})
+            listed = await client.call_tool("list_documents", {})
+
+        assert job["state"] == "failed", job
+        assert "not UTF-8" in text_of(refused)
+        assert schema.is_error, schema.structured_content
+        assert listed.structured_content["documents"] == []
+
     async def test_refuses_paths_that_leave_the_roots_and_stores_nothing(
         self, empty_store: GraphStore, tmp_path: Path
     ) -> None:

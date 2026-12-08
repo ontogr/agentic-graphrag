@@ -83,7 +83,6 @@ async def execute_graph_write(
         return {"schema": schema.name, "version": schema.version}
 
     document_key = operation.document_key
-    stored = await slot.ensure_schema(load_schema("default"))
     if isinstance(operation, McpFileSnapshot) and (
         (source := _file_source(document_key, operation.data)).extension
         in _DOCLING_EXTENSIONS
@@ -115,7 +114,10 @@ async def execute_graph_write(
                 "document_key": document_key,
             }
         )
+    # Publish only after the source is read, so a failed or cancelled read
+    # leaves no schema behind.
     await handle.progress("adding document")
+    stored = await slot.ensure_schema(load_schema("default"))
     await slot.write(lambda graph: graph.add(documents=[document]))
     return {
         "document_key": document_key,

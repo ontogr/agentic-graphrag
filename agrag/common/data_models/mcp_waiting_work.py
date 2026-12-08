@@ -35,6 +35,9 @@ class McpSchemaAddition(BaseModel):
 class McpWaitingWork(BaseModel):
     """Work and the session identity that authorized it."""
 
+    # A validation error reaches other sessions, so it must not quote the document.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     operation: Annotated[
         McpAddSnapshot | McpFileSnapshot | McpSchemaAddition,
         Field(discriminator="kind"),

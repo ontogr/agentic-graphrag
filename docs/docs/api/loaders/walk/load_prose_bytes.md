@@ -22,3 +22,10 @@ The loader runs on the shared loader thread, off the event loop.
 **Returns:**
 
 - <code>[Document](../../common/data_models/document/Document-ref.md)</code> – The loaded Document.
+
+**Raises:**
+
+- <code>[DocumentTooLargeError](../errors/DocumentTooLargeError.md)</code> – The source is over the byte limit.
+- <code>[DocumentConversionError](../errors/DocumentConversionError.md)</code> – The loader could not convert the source.
+- <code>[MissingExtraError](../errors/MissingExtraError.md)</code> – The loader needs a package extra that is not installed.
+- <code>ImportError</code> – A core package that the loader needs is not installed.

@@ -458,6 +458,12 @@ async def load_prose_bytes(loader: Loader, source: SourceRef, data: bytes) -> Do
 
     Returns:
         The loaded Document.
+
+    Raises:
+        DocumentTooLargeError: The source is over the byte limit.
+        DocumentConversionError: The loader could not convert the source.
+        MissingExtraError: The loader needs a package extra that is not installed.
+        ImportError: A core package that the loader needs is not installed.
     """
     documents = await _run_loader_call(
         contextvars.copy_context(),

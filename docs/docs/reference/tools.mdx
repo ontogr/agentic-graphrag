@@ -151,7 +151,7 @@ Graph writes run without a provider call. In the default `llm` extraction mode, 
 
 ## File ingestion roots
 
-`add_file` reads one file and stores it under its resolved absolute path. Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their headings and tables. PDF and image files need the `docling` extra. Every other file must be UTF-8 text. `update_document` takes plain text, so it replaces those headings and tables with unstructured text. Run `add_file` again to keep them. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
+`add_file` reads one file and stores it under its resolved absolute path. Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their headings and tables. PDF, PNG, JPEG, TIFF and BMP files need the `docling` extra. Every other file must be UTF-8 text. `update_document` takes plain text, so it replaces those headings and tables with unstructured text. Run `add_file` again to keep them. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
 
 The file is opened one path component at a time beneath a matching root. Parent paths, glob patterns, symbolic links, and files outside the roots are refused. The resolved path becomes the document key, and the server checks the document scope before it opens the file. The file text is ingested locally with the same extraction model as other writes, so adding a file makes no provider call.
 
