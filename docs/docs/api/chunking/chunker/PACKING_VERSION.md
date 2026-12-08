@@ -6,5 +6,5 @@ sidebar_label: PACKING_VERSION
 # `agrag.chunking.chunker.PACKING_VERSION` \{#agrag-chunking-chunker-PACKING_VERSION}
 
 ```python
-PACKING_VERSION = 2
+PACKING_VERSION = 3
 ```

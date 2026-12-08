@@ -84,6 +84,7 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "selectolax" },
+    { name = "tokie" },
 ]
 
 [package.optional-dependencies]
@@ -217,6 +218,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.14" },
     { name = "selectolax", specifier = ">=0.3.21,<1" },
     { name = "sentence-transformers", marker = "extra == 'embed-local'", specifier = ">=5" },
+    { name = "tokie", specifier = "<0.2" },
     { name = "transformers", marker = "extra == 'extract'", specifier = "<4.56" },
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.24.0" },
 ]
