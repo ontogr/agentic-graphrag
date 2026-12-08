@@ -37,5 +37,5 @@ kind: Literal['add_file'] = 'add_file'
 ## `model_config` \{#agrag-common-data_models-mcp_waiting_work-McpFileSnapshot-model_config}
 
 ```python
-model_config = ConfigDict(ser_json_bytes='base64', val_json_bytes='base64')
+model_config = ConfigDict(val_json_bytes='base64')
 ```

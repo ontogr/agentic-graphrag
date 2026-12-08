@@ -1,8 +1,9 @@
 """Inputs saved while an MCP job waits for the embedding model."""
 
+from base64 import b64encode
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from agrag.common.data_models.graph_schema import GraphSchema
 
@@ -18,11 +19,16 @@ class McpAddSnapshot(BaseModel):
 class McpFileSnapshot(BaseModel):
     """The checked bytes of a file, independent of the client's files."""
 
-    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+    model_config = ConfigDict(val_json_bytes="base64")
 
     kind: Literal["add_file"] = "add_file"
     document_key: str
     data: bytes
+
+    @field_serializer("data", when_used="json")
+    def _encode_data(self, data: bytes) -> str:
+        """Encode the bytes, which need not be text, for the saved job."""
+        return b64encode(data).decode("ascii")
 
 
 class McpSchemaAddition(BaseModel):
