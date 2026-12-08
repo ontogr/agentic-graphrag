@@ -372,11 +372,6 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     field_sources: list[dict[str, object]] = []
     for entity in existing_entities:
         record: dict[str, object] = {**entity.properties, "name": entity.name}
-        if entity.description_state == "pending" and entity.description_sources:
-            record.pop("description", None)
-            field_sources.extend(
-                {"description": source} for source in entity.description_sources
-            )
         field_sources.append(record)
     field_sources.extend(
         {**mention.properties, "name": mention.text} for mention in mentions

@@ -1796,7 +1796,7 @@ class Graph:
     async def _list_enrichment_work(
         self, kind: PendingWorkKind, *, limit: int
     ) -> PendingWorkBatch:
-        """List one page of match, description or community work."""
+        """List one page of match or community work."""
         enrichment = EnrichmentKind(kind.value)
         listed = await list_enrichment_items(
             enrichment.value, self._graph_store, limit=limit, schema=self._schema
@@ -1821,7 +1821,7 @@ class Graph:
     async def _submit_enrichment_work(
         self, kind: PendingWorkKind, results: Sequence[WorkResult]
     ) -> SubmitOutcome:
-        """Check every output, then apply each match, description or community result.
+        """Check every output, then apply each match or community result.
 
         Outputs are checked against their kind before the first write, so one
         invalid output refuses the batch. Each applied item then runs its own

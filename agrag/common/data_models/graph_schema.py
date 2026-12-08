@@ -57,8 +57,6 @@ _RESERVED_ENTITY_PROPERTY_NAMES = frozenset(
         "source_chunk_ids",
         "created_at",
         "embedding",
-        "description_sources",
-        "description_state",
         PENDING_JOB_ID_PROPERTY,
     }
 )

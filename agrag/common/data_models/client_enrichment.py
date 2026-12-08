@@ -1,4 +1,4 @@
-"""Models shared by the client match, description and report work kinds."""
+"""Models shared by the client match and report work kinds."""
 
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -12,7 +12,6 @@ class EnrichmentKind(StrEnum):
     """The client work kinds that enrich stored graph state."""
 
     MATCH_VERIFICATION = "match_verification"
-    DESCRIPTION_MERGE = "description_merge"
     COMMUNITY_REPORT = "community_report"
 
 

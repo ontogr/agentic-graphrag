@@ -1,4 +1,4 @@
-"""Cypher builders for client match, description and report work.
+"""Cypher builders for client match and report work.
 
 Every statement is parameterized. Multi-line Cypher stays here so callers
 pass typed values instead of assembling query text.
@@ -65,18 +65,6 @@ def count_pending_match_pairs_query() -> str:
     )
 
 
-def count_pending_descriptions_query() -> str:
-    """Build Cypher counting entities whose description awaits a summary.
-
-    Returns ``remaining``.
-    """
-    return (
-        f"MATCH (e:{NODE_IDENTITY_LABEL}) "
-        f"WHERE e.description_state = 'pending' AND {pending_filter_clause('e')} "
-        "RETURN count(e) AS remaining"
-    )
-
-
 def count_pending_communities_query() -> str:
     """Build Cypher counting communities whose report a client should write.
 
@@ -119,55 +107,6 @@ def set_unverified_match_state_query() -> str:
         "SET u.state = 'checked', u.verdict = $verdict, "
         "u.reasoning = $reasoning, u.checked_at = $checked_at "
         "RETURN count(u) AS updated"
-    )
-
-
-def pending_description_entities_query() -> str:
-    """Build Cypher listing entities with a description awaiting a summary.
-
-    Expects ``$limit``. Returns ``entity_id``, ``name`` and
-    ``description_sources``.
-    """
-    return (
-        f"MATCH (e:{NODE_IDENTITY_LABEL}) "
-        f"WHERE e.description_state = 'pending' AND {pending_filter_clause('e')} "
-        "WITH e ORDER BY e.id LIMIT $limit "
-        "RETURN e.id AS entity_id, e.name AS name, "
-        "e.description_sources AS description_sources"
-    )
-
-
-def description_sources_by_id_query() -> str:
-    """Build Cypher reading one entity's pending description sources.
-
-    Expects ``$entity_id``. Returns no row when the entity is gone.
-    """
-    return (
-        f"MATCH (e:{NODE_IDENTITY_LABEL} {{id: $entity_id}}) "
-        f"WHERE {pending_filter_clause('e')} "
-        "RETURN e.id AS entity_id, e.name AS name, "
-        "e.description_state AS state, e.description_sources AS sources, "
-        "e.description AS description"
-    )
-
-
-def apply_description_summary_query(vector_value: str) -> str:
-    """Build Cypher applying a summary and its embedding to the expected sources.
-
-    Expects ``$entity_id``, ``$expected_sources``, ``$description`` and
-    ``$vector``. Returns ``updated``, which is zero for a stale or repeated item.
-
-    Args:
-        vector_value: The Cypher expression stored in the embedding property,
-            built from ``$vector`` with ``GraphStore.vector_value``.
-    """
-    return (
-        f"MATCH (e:{NODE_IDENTITY_LABEL} {{id: $entity_id}}) "
-        "WHERE e.description_state = 'pending' "
-        "AND e.description_sources = $expected_sources "
-        "SET e.description = $description, e.description_state = 'summarized', "
-        f"e.embedding = {vector_value} "
-        "RETURN count(e) AS updated"
     )
 
 

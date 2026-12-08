@@ -335,10 +335,9 @@ def purge_entity_descriptions_query() -> str:
 
     A description summarizes every mention of an entity, and the graph does
     not record which document contributed which part. A purge therefore drops
-    it whole, with any pending-summary metadata, rather than keep text from
-    the purged document. The entity node and its other properties stay. Must
-    run before the chunks are deleted, since it walks their MENTIONED_IN
-    edges.
+    it whole rather than keep text from the purged document. The entity node
+    and its other properties stay. Must run before the chunks are deleted,
+    since it walks their MENTIONED_IN edges.
 
     Returns:
         Parameterized Cypher expecting ``$document_node_id``. Returns
@@ -349,8 +348,7 @@ def purge_entity_descriptions_query() -> str:
         "{document_node_id: $document_node_id})"
         f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
         "WHERE e.description IS NOT NULL "
-        "SET e.description = null, e.description_sources = [], "
-        "e.description_state = null "
+        "SET e.description = null "
         "RETURN count(DISTINCT e) AS cleared"
     )
 

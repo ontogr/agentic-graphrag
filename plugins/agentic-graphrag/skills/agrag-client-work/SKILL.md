@@ -5,7 +5,7 @@ description: "Work with decisions that a client still needs to review or decide 
 
 # Client work
 
-Use `list_pending_work` and `submit_work_results` to complete extraction, match verification, description merge, and community report work. Client work requires document scope `*`; submitting results requires write access. In the default `llm` extraction mode, every chunk is pending. In `hybrid`, eligible chunks are pending after local extraction; `gliner` queues no extraction work.
+Use `list_pending_work` and `submit_work_results` to complete extraction, match verification, and community report work. Client work requires document scope `*`; submitting results requires write access. In the default `llm` extraction mode, every chunk is pending. In `hybrid`, eligible chunks are pending after local extraction; `gliner` queues no extraction work.
 
 List one kind at a time and follow the returned instructions and output schema. Return each item's `item_id` and `content_version` with its result. Check the job outcome for errors and stale items. Valid results in a submission are saved even when others are refused, so resubmit only the items in `errors`, and repeat until no work remains. Source text may be sent to your model provider.
 

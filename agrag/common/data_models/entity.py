@@ -1,7 +1,6 @@
 """A permanent mention-level graph node, accumulated by exact-name matching."""
 
 from collections.abc import Sequence
-from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -50,10 +49,6 @@ class Entity(DataPoint):
         source_chunk_ids: Ids of every Chunk a mention contributing to this
             entity's data came from. Each also backs one MENTIONED_IN edge
             from that Chunk to this Entity.
-        description_sources: Distinct source descriptions behind a pending
-            summary. Empty for an entity with no joined description.
-        description_state: Whether the joined description is waiting for a
-            client summary or has been summarized. None needs no work.
     """
 
     label: str
@@ -62,8 +57,6 @@ class Entity(DataPoint):
     embedding: list[float] | None = None
     merge_count: int = 1
     source_chunk_ids: list[UUID] = Field(default_factory=list)
-    description_sources: list[str] = Field(default_factory=list)
-    description_state: Literal["pending", "summarized"] | None = None
 
     @property
     def embedding_text(self) -> str:
@@ -114,8 +107,6 @@ class Entity(DataPoint):
             "merge_count": self.merge_count,
             "source_chunk_ids": [str(chunk_id) for chunk_id in self.source_chunk_ids],
             "created_at": self.created_at.isoformat(),
-            "description_sources": self.description_sources,
-            "description_state": self.description_state,
         }
         if self.embedding is not None:
             properties["embedding"] = self.embedding

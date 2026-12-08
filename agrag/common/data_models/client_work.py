@@ -18,7 +18,6 @@ class PendingWorkKind(StrEnum):
 
     EXTRACTION = "extraction"
     MATCH_VERIFICATION = "match_verification"
-    DESCRIPTION_MERGE = "description_merge"
     COMMUNITY_REPORT = "community_report"
 
 
