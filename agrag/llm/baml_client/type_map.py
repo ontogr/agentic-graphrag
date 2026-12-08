@@ -44,8 +44,4 @@ type_map = {
     "stream_types.SchemaTypeInput": stream_types.SchemaTypeInput,
 
 
-    "types.ExtractedEntityLabel": types.ExtractedEntityLabel,
-
-    "types.ExtractedRelationLabel": types.ExtractedRelationLabel,
-
 }

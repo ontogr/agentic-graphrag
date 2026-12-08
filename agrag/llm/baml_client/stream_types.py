@@ -28,17 +28,17 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
-    label: typing.Optional[typing.Union[types.ExtractedEntityLabel, str]] = None
+    label: typing.Optional[str] = None
     text: typing.Optional[str] = None
 
 class BAMLExtractedRelation(BaseModel):
-    label: typing.Optional[typing.Union[types.ExtractedRelationLabel, str]] = None
+    label: typing.Optional[str] = None
     source_text: typing.Optional[str] = None
     target_text: typing.Optional[str] = None
 
 class BAMLExtractionResult(BaseModel):
-    model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
+    relations: typing.List["BAMLExtractedRelation"]
 
 class CandidateEntity(BaseModel):
     label: typing.Optional[str] = None

@@ -186,6 +186,63 @@ class TestConvertReply:
             counts[item.reason] += item.count
         assert counts == {"unknown_label": 1, "not_in_text": 1}
 
+    def test_missing_entity_fields_are_counted(self) -> None:
+        """An entity with a blank name or label is counted, and the rest are kept."""
+        chunk = _chunk("Alice works at Acme.")
+
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(label="Person"),
+                    ReplyEntity(text="Alice"),
+                    ReplyEntity(label="Person", text="Alice"),
+                ]
+            ),
+            chunk,
+            _SCHEMA,
+        )
+
+        assert [entity.text for entity in result.entities] == ["Alice"]
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [
+            ("entity", "", "unknown_label", 1),
+            ("entity", "Person", "missing_field", 1),
+        ]
+
+    def test_missing_relation_fields_are_counted(self) -> None:
+        """A relation with a blank endpoint or label is counted, the rest kept."""
+        chunk = _chunk("Alice works at Acme.")
+
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(label="Person", text="Alice"),
+                    ReplyEntity(label="Organization", text="Acme"),
+                ],
+                relations=[
+                    ReplyRelation(label="WORKS_AT", source_text="Alice"),
+                    ReplyRelation(source_text="Alice", target_text="Acme"),
+                    ReplyRelation(
+                        label="WORKS_AT", source_text="Acme", target_text="Alice"
+                    ),
+                ],
+            ),
+            chunk,
+            _SCHEMA,
+        )
+
+        assert [
+            (relation.source_index, relation.target_index)
+            for relation in result.relations
+        ] == [(1, 0)]
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [
+            ("relation", "", "unknown_label", 1),
+            ("relation", "WORKS_AT", "missing_field", 1),
+        ]
+
     def test_reply_without_optional_lists_converts(self) -> None:
         """A reply with only the entity and relation lists converts."""
         chunk = _chunk("Alice works at Acme.")

@@ -37,14 +37,8 @@ def get_checks(checks: typing.Dict[CheckName, Check]) -> typing.List[Check]:
 def all_succeeded(checks: typing.Dict[CheckName, Check]) -> bool:
     return all(check.status == "succeeded" for check in get_checks(checks))
 # #########################################################################
-# Generated enums (2)
+# Generated enums (0)
 # #########################################################################
-
-class ExtractedEntityLabel(str, Enum):
-    PLACEHOLDER = "PLACEHOLDER"
-
-class ExtractedRelationLabel(str, Enum):
-    PLACEHOLDER = "PLACEHOLDER"
 
 # #########################################################################
 # Generated classes (9)
@@ -52,17 +46,17 @@ class ExtractedRelationLabel(str, Enum):
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
-    label: typing.Union[ExtractedEntityLabel, str]
-    text: str
+    label: typing.Optional[str] = None
+    text: typing.Optional[str] = None
 
 class BAMLExtractedRelation(BaseModel):
-    label: typing.Union[ExtractedRelationLabel, str]
-    source_text: str
-    target_text: str
+    label: typing.Optional[str] = None
+    source_text: typing.Optional[str] = None
+    target_text: typing.Optional[str] = None
 
 class BAMLExtractionResult(BaseModel):
-    model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
+    relations: typing.List["BAMLExtractedRelation"]
 
 class CandidateEntity(BaseModel):
     label: str

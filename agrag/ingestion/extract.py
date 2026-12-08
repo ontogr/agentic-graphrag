@@ -67,6 +67,37 @@ def _candidate_specs(
     return [{"label": entity.label, "text": entity.text} for entity in candidates]
 
 
+def _prompt_type_lists(schema: GraphSchema) -> tuple[str, str]:
+    """Return the entity and relation type text for the extraction prompt.
+
+    Each relation names every allowed pair, grouped by source type so a
+    relation with many targets stays compact. The relation text is empty when
+    the schema declares no relation types.
+
+    Args:
+        schema: The schema whose types the prompt offers.
+
+    Returns:
+        The entity lines and the relation lines, each joined by newlines.
+    """
+    entity_lines = [
+        f"- {entity_type.label}: {entity_type.description}"
+        for entity_type in schema.entities
+    ]
+    relation_lines: list[str] = []
+    for relation_type in schema.relations:
+        targets_by_source: dict[str, list[str]] = {}
+        for source, target in relation_type.patterns:
+            targets_by_source.setdefault(source, []).append(target)
+        pairs = "; ".join(
+            f"{source} -> {', '.join(targets)}"
+            for source, targets in targets_by_source.items()
+        )
+        line = f"- {relation_type.label}: {relation_type.description}"
+        relation_lines.append(f"{line} Allowed pairs: {pairs or '(none)'}.")
+    return "\n".join(entity_lines), "\n".join(relation_lines)
+
+
 def _describe_property(name: str, spec: PropertySpec) -> str:
     """Return one declared property with its type, requiredness and guidance."""
     details = [spec.type]
@@ -438,28 +469,28 @@ def _last_reply(collector: object | None) -> str | None:
     return getattr(log, "raw_llm_response", None)
 
 
-def _reply_from_baml(raw: object, schema: GraphSchema) -> ExtractionReply:
+def _reply_from_baml(raw: object) -> ExtractionReply:
     """Copy a parsed BAML reply into the shared reply model.
 
-    Relations are copied only when the schema declares relation types.
+    BAML leaves an absent field as None, while the shared model uses "" so a
+    bad item can be counted instead of failing the whole reply.
     """
     return ExtractionReply(
         entities=[
             ReplyEntity(
-                label=entity.label,
-                text=entity.text,
+                label=entity.label or "",
+                text=entity.text or "",
                 properties=_raw_properties(entity),
             )
             for entity in getattr(raw, "entities", []) or []
         ],
         relations=[
             ReplyRelation(
-                label=relation.label,
-                source_text=relation.source_text,
-                target_text=relation.target_text,
+                label=relation.label or "",
+                source_text=relation.source_text or "",
+                target_text=relation.target_text or "",
             )
             for relation in (getattr(raw, "relations", []) or [])
-            if schema.relations
         ],
     )
 
@@ -470,11 +501,11 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     """Turn one typed reply into an extraction result for a single chunk.
 
     An entity keeps the span ``locate_mentions`` finds in ``chunk.text``. An
-    entity whose label the schema does not declare is counted as
-    ``unknown_label``, and one whose text is not in the chunk as
-    ``not_in_text``. A relation is kept when both endpoints name kept entities
-    and the schema allows the pair. A relation with an undeclared label is
-    counted as ``unknown_label``, one whose endpoint text is missing as
+    item with a blank name or endpoint is counted as ``missing_field``, and
+    one with an undeclared or blank label as ``unknown_label``. An entity
+    whose text is not in the chunk is counted as ``not_in_text``. A relation
+    is kept when both endpoints name kept entities and the schema allows the
+    pair. A relation whose endpoint text is missing is counted as
     ``not_in_text`` or ``unresolved_endpoint``, and a disallowed pair as
     ``off_pattern``. Every item not kept produces one counted drop.
 
@@ -501,9 +532,12 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     located: list[tuple[ReplyEntity, int, int]] = []
     present: set[str] = set()
     for entity, span in zip(reply.entities, spans, strict=True):
+        if not entity.text.strip():
+            dropped[("entity", entity.label, "missing_field")] += 1
+            continue
         if span is not None:
             present.add(endpoint_key(entity.text))
-        if entity.label not in declared_entity_labels:
+        if not entity.label.strip() or entity.label not in declared_entity_labels:
             dropped[("entity", entity.label, "unknown_label")] += 1
         elif span is None:
             dropped[("entity", entity.label, "not_in_text")] += 1
@@ -557,7 +591,10 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if identity in seen_relations:
             continue
         seen_relations.add(identity)
-        if relation.label not in declared:
+        if not relation.source_text.strip() or not relation.target_text.strip():
+            dropped[("relation", relation.label, "missing_field")] += 1
+            continue
+        if not relation.label.strip() or relation.label not in declared:
             dropped[("relation", relation.label, "unknown_label")] += 1
             continue
         source_label, source_text, source_present = resolve_endpoint(
@@ -993,14 +1030,15 @@ class BAMLExtractor(LLMExtractor):
 
     The extractor calls ``ExtractEntitiesAndRelations`` on the clients in
     ``ExtractionLLMSettings`` and retries failed calls with the backoff from
-    its configuration. The model sees each label with its description through
-    the enum values. The model answers with labels and names only. The
-    extractor finds each name in the chunk text and drops a name that is not
-    there. The response type comes from the graph schema, so the model can
-    return only declared labels. When an entity type declares properties, the
-    model also fills a ``properties`` value for each entity. A reply that holds
-    no JSON answer raises ``UnparsableExtractionError``. Needs a reachable LLM
-    endpoint.
+    its configuration. The prompt lists each declared entity and relation type
+    with its description, and every allowed relation pair. The model answers
+    with labels and names only. The extractor finds each name in the chunk text
+    and drops a name that is not there. The reply type accepts any string
+    label, so an undeclared label, a missing label or a missing field is
+    counted as a drop instead of disappearing inside BAML. When an entity type
+    declares properties, the model also fills a ``properties`` value for each
+    entity. A reply that holds no JSON answer raises
+    ``UnparsableExtractionError``. Needs a reachable LLM endpoint.
 
     Args:
         settings: LLM client configuration. Uses the extraction client list or
@@ -1098,6 +1136,7 @@ class BAMLExtractor(LLMExtractor):
                 "tb": self._type_builder_for(schema),
             }
             candidate_specs = _candidate_specs(candidates)
+            entity_types, relation_types = _prompt_type_lists(schema)
             # The collector keeps the raw reply, which BAML does not return
             # when it parses the reply to an empty result. It is added even when
             # tracing is off, because the unparsable check depends on it.
@@ -1110,7 +1149,12 @@ class BAMLExtractor(LLMExtractor):
                     collectors = [] if existing is None else [existing]
                     options = {**options, "collector": [*collectors, reply_log]}
                 return client.ExtractEntitiesAndRelations(  # ty: ignore[missing-attribute]
-                    chunk.text, section, candidate_specs, options
+                    chunk.text,
+                    section,
+                    candidate_specs,
+                    entity_types,
+                    relation_types,
+                    options,
                 )
 
             # ponytail: retries every exception except the BAML error types
@@ -1124,10 +1168,18 @@ class BAMLExtractor(LLMExtractor):
                 function="ExtractEntitiesAndRelations",
             )
             reply_text = _last_reply(reply_log)
-            typed_reply = _reply_from_baml(raw, schema)
+            typed_reply = _reply_from_baml(raw)
             # The parsed object decides, not the located entities: a reply whose
             # names the chunk does not hold is still an answer.
-            nothing_parsed = not (typed_reply.entities or typed_reply.relations)
+            # A cut-off reply parses into items with blank fields, so only a
+            # complete item counts as parsed.
+            nothing_parsed = not (
+                any(item.label and item.text for item in typed_reply.entities)
+                or any(
+                    item.label and item.source_text and item.target_text
+                    for item in typed_reply.relations
+                )
+            )
             if (
                 nothing_parsed
                 and reply_text is not None
@@ -1152,31 +1204,15 @@ class BAMLExtractor(LLMExtractor):
         return b
 
     def _type_builder_for(self, schema: GraphSchema) -> "TypeBuilder":
-        """Return a TypeBuilder populated with the schema's labels.
+        """Return a TypeBuilder that adds the schema's declared properties.
 
-        The enums make the BAML parser drop any entity or relation whose label
-        is not in the schema, before agrag sees it. Each enum value carries its
-        label and its type's description, and BAML prints them once in the
-        output format. No type pairs are sent; the pattern check runs after
-        extraction. The ``relations`` field is added only when the schema
-        declares relation types, and the ``properties`` field only when an
-        entity type declares properties.
+        Labels are plain strings, so the only dynamic field is the entity
+        ``properties`` map. It is added when an entity type declares
+        properties, with one description line per type.
         """
         from agrag.llm.baml_client.type_builder import TypeBuilder  # noqa: PLC0415
 
         builder = TypeBuilder()
-        for entity_type in schema.entities:
-            builder.ExtractedEntityLabel.add_value(entity_type.label).description(
-                entity_type.description
-            )
-        if schema.relations:
-            for relation_type in schema.relations:
-                builder.ExtractedRelationLabel.add_value(
-                    relation_type.label
-                ).description(relation_type.description)
-            builder.BAMLExtractionResult.add_property(
-                "relations", builder.list(builder.BAMLExtractedRelation.type())
-            )
         properties = _describe_properties(schema)
         if properties is not None:
             builder.BAMLExtractedEntity.add_property(

@@ -22,6 +22,7 @@ DroppedReason = Literal[
     "schema_validation",
     "not_in_text",
     "unknown_label",
+    "missing_field",
 ]
 _DropKey = tuple[DroppedKind, str, DroppedReason]
 

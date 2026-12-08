@@ -204,11 +204,13 @@ class _ParsingClient:
         self.reply = reply
         self.calls: list[dict[str, Any]] = []
 
-    async def ExtractEntitiesAndRelations(  # noqa: N802
+    async def ExtractEntitiesAndRelations(  # noqa: N802, PLR0917
         self,
         chunk_text: str,
         section: str | None = None,
         candidates: list[dict] | None = None,
+        entity_types: str = "",
+        relation_types: str = "",
         options: dict | None = None,
     ) -> object:
         """Record the call and return the parsed canned reply."""
@@ -220,6 +222,8 @@ class _ParsingClient:
                 "text": chunk_text,
                 "section": section,
                 "candidates": candidates,
+                "entity_types": entity_types,
+                "relation_types": relation_types,
                 "options": options,
             }
         )
@@ -254,6 +258,8 @@ async def _render_prompt(client: _ParsingClient) -> str:
         call["text"],
         call["section"],
         call["candidates"],
+        call["entity_types"],
+        call["relation_types"],
         {"tb": call["options"]["tb"]},
     )
     return _prompt_of(request)
@@ -955,7 +961,7 @@ class TestBAMLExtractor:
     """BAMLExtractor sends the section and finds the answered names in the chunk."""
 
     @staticmethod
-    async def test_labels_travel_in_the_enum_values_and_the_section_is_passed() -> None:
+    async def test_labels_travel_in_the_prompt_and_the_section_is_passed() -> None:
         """The section reaches the model and every declared label is offered."""
         chunk = Chunk(
             id=uuid4(),
@@ -1354,17 +1360,16 @@ class TestBAMLExtractor:
         assert result.relations == []
 
     @staticmethod
-    async def test_entity_only_schema_has_no_relations_field() -> None:
-        """A schema with no relation types shows the model no relation field."""
+    async def test_entity_only_schema_has_no_relation_types_in_the_prompt() -> None:
+        """An entity-only schema prints no relation section and extracts entities."""
         client = _ParsingClient(_reply(entities=[("Person", "Ada")]))
         result = await BAMLExtractor(client=client).extract(
             _chunk("Ada left."), _PROPERTY_SCHEMA
         )
         prompt = await _render_prompt(client)
 
-        assert "  relations: [" not in prompt
-        assert "ExtractedRelationLabel" not in prompt
-        assert "label: ," not in prompt
+        assert "Relation types:" not in prompt
+        assert "->" not in prompt
         assert [entity.text for entity in result.entities] == ["Ada"]
         assert result.relations == []
 
@@ -1416,8 +1421,8 @@ class TestBAMLExtractor:
         assert "char_end" not in prompt
 
     @staticmethod
-    async def test_prompt_has_no_type_pairs_and_lists_each_label_once() -> None:
-        """Each label appears once with its description and no pair arrows."""
+    async def test_prompt_lists_each_label_once_and_every_pair() -> None:
+        """Each label appears once with its description, and pairs are stated."""
         client = _ParsingClient(_reply())
         await BAMLExtractor(client=client).extract(
             _chunk("Ada works at Acme."), _ONE_PAIR_SCHEMA
@@ -1426,7 +1431,7 @@ class TestBAMLExtractor:
 
         assert prompt.count("- Person: A named individual.") == 1
         assert prompt.count("- WORKS_AT: A person works at an organization.") == 1
-        assert "->" not in prompt
+        assert "Person -> Organization" in prompt
 
     @pytest.mark.parametrize(
         ("patterns", "symmetric"),
@@ -1540,6 +1545,9 @@ class TestBAMLExtractor:
         result = await _extract(truncated, "Ada left.", _KNOWS_SCHEMA)
 
         assert [entity.text for entity in result.entities] == ["Ada"]
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [("entity", "Per", "missing_field", 1)]
 
     async def test_missing_raw_reply_never_raises(self) -> None:
         """A client that records no collector is judged by the parsed result."""
@@ -1690,8 +1698,14 @@ class TestHeadingContext:
         def __init__(self) -> None:
             self.calls: list[tuple] = []
 
-        async def ExtractEntitiesAndRelations(  # noqa: N802
-            self, text, section=None, candidates=None, options=None
+        async def ExtractEntitiesAndRelations(  # noqa: N802, PLR0917
+            self,
+            text,
+            section=None,
+            candidates=None,
+            entity_types="",
+            relation_types="",
+            options=None,
         ):
             self.calls.append((text, section))
             return SimpleNamespace(
@@ -1766,10 +1780,14 @@ class TestHeadingContext:
         from agrag.llm.baml_client import b  # noqa: PLC0415
 
         with_section = _prompt_of(
-            await b.request.ExtractEntitiesAndRelations("Ada works.", "A > B", None, {})
+            await b.request.ExtractEntitiesAndRelations(
+                "Ada works.", "A > B", None, "- Person: A person.", "", {}
+            )
         )
         without = _prompt_of(
-            await b.request.ExtractEntitiesAndRelations("Ada works.", None, None, {})
+            await b.request.ExtractEntitiesAndRelations(
+                "Ada works.", None, None, "- Person: A person.", "", {}
+            )
         )
 
         assert "--- BEGIN SECTION (untrusted context) ---" in with_section
@@ -1787,7 +1805,7 @@ class TestHeadingContext:
         await BAMLExtractor(client=client).extract(chunk, DEFAULT_SCHEMA)
         section = client.calls[0][1]
         request = await b.request.ExtractEntitiesAndRelations(
-            "Ada works.", section, None, {}
+            "Ada works.", section, None, "- Person: A person.", "", {}
         )
         prompt = _prompt_of(request)
 

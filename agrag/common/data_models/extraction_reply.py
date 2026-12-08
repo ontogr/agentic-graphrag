@@ -7,13 +7,13 @@ class ReplyEntity(BaseModel):
     """One entity a model reported, with the text it found.
 
     Attributes:
-        label: The entity type the model chose.
-        text: The surface form the model reported.
+        label: The entity type the model chose, or "" when it gave none.
+        text: The surface form the model reported, or "" when it gave none.
         properties: Property values keyed by name, when the model supplies them.
     """
 
-    label: str
-    text: str
+    label: str = ""
+    text: str = ""
     properties: dict[str, object] = Field(default_factory=dict)
 
 
@@ -21,14 +21,14 @@ class ReplyRelation(BaseModel):
     """One relation whose endpoints are named by their surface text.
 
     Attributes:
-        label: The relation type the model chose.
-        source_text: The source endpoint's surface form.
-        target_text: The target endpoint's surface form.
+        label: The relation type the model chose, or "" when it gave none.
+        source_text: The source endpoint's surface form, or "" when it gave none.
+        target_text: The target endpoint's surface form, or "" when it gave none.
     """
 
-    label: str
-    source_text: str
-    target_text: str
+    label: str = ""
+    source_text: str = ""
+    target_text: str = ""
 
 
 class ExtractionReply(BaseModel):
