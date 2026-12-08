@@ -28,8 +28,8 @@ dependencies = [
   "pydantic-settings>=2.0",
   "python-dotenv>=1.0",
   "chonkie>=1.7",            # bare install, no chonkie extras
-  # chonkie 1.7 calls the tokie 0.1 API and sets no upper bound. With tokie 0.2
-  # or later, its token-level split raises TypeError.
+  # chonkie 1.7 sets no upper bound but calls the tokie 0.1 encode API. tokie 0.3
+  # also fails more often when processes first download a tokenizer together.
   "tokie<0.2",
   "opentelemetry-api>=1.20", # API only; the SDK stays optional
   "openinference-semantic-conventions",

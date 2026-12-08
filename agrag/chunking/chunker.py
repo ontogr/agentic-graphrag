@@ -1,13 +1,14 @@
 """The section chunker: one packer that serves every source format."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from bisect import bisect_right
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
 from importlib.metadata import version
 from typing import Any, Literal
 from uuid import UUID
 
-from chonkie import RecursiveChunker
+from chonkie import RecursiveChunker, RecursiveRules
 from chonkie.tokenizer import AutoTokenizer
 
 from agrag.chunking._edge_orders import EdgeOrders
@@ -47,7 +48,7 @@ SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # for edits that leave the output alone.
 TABLE_RENDERING_VERSION = 1
 # Bump this number by hand whenever the packing rules change.
-PACKING_VERSION = 2
+PACKING_VERSION = 3
 CHUNKER_NAME = "section"
 _SEPARATOR = "\n\n"
 _MIN_CHARACTERS_PER_PIECE = 24
@@ -59,6 +60,38 @@ class ChunkingError(Exception):
 
 def _by_page(spans: list[PageSpan]) -> list[PageSpan]:
     return sorted(spans, key=lambda span: span.page_no)
+
+
+def _cut_to_budget(text: str, size: int, count: Callable[[str], int]) -> Iterator[str]:
+    """Yield the pieces of a text that each fit ``size`` tokens.
+
+    Each piece is the longest prefix that fits. When that prefix holds whitespace,
+    the cut moves back to just before the last of it, if the shorter prefix still
+    fits. A single character that is over ``size`` is yielded alone.
+
+    Args:
+        text: The text to cut. The yielded pieces join back into it.
+        size: The most tokens in a piece.
+        count: Counts the tokens in a string.
+
+    Yields:
+        The pieces in reading order.
+    """
+    while text:
+        # Grow a window first so a long text is not counted whole for every piece.
+        window = size * 4
+        while window < len(text) and count(text[:window]) <= size:
+            window *= 2
+        ends = range(1, min(window, len(text)) + 1)
+        fit = bisect_right(ends, size, key=lambda end: count(text[:end]))
+        if fit < len(text):
+            # The cut goes before the whitespace, so the next piece starts with it.
+            space = max(text.rfind(mark, 1, fit + 1) for mark in " \n\t")
+            if space > 0 and count(text[:space]) <= size:
+                fit = space
+        fit = max(fit, 1)
+        yield text[:fit]
+        text = text[fit:]
 
 
 def _table_page_spans(unit: Unit, chunk_count: int) -> list[PageSpan]:
@@ -103,9 +136,17 @@ class _Piece:
 @lru_cache(maxsize=64)
 def _recursive_splitter(tokenizer: str, size: int) -> Callable[[str], list[Any]]:
     """Return a cached splitter for one tokenizer and token budget."""
+    # The whitespace level can return a whole run of short words as one segment,
+    # and the token level cuts inside words and multi-byte characters, so
+    # _cut_to_budget cuts what the delimiter levels leave over.
     return RecursiveChunker(
         tokenizer=tokenizer,
         chunk_size=size,
+        rules=RecursiveRules(
+            levels=[
+                level for level in RecursiveRules().levels or [] if level.delimiters
+            ]
+        ),
         min_characters_per_chunk=_MIN_CHARACTERS_PER_PIECE,
     )
 
@@ -147,13 +188,15 @@ class Chunker:
 
     The chunker walks the sections in reading order. It packs the units of a
     section into a chunk until the next unit would pass ``size`` tokens. It splits a
-    unit that is over ``size`` on its own, at paragraph, sentence, clause or word
-    boundaries. A heading waits for the first text of its section and joins that
-    text when the headings above it take no more than half of ``size`` tokens.
-    A longer heading stays out of the body and reaches search through its heading
-    path. When a section ends and the open chunk holds fewer than ``min_size``
-    tokens, the chunk goes on into the next section. A table never mixes with text:
-    it becomes one chunk, or row groups that each repeat the header row.
+    unit that is over ``size`` on its own, at paragraph, sentence or clause breaks.
+    Text with none of those is cut before whitespace, and a run with no whitespace
+    is cut between characters. A heading waits for the first text of its section
+    and joins that text when the headings above it take no more than half of
+    ``size`` tokens. A longer heading stays out of the body and reaches search
+    through its heading path. When a section ends and the open chunk holds fewer
+    than ``min_size`` tokens, the chunk goes on into the next section. A table
+    never mixes with text: it becomes one chunk, or row groups that each repeat
+    the header row.
 
     A chunk joins the text of its pieces with a blank line. Size counts that joined
     text: every piece plus every blank line between pieces. A document whose units
@@ -216,6 +259,10 @@ class Chunker:
     def split(self, text: str, *, token_budget: int | None = None) -> list[TextPiece]:
         """Split a text into pieces of at most ``token_budget`` tokens.
 
+        Text with no paragraph, sentence or clause break is cut before whitespace.
+        A run with no whitespace is cut between characters. A single character
+        that is over the budget is a piece on its own.
+
         Args:
             text: The text to split.
             token_budget: The token budget for this split. None uses ``self.size``.
@@ -239,9 +286,30 @@ class Chunker:
         ]
         if any(part.text != text[part.start_index : part.end_index] for part in parts):
             raise ChunkingError("the splitter moved text away from its offsets")
-        if "".join(part.text for part in parts) != text:
+        pieces: list[TextPiece] = []
+        for part in parts:
+            tokens = self.count_tokens(part.text)
+            if tokens <= budget:
+                # chonkie's sum can run low, so keep the higher count. A lower one
+                # would let the packer rejoin pieces that chonkie kept apart.
+                count = max(part.token_count, tokens)
+                pieces.append(replace(part, token_count=count))
+                continue
+            offset = part.start_index
+            for piece_text in _cut_to_budget(part.text, budget, self.count_tokens):
+                end = offset + len(piece_text)
+                pieces.append(
+                    TextPiece(
+                        text=piece_text,
+                        start_index=offset,
+                        end_index=end,
+                        token_count=self.count_tokens(piece_text),
+                    )
+                )
+                offset = end
+        if "".join(piece.text for piece in pieces) != text:
             raise ChunkingError("the splitter changed or dropped text")
-        return parts
+        return pieces
 
     def chunk(self, document: Document) -> ChunkedDocument:
         """Split a document into chunks with their placements.
