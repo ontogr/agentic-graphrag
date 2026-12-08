@@ -11,7 +11,6 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
-from agrag.ingestion.merge import no_llm_descriptions
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
 from agrag.schema.stored import (
@@ -144,8 +143,7 @@ class GraphSlot:
             self._before_write()
         graph = await self.open()
         try:
-            with no_llm_descriptions():
-                return await action(graph)
+            return await action(graph)
         except StaleSchemaError:
             async with self._lock:
                 if self._graph is graph:
@@ -192,8 +190,7 @@ class GraphSlot:
             extraction_settings=ExtractionSettings(client_work=True),
             max_llm_pairs=0,
         )
-        with no_llm_descriptions():
-            return await action(graph)
+        return await action(graph)
 
     async def _open(
         self,
@@ -206,19 +203,18 @@ class GraphSlot:
         """Open the graph, which provisions and publishes the schema.
 
         The read tools share the stores the slot was given, so a failed open
-        leaves them connected. Description merges stay local to this process.
+        leaves them connected.
         """
-        with no_llm_descriptions():
-            return await Graph.open(
-                schema=schema,
-                graph_store=self._store,
-                embedder=self._embedder,
-                vector_store=self._vector_store,
-                extractor=self._extractor,
-                extraction_settings=ExtractionSettings(client_work=True),
-                max_llm_pairs=0,
-                replace_schema=replace_schema,
-                expected_fingerprint=expected_fingerprint,
-                require_no_stored_schema=require_no_stored_schema,
-                close_stores_on_error=False,
-            )
+        return await Graph.open(
+            schema=schema,
+            graph_store=self._store,
+            embedder=self._embedder,
+            vector_store=self._vector_store,
+            extractor=self._extractor,
+            extraction_settings=ExtractionSettings(client_work=True),
+            max_llm_pairs=0,
+            replace_schema=replace_schema,
+            expected_fingerprint=expected_fingerprint,
+            require_no_stored_schema=require_no_stored_schema,
+            close_stores_on_error=False,
+        )

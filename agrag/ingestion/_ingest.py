@@ -623,8 +623,7 @@ async def _commit_batch(  # noqa: PLR0913
         llm_concurrency: Maximum concurrent LLM verification requests.
         on_progress: Receives resolver progress as partial AddResults.
         cleanup: The post-commit cleanup step of each Cutover Job.
-        llm_enabled: Whether resolution and description merging may call a
-            server-side LLM.
+        llm_enabled: Whether resolution may call a server-side LLM.
         previous_hashes: The content hash each key held before this call, for
             keys that have a stored Document node. Keys missing from the
             mapping are first adds.
@@ -801,8 +800,7 @@ class SaveContext:
         tracer: The tracer for the write spans.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
-        llm_enabled: Whether resolution and description merging may call a
-            server-side LLM.
+        llm_enabled: Whether resolution may call a server-side LLM.
         on_progress: Receives resolver progress, or None.
     """
 

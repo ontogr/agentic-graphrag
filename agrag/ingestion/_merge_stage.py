@@ -99,7 +99,8 @@ async def merge_stage(
         graph_schema: The schema the merge and rebuild work against.
         rebuilt_components: When set, each rebuilt component is appended with
             its decisions and members.
-        llm_enabled: Whether description conflicts may use a server-side LLM.
+        llm_enabled: Whether resolution may call a server-side LLM. False
+            stores undecided pairs as unverified matches.
 
     Returns:
         The survivors, relation records, merge counts and mention-to-entity map.
@@ -131,7 +132,6 @@ async def merge_stage(
         merge_failures,
         stage_context,
         graph_schema=graph_schema,
-        llm_enabled=llm_enabled,
     )
     resolved_vector_failures, refused_matches = await _rebuild_components(
         batch,
@@ -142,7 +142,6 @@ async def merge_stage(
         graph_schema=graph_schema,
         pending_job_id=pending_job_id,
         rebuilt_components=rebuilt_components,
-        llm_enabled=llm_enabled,
     )
     if not llm_enabled:
         await store_unverified_matches(
@@ -194,7 +193,6 @@ async def _merge_mention_groups(
     stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
-    llm_enabled: bool = True,
 ) -> tuple[dict[UUID, Entity], dict[int, UUID], int, int, int, list[UUID]]:
     """Merge each resolved group into a survivor and count the outcomes.
 
@@ -239,13 +237,11 @@ async def _merge_mention_groups(
                     existing_for_group.append(existing_entity)
 
             try:
-                plan, description_failures = await compute_merge(
+                plan = await compute_merge(
                     existing_entities=existing_for_group,
                     mentions=group_mentions,
                     schema=graph_schema,
                     job_id=stage_context.job_id,
-                    tracer=stage_context.tracer,
-                    llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
                 if stage_context.error_policy is ErrorPolicy.RAISE:
@@ -262,8 +258,6 @@ async def _merge_mention_groups(
                 )
                 continue
 
-            if description_failures:
-                merge_failures.extend(description_failures)
             try:
                 await apply_merge(
                     plan,
@@ -321,7 +315,6 @@ async def _rebuild_components(
     graph_schema: GraphSchema,
     pending_job_id: str | None,
     rebuilt_components: list[MatchComponent] | None,
-    llm_enabled: bool,
 ) -> tuple[list[StageFailure], int]:
     """Rebuild each resolver component around its merged members.
 
@@ -370,9 +363,7 @@ async def _rebuild_components(
                     members=members,
                     pending_job_id=pending_job_id,
                     deferred=stage_context.deferred,
-                    tracer=stage_context.tracer,
                     model_blocks=model_blocks,
-                    llm_enabled=llm_enabled,
                 )
             except Exception as exc:  # noqa: BLE001
                 if stage_context.error_policy is ErrorPolicy.RAISE or isinstance(

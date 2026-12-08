@@ -100,9 +100,9 @@ def _compute_merge_with_conflict() -> Any:
     real_compute = _merge_stage.compute_merge
 
     async def _compute(**kwargs: Any) -> Any:
-        plan, failures = await real_compute(**kwargs)
+        plan = await real_compute(**kwargs)
         conflict = ConflictRecord(field="name", candidates=["A", "B"], resolved="A")
-        return plan.model_copy(update={"conflicts": [conflict]}), failures
+        return plan.model_copy(update={"conflicts": [conflict]})
 
     return mock.patch.object(_merge_stage, "compute_merge", side_effect=_compute)
 

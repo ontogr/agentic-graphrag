@@ -272,9 +272,6 @@ def match_id_for(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
 async def compute_resolved_entity(
     members: list[Entity],
     schema: GraphSchema,
-    *,
-    tracer: Tracer | None = None,
-    llm_enabled: bool = True,
 ) -> ResolvedEntity:
     """Compute a resolved entity from its current member data only."""
     if len(members) < 2:
@@ -283,12 +280,10 @@ async def compute_resolved_entity(
     labels = {member.label for member in members}
     if len(labels) != 1:
         raise ValueError("Resolved entity members must share a label")
-    plan, _ = await compute_merge(
+    plan = await compute_merge(
         existing_entities=members,
         mentions=[],
         schema=schema,
-        tracer=tracer,
-        llm_enabled=llm_enabled,
     )
     return ResolvedEntity(
         id=uuid5(
@@ -323,10 +318,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     members: list[Entity],
     pending_job_id: str | None = None,
     deferred: DeferredWrites | None = None,
-    tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
-    llm_enabled: bool = True,
     pending_pair_id: str | None = None,
     pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
 ) -> RebuildResult:
@@ -351,12 +344,9 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             until that job commits. None writes untagged rows.
         deferred: Receives writes over committed rows. Required when
             ``pending_job_id`` is set.
-        tracer: Passed to description summarization.
         vector_sync: Removes stale resolved-entity vectors when set.
         model_blocks: Fresh no-match pairs to record as model blocks before
             the admission check runs.
-        llm_enabled: Whether a model may summarize the derived entity's
-            description. False keeps this operation LLM-free.
         pending_pair_id: Client-verification pair to check and close in the
             match write transaction.
         pending_check: Runs in that transaction under the match write lock,
@@ -551,9 +541,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             parts, refused = await prepare(transaction, staged)
             computed = [
                 (
-                    await compute_resolved_entity(
-                        part, schema, tracer=tracer, llm_enabled=llm_enabled
-                    ),
+                    await compute_resolved_entity(part, schema),
                     part,
                 )
                 for part in parts
@@ -564,17 +552,15 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         result = await run_staged_transaction(graph_store, write, deferred=deferred)
     else:
         # A job's fenced writes hold the job's lock until their transaction
-        # ends, and lease renewal waits for that lock. The summary can call an
-        # LLM, so it runs between two transactions instead of inside one.
+        # ends, and lease renewal waits for that lock. The summary runs
+        # between two transactions instead of inside one.
         parts, refused = await run_staged_transaction(
             graph_store, prepare, deferred=deferred
         )
         try:
             computed = [
                 (
-                    await compute_resolved_entity(
-                        part, schema, tracer=tracer, llm_enabled=llm_enabled
-                    ),
+                    await compute_resolved_entity(part, schema),
                     part,
                 )
                 for part in parts
@@ -607,9 +593,7 @@ async def rebuild_resolved_entities(
     *,
     graph_store: GraphStore,
     schema: GraphSchema,
-    tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
 ) -> list[RebuildResult]:
     """Rebuild the resolved entity of each committed component from its seeds.
 
@@ -627,9 +611,7 @@ async def rebuild_resolved_entities(
             component rebuild it once.
         graph_store: Where the components are read and rewritten.
         schema: The schema the members belong to.
-        tracer: Passed to description summarization.
         vector_sync: Removes vectors for resolved entities that no longer exist.
-        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         One result per rebuilt component, in seed order.
@@ -666,9 +648,7 @@ async def rebuild_resolved_entities(
                 for row in decided_at_rows
                 if row.get("decided_at") is not None
             ]
-            resolved = await compute_resolved_entity(
-                members, schema, tracer=tracer, llm_enabled=llm_enabled
-            )
+            resolved = await compute_resolved_entity(members, schema)
             removed_ids = await _write_resolved_entity(
                 transaction,
                 resolved,
@@ -770,10 +750,8 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
     *,
     graph_store: GraphStore,
     schema: GraphSchema,
-    tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
     block_source: BlockSource | None = None,
-    llm_enabled: bool = True,
     pending_pair_id: str | None = None,
     pending_reasoning: str = "",
     pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
@@ -783,7 +761,6 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
     When ``block_source`` is set, the two endpoints also get a keep apart
     block in the same transaction, so later adds and re-evaluations cannot
     restore the match. Re-evaluation leaves ``block_source`` unset.
-    ``llm_enabled`` controls whether rebuilt descriptions may use a model.
     """
 
     async def deactivate(transaction: GraphStoreTransaction) -> DeactivationResult:  # noqa: PLR0912
@@ -864,9 +841,7 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
         ):
             if len(members) < 2:
                 continue
-            resolved = await compute_resolved_entity(
-                members, schema, tracer=tracer, llm_enabled=llm_enabled
-            )
+            resolved = await compute_resolved_entity(members, schema)
             _raise_for_write_failure(
                 await transaction.upsert_nodes(
                     RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
@@ -952,7 +927,6 @@ async def prune_orphaned_entities(
     schema: GraphSchema,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
 ) -> PruningResult:
     """Delete candidates with no open-chunk evidence and rebuild clusters.
 
@@ -1033,9 +1007,7 @@ async def prune_orphaned_entities(
                 removed_ids = _uuid_list(
                     replacement_rows, "removed_resolved_entity_ids"
                 )
-                resolved = await compute_resolved_entity(
-                    member_list, schema, tracer=tracer, llm_enabled=llm_enabled
-                )
+                resolved = await compute_resolved_entity(member_list, schema)
                 _raise_for_write_failure(
                     await transaction.upsert_nodes(
                         RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]

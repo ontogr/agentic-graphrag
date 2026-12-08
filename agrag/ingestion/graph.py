@@ -1471,7 +1471,6 @@ class Graph:
             embedder=self._embedder,
             vector_sync=self._vector_sync,
             tracer=self._tracer,
-            llm_enabled=self._llm_enabled,
         )
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:

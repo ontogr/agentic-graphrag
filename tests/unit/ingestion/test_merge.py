@@ -1,24 +1,15 @@
 """Tests for entity merge planning in agrag.ingestion.merge.
 
 Covers canonical-name selection, per-property resolution strategies and
-rules, LLM-assisted description resolution (mocked with ``AsyncMock``),
-property merging, and full merge-plan computation.
+rules, description joining, property merging, and full merge-plan computation.
 """
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 import pytest
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
-    InMemorySpanExporter,
-)
-from opentelemetry.trace import StatusCode
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
@@ -27,7 +18,6 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     PropertySpec,
 )
-from agrag.common.data_models.stage_failure import StageFailure
 from agrag.ingestion.merge import (
     PropertyRules,
     PropertyStrategy,
@@ -37,13 +27,11 @@ from agrag.ingestion.merge import (
     mentioned_in_id,
     merge_properties,
     next_chunk_id,
-    no_llm_descriptions,
     part_edge_id,
     relation_id,
     resolve_description,
     select_canonical,
 )
-from agrag.llm.client_config import LLMClientConfig, RetryConfig
 
 
 def _entity(
@@ -221,245 +209,52 @@ class TestResolveProperty:
 
 
 class TestResolveDescription:
-    """resolve_description LLM and fallback paths."""
+    """resolve_description joins description parts."""
 
-    async def test_single_distinct_no_llm(self) -> None:
-        """Single distinct candidate returns without LLM call."""
-
-        class UnreachableSummaryClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise AssertionError("should not be called")
-
-        value, conflicted, failure = await resolve_description(
-            ["only one"], client=UnreachableSummaryClient()
-        )
-        assert value == "only one"
-        assert conflicted is False
-        assert failure is None
-
-    async def test_no_llm_setting_skips_the_provider_without_a_failure(self) -> None:
-        """The no-LLM setting concatenates conflicts without calling a provider."""
-
-        class UnreachableSummaryClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise AssertionError("provider must not be called")
-
-        with no_llm_descriptions():
-            value, conflicted, failure = await resolve_description(
-                ["d1", "d2"], client=UnreachableSummaryClient()
-            )
-        assert value == "d1 | d2"
-        assert conflicted is True
-        assert failure is None
-
-    async def test_returns_client_summary_when_multiple_distinct_descriptions(
-        self,
+    @pytest.mark.parametrize(
+        ("candidates", "expected", "conflicted"),
+        [
+            (["A | B", "A"], "A | B", True),
+            (["A | A | B"], "A | B", False),
+            (["a" * 1995, "b" * 10], "a" * 1995, True),
+            (["x" * 2500, "y"], "x" * 2000, True),
+        ],
+        ids=[
+            "repeat-across-merges",
+            "repeat-within-one-candidate",
+            "later-part-over-the-cap",
+            "first-part-over-the-cap",
+        ],
+    )
+    async def test_joins_parts_without_repeats_within_the_cap(
+        self, candidates: list[str], expected: str, conflicted: bool
     ) -> None:
-        """Multiple distinct descriptions return the summary from the client."""
+        """Repeats collapse in order and later parts that do not fit are left out."""
+        value, was_conflicted = await resolve_description(candidates)
+        assert value == expected
+        assert was_conflicted is conflicted
 
-        class ConstantSummaryClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                assert descriptions == ["d1", "d2"]
-                assert baml_options == {}
-                return "summarized"
-
-        value, conflicted, failure = await resolve_description(
-            ["d1", "d2"], client=ConstantSummaryClient()
-        )
-        assert value == "summarized"
-        assert conflicted is True
-        assert failure is None
-
-    async def test_non_string_candidates_converted_before_summarization(self) -> None:
-        """Non-string candidates are converted for the BAML string array."""
-
-        class ConstantSummaryClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                assert descriptions == ["42", "{'source': 'import'}"]
-                assert all(isinstance(description, str) for description in descriptions)
-                assert baml_options == {}
-                return "summarized"
-
-        value, conflicted, failure = await resolve_description(
-            [42, {"source": "import"}], client=ConstantSummaryClient()
-        )
-        assert value == "summarized"
-        assert conflicted is True
-        assert failure is None
-
-    async def test_multiple_distinct_with_failing_client_fallback(self) -> None:
-        """Failing client falls back to concatenation and StageFailure."""
-
-        class FailingClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise RuntimeError("boom")
-
-        value, conflicted, failure = await resolve_description(
-            ["d1", "d2"], client=FailingClient()
-        )
-        assert value == "d1 | d2"
-        assert conflicted is True
-        assert isinstance(failure, StageFailure)
-        assert failure.item_id == "description"
-        assert failure.error_type == "RuntimeError"
-        assert "boom" in failure.error_message
-
-    async def test_dedupe_distinct_before_llm(self) -> None:
-        """Duplicate descriptions are deduped before LLM call."""
-        seen: list[list[object]] = []
-
-        class RecordingSummaryClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                seen.append(list(descriptions))
-                return "ok"
-
-        value, _, _ = await resolve_description(
-            ["a", "b", "a", "b"], client=RecordingSummaryClient()
-        )
-        assert seen == [["a", "b"]]
-        assert value == "ok"
-
-    async def test_calls_default_client_with_registry_built_from_settings(self) -> None:
-        """Settings path builds registry and calls default client."""
-        settings = SimpleNamespace(
-            clients=[LLMClientConfig(name="c", provider="openai", model="gpt-4o")],
-            strategy="single",
-            retry=RetryConfig(max_retries=0),
-        )
-        mock_registry = object()
-
-        class RegistryCheckingDefaultClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                assert baml_options["client_registry"] is mock_registry
-                return "via settings:" + "|".join(str(d) for d in descriptions)
-
-        with (
-            patch(
-                "agrag.llm.client_registry.build_client_registry",
-                return_value=mock_registry,
-            ),
-            patch("agrag.llm.baml_client.b", RegistryCheckingDefaultClient()),
-        ):
-            value, conflicted, failure = await resolve_description(
-                ["a", "b"], client=None, settings=settings
-            )
-        assert value == "via settings:a|b"
-        assert conflicted is True
-        assert failure is None
-
-
-class TestResolveDescriptionSpans:
-    """resolve_description opens a span only for multiple distinct candidates."""
-
-    def _tracer(self, exporter: InMemorySpanExporter):
-        """Build a tracer writing finished spans to exporter."""
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        return provider.get_tracer("test")
-
-    async def test_failing_client_links_failure_to_error_span(self) -> None:
-        """The fallback join carries a StageFailure pointing at the ERROR span."""
-
-        class FailingClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise RuntimeError("boom")
-
-        exporter = InMemorySpanExporter()
-        value, conflicted, failure = await resolve_description(
-            ["d1", "d2"],
-            client=FailingClient(),
-            tracer=self._tracer(exporter),
-        )
-
-        assert value == "d1 | d2"
-        assert conflicted is True
-        assert isinstance(failure, StageFailure)
-        (span,) = [
-            finished
-            for finished in exporter.get_finished_spans()
-            if finished.name == "agrag.merge.resolve_description"
-        ]
-        assert (span.attributes or {})["agrag.description_count"] == 2
-        assert (span.attributes or {})["agrag.summarized"] is False
-        assert span.status.status_code is StatusCode.ERROR
-        assert failure.span_id == format(span.context.span_id, "016x")
-        assert failure.trace_id == format(span.context.trace_id, "032x")
-
-    async def test_single_candidate_opens_no_span(self) -> None:
-        """One distinct candidate returns without opening the span."""
-        exporter = InMemorySpanExporter()
-        value, conflicted, failure = await resolve_description(
-            ["only one"], client=AsyncMock(), tracer=self._tracer(exporter)
-        )
-
-        assert value == "only one"
-        assert conflicted is False
-        assert failure is None
-        assert [
-            finished
-            for finished in exporter.get_finished_spans()
-            if finished.name == "agrag.merge.resolve_description"
-        ] == []
-
-    async def test_success_marks_summarized(self) -> None:
-        """A client summary marks the span summarized."""
-
-        class ConstantSummaryClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                return "summarized"
-
-        exporter = InMemorySpanExporter()
-        value, conflicted, failure = await resolve_description(
-            ["d1", "d2"], client=ConstantSummaryClient(), tracer=self._tracer(exporter)
-        )
-
-        assert value == "summarized"
-        assert conflicted is True
-        assert failure is None
-        (span,) = [
-            finished
-            for finished in exporter.get_finished_spans()
-            if finished.name == "agrag.merge.resolve_description"
-        ]
-        assert (span.attributes or {})["agrag.description_count"] == 2
-        assert (span.attributes or {})["agrag.summarized"] is True
+    async def test_empty_candidates_return_none(self) -> None:
+        """No candidates resolves to None without a conflict."""
+        assert await resolve_description([]) == (None, False)
 
 
 class TestMergeProperties:
     """merge_properties with description and non-description fields."""
 
-    async def test_description_field_uses_llm(self) -> None:
-        """Description field is resolved via resolve_description."""
-
-        class ConstantSummaryClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                return "merged desc"
-
-        props, conflicts, failures = await merge_properties(
-            [{"description": "d1"}, {"description": "d2"}],
+    async def test_description_field_joins_its_parts(self) -> None:
+        """Description field is resolved by joining its parts."""
+        props, conflicts = await merge_properties(
+            [{"description": "d1 | d2"}, {"description": "d1"}],
             PropertyRules(),
-            description_client=ConstantSummaryClient(),
         )
-        assert props["description"] == "merged desc"
+        assert props["description"] == "d1 | d2"
         assert len(conflicts) == 1
         assert conflicts[0].field == "description"
-        assert failures == []
 
     async def test_non_description_conflict_recorded(self) -> None:
         """Non-description conflicts are recorded."""
-        props, conflicts, failures = await merge_properties(
+        props, conflicts = await merge_properties(
             [{"role": "a"}, {"role": "b"}],
             PropertyRules(default=PropertyStrategy.KEEP_LAST),
         )
@@ -468,34 +263,15 @@ class TestMergeProperties:
         assert conflicts[0].field == "role"
         assert conflicts[0].candidates == ["a", "b"]
         assert conflicts[0].resolved == "b"
-        assert failures == []
 
     async def test_no_conflict_no_record(self) -> None:
         """Same value across sources is not a conflict."""
-        props, conflicts, failures = await merge_properties(
+        props, conflicts = await merge_properties(
             [{"role": "a"}, {"role": "a"}],
             PropertyRules(),
         )
         assert props["role"] == "a"
         assert conflicts == []
-        assert failures == []
-
-    async def test_conflict_with_description_failure(self) -> None:
-        """Description LLM failure still records conflict and failure."""
-
-        class FailingClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise RuntimeError("fail")
-
-        props, conflicts, failures = await merge_properties(
-            [{"description": "d1"}, {"description": "d2"}],
-            PropertyRules(),
-            description_client=FailingClient(),
-        )
-        assert props["description"] == "d1 | d2"
-        assert len(conflicts) == 1
-        assert len(failures) == 1
-        assert failures[0].item_id == "description"
 
 
 class TestComputeMerge:
@@ -504,7 +280,7 @@ class TestComputeMerge:
     async def test_returns_new_id_when_no_existing(self) -> None:
         """Zero existing creates a new id."""
         mention = _mention(text="Ada")
-        plan, failures = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[mention],
             schema=_schema(),
@@ -512,18 +288,17 @@ class TestComputeMerge:
         assert isinstance(plan.survivor.id, UUID)
         assert plan.survivor.name == "Ada"
         assert mention.chunk_id in plan.survivor.source_chunk_ids
-        assert failures == []
 
     async def test_job_id_replays_same_survivor_id(self) -> None:
         """Same job id replays the same new-entity id."""
         job_id = uuid4()
-        plan_a, _ = await compute_merge(
+        plan_a = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada")],
             schema=_schema(),
             job_id=job_id,
         )
-        plan_b, _ = await compute_merge(
+        plan_b = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada")],
             schema=_schema(),
@@ -536,13 +311,13 @@ class TestComputeMerge:
 
     async def test_different_job_ids_mint_different_ids(self) -> None:
         """Different job ids mint different new-entity ids."""
-        plan_a, _ = await compute_merge(
+        plan_a = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada")],
             schema=_schema(),
             job_id=uuid4(),
         )
-        plan_b, _ = await compute_merge(
+        plan_b = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada")],
             schema=_schema(),
@@ -553,7 +328,7 @@ class TestComputeMerge:
     async def test_job_id_keeps_existing_id(self) -> None:
         """A job id never overrides an existing entity's id."""
         existing = _entity(name="Ada")
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[existing],
             mentions=[_mention(text="Ada")],
             schema=_schema(),
@@ -565,7 +340,7 @@ class TestComputeMerge:
         """One existing keeps its id."""
         existing = _entity(name="Ada")
         mention = _mention(text="Ada")
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[existing],
             mentions=[mention],
             schema=_schema(),
@@ -583,7 +358,7 @@ class TestComputeMerge:
         field-level merge ever saw it.
         """
         mention = _mention(text="Ada", properties={"role": "engineer"})
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[mention],
             schema=_schema(properties={"role": PropertySpec(type="string")}),
@@ -595,7 +370,7 @@ class TestComputeMerge:
     ) -> None:
         """The mention text is the name, whatever the mention holds."""
         mention = _mention(text="Ada", properties={"name": "Someone Else"})
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[], mentions=[mention], schema=_schema()
         )
 
@@ -630,7 +405,7 @@ class TestComputeMerge:
         e2 = _entity(name="Bob")
         e1.created_at = datetime(2020, 1, 1, tzinfo=UTC)
         e2.created_at = datetime(2020, 1, 2, tzinfo=UTC)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[e2, e1],
             mentions=[],
             schema=_schema(),
@@ -645,7 +420,7 @@ class TestComputeMerge:
         canonical.created_at = datetime(2020, 1, 1, tzinfo=UTC)
         other.created_at = datetime(2020, 1, 2, tzinfo=UTC)
 
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[other, canonical],
             mentions=[],
             schema=_schema(),
@@ -657,7 +432,7 @@ class TestComputeMerge:
     async def test_merge_count_at_least_one(self) -> None:
         """merge_count is at least 1 even with zero."""
         entity = _entity(name="Ada", merge_count=0)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[entity], mentions=[], schema=_schema()
         )
         assert plan.survivor.merge_count == 1
@@ -667,7 +442,7 @@ class TestComputeMerge:
         c1, c3 = uuid4(), uuid4()
         e1 = _entity(name="Ada", source_chunk_ids=[c1], merge_count=1)
         mention = _mention(text="Ada", chunk_id=c3)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[e1], mentions=[mention], schema=_schema()
         )
         assert plan.survivor.source_chunk_ids == [c1, c3]
@@ -676,67 +451,13 @@ class TestComputeMerge:
         """MERGE_ALL returns list for conflicting property."""
         e1 = _entity(name="Ada", properties={"role": "a"})
         e2 = _entity(name="Ada", properties={"role": "b"})
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[e1, e2],
             mentions=[],
             schema=_schema(),
             rules=PropertyRules(default=PropertyStrategy.MERGE_ALL),
         )
         assert plan.survivor.properties["role"] == ["a", "b"]
-
-    async def test_description_llm_path_failure_returned(self) -> None:
-        """Description LLM failure is returned as StageFailure."""
-
-        class FailingClient:
-            async def SummarizeDescriptions(self, *args, **kwargs):  # noqa: N802
-                raise RuntimeError("llm fail")
-
-        e1 = _entity(name="Ada", properties={"description": "d1"})
-        e2 = _entity(name="Ada", properties={"description": "d2"})
-        plan, failures = await compute_merge(
-            existing_entities=[e1, e2],
-            mentions=[],
-            schema=_schema(),
-            description_client=FailingClient(),
-        )
-        assert plan.survivor.properties["description"] == "d1 | d2"
-        assert len(failures) == 1
-        assert failures[0].error_type == "RuntimeError"
-
-    async def test_description_summary_receives_declared_types(self) -> None:
-        """Description merging sees the leaf type and its declared ancestors."""
-        seen: list[list[dict[str, str]]] = []
-
-        class RecordingClient:
-            async def SummarizeDescriptions(  # noqa: N802
-                self, descriptions, type_descriptions, baml_options
-            ):
-                seen.append(type_descriptions)
-                return "merged"
-
-        schema = GraphSchema(
-            name="test",
-            version="1",
-            entities=[
-                EntityType(label="Agent", description="Any agent"),
-                EntityType(label="Person", description="A person", parents=["Agent"]),
-            ],
-            relations=[],
-        )
-        e1 = _entity(name="Ada", properties={"description": "d1"})
-        e2 = _entity(name="Ada", properties={"description": "d2"})
-        await compute_merge(
-            existing_entities=[e1, e2],
-            mentions=[],
-            schema=schema,
-            description_client=RecordingClient(),
-        )
-        assert seen == [
-            [
-                {"name": "Agent", "description": "Any agent"},
-                {"name": "Person", "description": "A person"},
-            ]
-        ]
 
     async def test_schema_completeness_affects_survivor(self) -> None:
         """Schema completeness influences survivor choice."""
@@ -752,7 +473,7 @@ class TestComputeMerge:
         # e_full is more complete, should be survivor even if later
         e_full.created_at = datetime(2020, 1, 2, tzinfo=UTC)
         e_partial.created_at = datetime(2020, 1, 1, tzinfo=UTC)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[e_partial, e_full],
             mentions=[],
             schema=schema,
@@ -769,7 +490,7 @@ class TestComputeMerge:
         a duplicate entity instead of resolving back to the same one.
         """
         mention = _mention(text="Bob")
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Robert"), mention],
             schema=_schema(),
@@ -781,7 +502,7 @@ class TestComputeMerge:
         """Every existing entity's own name is also an accepted key."""
         e1 = _entity(name="Ada")
         e2 = _entity(name="Ada Lovelace")
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[e1, e2], mentions=[], schema=_schema()
         )
         assert e1.merge_key in plan.accepted_merge_keys
@@ -800,7 +521,7 @@ class TestComputeMerge:
         new_cid = uuid4()
         existing = _entity(name="Ada", source_chunk_ids=[existing_cid])
         mention = _mention(text="Ada", chunk_id=new_cid)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[existing], mentions=[mention], schema=_schema()
         )
         assert plan.new_source_chunk_ids == [new_cid]
@@ -811,7 +532,7 @@ class TestComputeMerge:
     async def test_merge_count_delta_is_the_new_contribution_only(self) -> None:
         """merge_count_delta is what this call adds, not the resulting total."""
         existing = _entity(name="Ada", merge_count=5)
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[existing],
             mentions=[_mention(text="Ada"), _mention(text="Ada")],
             schema=_schema(),
@@ -930,7 +651,7 @@ class TestApplyMerge:
     async def test_child_survivor_is_stored_with_ancestor_labels(self) -> None:
         """A Vendor survivor carries Organization as a stored label."""
         store = _WriteRecordingStore()
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Acme", label="Vendor")],
             schema=_hierarchy_schema(),
@@ -943,7 +664,7 @@ class TestApplyMerge:
     async def test_undeclared_label_is_stored_alone(self) -> None:
         """A label the schema does not declare is stored without ancestors."""
         store = _WriteRecordingStore()
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Acme", label="Ghost")],
             schema=_hierarchy_schema(),
@@ -954,7 +675,7 @@ class TestApplyMerge:
     async def test_job_write_without_a_deferral_list_is_rejected(self) -> None:
         """A job's merge must have a list to hold writes over committed rows."""
         store = _WriteRecordingStore()
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Acme", label="Vendor")],
             schema=_hierarchy_schema(),

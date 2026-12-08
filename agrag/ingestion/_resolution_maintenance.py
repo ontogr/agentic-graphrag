@@ -104,7 +104,6 @@ async def write_and_rebuild_components(
     error_policy: ErrorPolicy,
     vector_sync: VectorSync | None = None,
     no_match_pairs: Sequence[tuple[UUID, UUID]] = (),
-    llm_enabled: bool = True,
 ) -> tuple[list[ResolvedEntity], list[StageFailure], int]:
     """Rebuild committed match components and embed the resolved entities.
 
@@ -123,7 +122,6 @@ async def write_and_rebuild_components(
             policy records it and continues.
         vector_sync: Mirrors rebuilt resolved-entity vectors when set.
         no_match_pairs: Fresh explicit rejections to record as model blocks.
-        llm_enabled: Whether a model may summarize conflicting descriptions.
 
     Returns:
         The rebuilt resolved entities, the recorded failures, and the number
@@ -149,10 +147,8 @@ async def write_and_rebuild_components(
                         graph_store=graph_store,
                         schema=schema,
                         members=members,
-                        tracer=tracer,
                         vector_sync=vector_sync,
                         model_blocks=no_match_pairs,
-                        llm_enabled=llm_enabled,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if error_policy is ErrorPolicy.RAISE:
@@ -190,7 +186,6 @@ async def deactivate_match(
     embedder: Embedder,
     tracer: Tracer,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
 ) -> list[ResolvedEntity]:
     """Deactivate a semantic match and embed the replacement resolved entities."""
     with tracer.start_as_current_span(
@@ -201,10 +196,8 @@ async def deactivate_match(
             match_id,
             graph_store=graph_store,
             schema=schema,
-            tracer=tracer,
             vector_sync=vector_sync,
             block_source=BlockSource.USER,
-            llm_enabled=llm_enabled,
         )
         await embed_resolved_entities(
             result.resolved_entities,
@@ -247,7 +240,7 @@ async def reconcile_created_entities(
         llm_concurrency: Maximum concurrent LLM verification requests.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Uses the configured external vector store when set.
-        llm_enabled: Whether a model may summarize conflicting descriptions.
+        llm_enabled: Whether resolution may call a server-side LLM.
 
     Returns:
         The recorded failures.
@@ -312,7 +305,6 @@ async def reconcile_created_entities(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
                 no_match_pairs=no_match_pairs,
-                llm_enabled=llm_enabled,
             )
         except Exception as exc:  # noqa: BLE001
             trace_id, span_id = record_stage_failure(exc)
@@ -436,7 +428,6 @@ async def consolidate(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
                 no_match_pairs=no_match_pairs,
-                llm_enabled=llm_enabled,
             )
             consolidation_failures.extend(rebuild_failures)
             if not llm_enabled:
@@ -583,10 +574,8 @@ async def reevaluate(  # noqa: PLR0915
                     graph_store=graph_store,
                     schema=schema,
                     members=[entities_by_id[m] for m in member_ids],
-                    tracer=tracer,
                     vector_sync=vector_sync,
                     model_blocks=no_match_pairs,
-                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(rebuild.resolved_entities)
             refused_matches += len(rebuild.refused_decisions)
@@ -617,9 +606,7 @@ async def reevaluate(  # noqa: PLR0915
                     match_id,
                     graph_store=graph_store,
                     schema=schema,
-                    tracer=tracer,
                     vector_sync=vector_sync,
-                    llm_enabled=llm_enabled,
                 )
             rebuilt.extend(deactivation.resolved_entities)
             matches_removed.append(match_id)

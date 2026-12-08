@@ -7,9 +7,8 @@ and every other pair scores 0.5 or lower, so no pair sits in the band that
 needs LLM review. Extraction runs in gliner mode, so it calls no LLM. Non-live
 runs blank the shared ``LLM_*`` endpoint variables (see
 ``tests/integration/conftest.py``), so with those variables as the only source
-of an endpoint, ``consolidate()`` builds no summarizer and joins conflicting
-descriptions, the same result as a failed summarizer call. The join assertions
-below depend on that. An endpoint set through ``EXTRACTION_LLM_*`` is not
+of an endpoint, ``consolidate()`` calls no LLM and joins conflicting
+descriptions. An endpoint set through ``EXTRACTION_LLM_*`` is not
 blanked. The tests prove that:
 
 - raw entities survive resolution, each linked by ``RESOLVED_AS`` to one
@@ -662,8 +661,7 @@ class TestResolutionMerge:
         Failure modes covered: a strategy that picks the wrong end of the
         candidates; a rule that is skipped for a conflicting property; a
         conflict reported for a property only one member has; a description
-        summary that is dropped or not recorded as a conflict; a failed
-        summarizer that loses the descriptions; a multi-entity plan that
+        that is dropped or not recorded as a conflict; a multi-entity plan that
         deletes raw nodes instead of being rejected.
         """
         w = world
@@ -688,45 +686,23 @@ class TestResolutionMerge:
             for name in ORG_SURFACES
         ]
 
-        class _Summarizer:
-            async def SummarizeDescriptions(  # noqa: N802
-                self,
-                descriptions: list[str],
-                type_descriptions: list[dict[str, str]],
-                baml_options: dict[str, Any],
-            ) -> str:
-                return "SUMMARY of " + " + ".join(sorted(descriptions))
-
-        class _BrokenSummarizer:
-            async def SummarizeDescriptions(  # noqa: N802
-                self,
-                descriptions: list[str],
-                type_descriptions: list[dict[str, str]],
-                baml_options: dict[str, Any],
-            ) -> str:
-                raise RuntimeError("summarizer down")
-
-        async def merge(
-            rules: PropertyRules | None, client: object = _Summarizer()
-        ) -> Any:
-            plan, failures = await compute_merge(
+        async def merge(rules: PropertyRules | None) -> Any:
+            return await compute_merge(
                 existing_entities=members,
                 mentions=[],
                 schema=w.schema,
                 rules=rules,
-                description_client=client,
             )
-            return plan, failures
 
-        first, _ = await merge(None)
-        last, _ = await merge(PropertyRules(default=PropertyStrategy.KEEP_LAST))
-        merge_all, _ = await merge(
+        first = await merge(None)
+        last = await merge(PropertyRules(default=PropertyStrategy.KEEP_LAST))
+        merge_all = await merge(
             PropertyRules(
                 default=PropertyStrategy.MERGE_ALL, rules={"name": lambda vs: vs[0]}
             )
         )
-        max_revenue, _ = await merge(PropertyRules(rules={"revenue": max}))  # type: ignore[type-var]
-        summed = "SUMMARY of " + " + ".join(sorted(ORG_DESCRIPTIONS.values()))
+        max_revenue = await merge(PropertyRules(rules={"revenue": max}))  # type: ignore[type-var]
+        summed = " | ".join(ORG_DESCRIPTIONS[name] for name in ORG_SURFACES)
 
         assert (first.survivor.name, first.survivor.properties["hq"]) == (
             "Northwind Trading Company",
@@ -752,13 +728,6 @@ class TestResolutionMerge:
             "description",
         }
 
-        _, broken_failures = await merge(None, client=_BrokenSummarizer())
-        broken_plan, _ = await merge(None, client=_BrokenSummarizer())
-        assert sorted(broken_plan.survivor.properties["description"].split(" | ")) == (
-            sorted(ORG_DESCRIPTIONS.values())
-        )
-        assert [f.error_message for f in broken_failures] == ["summarizer down"]
-
         artifact = write_artifact(
             "resolution_merge_property_rules",
             {
@@ -769,7 +738,6 @@ class TestResolutionMerge:
                 "custom_max_revenue": max_revenue.survivor.properties["revenue"],
                 "conflict_fields": sorted(c.field for c in first.conflicts),
                 "description": first.survivor.properties["description"],
-                "summarizer_failure": [f.error_message for f in broken_failures],
             },
         )
         assert artifact["keep_first"] == ["Northwind Trading Company", "Oslo"]
@@ -888,7 +856,7 @@ class TestKnownDefects:
             for name in ORG_SURFACES
         ]
 
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=members,
             mentions=[],
             schema=world.schema,

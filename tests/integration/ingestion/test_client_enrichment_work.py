@@ -23,7 +23,6 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion import _resolution_maintenance as maintenance_module
 from agrag.ingestion import extract as extract_module
-from agrag.ingestion import merge as merge_module
 from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
@@ -41,7 +40,7 @@ from agrag.ingestion.client_work.matches import (
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
-from agrag.ingestion.merge import apply_merge, compute_merge, no_llm_descriptions
+from agrag.ingestion.merge import compute_merge
 from agrag.ingestion.resolve import resolver as resolver_module
 from agrag.ingestion.resolve.resolver import (
     ResolutionGroup,
@@ -206,7 +205,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second],
-                llm_enabled=False,
             )
             await store_unverified_matches(
                 store,
@@ -345,12 +343,6 @@ class TestClientEnrichmentWork:
                 no_match_pairs=[(0, 1)],
             )
 
-        original_resolve_description = merge_module.resolve_description
-
-        async def require_llm_disabled(*args: Any, **kwargs: Any) -> Any:
-            assert kwargs["llm_enabled"] is False
-            return await original_resolve_description(*args, **kwargs)
-
         match_at = datetime.now(UTC)
         try:
             await store.upsert_nodes(
@@ -379,13 +371,9 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second, third],
-                llm_enabled=False,
             )
 
             monkeypatch.setattr(maintenance_module, "resolve_among", no_match)
-            monkeypatch.setattr(
-                merge_module, "resolve_description", require_llm_disabled
-            )
 
             report = await graph.reevaluate([first.id, second.id])
 
@@ -470,111 +458,6 @@ class TestClientEnrichmentWork:
             )
             assert rows == [
                 {"description": "Acme builds things", "state": "summarized"}
-            ]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_later_mention_extends_sources_not_joined_text(self) -> None:
-        """A later mention extends stored sources instead of nesting joined text."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            existing = (await load_entities(store, [entity.id]))[entity.id]
-            mention = ExtractedEntity(
-                label=label,
-                text="Acme",
-                chunk_id=uuid4(),
-                char_start=0,
-                char_end=4,
-                properties={"description": "third"},
-            )
-            plan, failures = await compute_merge(
-                existing_entities=[existing],
-                mentions=[mention],
-                schema=schema,
-                llm_enabled=False,
-            )
-            assert failures == []
-            assert plan.survivor.description_sources == ["first", "second", "third"]
-            assert plan.survivor.properties["description"] == "first | second | third"
-            await store.upsert_nodes(label, [plan.survivor.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            assert items[0]["input"]["description_sources"] == [
-                "first",
-                "second",
-                "third",
-            ]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_server_merge_clears_pending_description_metadata(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A server summary replaces stale client description work."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        mention = ExtractedEntity(
-            label=label,
-            text="Acme",
-            chunk_id=uuid4(),
-            char_start=0,
-            char_end=4,
-            properties={"description": "third"},
-        )
-
-        async def summarize(*args: Any, **kwargs: Any) -> tuple[str, bool, None]:
-            return "updated summary", True, None
-
-        monkeypatch.setattr(merge_module, "resolve_description", summarize)
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            existing = (await load_entities(store, [entity.id]))[entity.id]
-            plan, failures = await compute_merge(
-                existing_entities=[existing],
-                mentions=[mention],
-                schema=schema,
-                llm_enabled=True,
-            )
-            assert failures == []
-            await apply_merge(plan, graph_store=store, schema=schema)
-
-            rows = await store.execute_read(
-                f"MATCH (e:{label} {{id: $id}}) "
-                "RETURN e.description AS description, "
-                "e.description_state AS state, "
-                "e.description_sources AS sources",
-                {"id": str(entity.id)},
-            )
-
-            assert rows == [
-                {
-                    "description": "updated summary",
-                    "state": "summarized",
-                    "sources": [],
-                }
             ]
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
@@ -818,7 +701,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second],
-                llm_enabled=False,
             )
 
         async def pause_transaction(work: Any) -> Any:
@@ -872,7 +754,6 @@ class TestClientEnrichmentWork:
                         match_id_for(first.id, second.id),
                         graph_store=store,
                         schema=schema,
-                        llm_enabled=False,
                     )
                 release.set()
                 outcome = await answer
@@ -1188,12 +1069,11 @@ class TestClientEnrichmentWork:
                 char_end=4,
                 properties={"description": "third"},
             )
-            with no_llm_descriptions():
-                plan, _ = await compute_merge(
-                    existing_entities=[existing],
-                    mentions=[mention],
-                    schema=schema,
-                )
+            plan = await compute_merge(
+                existing_entities=[existing],
+                mentions=[mention],
+                schema=schema,
+            )
             assert plan.survivor.properties["description"] == ("first | second | third")
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
@@ -1561,7 +1441,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[ada, grace],
-                llm_enabled=False,
             )
             old_resolved = previous.resolved_entities[0]
             await vector_store.upsert(

@@ -197,7 +197,7 @@ class TestJobsNeverChangeCommittedRows:
         deferred = DeferredWrites()
         try:
             entity = await _commit_entity(store, label, tag, chunk_id=first_chunk)
-            plan, _ = await compute_merge(
+            plan = await compute_merge(
                 existing_entities=[entity],
                 mentions=[
                     ExtractedEntity(
@@ -356,7 +356,7 @@ class TestJobsNeverChangeCommittedRows:
             entity = await _commit_entity(
                 store, label, tag, chunk_id=chunk, embedding=[0.1, 0.2, 0.3]
             )
-            plan, _ = await compute_merge(
+            plan = await compute_merge(
                 existing_entities=[entity],
                 mentions=[
                     ExtractedEntity(

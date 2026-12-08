@@ -7,57 +7,24 @@ separate step.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
-from opentelemetry.trace import Tracer
 from pydantic import BaseModel
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.graph_schema import (
-    EntityType,
-    GraphSchema,
-    SchemaTypeDescription,
-)
-from agrag.common.data_models.stage_failure import StageFailure
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.structure import HAS_PART
 from agrag.common.text import normalize_text
-from agrag.observability import get_tracer, record_stage_failure
 
 
 if TYPE_CHECKING:
-    from baml_py import ClientRegistry
-
     from agrag.common.data_models.graph_record import DeferredWrites
     from agrag.graphdb.base import GraphStore, GraphStoreTransaction
-    from agrag.llm.baml_client.runtime import BamlCallOptions
-    from agrag.llm.baml_client.types import SchemaTypeInput
-
-
-_NO_LLM_DESCRIPTIONS: ContextVar[bool] = ContextVar(
-    "agrag_no_llm_descriptions", default=False
-)
-
-
-@contextmanager
-def no_llm_descriptions() -> Generator[None]:
-    """Keep description merges inside this context free of provider calls.
-
-    Conflicting descriptions are joined instead of sent to a summarization
-    model. The setting follows the current async task, so jobs and their
-    post-commit cleanup inherit it.
-    """
-    token = _NO_LLM_DESCRIPTIONS.set(True)
-    try:
-        yield
-    finally:
-        _NO_LLM_DESCRIPTIONS.reset(token)
 
 
 class PropertyStrategy(StrEnum):
@@ -176,6 +143,46 @@ def _dedupe_preserve_order(candidates: Sequence[object]) -> list[object]:
     return distinct
 
 
+_DESCRIPTION_SEPARATOR = " | "
+_DESCRIPTION_MAX_CHARS = 2000
+
+
+def _join_description_parts(candidates: Sequence[object]) -> str:
+    """Join description candidates into one string of at most 2000 characters.
+
+    Each candidate may itself be an earlier join, so every candidate is split
+    on the separator first. Repeated parts are dropped in first-seen order,
+    which keeps a stored join stable when one of its parts arrives again.
+    Parts are added in order until the next one would exceed the limit; a
+    first part longer than the limit is cut to it.
+
+    Args:
+        candidates: Candidate values in encounter order.
+
+    Returns:
+        The joined description, without repeats and within the limit.
+    """
+    parts: list[str] = []
+    for candidate in candidates:
+        for part in str(candidate).split(_DESCRIPTION_SEPARATOR):
+            if part not in parts:
+                parts.append(part)
+
+    joined: list[str] = []
+    length = 0
+    for part in parts:
+        if not joined:
+            clipped = part[:_DESCRIPTION_MAX_CHARS]
+            joined.append(clipped)
+            length = len(clipped)
+        elif length + len(_DESCRIPTION_SEPARATOR) + len(part) <= _DESCRIPTION_MAX_CHARS:
+            joined.append(part)
+            length += len(_DESCRIPTION_SEPARATOR) + len(part)
+        else:
+            break
+    return _DESCRIPTION_SEPARATOR.join(joined)
+
+
 def _resolve_property(
     field_name: str, candidates: list[object], rules: PropertyRules
 ) -> tuple[object, bool]:
@@ -206,136 +213,42 @@ def _resolve_property(
 
 async def resolve_description(
     candidates: list[object],
-    *,
-    settings: Any | None = None,
-    client: Any | None = None,
-    tracer: Tracer | None = None,
-    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
-    llm_enabled: bool = True,
-) -> tuple[object, bool, StageFailure | None]:
-    """Resolve a description field, trying LLM summarization.
+) -> tuple[object, bool]:
+    """Resolve a description field by joining its distinct parts.
 
-    A single distinct candidate needs no LLM call. Multiple candidates try
-    LLM summarization. On failure, fall back to concatenation. Inside
-    ``no_llm_descriptions()``, multiple candidates join without a call.
+    Each candidate may itself be an earlier join, so candidates are split on
+    the separator and repeated parts are dropped in first-seen order. The
+    parts are then joined up to 2000 characters.
 
     Args:
         candidates: Candidate values in encounter order.
-        settings: LLM settings for summarization. When omitted, load them from
-            the environment. With no configured endpoint, join the descriptions
-            and report a stage failure.
-        client: An already-built BAML client for tests.
-        tracer: Opens the ``agrag.merge.resolve_description`` span and the
-            LLM call spans below it.
-        type_descriptions: Declared entity types for this batch, with their
-            descriptions. Passed to the model as data.
-        llm_enabled: Whether a model may summarize. False joins the distinct
-            values without loading LLM settings or calling a model.
 
     Returns:
-        The resolved value, whether it conflicted, and an optional failure.
+        The resolved value and whether more than one distinct candidate was
+        seen.
     """
     distinct = _dedupe_preserve_order(candidates)
-    if len(distinct) <= 1:
-        return (distinct[0] if distinct else None), False, None
-    if not llm_enabled or _NO_LLM_DESCRIPTIONS.get():
-        return " | ".join(str(candidate) for candidate in distinct), True, None
-
-    with get_tracer(tracer).start_as_current_span(
-        "agrag.merge.resolve_description",
-        attributes={"agrag.description_count": len(distinct)},
-    ) as span:
-        # Try LLM summarization.
-        try:
-            from agrag.ingestion.extract import (  # noqa: PLC0415
-                load_extraction_llm_settings,
-            )
-            from agrag.llm.client_registry import build_client_registry  # noqa: PLC0415
-            from agrag.llm.retry import NO_RETRY, call_with_retry  # noqa: PLC0415
-
-            baml_options: BamlCallOptions = {}
-            if client is not None:
-                retry = NO_RETRY
-                active_client = client
-            else:
-                active_settings = settings or load_extraction_llm_settings()
-                if active_settings is None:
-                    raise RuntimeError(
-                        "Description merging needs LLM settings: set "
-                        "EXTRACTION_LLM_CLIENTS, or LLM_BASE_URL and LLM_MODEL_NAME."
-                    )
-                configured_retry = active_settings.retry
-                registry = build_client_registry(
-                    active_settings.clients,
-                    strategy=active_settings.strategy,
-                    request_timeout_ms=configured_retry.request_timeout_ms,
-                )
-                baml_options["client_registry"] = cast("ClientRegistry", registry)
-                from agrag.llm.baml_client import (  # noqa: PLC0415
-                    b as default_client,
-                )
-
-                active_client = default_client
-                retry = configured_retry if configured_retry is not None else NO_RETRY
-
-            descriptions = [str(candidate) for candidate in distinct]
-            type_inputs = cast("list[SchemaTypeInput]", list(type_descriptions or []))
-            result = await call_with_retry(
-                lambda options: active_client.SummarizeDescriptions(
-                    descriptions,
-                    type_inputs,
-                    cast("BamlCallOptions", options),
-                ),
-                retry,
-                options=baml_options,
-                tracer=tracer,
-                function="SummarizeDescriptions",
-            )
-            span.set_attribute("agrag.summarized", True)
-            return result, True, None
-        except Exception as exc:  # noqa: BLE001
-            fallback = " | ".join(str(candidate) for candidate in distinct)
-            trace_id, span_id = record_stage_failure(exc)
-            span.set_attribute("agrag.summarized", False)
-            failure = StageFailure(
-                item_id="description",
-                error_type=type(exc).__name__,
-                error_message=str(exc),
-                trace_id=trace_id,
-                span_id=span_id,
-            )
-            return fallback, True, failure
+    if not distinct:
+        return None, False
+    return _join_description_parts(distinct), len(distinct) > 1
 
 
 async def merge_properties(
     property_sources: list[dict[str, object]],
     rules: PropertyRules,
-    *,
-    description_settings: Any | None = None,
-    description_client: Any | None = None,
-    tracer: Tracer | None = None,
-    type_descriptions: Sequence[SchemaTypeDescription] | None = None,
-    llm_enabled: bool = True,
-) -> tuple[dict[str, object], list[ConflictRecord], list[StageFailure]]:
+) -> tuple[dict[str, object], list[ConflictRecord]]:
     """Return field-resolved properties and records of every real conflict.
 
     Args:
         property_sources: One dict per source entity/mention, keyed by field.
         rules: The per-property rule table.
-        description_settings: LLM settings for description summarization.
-        description_client: Injected LLM client for tests.
-        tracer: Passed to description summarization.
-        type_descriptions: Declared entity types for this batch, with their
-            descriptions. Passed to description summarization.
-        llm_enabled: Whether a model may summarize descriptions.
 
     Returns:
-        The resolved properties, conflict records, and optional stage failures.
+        The resolved properties and conflict records.
     """
     fields = {key for source in property_sources for key in source}
     resolved: dict[str, object] = {}
     conflicts: list[ConflictRecord] = []
-    failures: list[StageFailure] = []
     for field_name in fields:
         candidates = [
             source[field_name]
@@ -343,14 +256,7 @@ async def merge_properties(
             if source.get(field_name) is not None
         ]
         if field_name == "description":
-            value, conflicted, failure = await resolve_description(
-                candidates,
-                settings=description_settings,
-                client=description_client,
-                tracer=tracer,
-                type_descriptions=type_descriptions,
-                llm_enabled=llm_enabled,
-            )
+            value, conflicted = await resolve_description(candidates)
             resolved[field_name] = value
             if conflicted:
                 conflicts.append(
@@ -358,8 +264,6 @@ async def merge_properties(
                         field=field_name, candidates=candidates, resolved=value
                     )
                 )
-            if failure is not None:
-                failures.append(failure)
         else:
             value, conflicted = _resolve_property(field_name, candidates, rules)
             resolved[field_name] = value
@@ -369,7 +273,7 @@ async def merge_properties(
                         field=field_name, candidates=candidates, resolved=value
                     )
                 )
-    return resolved, conflicts, failures
+    return resolved, conflicts
 
 
 def _stored_labels(schema: GraphSchema, label: str) -> list[str]:
@@ -410,12 +314,8 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     mentions: list[ExtractedEntity],
     schema: GraphSchema,
     rules: PropertyRules | None = None,
-    description_settings: Any | None = None,
-    description_client: Any | None = None,
     job_id: UUID | str | None = None,
-    tracer: Tracer | None = None,
-    llm_enabled: bool = True,
-) -> tuple[MergePlan, list[StageFailure]]:
+) -> MergePlan:
     """Compute how existing_entities and mentions combine into one Entity.
 
     No storage is touched. Zero existing entities produces a brand-new Entity.
@@ -431,18 +331,13 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         rules: Per-property conflict resolution. Defaults to keep_first. The
             name is always a single string: under merge_all it takes the
             canonical entity's name, or the first mention's when none exists.
-        description_settings: LLM settings for description summarization.
-        description_client: Injected LLM client for tests.
         job_id: The Cutover Job this merge runs under. A brand-new entity
             derives its id from (job_id, merge_key) instead of uuid4, so
             replaying the job after a crash reproduces the same id. None
             keeps today's random-id behavior for callers outside a job.
-        tracer: Passed to description summarization.
-        llm_enabled: Whether a model may summarize descriptions. False keeps
-            the joined value and records its sources as pending work.
 
     Returns:
-        The computed MergePlan and any description-LLM failures.
+        The computed MergePlan.
 
     Raises:
         ValueError: existing_entities and mentions are both empty, or their
@@ -475,12 +370,10 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         survivor_base = None
 
     field_sources: list[dict[str, object]] = []
-    pending_sources: list[str] = []
     for entity in existing_entities:
         record: dict[str, object] = {**entity.properties, "name": entity.name}
         if entity.description_state == "pending" and entity.description_sources:
             record.pop("description", None)
-            pending_sources.extend(entity.description_sources)
             field_sources.extend(
                 {"description": source} for source in entity.description_sources
             )
@@ -488,11 +381,6 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     field_sources.extend(
         {**mention.properties, "name": mention.text} for mention in mentions
     )
-    description_candidates: list[str] = []
-    for source in field_sources:
-        candidate = source.get("description")
-        if isinstance(candidate, str) and candidate.strip():
-            description_candidates.append(candidate)
 
     if "name" not in rules.rules and rules.default is PropertyStrategy.MERGE_ALL:
         canonical_name = survivor_base.name if survivor_base is not None else None
@@ -506,21 +394,9 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             default=rules.default,
         )
 
-    resolved_fields, conflicts, description_failures = await merge_properties(
-        field_sources,
-        rules,
-        description_settings=description_settings,
-        description_client=description_client,
-        tracer=tracer,
-        type_descriptions=schema.type_descriptions([label]),
-        llm_enabled=llm_enabled,
-    )
+    resolved_fields, conflicts = await merge_properties(field_sources, rules)
     name = resolved_fields.pop("name")
     properties = resolved_fields
-    if pending_sources and not llm_enabled:
-        properties["description"] = " | ".join(
-            str(value) for value in _dedupe_preserve_order(description_candidates)
-        )
 
     if not isinstance(name, str):
         raise ValueError(f"Resolved name must be str, got {type(name)}")
@@ -579,21 +455,13 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             source_chunk_ids=source_chunk_ids,
         )
 
-    distinct_descriptions = _dedupe_preserve_order(description_candidates)
-    if not llm_enabled and len(distinct_descriptions) > 1:
-        survivor.description_sources = [str(value) for value in distinct_descriptions]
-        survivor.description_state = "pending"
-    elif pending_sources and llm_enabled:
-        survivor.description_state = "summarized"
-
-    plan = MergePlan(
+    return MergePlan(
         survivor=survivor,
         conflicts=conflicts,
         accepted_merge_keys=accepted_merge_keys,
         new_source_chunk_ids=new_source_chunk_ids,
         merge_count_delta=merge_count_delta,
     )
-    return plan, description_failures
 
 
 def relation_id(source_id: UUID, target_id: UUID, relationship_type: str) -> UUID:

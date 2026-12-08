@@ -1051,8 +1051,8 @@ class TestGraphAddPipeline:
             from agrag.ingestion.merge import MergePlan  # noqa: PLC0415
 
             if mentions[0].text == "Alice":
-                return MergePlan(survivor=e_s, conflicts=[]), []
-            return MergePlan(survivor=e_t, conflicts=[]), []
+                return MergePlan(survivor=e_s, conflicts=[])
+            return MergePlan(survivor=e_t, conflicts=[])
 
         with (
             mock.patch.object(gmod, "compute_merge", side_effect=fake_compute),
@@ -1152,7 +1152,7 @@ class TestGraphAddPipeline:
         ):
             from agrag.ingestion.merge import MergePlan  # noqa: PLC0415
 
-            return MergePlan(survivor=survivor, conflicts=[]), []
+            return MergePlan(survivor=survivor, conflicts=[])
 
         with (
             mock.patch.object(gmod, "compute_merge", side_effect=fake_compute),

@@ -787,8 +787,8 @@ async def ingest_chunks(
             it in the job's commit transaction.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Mirrors graph-owned vectors to an external store when set.
-        llm_enabled: Whether resolution and description merging may call a
-            server-side LLM. Client mode sets this to False.
+        llm_enabled: Whether resolution may call a server-side LLM. Client
+            mode sets this to False.
         reuse_chunks: Whether the chunks already exist in the graph and keep
             their current nodes. The chunk and structure nodes are not written
             and the chunks are not embedded.

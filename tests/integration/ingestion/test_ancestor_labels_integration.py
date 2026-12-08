@@ -49,7 +49,7 @@ class TestApplyMergeAncestorLabelsIntegration:
         mention = ExtractedEntity(
             chunk_id=uuid4(), label="Vendor", text="Acme", char_start=0, char_end=4
         )
-        plan, _ = await compute_merge(
+        plan = await compute_merge(
             existing_entities=[], mentions=[mention], schema=schema
         )
         survivor_id = str(plan.survivor.id)
