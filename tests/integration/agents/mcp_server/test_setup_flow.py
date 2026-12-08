@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from mcp import Client, StdioServerParameters
 
+from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
     CitationResult,
     CitationVerdict,
@@ -145,8 +146,7 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         pending = await session.call_tool("list_pending_work", {"kind": "extraction"})
         batch = pending.structured_content
         assert batch is not None
-        label_schema = batch["output_schema"]["properties"]["entities"]["items"]
-        label = label_schema["properties"]["label"]["enum"][0]
+        label = DEFAULT_SCHEMA.entities[0].label
         results = [_extraction_result(item, label) for item in batch["items"]]
         submitted = await run_job(
             session, "submit_work_results", {"kind": "extraction", "results": results}

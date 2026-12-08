@@ -142,6 +142,74 @@ def _describe_properties(schema: GraphSchema) -> str | None:
     )
 
 
+def _type_builder_for(schema: GraphSchema) -> "TypeBuilder":
+    """Return a TypeBuilder that adds the schema's declared properties.
+
+    Labels are plain strings, so the only dynamic field is the entity
+    ``properties`` map. It is added when an entity type declares
+    properties, with one description line per type.
+    """
+    from agrag.llm.baml_client.type_builder import TypeBuilder  # noqa: PLC0415
+
+    builder = TypeBuilder()
+    properties = _describe_properties(schema)
+    if properties is not None:
+        builder.BAMLExtractedEntity.add_property(
+            "properties", builder.map(builder.string(), builder.string()).optional()
+        ).description(properties)
+    return builder
+
+
+def _message_text(content: object) -> str:
+    """Return the text of one rendered message content.
+
+    BAML renders content as one string, or as a list of text blocks when the
+    provider splits it.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(block.get("text", "")) for block in content if isinstance(block, dict)
+        )
+    return ""
+
+
+async def render_extraction_prompt(
+    chunk_text: str,
+    section: str | None,
+    candidates: Sequence[ExtractedEntity] | None,
+    schema: GraphSchema,
+) -> tuple[str, str]:
+    """Render the extraction prompt without calling a model.
+
+    Client work hands this prompt to the client's model, so the BAML extractor
+    and the client model read the same instructions, types and passage.
+
+    Args:
+        chunk_text: The passage to extract from.
+        section: The heading path as one line, or None to leave it out.
+        candidates: Entities an earlier extractor kept, or None.
+        schema: The entity and relation types the prompt offers.
+
+    Returns:
+        The system message and the user message, as text.
+    """
+    from agrag.llm.baml_client import b  # noqa: PLC0415
+
+    entity_types, relation_types = _prompt_type_lists(schema)
+    request = await b.request.ExtractEntitiesAndRelations(
+        chunk_text,
+        section,
+        _candidate_specs(candidates),
+        entity_types,
+        relation_types,
+        {"tb": _type_builder_for(schema)},
+    )
+    messages = request.body.json()["messages"]
+    return _message_text(messages[0]["content"]), _message_text(messages[1]["content"])
+
+
 def _raw_properties(entity: object) -> dict[str, object]:
     """Return the ``properties`` the model attached to one raw entity.
 
@@ -1139,7 +1207,7 @@ class BAMLExtractor(LLMExtractor):
             span.set_attribute("agrag.extraction.heading_context", section is not None)
             call_options: BamlCallOptions = {
                 **baml_options,
-                "tb": self._type_builder_for(schema),
+                "tb": _type_builder_for(schema),
             }
             candidate_specs = _candidate_specs(candidates)
             entity_types, relation_types = _prompt_type_lists(schema)
@@ -1208,20 +1276,3 @@ class BAMLExtractor(LLMExtractor):
         from agrag.llm.baml_client import b  # noqa: PLC0415
 
         return b
-
-    def _type_builder_for(self, schema: GraphSchema) -> "TypeBuilder":
-        """Return a TypeBuilder that adds the schema's declared properties.
-
-        Labels are plain strings, so the only dynamic field is the entity
-        ``properties`` map. It is added when an entity type declares
-        properties, with one description line per type.
-        """
-        from agrag.llm.baml_client.type_builder import TypeBuilder  # noqa: PLC0415
-
-        builder = TypeBuilder()
-        properties = _describe_properties(schema)
-        if properties is not None:
-            builder.BAMLExtractedEntity.add_property(
-                "properties", builder.map(builder.string(), builder.string()).optional()
-            ).description(properties)
-        return builder

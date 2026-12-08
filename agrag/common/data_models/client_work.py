@@ -76,16 +76,18 @@ class PendingWorkBatch(BaseModel):
         remaining: How many items of this kind are still pending after the page.
         instructions: Directions for the client model, including the warning
             that source text is untrusted data.
-        output_schema: JSON schema the result of every item must match.
+        output_schema: JSON schema the result of every item must match. Empty
+            for extraction, where the instructions carry the output format.
         schema_types: The graph types relevant to this batch, with their
-            descriptions and, for extraction, the allowed relation pairs.
+            descriptions. Empty for extraction, where the instructions list
+            the types.
         items: The pending items, weakest or oldest first.
     """
 
     kind: PendingWorkKind
     remaining: int
     instructions: str
-    output_schema: dict[str, object]
+    output_schema: dict[str, object] = Field(default_factory=dict)
     schema_types: list[dict[str, object]] = Field(default_factory=list)
     items: list[PendingWorkItem] = Field(default_factory=list)
 

@@ -21,6 +21,7 @@ def pending_chunks_query() -> str:
         f"AND {pending_filter_clause('p')} AND {pending_filter_clause('c')} "
         "WITH d, c ORDER BY c.llm_rank_group, c.llm_rank_score LIMIT $limit "
         "RETURN c.id AS chunk_id, c.text AS text, c.content_hash AS content_hash, "
+        "c.heading_path AS heading_path, "
         "c.extraction_fingerprint AS extraction_fingerprint, "
         "c.schema_fingerprint AS schema_fingerprint, "
         "c.local_result AS local_result, d.document_key AS document_key"

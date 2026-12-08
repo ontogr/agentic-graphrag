@@ -21,6 +21,7 @@ from agrag.common.data_models.chunk import (
 )
 from agrag.common.data_models.client_enrichment import EnrichmentKind, ItemStatus
 from agrag.common.data_models.client_work import (
+    RESULT_ENVELOPE_INSTRUCTION,
     ChunkLlmWork,
     PendingWorkBatch,
     PendingWorkItem,
@@ -120,10 +121,7 @@ from agrag.ingestion.client_work.enrichment import (
     validate_enrichment_output,
 )
 from agrag.ingestion.client_work.extraction import (
-    EXTRACTION_INSTRUCTIONS,
     extraction_content_version,
-    extraction_output_schema,
-    extraction_schema_types,
     stored_local_result,
     validate_extraction_reply,
 )
@@ -136,6 +134,7 @@ from agrag.ingestion.extract import (
     LLMExtractor,
     convert_reply,
     load_extraction_llm_settings,
+    render_extraction_prompt,
     validate_extraction,
 )
 from agrag.ingestion.match_blocks import lift_keep_apart
@@ -215,6 +214,18 @@ _MSG_SETTINGS_MISMATCH = (
 def _canonical_json(value: object) -> str:
     """Return a stable JSON string for comparing a submitted result."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _section_heading(heading_path: object) -> str | None:
+    """Return a stored heading path as the one-line section heading.
+
+    Only ``heading_path`` is set on the constructed chunk; ``section_label``
+    reads nothing else.
+    """
+    if not isinstance(heading_path, list):
+        return None
+    headings = [heading for heading in heading_path if isinstance(heading, str)]
+    return Chunk.model_construct(heading_path=headings).section_label()
 
 
 class _ResultNotAppliedError(Exception):
@@ -1669,8 +1680,10 @@ class Graph:
         """Return one page of pending work for a client model to perform.
 
         Each item carries an id, a content version and the untrusted source
-        text. The batch also carries the model instructions, the output schema
-        and the graph types the result may name.
+        text. The batch also carries the model instructions. For extraction,
+        the instructions are the BAML extraction prompt's system message plus
+        the result envelope, and each item's input holds the prompt's user
+        message for that chunk.
 
         Args:
             kind: The kind of work to list.
@@ -1686,9 +1699,31 @@ class Graph:
         )
         counts = await self._graph_store.execute_read(count_pending_chunks_query(), {})
         total = int(counts[0]["remaining"]) if counts else 0
+        include_heading_path = (
+            self._llm_extractor.include_heading_path
+            if isinstance(self._llm_extractor, BAMLExtractor)
+            else True
+        )
+        system = ""
         items: list[PendingWorkItem] = []
         for row in rows:
             chunk_id = UUID(str(row["chunk_id"]))
+            local_result = stored_local_result(
+                row.get("local_result")
+                if isinstance(row.get("local_result"), str)
+                else None
+            )
+            section = (
+                _section_heading(row.get("heading_path"))
+                if include_heading_path
+                else None
+            )
+            system, user = await render_extraction_prompt(
+                str(row["text"]),
+                section,
+                local_result.entities if local_result is not None else None,
+                self._schema,
+            )
             items.append(
                 PendingWorkItem(
                     item_id=str(chunk_id),
@@ -1703,8 +1738,7 @@ class Graph:
                         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
                     ),
                     input={
-                        "text": row["text"],
-                        "local_result": row.get("local_result"),
+                        "text": user,
                         "client_model": row.get("client_model") or "",
                     },
                 )
@@ -1712,9 +1746,9 @@ class Graph:
         return PendingWorkBatch(
             kind=kind,
             remaining=max(0, total - len(items)),
-            instructions=EXTRACTION_INSTRUCTIONS,
-            output_schema=extraction_output_schema(self._schema),
-            schema_types=extraction_schema_types(self._schema),
+            instructions=(
+                f"{system}\n\n{RESULT_ENVELOPE_INSTRUCTION}" if system else ""
+            ),
             items=items,
         )
 

@@ -27,7 +27,7 @@ For the server setup and the other environment variables, see [Run the MCP serve
 
 2. Call `list_pending_work` with `kind` set to `extraction`. Pass `limit` to change the page size. The default is 5 items, and the maximum is 10. The response includes `remaining`, which counts the pending items after the page.
 
-3. Read the batch. It carries `instructions`, `output_schema`, `schema_types`, and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the chunk `text`, the `local_result` from the local model when one exists, and the `client_model` recorded for the chunk.
+3. Read the batch. It carries `instructions` and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the prompt `text` for the item, with the chunk passage between markers and the section heading when the chunk has one, and the `client_model` recorded for the chunk.
 
 4. Build an `output` for each item. The output has these fields.
 
@@ -36,7 +36,7 @@ For the server setup and the other environment variables, see [Run the MCP serve
 | `entities` | Empty list | A `label` that the schema declares, a `text` copied from the chunk, and optional `properties`. |
 | `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both copied from the chunk. |
 
-Every `text`, `source_text`, and `target_text` must appear exactly in the chunk's `input.text`. The server checks this with a substring match, so copy the characters, case, and punctuation. The server checks that `label` in `entities` and `relations` is declared, and that each name in `properties` is declared for its entity label. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
+Every `text`, `source_text`, and `target_text` must appear exactly in the chunk passage inside `input.text`. The server checks this with a substring match against the chunk text, so copy the characters, case, and punctuation. The server checks that `label` in `entities` and `relations` is declared, and that each name in `properties` is declared for its entity label. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
 
 5. Call `submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
 

@@ -37,6 +37,11 @@ _INLINE_SCHEMA = {
 }
 
 
+def _item_for(items: list[dict[str, Any]], text: str) -> dict[str, Any]:
+    """Return the pending item whose prompt holds ``text``."""
+    return next(item for item in items if text in item["input"]["text"])
+
+
 @pytest.fixture
 async def empty_store() -> AsyncIterator[GraphStore]:
     """Yield an unconnected store whose graph has no schema yet."""
@@ -72,9 +77,8 @@ class TestMcpGraphWrites:
             assert added["state"] == "done"
             result = await client.call_tool("list_pending_work", {"kind": "extraction"})
             assert result.is_error is False
-            assert [
-                item["input"]["text"] for item in result.structured_content["items"]
-            ] == ["Ada met Bob in Paris."]
+            [item] = result.structured_content["items"]
+            assert "Ada met Bob in Paris." in item["input"]["text"]
 
     async def test_add_reply_counts_run_chunks_and_results_make_source_current(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -162,14 +166,11 @@ class TestMcpGraphWrites:
                 )
                 assert added["state"] == "done"
             listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
-            items = {
-                item["input"]["text"]: item
-                for item in listed.structured_content["items"]
-            }
-            invalid_id = items[texts["notes/paris.txt"]]["item_id"]
+            items = listed.structured_content["items"]
+            invalid_id = _item_for(items, texts["notes/paris.txt"])["item_id"]
 
             def extraction_result(text: str, output: dict[str, Any]) -> dict[str, Any]:
-                item = items[text]
+                item = _item_for(items, text)
                 return {
                     "item_id": item["item_id"],
                     "content_version": item["content_version"],
@@ -208,9 +209,8 @@ class TestMcpGraphWrites:
             invalid_id
         ]
         assert submitted["result"]["errors"][0]["message"]
-        assert [
-            item["input"]["text"] for item in remaining.structured_content["items"]
-        ] == [texts["notes/paris.txt"]]
+        [remaining_item] = remaining.structured_content["items"]
+        assert texts["notes/paris.txt"] in remaining_item["input"]["text"]
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -228,11 +228,8 @@ class TestMcpGraphWrites:
                 )
                 assert added["state"] == "done"
             listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
-            items = {
-                item["input"]["text"]: item
-                for item in listed.structured_content["items"]
-            }
-            ada, bob = items[texts[0]], items[texts[1]]
+            items = listed.structured_content["items"]
+            ada, bob = _item_for(items, texts[0]), _item_for(items, texts[1])
 
             submitted = await run_job(
                 client,
@@ -265,9 +262,8 @@ class TestMcpGraphWrites:
         assert [error["item_id"] for error in submitted["result"]["errors"]] == [
             bob["item_id"]
         ]
-        assert [
-            item["input"]["text"] for item in remaining.structured_content["items"]
-        ] == [texts[1]]
+        [remaining_item] = remaining.structured_content["items"]
+        assert texts[1] in remaining_item["input"]["text"]
 
     @pytest.mark.parametrize(("mode", "pending"), [("hybrid", 1), ("gliner", 0)])
     async def test_selected_local_mode_controls_client_work(

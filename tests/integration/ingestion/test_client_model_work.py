@@ -17,11 +17,12 @@ from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import uuid4
 
-import jsonschema
 import pytest
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import (
+    PendingWorkBatch,
+    PendingWorkItem,
     PendingWorkKind,
     WorkResult,
 )
@@ -222,6 +223,11 @@ async def _names(env: _Env) -> list[str]:
     return sorted(str(row["name"]) for row in rows)
 
 
+def _item_for(batch: PendingWorkBatch, text: str) -> PendingWorkItem:
+    """Return the pending item whose prompt holds ``text``."""
+    return next(item for item in batch.items if text in str(item.input["text"]))
+
+
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestClientModelWork:
     """Client-mode pending extraction and submission."""
@@ -258,7 +264,8 @@ class TestClientModelWork:
         text = f"Ada met Bob in Paris {env.run}"
         await graph.add(documents=[_document(env.key("short"), text)])
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
-        assert [item.input["text"] for item in batch.items] == [text]
+        assert len(batch.items) == 1
+        assert text in str(batch.items[0].input["text"])
         item = batch.items[0]
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
@@ -383,39 +390,26 @@ class TestClientModelWork:
         assert "Higher" not in texts[0]
         assert "Higher" in texts[1]
         assert all("Ada." in text for text in texts)
-        states = {str(row["text"]): row for row in await _states(env)}
-        assert all(states[text]["state"] == "pending" for text in texts)
+        states = await _states(env)
+        pending = [str(row["text"]) for row in states if row["state"] == "pending"]
+        assert len(pending) == 2
+        assert all(any(text in item_text for item_text in texts) for text in pending)
         assert any(
-            row["state"] is None and "Strong" in str(row["text"])
-            for row in await _states(env)
+            row["state"] is None and "Strong" in str(row["text"]) for row in states
         )
 
-    async def test_list_pending_work_returns_schema_and_versions(
+    async def test_list_pending_work_returns_instructions_and_versions(
         self, env: _Env
     ) -> None:
-        """The batch carries instructions, a schema, types and versions."""
+        """The batch carries instructions and versions."""
         embedder = _RecordingEmbedder()
         extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
         graph = await _open(env, embedder, extractor)
         await graph.add(documents=[_document(env.key("list"), f"Ada. {env.run}")])
 
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        assert "untrusted data" in batch.instructions
-        properties = batch.output_schema["properties"]
-        assert isinstance(properties, dict)
-        assert "entities" in properties
-        entity_schema = properties["entities"]
-        assert isinstance(entity_schema, dict)
-        items_schema = entity_schema["items"]
-        assert isinstance(items_schema, dict)
-        entity_properties = items_schema["properties"]
-        assert isinstance(entity_properties, dict)
-        label_schema = entity_properties["label"]
-        assert isinstance(label_schema, dict)
-        labels = label_schema["enum"]
-        assert isinstance(labels, list)
-        assert env.person in labels
-        assert any(entry.get("label") == env.person for entry in batch.schema_types)
+        assert "Extract entities and relations from the passage." in batch.instructions
+        assert env.person in batch.instructions
         assert all(item.content_version for item in batch.items)
 
     async def test_applied_result_keeps_local_span_and_adds_llm_entity(
@@ -833,7 +827,7 @@ class TestClientModelWork:
             ]
         )
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        items = {str(item.input["text"]): item for item in batch.items}
+        items = {text: _item_for(batch, text) for text in (met, lives, sails)}
 
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
@@ -882,7 +876,7 @@ class TestClientModelWork:
             ]
         )
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        items = {str(item.input["text"]): item for item in batch.items}
+        items = {text: _item_for(batch, text) for text in (met, sails)}
         met_item = items[met]
 
         outcome = await graph.submit_work_results(
@@ -939,18 +933,6 @@ class TestClientModelWork:
         assert len(refused.errors) == 1
         after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         assert after.remaining + len(after.items) == total_before - 1
-
-    async def test_output_schema_rejects_an_undeclared_type(self, env: _Env) -> None:
-        """A client cannot propose an entity type the schema does not declare."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("undeclared"), f"Ada. {env.run}")])
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        undeclared = {"entities": [{"label": "Vendor", "text": "Ada"}]}
-        assert not jsonschema.Draft202012Validator(batch.output_schema).is_valid(
-            undeclared
-        )
 
     async def test_new_version_chunks_are_pending_for_client_review(
         self, env: _Env

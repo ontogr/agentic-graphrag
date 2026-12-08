@@ -117,7 +117,7 @@ class ExtractionSettings(BaseSettings):
 EXTRACTION_PROMPT_ID = "llm-prompt-5"
 
 # Identity of the instructions a client model follows in client work mode.
-CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-3"
+CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-4"
 
 
 def effective_mode(
