@@ -50,6 +50,7 @@ from agrag.cypher.schema import (
     falkordb_constraints_query,
     falkordb_fulltext_index_query,
     falkordb_fulltext_search_call,
+    falkordb_index_options_query,
     falkordb_indexes_query,
     falkordb_range_index_query,
     falkordb_vector_index_query,
@@ -974,7 +975,8 @@ class FalkorDBGraphStore(CypherGraphStore):
         self._known_labels.add(label)
         self._vector_properties.add(vector_property)
         key = (label, vector_property)
-        if key not in await self._vector_settings():
+        settings = await self._vector_settings()
+        if key not in settings:
             try:
                 await self.execute_write(
                     falkordb_vector_index_query(
@@ -984,9 +986,8 @@ class FalkorDBGraphStore(CypherGraphStore):
             except Exception as exc:
                 if "already indexed" not in str(exc):
                     raise
-        live_similarity, live_dimensions = (await self._vector_settings()).get(
-            key, (similarity, dimensions)
-        )
+            settings = await self._vector_settings()
+        live_similarity, live_dimensions = settings.get(key, (similarity, dimensions))
         if live_dimensions is not None and live_dimensions != dimensions:
             raise EmbeddingDimensionMismatchError(
                 expected=live_dimensions, actual=dimensions
@@ -1074,7 +1075,7 @@ class FalkorDBGraphStore(CypherGraphStore):
         each entry is keyed by ``(label, property)``.
         """
         settings: dict[tuple[str, str], tuple[str, int | None]] = {}
-        for row in await self.execute_read(falkordb_indexes_query()):
+        for row in await self.execute_read(falkordb_index_options_query()):
             for prop, options in (row["options"] or {}).items():
                 if isinstance(options, Mapping) and "similarityFunction" in options:
                     settings[(row["label"], prop)] = (

@@ -439,6 +439,19 @@ def falkordb_indexes_query() -> str:
     return "CALL db.indexes()"
 
 
+def falkordb_index_options_query() -> str:
+    """Build the FalkorDB query listing the options of each index.
+
+    Reading only these two columns is much faster than reading whole index rows,
+    whose ``info`` maps are large.
+
+    Returns:
+        A Cypher query returning one row per index, with its ``label`` and its
+        ``options`` keyed by property.
+    """
+    return "CALL db.indexes() YIELD label, options"
+
+
 def falkordb_constraints_query() -> str:
     """Build the FalkorDB query listing the constraints of the graph.
 
