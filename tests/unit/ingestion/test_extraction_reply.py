@@ -50,33 +50,28 @@ def _chunk(text: str) -> Chunk:
 class TestConvertReply:
     """Check that every reply item is either kept or counted once."""
 
-    def test_proposed_entity_in_text_becomes_an_unscored_candidate(self) -> None:
-        """A valid proposal with a grounded name is saved with no confidence."""
+    def test_unknown_entity_label_is_counted(self) -> None:
+        """An entity whose type the schema does not declare is dropped and counted."""
         chunk = _chunk("Alice works at Acme. Acme sells Widget.")
 
         result = convert_reply(
             ExtractionReply(
-                entities=[ReplyEntity(label="Person", text="Alice")],
-                proposed_entities=[ReplyEntity(label="Product", text="Widget")],
+                entities=[
+                    ReplyEntity(label="Person", text="Alice"),
+                    ReplyEntity(label="Product", text="Widget"),
+                ]
             ),
             chunk,
             _SCHEMA,
         )
 
         assert [entity.label for entity in result.entities] == ["Person"]
-        [candidate] = result.candidates
-        assert (candidate.kind, candidate.label, candidate.text) == (
-            "entity",
-            "Product",
-            "Widget",
-        )
-        assert candidate.reason == "proposed_type"
-        assert candidate.confidence is None
-        assert candidate.chunk_id == chunk.id
-        assert result.dropped == []
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [("entity", "Product", "unknown_label", 1)]
 
-    def test_rejected_pair_is_saved_and_counted(self) -> None:
-        """A declared relation with a reversed endpoint pair becomes a candidate."""
+    def test_rejected_pair_is_counted(self) -> None:
+        """A declared relation with a reversed endpoint pair is counted."""
         chunk = _chunk("Alice works at Acme.")
 
         result = convert_reply(
@@ -98,17 +93,6 @@ class TestConvertReply:
         )
 
         assert result.relations == []
-        [candidate] = result.candidates
-        assert (candidate.kind, candidate.label, candidate.reason) == (
-            "relation",
-            "WORKS_AT",
-            "off_pattern",
-        )
-        assert (candidate.source_label, candidate.target_label) == (
-            "Person",
-            "Organization",
-        )
-        assert candidate.confidence is None
         assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
             ("relation", "off_pattern", 1)
         ]
@@ -155,11 +139,10 @@ class TestConvertReply:
             result.entities[relation.source_index].label
             for relation in result.relations
         ) == ["Person", "Plant"]
-        assert result.candidates == []
         assert result.dropped == []
 
-    def test_one_rejected_pair_in_two_spellings_is_one_candidate(self) -> None:
-        """Spellings of the same rejected pair are saved and counted once."""
+    def test_one_rejected_pair_in_two_spellings_is_counted_once(self) -> None:
+        """Spellings of the same rejected pair are counted once."""
         chunk = _chunk("Alice works at Acme.")
 
         result = convert_reply(
@@ -179,36 +162,32 @@ class TestConvertReply:
             _SCHEMA,
         )
 
-        [candidate] = result.candidates
-        assert candidate.source_text == "Alice"
         assert [(item.reason, item.count) for item in result.dropped] == [
             ("off_pattern", 1)
         ]
 
-    def test_invalid_and_unlocated_proposals_are_counted_not_saved(self) -> None:
-        """Reserved, declared and absent proposal names produce drop counts."""
+    def test_unknown_and_unlocated_entities_are_counted(self) -> None:
+        """An undeclared label and an absent name each produce one count."""
         chunk = _chunk("Alice works at Acme.")
 
         result = convert_reply(
             ExtractionReply(
-                proposed_entities=[
+                entities=[
                     ReplyEntity(label="Document", text="Alice"),
-                    ReplyEntity(label="Person", text="Alice"),
-                    ReplyEntity(label="Gadget", text="Missing"),
+                    ReplyEntity(label="Person", text="Missing"),
                 ]
             ),
             chunk,
             _SCHEMA,
         )
 
-        assert result.candidates == []
         counts: Counter[str] = Counter()
         for item in result.dropped:
             counts[item.reason] += item.count
-        assert counts == {"invalid_label": 2, "not_in_text": 1}
+        assert counts == {"unknown_label": 1, "not_in_text": 1}
 
-    def test_missing_proposal_lists_are_empty(self) -> None:
-        """A reply with only known lists converts without proposal fields."""
+    def test_reply_without_optional_lists_converts(self) -> None:
+        """A reply with only the entity and relation lists converts."""
         chunk = _chunk("Alice works at Acme.")
 
         reply = ExtractionReply.model_validate(
@@ -221,5 +200,4 @@ class TestConvertReply:
         result = convert_reply(reply, chunk, _SCHEMA)
 
         assert [entity.label for entity in result.entities] == ["Person"]
-        assert result.candidates == []
         assert result.dropped == []

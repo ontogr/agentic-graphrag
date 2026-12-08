@@ -40,7 +40,7 @@ A dry run is the default. It returns the groups without reports.
 
 ## How it fits the schema
 
-Communities cluster the entities that your schema defines. Extraction writes the relations between those entities only for the relations that your schema declares. Clustering skips the document structure, the links from entities to passages (`MENTIONED_IN`), the `MEMBER_OF` edges, the task event and step edges, and the candidate edges. Each community is joined to its member entities by `MEMBER_OF`. `Community` is a graph-owned label, so a schema cannot use it as an entity type.
+Communities cluster the entities that your schema defines. Extraction writes the relations between those entities only for the relations that your schema declares. Clustering skips the document structure, the links from entities to passages (`MENTIONED_IN`), the `MEMBER_OF` edges, and the task event and step edges. Each community is joined to its member entities by `MEMBER_OF`. `Community` is a graph-owned label, so a schema cannot use it as an entity type.
 
 ## Thematic search
 

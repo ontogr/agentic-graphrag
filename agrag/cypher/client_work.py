@@ -5,10 +5,8 @@ builders here cover chunk extraction, the first kind of client work. Later
 kinds add their own builders in this module.
 """
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
-from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
@@ -96,18 +94,4 @@ def chunk_client_results_query() -> str:
         "c.client_result AS client_result, c.client_model AS client_model, "
         "c.client_prompt AS client_prompt, c.llm_rank_group AS rank_group, "
         "c.llm_rank_score AS rank_score, c.local_result AS local_result"
-    )
-
-
-def delete_chunk_candidates_query() -> str:
-    """Delete pending candidates whose only evidence is in the given chunks."""
-    return (
-        f"MATCH (chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        "WHERE chunk.id IN $chunk_ids "
-        f"MATCH (candidate:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->(chunk) "
-        f"WHERE candidate.state = 'pending' "
-        f"AND candidate.{PENDING_JOB_ID_PROPERTY} IS NULL "
-        "WITH collect(DISTINCT candidate) AS stale "
-        "FOREACH (candidate IN stale | DETACH DELETE candidate) "
-        "RETURN size(stale) AS removed"
     )

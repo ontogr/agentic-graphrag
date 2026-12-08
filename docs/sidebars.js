@@ -48,14 +48,11 @@ const sidebars = {
       'concepts/chunking',
       'guides/configure-chunking',
       'concepts/extraction',
-      'concepts/candidates',
       'guides/extract-and-resolve',
       'guides/choose-an-extraction-mode',
       'guides/extract-with-your-agent',
       'guides/control-llm-cost-during-extraction',
       'guides/update-and-delete-documents',
-      'guides/turn-off-candidates',
-      'guides/review-candidates',
     ]),
     section('Resolve and enrich', [
       'concepts/resolution',
@@ -119,7 +116,6 @@ const sidebars = {
       'reference/owl-import',
       'reference/trace-spans',
       'reference/run-stats',
-      'reference/candidates',
     ]),
     {
       type: 'category',

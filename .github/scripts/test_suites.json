@@ -280,7 +280,7 @@
       "allow_skips": false,
       "id": "neo4j-e2e-ingest",
       "backend": "neo4j",
-      "paths": "tests/integration/e2e/test_corpus_ingestion_e2e.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/e2e/test_resolution_merge_e2e.py tests/integration/e2e/test_candidates_e2e.py tests/integration/e2e/test_sections_e2e.py",
+      "paths": "tests/integration/e2e/test_corpus_ingestion_e2e.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/e2e/test_resolution_merge_e2e.py tests/integration/e2e/test_sections_e2e.py",
       "workers": 4,
       "dist": "loadscope",
       "lane": "primary"
@@ -496,21 +496,10 @@
       "skipped_when_lane": "falkordb"
     },
     {
-      "id": "regression-falkordb-runs",
-      "name": "regression-falkordb-runs",
-      "backend": "falkordb",
-      "paths": "tests/integration/e2e/test_candidates_e2e.py::TestCandidatesE2E::test_replace_pending_candidates_does_not_revive_reviewed_ones",
-      "workers": 2,
-      "dist": "loadscope",
-      "services": "",
-      "timeout": 20,
-      "lane": "regression"
-    },
-    {
       "id": "regression-falkordb-runs-covered",
       "name": "regression-falkordb-runs-covered",
       "backend": "falkordb",
-      "paths": "tests/integration/ingestion/test_document_activation.py::TestDocumentActivation::test_failed_pending_phase_leaves_no_activation tests/integration/ingestion/test_schema_change_update.py::TestSchemaChangeUpdate::test_failed_update_keeps_committed_version tests/integration/ingestion/test_concurrent_adds.py::TestConcurrentAdds::test_loser_does_not_retry_over_a_document_that_changed_while_waiting tests/integration/ingestion/test_document_purge_integration.py::TestDocumentPurge::test_purge_removes_pending_candidates_but_preserves_reviewed_ones tests/integration/graphdb/test_project_settings.py::TestProjectSettingsFile::test_graph_open_uses_project_model_for_vector_placement tests/integration/graphdb/history/test_decisions.py::test_supersede_reject_search_conflicts_and_task_view",
+      "paths": "tests/integration/ingestion/test_document_activation.py::TestDocumentActivation::test_failed_pending_phase_leaves_no_activation tests/integration/ingestion/test_schema_change_update.py::TestSchemaChangeUpdate::test_failed_update_keeps_committed_version tests/integration/ingestion/test_concurrent_adds.py::TestConcurrentAdds::test_loser_does_not_retry_over_a_document_that_changed_while_waiting tests/integration/graphdb/test_project_settings.py::TestProjectSettingsFile::test_graph_open_uses_project_model_for_vector_placement tests/integration/graphdb/history/test_decisions.py::test_supersede_reject_search_conflicts_and_task_view",
       "workers": 2,
       "dist": "loadscope",
       "services": "",

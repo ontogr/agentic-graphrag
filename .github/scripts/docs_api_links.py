@@ -28,7 +28,6 @@ MODULE_ALIASES = {
     "agrag.ingestion.stats.dropped": "agrag.common.data_models.dropped",
 }
 CROSS_PACKAGE_EXPORTS = {
-    "agrag.candidates": "agrag.common.data_models.candidate_review",
     "agrag.ingestion.stats": "agrag.common.data_models.dropped",
 }
 

@@ -8,7 +8,6 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
@@ -36,7 +35,6 @@ MERGE_ALIAS_LABEL = "_MergeAlias"
 PENDING_TAGGED_NODE_LABELS: tuple[str, ...] = (
     NODE_IDENTITY_LABEL,
     MERGE_ALIAS_LABEL,
-    CANDIDATE_LABEL,
 )
 
 
@@ -67,11 +65,9 @@ def validate_identifier(value: str) -> str:
         ``value`` unchanged, once validated.
 
     Raises:
-        ValueError: ``value`` is not a safe identifier or is reserved.
+        ValueError: ``value`` is not a safe identifier.
     """
     validate_identifier_syntax(value)
-    if value == CANDIDATE_LABEL:
-        raise ValueError(f"{value!r} is reserved for the candidate store")
     return value
 
 
@@ -88,7 +84,7 @@ def is_safe_identifier(value: str) -> bool:
     Returns:
         ``True`` if ``value`` is a safe identifier.
     """
-    return _IDENTIFIER.match(value) is not None and value != CANDIDATE_LABEL
+    return _IDENTIFIER.match(value) is not None
 
 
 def own_row_expression(row: str, job: str) -> str:

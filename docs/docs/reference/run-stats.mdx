@@ -55,9 +55,7 @@ Each record in `failures` is a `StageFailure`.
 
 | Field | Meaning |
 | --- | --- |
-| `dropped` | `DroppedCount` entries for items extraction discarded. Each entry has `kind`, `label`, `reason` and `count`. The list is filled whether or not candidates are written. These are run counts, not counts of candidate records currently stored. |
-| `candidates_written` | Candidate records written to the graph by this run. |
-| `candidates_skipped` | Discarded items not written because a reviewer already approved or rejected the same content, or because a relation's ends became one entity. |
+| `dropped` | `DroppedCount` entries for items extraction removed. Each entry has `kind`, `label`, `reason` and `count`. These are run counts of removed items. |
 
 ## Merge statistics
 
@@ -70,37 +68,19 @@ Each record in `failures` is a `StageFailure`.
 | `off_pattern` | relation | The relation label is declared, but the schema allows no pattern for its endpoint types. |
 | `below_relation_cut` | relation | The relation score is below its threshold. |
 | `unresolved_endpoint` | relation | An endpoint does not match a kept entity span. |
-| `entity_band` | entity | The entity score is between the band floor and entity threshold. This reason is absent when the GLiNER candidate pass is disabled or the mode is `llm`. |
+| `entity_band` | entity | The entity score is between the band floor and entity threshold. This reason is absent when the mode is `llm`. |
 | `property` | property | The LLM returned a property key that the entity type does not declare. |
-| `schema_validation` | entity, relation | Schema validation removed an undeclared entity or an invalid relation. These counts do not create candidate proposals. |
+| `schema_validation` | entity, relation | Schema validation removed an undeclared entity or an invalid relation. |
 | `not_in_text` | entity, relation | The reported name is not in the chunk text, so nothing is stored. |
-| `invalid_label` | entity, relation | A proposed type uses a reserved or malformed label, so nothing is stored. |
-| `no_word_characters` | entity, relation | A reported name has no letters or digits, so it cannot be saved as a candidate. |
-| `proposed_type` | entity, relation | The item uses a type that the schema does not declare, or the relation names such an entity. It is saved as a candidate. |
+| `invalid_label` | entity, relation | The reported type uses a reserved or malformed label, so nothing is stored. |
+| `no_word_characters` | entity, relation | A reported name has no letters or digits, so it is not stored. |
+| `proposed_type` | entity, relation | The item uses a type that the schema does not declare, or the relation names such an entity. It is removed and counted. |
 | `unmapped_endpoint` | relation | A relation endpoint has no merged entity. This reason appears in `merge.dropped`. |
 | `merged_self_loop` | relation | Both relation endpoints became one entity. This reason appears in `merge.dropped`. |
 
 Property conflicts are counted in `merge.conflicts_resolved`, not in `merge.dropped`.
 
-Candidate storage failures abort document replacement even under `ErrorPolicy.SKIP`, so previously committed evidence is preserved.
-
-## Candidate kinds by mode
-
-Set the mode with `ExtractionSettings.mode` or `EXTRACTION_MODE`. The table lists the candidate kinds each mode can write.
-
-| Kind | `gliner` | `hybrid` | `llm` |
-| --- | --- | --- | --- |
-| `off_pattern` | Yes | Yes | Yes |
-| `below_relation_cut` | Yes | Yes | No |
-| `unresolved_endpoint` | Yes | Yes | No |
-| `entity_band` | Yes | Yes | No |
-| `property` | No | Yes, for custom schemas with properties | Yes, for custom schemas with properties |
-| `proposed_type` | No | Yes | Yes |
-
-An LLM candidate has no confidence. A property candidate uses the holder entity's confidence, or none when the entity has no score.
-
 ## Related
 
-- [Turn candidates off](../guides/turn-off-candidates.mdx) shows how to stop writing candidates.
-- [Review candidates and grow your schema](../guides/review-candidates.mdx) shows how to approve or reject candidates and turn them into schema additions.
-- [Candidates](../concepts/candidates.mdx) explains the candidate concept and its lifecycle.
+- [Extraction](../concepts/extraction.mdx) explains how extraction produces and validates the counted items.
+- [Configuration](./configuration.mdx) lists the extraction settings.

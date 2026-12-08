@@ -48,16 +48,16 @@ for schema in (by_name, by_apply, by_extends):
 ```
 
 ```text
-default+operations 12 8
-default+operations 12 8
-custom 12 8
+default+operations 17 21
+default+operations 17 21
+custom 17 21
 ```
 
 `apply` returns a new schema and does not change `DEFAULT_SCHEMA`. It raises `ValueError` when the schema already declares one of the preset labels, so apply the preset once. [Use a preset](../guides/use-a-preset.mdx) lists the same limits.
 
 ## Size of the resulting schema
 
-The default schema has nine entity types and eight relation types. With the operations preset, the schema has 12 entity types and 8 relation types.
+The default schema has fourteen entity types and twenty-one relation types. With the operations preset, the schema has 17 entity types and 21 relation types.
 
 ## Relations for the new types
 
@@ -100,16 +100,18 @@ schema = load_schema(
 print(schema.name, len(schema.entities), len(schema.relations))
 for relation in schema.relations:
     if relation.label in ("LOCATED_IN", "SUPPLIES", "HOLDS_OCCUPATION"):
-        print(relation.label, relation.patterns)
+        print(relation.label, len(relation.patterns))
+print(schema.allows("LOCATED_IN", "Facility", "Location"))
 print(schema.allows("HOLDS_OCCUPATION", "Person", "Occupation"))
 print(schema.allows("SUPPLIES", "Organization", "Service"))
 ```
 
 ```text
-custom 12 9
-LOCATED_IN [('Organization', 'Location'), ('Event', 'Location'), ('Project', 'Location'), ('Facility', 'Location')]
-SUPPLIES [('Organization', 'Product'), ('Organization', 'Service')]
-HOLDS_OCCUPATION [('Person', 'Occupation')]
+custom 17 22
+LOCATED_IN 9
+SUPPLIES 9
+HOLDS_OCCUPATION 1
+True
 True
 True
 ```

@@ -33,9 +33,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
+from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
@@ -308,22 +308,20 @@ class RecordingGlinerModel:
 class TestGlinerExtractor:
     """GlinerExtractor builds one model call per chunk and maps its output."""
 
-    async def test_one_call_carries_entity_and_relation_specs(self) -> None:
-        """One call holds every type with its description and a relation floor."""
+    async def test_main_call_carries_entity_and_relation_specs(self) -> None:
+        """The main call holds every type with its description and a relation floor."""
         model = RecordingGlinerModel()
-        settings = ExtractionSettings(
-            entity_threshold=0.5, relation_floor=0.3, candidates_enabled=False
-        )
+        settings = ExtractionSettings(entity_threshold=0.5, relation_floor=0.3)
 
         await GlinerExtractor(model=model, settings=settings).extract(
             _chunk(), _ONE_PAIR_SCHEMA
         )
 
-        (call,) = model.calls
+        call = model.calls[0]
         assert call["threshold"] == 0.5
         assert call["include_confidence"] is True
         assert call["include_spans"] is True
-        (schema,) = model.schemas
+        schema = model.schemas[0]
         assert schema.entity_spec == {
             "Person": "A named individual.",
             "Organization": "A company or institution.",
@@ -340,14 +338,13 @@ class TestGlinerExtractor:
         model = RecordingGlinerModel()
         settings = ExtractionSettings(
             label_thresholds={"Person": 0.8, "WORKS_AT": 0.2},
-            candidates_enabled=False,
         )
 
         await GlinerExtractor(model=model, settings=settings).extract(
             _chunk(), _ONE_PAIR_SCHEMA
         )
 
-        (schema,) = model.schemas
+        schema = model.schemas[0]
         assert schema.entity_spec is not None
         assert schema.entity_spec["Person"] == {
             "description": "A named individual.",
@@ -360,8 +357,8 @@ class TestGlinerExtractor:
             "threshold": 0.2,
         }
 
-    async def test_parent_and_child_labels_are_both_in_the_call(self) -> None:
-        """A type with a parent adds no second call: both labels share one."""
+    async def test_parent_and_child_labels_are_both_in_every_call(self) -> None:
+        """A type with a parent adds no extra entity call: both labels share each."""
         schema = GraphSchema(
             name="parents",
             version="1",
@@ -377,16 +374,15 @@ class TestGlinerExtractor:
         )
         model = RecordingGlinerModel()
 
-        await GlinerExtractor(
-            model=model, settings=ExtractionSettings(candidates_enabled=False)
-        ).extract(_chunk(), schema)
+        await GlinerExtractor(model=model).extract(_chunk(), schema)
 
-        assert len(model.calls) == 1
-        assert model.schemas[0].entity_spec is not None
-        assert set(model.schemas[0].entity_spec) == {"Organization", "Vendor"}
+        assert len(model.calls) == 2
+        for recorded in model.schemas:
+            assert recorded.entity_spec is not None
+            assert set(recorded.entity_spec) == {"Organization", "Vendor"}
 
     async def test_band_call_runs_at_the_floor_with_entities_only(self) -> None:
-        """With candidates on, a second entity-only call runs at band_floor."""
+        """The second entity-only call runs at band_floor."""
         chunk = _chunk("Ada Lovelace met Bob Smith.")
         main = {
             "entities": {
@@ -404,9 +400,7 @@ class TestGlinerExtractor:
             }
         }
         model = RecordingGlinerModel(main, band)
-        settings = ExtractionSettings(
-            entity_threshold=0.5, band_floor=0.3, candidates_enabled=True
-        )
+        settings = ExtractionSettings(entity_threshold=0.5, band_floor=0.3)
 
         result = await GlinerExtractor(model=model, settings=settings).extract(
             chunk, _ONE_PAIR_SCHEMA
@@ -415,8 +409,8 @@ class TestGlinerExtractor:
         assert [call["threshold"] for call in model.calls] == [0.5, 0.3]
         assert model.schemas[1].relation_spec is None
         assert [e.text for e in result.entities] == ["Ada Lovelace"]
-        assert [(c.reason, c.text) for c in result.candidates] == [
-            ("entity_band", "Bob Smith")
+        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
+            ("entity", "entity_band", 1)
         ]
 
     async def test_failing_band_call_keeps_the_main_entities(self) -> None:
@@ -440,27 +434,14 @@ class TestGlinerExtractor:
                 return super().extract(text, schema, **kwargs)
 
         model = BandFailsModel(main)
-        settings = ExtractionSettings(
-            entity_threshold=0.5, band_floor=0.3, candidates_enabled=True
-        )
+        settings = ExtractionSettings(entity_threshold=0.5, band_floor=0.3)
 
         result = await GlinerExtractor(model=model, settings=settings).extract(
             chunk, _ONE_PAIR_SCHEMA
         )
 
         assert [e.text for e in result.entities] == ["Ada Lovelace"]
-        assert result.candidates == []
-
-    async def test_no_band_call_when_candidates_are_off(self) -> None:
-        """Turning candidates off removes the second model call."""
-        model = RecordingGlinerModel()
-
-        result = await GlinerExtractor(
-            model=model, settings=ExtractionSettings(candidates_enabled=False)
-        ).extract(_chunk(), _ONE_PAIR_SCHEMA)
-
-        assert len(model.calls) == 1
-        assert result.candidates == []
+        assert result.dropped == []
 
     async def test_extract_maps_relation_and_confidence(self) -> None:
         """Kept entities and a relation come back with their scores."""
@@ -479,7 +460,7 @@ class TestGlinerExtractor:
         )
 
         result = await GlinerExtractor(
-            model=model, settings=ExtractionSettings(candidates_enabled=False)
+            model=model, settings=ExtractionSettings()
         ).extract(chunk, _ONE_PAIR_SCHEMA)
 
         assert [(e.label, e.text, e.confidence) for e in result.entities] == [
@@ -662,20 +643,19 @@ class TestGlinerSettings:
                 return self
 
             def entities(self, specs: dict[str, object]) -> "Model":
-                captured["specs"] = specs
+                captured.setdefault("specs", specs)
                 return self
 
             def relations(self, *_: object, **__: object) -> "Model":
                 return self
 
             def extract(self, text: str, schema: object, **kwargs: object) -> dict:
-                captured.update(kwargs)
+                captured.setdefault("threshold", kwargs["threshold"])
                 return {"entities": {}, "relation_extraction": {}}
 
         settings = ExtractionSettings(
             entity_threshold=0.62,
             label_thresholds={"Person": 0.8, "Missing": 0.9},
-            candidates_enabled=False,
         )
 
         await GlinerExtractor(settings=settings, model=Model()).extract(
@@ -758,10 +738,10 @@ class TestGlinerContext:
 
         await GlinerExtractor(
             model=ContextModel(),
-            settings=ExtractionSettings(candidates_enabled=False),
+            settings=ExtractionSettings(),
         ).extract(_chunk(), DEFAULT_SCHEMA)
 
-        assert seen == ["from-caller"]
+        assert seen == ["from-caller", "from-caller"]
 
 
 class TestGlinerCancellation:
@@ -813,27 +793,26 @@ class TestGlinerCancellation:
 class TestValidateExtraction:
     """validate_extraction keeps only the entities and relations a schema declares."""
 
-    def test_keeps_candidates_and_needs_properties(self) -> None:
-        """Candidates and the needs_properties flag pass through unchanged."""
-        candidate = CandidateRecord(
+    def test_keeps_dropped_counts_and_needs_properties(self) -> None:
+        """Dropped counts and the needs_properties flag pass through unchanged."""
+        counted = DroppedCount(
             kind="entity",
             label="Person",
-            text="Ada",
-            confidence=0.4,
             reason="entity_band",
+            count=1,
             chunk_id=uuid4(),
         )
         result = ExtractionResult(
             entities=[],
             relations=[],
             extractor_name="custom",
-            candidates=[candidate],
+            dropped=[counted],
             needs_properties=True,
         )
 
         validated = validate_extraction(result, _ONE_PAIR_SCHEMA)
 
-        assert validated.candidates == [candidate]
+        assert validated.dropped == [counted]
         assert validated.needs_properties is True
 
     def test_drops_undeclared_label_and_remaps_relation_indices(self) -> None:
@@ -903,8 +882,8 @@ class TestValidateExtraction:
             caplog.text
         )
 
-    def test_validation_drops_are_carried_separately_from_candidates(self) -> None:
-        """Schema drops have counts without becoming candidate proposals."""
+    def test_validation_drops_are_counted(self) -> None:
+        """Schema drops are counted by kind, label and reason."""
         chunk_id = uuid4()
         result = ExtractionResult(
             entities=[
@@ -938,7 +917,6 @@ class TestValidateExtraction:
 
         assert [entity.label for entity in validated.entities] == ["Person"]
         assert validated.relations == []
-        assert validated.candidates == []
         assert [
             (item.kind, item.label, item.reason, item.count)
             for item in validated.dropped
@@ -1165,8 +1143,8 @@ class TestBAMLExtractor:
 
         assert result.entities[0].properties == {"role": "engineer"}
 
-    async def test_extract_reports_an_undeclared_property_as_a_candidate(self) -> None:
-        """A stripped property key returns as a candidate with its holder text."""
+    async def test_extract_counts_an_undeclared_property(self) -> None:
+        """A stripped property key is counted with its holder's chunk."""
         chunk = _chunk("Ada is an engineer.")
         result = await BAMLExtractor(
             client=_ParsingClient(
@@ -1177,21 +1155,18 @@ class TestBAMLExtractor:
             )
         ).extract(chunk, _PROPERTY_SCHEMA)
 
-        [candidate] = result.candidates
-        assert (candidate.kind, candidate.label, candidate.reason) == (
+        [dropped] = result.dropped
+        assert (dropped.kind, dropped.label, dropped.reason, dropped.count) == (
             "property",
             "shoe_size",
             "property",
+            1,
         )
-        assert (candidate.text, candidate.source_text) == ("9", "Ada")
-        assert candidate.confidence is None
-        assert candidate.chunk_id == chunk.id
+        assert dropped.chunk_id == chunk.id
         assert result.entities[0].properties == {"role": "engineer"}
 
-    async def test_extract_does_not_report_declared_properties_as_candidates(
-        self,
-    ) -> None:
-        """A declared property stays on its entity without a candidate."""
+    async def test_extract_keeps_declared_properties(self) -> None:
+        """A declared property stays on its entity without a count."""
         result = await _extract(
             _reply(
                 entities=[("Person", "Ada")],
@@ -1201,7 +1176,7 @@ class TestBAMLExtractor:
             _PROPERTY_SCHEMA,
         )
 
-        assert result.candidates == []
+        assert result.dropped == []
         assert result.entities[0].properties == {"role": "engineer"}
 
     @staticmethod
@@ -1676,7 +1651,7 @@ class TestExtractionSpans:
         chunk = _chunk()
         extractor = GlinerExtractor(
             model=model,
-            settings=ExtractionSettings(candidates_enabled=False),
+            settings=ExtractionSettings(),
             tracer=provider.get_tracer("test"),
         )
         result = await extractor.extract(chunk, _ONE_PAIR_SCHEMA)
@@ -1818,24 +1793,3 @@ class TestHeadingContext:
 
         assert prompt.count("--- END TEXT ---") == 1
         assert "--- BEGIN SECTION (untrusted context) ---" in prompt
-
-    async def test_baml_reply_with_proposals_saves_a_candidate(self) -> None:
-        """The parser accepts proposal lists and the reply conversion saves them."""
-        reply = json.dumps(
-            {
-                "entities": [{"label": "Person", "text": "Ada"}],
-                "relations": [],
-                "proposed_entities": [{"label": "Product", "text": "Widget"}],
-                "proposed_relations": [],
-            }
-        )
-
-        result = await _extract(reply, "Ada built Widget.", _KNOWS_SCHEMA)
-
-        [candidate] = result.candidates
-        assert (candidate.kind, candidate.label, candidate.reason) == (
-            "entity",
-            "Product",
-            "proposed_type",
-        )
-        assert candidate.confidence is None

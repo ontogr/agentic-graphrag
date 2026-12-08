@@ -14,7 +14,6 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -99,21 +98,21 @@ class TestClearJobTags:
                 "id: randomUUID(), _pending_job_id: $job}) "
                 f"CREATE (:{MERGE_ALIAS_LABEL} {{name: 'alias', probe: $tag, "
                 "id: randomUUID(), _pending_job_id: $job}) "
-                f"CREATE (:{CANDIDATE_LABEL} {{name: 'candidate', probe: $tag, "
-                "id: $candidate_id, _pending_job_id: $job})",
-                {"tag": tag, "job": str(job), "candidate_id": str(uuid4())},
+                f"CREATE (:{NODE_IDENTITY_LABEL} {{name: 'extra', probe: $tag, "
+                "id: $extra_id, _pending_job_id: $job})",
+                {"tag": tag, "job": str(job), "extra_id": str(uuid4())},
             )
             await store.execute_write(
                 "MATCH (identity {name: 'identity', probe: $tag}), "
                 "(committed {name: 'committed', probe: $tag}), "
                 "(alias {name: 'alias', probe: $tag}), "
-                "(candidate {name: 'candidate', probe: $tag}) "
+                "(extra {name: 'extra', probe: $tag}) "
                 "CREATE (identity)-[:PendingProbeA {name: 'a-tagged', probe: $tag, "
                 "active: true, _pending_job_id: $job}]->(committed) "
                 "CREATE (alias)-[:PendingProbeB {name: 'b-tagged', probe: $tag, "
-                "active: true, _pending_job_id: $job}]->(candidate) "
+                "active: true, _pending_job_id: $job}]->(extra) "
                 "CREATE (committed)-[:PendingProbeB {name: 'b-committed', "
-                "probe: $tag, active: true}]->(candidate)",
+                "probe: $tag, active: true}]->(extra)",
                 {"tag": tag, "job": str(job)},
             )
 
@@ -124,8 +123,8 @@ class TestClearJobTags:
 
             assert await _node_tags(store, tag) == {
                 "alias": None,
-                "candidate": None,
                 "committed": None,
+                "extra": None,
                 "identity": None,
                 "other": str(other),
             }
@@ -154,15 +153,12 @@ class TestRollbackJobRows:
                 "id: $identity_id, _pending_job_id: $job}) "
                 f"CREATE (:{MERGE_ALIAS_LABEL} {{name: 'alias', probe: $tag, "
                 "id: randomUUID(), _pending_job_id: $job}) "
-                f"CREATE (:{CANDIDATE_LABEL} {{name: 'candidate', probe: $tag, "
-                "id: $candidate_id, _pending_job_id: $job}) "
                 f"CREATE (:{CUTOVER_JOB_LABEL} {{name: 'job', probe: $tag, id: $job, "
                 "document_key: $key, state: 'rolling_back', lease_token: $token})",
                 {
                     "tag": tag,
                     "job": str(job),
                     "identity_id": str(uuid4()),
-                    "candidate_id": str(uuid4()),
                     "key": f"probe-{tag}",
                     "token": str(token),
                 },

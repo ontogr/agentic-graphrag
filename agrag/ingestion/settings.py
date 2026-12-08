@@ -68,7 +68,6 @@ class ExtractionSettings(BaseSettings):
             limit.
         min_escalation_words: Minimum words for a chunk with no entities to
             use the LLM.
-        candidates_enabled: Whether discarded items are kept as candidates.
         client_work: Internal switch used when MCP opens its graph. It is not
             read from the environment and does not change the public modes.
 
@@ -96,7 +95,6 @@ class ExtractionSettings(BaseSettings):
     escalation_threshold: _Score = 0.75
     escalation_budget: _Score | Literal["all"] = 0.2
     min_escalation_words: int = Field(default=8, ge=0)
-    candidates_enabled: bool = True
     client_work: bool = False
 
     @model_validator(mode="after")
@@ -116,10 +114,10 @@ class ExtractionSettings(BaseSettings):
 
 
 # The prompt id is included in extraction fingerprints; prompt edits must bump it.
-EXTRACTION_PROMPT_ID = "llm-prompt-2"
+EXTRACTION_PROMPT_ID = "llm-prompt-3"
 
 # Identity of the instructions a client model follows in client work mode.
-CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-1"
+CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-2"
 
 
 def effective_mode(

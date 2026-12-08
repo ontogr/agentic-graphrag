@@ -40,7 +40,6 @@ _SETTING_KEYS = frozenset(
         "escalation_threshold",
         "escalation_budget",
         "min_escalation_words",
-        "candidates_enabled",
         "model",
         "threshold",
         "thresholds",

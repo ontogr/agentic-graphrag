@@ -91,7 +91,8 @@ def test_missing_selector_outputs_select_every_lane(
     assert "falkordb-graph-store-shard-0" in ids
     assert "neo4j-evidence-graph-shard-0" in ids
     assert "neo4j-vector-milvus-shard-0" in ids
-    assert "regression-falkordb-runs" in ids
+    # The full FalkorDB lane runs, so it covers the FalkorDB regression copies.
+    assert "regression-falkordb-graph" not in ids
 
 
 def test_ordinary_pull_request_runs_falkordb_evidence_graph_as_primary(
@@ -201,16 +202,20 @@ def test_disabled_falkordb_lane_keeps_falkordb_regression_cases(
     )
 
     assert not any(item.startswith("falkordb-graph-store") for item in ids)
-    assert "regression-falkordb-runs" in ids
+    assert "regression-falkordb-graph" in ids
     assert "neo4j-graphdb-shard-0" in ids
 
 
 def test_smoke_selection_drops_primary_and_relate_suites() -> None:
-    """Smoke selection drops primary and relate suites, keeping regression cases."""
+    """Smoke selection drops primary and relate suites.
+
+    The full FalkorDB lane still runs, so it covers the FalkorDB regression
+    copies.
+    """
     selection = {"lane_primary": "false", "lane_relate": "false"}
     ids = _ids(_matrix("integration", selection))
 
-    assert "regression-falkordb-runs" in ids
+    assert "regression-falkordb-graph" not in ids
     assert not any(item.startswith("neo4j-graphdb") for item in ids)
     assert "relate-graphdb" not in ids
     assert "falkordb-evidence-graph-shard-0" not in ids

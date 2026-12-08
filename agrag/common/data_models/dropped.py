@@ -9,8 +9,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from agrag.common.data_models.candidate import CandidateRecord
-
 
 DroppedKind = Literal["entity", "relation", "property"]
 DroppedReason = Literal[
@@ -23,9 +21,7 @@ DroppedReason = Literal[
     "merged_self_loop",
     "schema_validation",
     "not_in_text",
-    "invalid_label",
-    "proposed_type",
-    "no_word_characters",
+    "unknown_label",
 ]
 _DropKey = tuple[DroppedKind, str, DroppedReason]
 
@@ -54,16 +50,6 @@ def _counts(counter: Counter[_DropKey]) -> list[DroppedCount]:
         DroppedCount(kind=kind, label=label, reason=reason, count=count)
         for (kind, label, reason), count in sorted(counter.items())
     ]
-
-
-def count_candidates(candidates: Iterable[CandidateRecord]) -> list[DroppedCount]:
-    """Count extractor candidates by kind, label and reason."""
-    counter: Counter[_DropKey] = Counter()
-    for candidate in candidates:
-        counter[(candidate.kind, candidate.label, candidate.reason)] += (
-            candidate.sighting_count
-        )
-    return _counts(counter)
 
 
 def sum_dropped(groups: Iterable[Sequence[DroppedCount]]) -> list[DroppedCount]:

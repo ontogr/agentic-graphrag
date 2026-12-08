@@ -13,7 +13,6 @@ Counts of items discarded during extraction or merge.
 
 **Functions:**
 
-- [**count_candidates**](count_candidates.md) – Count extractor candidates by kind, label and reason.
 - [**sum_dropped**](sum_dropped.md) – Sum dropped counts from several groups.
 
 **Attributes:**

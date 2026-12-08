@@ -20,7 +20,6 @@ from uuid import UUID
 
 from opentelemetry.trace import SpanKind, Tracer
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.cutover_job import (
     CUTOVER_JOB_LABEL,
 )
@@ -772,17 +771,6 @@ class FalkorDBGraphStore(CypherGraphStore):
             ],
         )
 
-    async def _ensure_candidate_schema(self) -> None:
-        """Create the candidate constraints and indexes, once."""
-        await self._ensure_once(
-            "candidate",
-            [
-                _SchemaObject(CANDIDATE_LABEL, ("id",), unique=True),
-                _SchemaObject(CANDIDATE_LABEL, ("key",)),
-                _SchemaObject(CANDIDATE_LABEL, ("state",)),
-            ],
-        )
-
     async def _ensure_base_schema(self) -> None:
         """Create the fixed constraints and indexes every write path relies on."""
         await self._ensure_identity_constraint()
@@ -805,7 +793,6 @@ class FalkorDBGraphStore(CypherGraphStore):
                 for label in PENDING_TAGGED_NODE_LABELS
             ],
         )
-        await self._ensure_candidate_schema()
 
     async def setup_constraints(self) -> None:
         """Create ``id`` and ``merge_key`` uniqueness constraints per label.

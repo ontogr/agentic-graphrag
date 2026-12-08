@@ -19,7 +19,6 @@ statement cannot be interrupted, so cancellation waits for it to finish.
 
 **Functions:**
 
-- [**blocked_candidate_keys**](#agrag-graphdb-relate-RelateGraphStore-blocked_candidate_keys) – Return keys with a committed candidate that is not pending.
 - [**close**](#agrag-graphdb-relate-RelateGraphStore-close) – Close the connection and release the graph directory.
 - [**connect**](#agrag-graphdb-relate-RelateGraphStore-connect) – Open the local database with full durability.
 - [**ensure_fulltext_index**](#agrag-graphdb-relate-RelateGraphStore-ensure_fulltext_index) – Create an index over the given text properties.
@@ -38,7 +37,6 @@ statement cannot be interrupted, so cancellation waits for it to finish.
 - [**setup_constraints**](#agrag-graphdb-relate-RelateGraphStore-setup_constraints) – Create identity constraints and indexes for known graph types.
 - [**setup_indexes**](#agrag-graphdb-relate-RelateGraphStore-setup_indexes) – Use the indexes already created by schema setup.
 - [**shortest_path_distance_query**](#agrag-graphdb-relate-RelateGraphStore-shortest_path_distance_query) – Build the Cypher that measures the shortest committed path.
-- [**upsert_candidates**](#agrag-graphdb-relate-RelateGraphStore-upsert_candidates) – Write candidates without changing nodes that already exist.
 - [**upsert_nodes**](#agrag-graphdb-relate-RelateGraphStore-upsert_nodes) – Write or merge nodes, honoring each record's full label set.
 - [**upsert_relations**](#agrag-graphdb-relate-RelateGraphStore-upsert_relations) – Write or merge relationships between existing nodes.
 - [**vector_search**](#agrag-graphdb-relate-RelateGraphStore-vector_search) – Search nodes by dense vector using the native vector index.
@@ -50,14 +48,6 @@ statement cannot be interrupted, so cancellation waits for it to finish.
 - [**fulltext_uses_plain_terms**](#agrag-graphdb-relate-RelateGraphStore-fulltext_uses_plain_terms) –
 - [**graph_dir**](#agrag-graphdb-relate-RelateGraphStore-graph_dir) (<code>Path</code>) – The project graph folder this store uses, resolved from its settings.
 - [**rolls_back_failed_transactions**](#agrag-graphdb-relate-RelateGraphStore-rolls_back_failed_transactions) –
-
-## `blocked_candidate_keys` \{#agrag-graphdb-relate-RelateGraphStore-blocked_candidate_keys}
-
-```python
-blocked_candidate_keys(keys:Sequence[str]) -> set[str]
-```
-
-Return keys with a committed candidate that is not pending.
 
 ## `close` \{#agrag-graphdb-relate-RelateGraphStore-close}
 
@@ -265,14 +255,6 @@ Build the Cypher that measures the shortest committed path.
 
 - <code>str</code> – A parameterized query expecting `$seed_ids` and `$target_ids`
 - <code>str</code> – that returns a `dist` for each pair joined by a path.
-
-## `upsert_candidates` \{#agrag-graphdb-relate-RelateGraphStore-upsert_candidates}
-
-```python
-upsert_candidates(candidates:Sequence[CandidateRecord], *, batch_size:int = 256, pending_job_id:UUID | None = None) -> UpsertResult
-```
-
-Write candidates without changing nodes that already exist.
 
 ## `upsert_nodes` \{#agrag-graphdb-relate-RelateGraphStore-upsert_nodes}
 

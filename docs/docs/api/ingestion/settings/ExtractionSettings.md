@@ -42,7 +42,6 @@ chunks go to the LLM extractor in `hybrid` mode.
   limit.
 - [**min_escalation_words**](#agrag-ingestion-settings-ExtractionSettings-min_escalation_words) (<code>int</code>) – Minimum words for a chunk with no entities to
   use the LLM.
-- [**candidates_enabled**](#agrag-ingestion-settings-ExtractionSettings-candidates_enabled) (<code>bool</code>) – Whether discarded items are kept as candidates.
 - [**client_work**](#agrag-ingestion-settings-ExtractionSettings-client_work) (<code>bool</code>) – Internal switch used when MCP opens its graph. It is not
   read from the environment and does not change the public modes.
 
@@ -53,12 +52,6 @@ such as `EXTRACTION_LABEL_THRESHOLDS='{"Person": 0.7}'`.
 
 ```python
 band_floor: _Score = 0.3
-```
-
-## `candidates_enabled` \{#agrag-ingestion-settings-ExtractionSettings-candidates_enabled}
-
-```python
-candidates_enabled: bool = True
 ```
 
 ## `client_work` \{#agrag-ingestion-settings-ExtractionSettings-client_work}

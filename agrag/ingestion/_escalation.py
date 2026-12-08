@@ -248,13 +248,13 @@ def accept_escalated(primary: ExtractionResult, escalated: ExtractionResult) -> 
     return bool(escalated.entities) or not primary.entities
 
 
-def keep_proposals(
+def keep_primary(
     primary: ExtractionResult, escalated: ExtractionResult
 ) -> ExtractionResult:
-    """Return ``primary`` with the candidates and drops from both results.
+    """Return ``primary`` with the dropped counts from both results.
 
-    An LLM reply can hold valid proposals even when its known entities are not
-    better than the first extractor's. Those proposals must survive a rejected
+    An LLM reply can hold counted drops even when its known entities are not
+    better than the first extractor's. Those counts must survive a rejected
     escalation.
 
     Args:
@@ -262,13 +262,10 @@ def keep_proposals(
         escalated: The LLM extractor's result for the same chunk.
 
     Returns:
-        The first result with both results' candidates and drops appended.
+        The first result with both results' drops appended.
     """
     return primary.model_copy(
-        update={
-            "candidates": [*primary.candidates, *escalated.candidates],
-            "dropped": [*primary.dropped, *escalated.dropped],
-        }
+        update={"dropped": [*primary.dropped, *escalated.dropped]}
     )
 
 
@@ -290,7 +287,7 @@ def combine_results(
     relation merges into that LLM relation. The merged relation keeps its place,
     takes the higher of the two confidences, and lists the extractor names of
     both results. Other first-result relations are added. An empty LLM answer
-    keeps the first result's entities and relations and both results' proposals.
+    keeps the first result's entities and relations and both results' drops.
 
     Args:
         primary: The first extractor's result for the chunk.
@@ -298,10 +295,10 @@ def combine_results(
 
     Returns:
         The combined result. It keeps the LLM's extractor name and holds the
-        candidates of both results.
+        dropped counts of both results.
     """
     if not escalated.entities:
-        return keep_proposals(primary, escalated)
+        return keep_primary(primary, escalated)
     unmatched: dict[str, list[int]] = {}
     for index, entity in enumerate(primary.entities):
         unmatched.setdefault(endpoint_key(entity.text), []).append(index)
@@ -358,7 +355,6 @@ def combine_results(
         update={
             "entities": entities,
             "relations": relations,
-            "candidates": [*primary.candidates, *escalated.candidates],
             "dropped": [*primary.dropped, *escalated.dropped],
         }
     )

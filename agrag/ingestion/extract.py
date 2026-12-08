@@ -18,11 +18,6 @@ from opentelemetry.trace import Tracer
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from agrag.common.data_models.candidate import (
-    CandidateReason,
-    CandidateRecord,
-    normalize_candidate_text,
-)
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
@@ -36,12 +31,9 @@ from agrag.common.data_models.extraction_reply import (
     ReplyRelation,
 )
 from agrag.common.data_models.graph_schema import (
-    RESERVED_ENTITY_LABELS,
-    RESERVED_RELATION_TYPES,
     GraphSchema,
     PropertySpec,
 )
-from agrag.cypher.entities import is_safe_identifier
 from agrag.ingestion._gliner_decode import decode_gliner
 from agrag.ingestion._mentions import endpoint_key, locate_mentions, mention_key
 from agrag.ingestion.settings import ExtractionSettings
@@ -64,25 +56,6 @@ class _CandidateSpec(TypedDict):
 
     label: str
     text: str
-
-
-def _is_proposable_label(
-    label: str, kind: Literal["entity", "relation"], schema: GraphSchema
-) -> bool:
-    """Return whether a new type label can be saved as a candidate.
-
-    The label must be a safe Cypher identifier that the graph does not write
-    itself and the schema does not already declare.
-    """
-    if not is_safe_identifier(label):
-        return False
-    if kind == "entity":
-        return label not in RESERVED_ENTITY_LABELS and label not in {
-            entity.label for entity in schema.entities
-        }
-    return label not in RESERVED_RELATION_TYPES and label not in {
-        relation.label for relation in schema.relations
-    }
 
 
 def _candidate_specs(
@@ -224,9 +197,9 @@ def validate_extraction(
     survives only when its label is a declared EntityType, and keeps only the
     property keys that EntityType declares. A relation survives only when both
     of its entities survive and ``schema.allows`` accepts its label and
-    resolved (source label, target label) pair. Property keys the schema does
-    not declare are returned as property candidates. Relation indices are
-    remapped to the surviving entities. A drop is logged with a count.
+    resolved (source label, target label) pair. Undeclared property keys are
+    removed and counted. Relation indices are remapped to the surviving
+    entities. A drop is logged with a count.
 
     Args:
         result: The extractor's result, before schema validation.
@@ -234,15 +207,15 @@ def validate_extraction(
 
     Returns:
         A copy of ``result`` holding only schema-declared entities and
-        relations, with relation indices remapped and each entity's properties
-        limited to its declared keys. Undeclared properties are candidates.
-        Existing candidates and ``needs_properties`` are preserved.
+        relations, with relation indices remapped, each entity's properties
+        limited to its declared keys, and a count for every removed item.
+        ``needs_properties`` is preserved.
     """
     entity_types_by_label = {
         entity_type.label: entity_type for entity_type in schema.entities
     }
     valid_entities: list[ExtractedEntity] = []
-    candidates = list(result.candidates)
+    dropped: list[DroppedCount] = list(result.dropped)
     index_remap: dict[int, int] = {}
     dropped_properties = 0
     for old_index, entity in enumerate(result.entities):
@@ -258,22 +231,23 @@ def validate_extraction(
                 if key in entity_type.properties
             }
             if declared != entity.properties:
-                dropped_properties += len(entity.properties) - len(declared)
-                valid_entity = entity.model_copy(update={"properties": declared})
-                score = entity.confidence
-                candidates.extend(
-                    CandidateRecord(
+                undeclared = [
+                    key
+                    for key in entity.properties
+                    if key not in entity_type.properties
+                ]
+                dropped_properties += len(undeclared)
+                dropped.extend(
+                    DroppedCount(
                         kind="property",
                         label=key,
-                        text=str(value),
-                        source_text=entity.text,
-                        confidence=score,
                         reason="property",
+                        count=1,
                         chunk_id=entity.chunk_id,
                     )
-                    for key, value in entity.properties.items()
-                    if key not in entity_type.properties
+                    for key in undeclared
                 )
+                valid_entity = entity.model_copy(update={"properties": declared})
         valid_entities.append(valid_entity)
 
     valid_relations: list[ExtractedRelation] = []
@@ -299,39 +273,36 @@ def validate_extraction(
 
     dropped_entities = len(result.entities) - len(valid_entities)
     dropped_relations = len(result.relations) - len(valid_relations)
-    dropped = [
-        *result.dropped,
-        *(
-            DroppedCount(
-                kind="entity",
-                label=entity.label,
-                reason="schema_validation",
-                count=1,
-                chunk_id=entity.chunk_id,
+    dropped.extend(
+        DroppedCount(
+            kind="entity",
+            label=entity.label,
+            reason="schema_validation",
+            count=1,
+            chunk_id=entity.chunk_id,
+        )
+        for entity in result.entities
+        if entity.label not in entity_types_by_label
+    )
+    dropped.extend(
+        DroppedCount(
+            kind="relation",
+            label=relation.label,
+            reason="schema_validation",
+            count=1,
+            chunk_id=relation.chunk_id,
+        )
+        for relation in result.relations
+        if (
+            relation.source_index not in index_remap
+            or relation.target_index not in index_remap
+            or not schema.allows(
+                relation.label,
+                valid_entities[index_remap[relation.source_index]].label,
+                valid_entities[index_remap[relation.target_index]].label,
             )
-            for entity in result.entities
-            if entity.label not in entity_types_by_label
-        ),
-        *(
-            DroppedCount(
-                kind="relation",
-                label=relation.label,
-                reason="schema_validation",
-                count=1,
-                chunk_id=relation.chunk_id,
-            )
-            for relation in result.relations
-            if (
-                relation.source_index not in index_remap
-                or relation.target_index not in index_remap
-                or not schema.allows(
-                    relation.label,
-                    valid_entities[index_remap[relation.source_index]].label,
-                    valid_entities[index_remap[relation.target_index]].label,
-                )
-            )
-        ),
-    ]
+        )
+    )
     if dropped_entities or dropped_relations or dropped_properties:
         logger.warning(
             "Dropped %d entities, %d relations and %d properties from %s "
@@ -345,7 +316,6 @@ def validate_extraction(
         update={
             "entities": valid_entities,
             "relations": valid_relations,
-            "candidates": candidates,
             "dropped": dropped,
         }
     )
@@ -355,7 +325,7 @@ def _infer(
     model: object,
     text: str,
     main_schema: object,
-    band_schema: object | None,
+    band_schema: object,
     settings: ExtractionSettings,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Run the gliner2 calls for one chunk on the calling thread.
@@ -363,7 +333,7 @@ def _infer(
     The main call reads entities at ``entity_threshold``. The schema carries a
     threshold for every relation, so the same call returns relations from
     ``relation_floor``. The band call reads entities at ``band_floor``, which
-    lets the caller see the spans between the two thresholds. The two calls
+    lets the caller count the spans between the two thresholds. The two calls
     stay apart because gliner2 resolves overlap after it applies the
     threshold: a lower threshold can drop a span that the higher one keeps.
 
@@ -371,13 +341,12 @@ def _infer(
         model: The GLiNER2.5 model.
         text: The chunk text.
         main_schema: The schema with entities and relations.
-        band_schema: The entity-only schema for the band call, or None to skip
-            that call.
+        band_schema: The entity-only schema for the band call.
         settings: Supplies both thresholds.
 
     Returns:
         The raw result of the main call, and of the band call. The band result
-        is None when no band call ran or when the band call raised.
+        is None when the band call raised.
     """
     raw = model.extract(  # ty: ignore[missing-attribute]
         text,
@@ -386,8 +355,6 @@ def _infer(
         include_confidence=True,
         include_spans=True,
     )
-    if band_schema is None:
-        return raw, None
     try:
         band_raw = model.extract(  # ty: ignore[missing-attribute]
             text,
@@ -398,7 +365,7 @@ def _infer(
         )
     except Exception:
         logger.warning(
-            "Band inference failed; keeping the main result without band candidates.",
+            "Band inference failed; keeping the main result without band counts.",
             exc_info=True,
         )
         return raw, None
@@ -474,8 +441,6 @@ def _last_reply(collector: object | None) -> str | None:
 def _reply_from_baml(raw: object, schema: GraphSchema) -> ExtractionReply:
     """Copy a parsed BAML reply into the shared reply model.
 
-    Proposal fields are optional so a reply generated before they existed, or
-    a client double that leaves them out, still converts to empty lists.
     Relations are copied only when the schema declares relation types.
     """
     return ExtractionReply(
@@ -496,18 +461,6 @@ def _reply_from_baml(raw: object, schema: GraphSchema) -> ExtractionReply:
             for relation in (getattr(raw, "relations", []) or [])
             if schema.relations
         ],
-        proposed_entities=[
-            ReplyEntity(label=entity.label, text=entity.text)
-            for entity in (getattr(raw, "proposed_entities", []) or [])
-        ],
-        proposed_relations=[
-            ReplyRelation(
-                label=relation.label,
-                source_text=relation.source_text,
-                target_text=relation.target_text,
-            )
-            for relation in (getattr(raw, "proposed_relations", []) or [])
-        ],
     )
 
 
@@ -516,15 +469,14 @@ def convert_reply(  # noqa: PLR0912, PLR0915
 ) -> ExtractionResult:
     """Turn one typed reply into an extraction result for a single chunk.
 
-    Known entities keep the spans ``locate_mentions`` finds in ``chunk.text``.
-    A proposed type is saved as a candidate only when its label is valid and
-    its text is in the chunk. Candidates store names as the chunk spells them,
-    and a name without letters or digits is dropped. A declared relation whose
-    endpoint pair the
-    schema rejects becomes an ``off_pattern`` candidate. A relation touching a
-    proposed entity becomes a ``proposed_type`` candidate and converts after
-    that type is approved. Every item not kept produces one counted drop. LLM
-    candidates carry no confidence.
+    An entity keeps the span ``locate_mentions`` finds in ``chunk.text``. An
+    entity whose label the schema does not declare is counted as
+    ``unknown_label``, and one whose text is not in the chunk as
+    ``not_in_text``. A relation is kept when both endpoints name kept entities
+    and the schema allows the pair. A relation with an undeclared label is
+    counted as ``unknown_label``, one whose endpoint text is missing as
+    ``not_in_text`` or ``unresolved_endpoint``, and a disallowed pair as
+    ``off_pattern``. Every item not kept produces one counted drop.
 
     Args:
         reply: The model reply, already parsed into the shared reply model.
@@ -532,7 +484,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         schema: The types extraction validates against.
 
     Returns:
-        The entities, relations, candidates and drop counts for this chunk.
+        The entities, relations and drop counts for this chunk.
 
     Raises:
         ValueError: ``chunk.id`` is ``None``.
@@ -541,19 +493,22 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         raise ValueError("Chunk must have an id for extraction.")
     chunk_id = chunk.id
     dropped: Counter[tuple[DroppedKind, str, DroppedReason]] = Counter()
-    candidates: list[CandidateRecord] = []
+    declared_entity_labels = {entity.label for entity in schema.entities}
 
     spans = locate_mentions(
         [(entity.label, entity.text) for entity in reply.entities], chunk.text
     )
-    located: list[tuple[ReplyEntity, int, int]] = [
-        (entity, span[0], span[1])
-        for entity, span in zip(reply.entities, spans, strict=True)
-        if span is not None
-    ]
+    located: list[tuple[ReplyEntity, int, int]] = []
+    present: set[str] = set()
     for entity, span in zip(reply.entities, spans, strict=True):
-        if span is None:
+        if span is not None:
+            present.add(endpoint_key(entity.text))
+        if entity.label not in declared_entity_labels:
+            dropped[("entity", entity.label, "unknown_label")] += 1
+        elif span is None:
             dropped[("entity", entity.label, "not_in_text")] += 1
+        else:
+            located.append((entity, span[0], span[1]))
     entities = [
         ExtractedEntity(
             chunk_id=chunk_id,
@@ -570,96 +525,48 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     for index, (entity, _, _) in enumerate(located):
         text_index.setdefault(endpoint_key(entity.text), []).append(index)
 
-    seen_proposals: set[tuple[str, str]] = set()
-    proposed_mentions: dict[str, list[tuple[ReplyEntity, str]]] = {}
-    for proposal in reply.proposed_entities:
-        key = endpoint_key(proposal.text)
-        identity = (proposal.label, mention_key(proposal.text))
-        if identity in seen_proposals:
-            continue
-        seen_proposals.add(identity)
-        if not _is_proposable_label(proposal.label, "entity", schema):
-            dropped[("entity", proposal.label, "invalid_label")] += 1
-            continue
-        span = locate_mentions([(proposal.label, proposal.text)], chunk.text)[0]
-        if span is None:
-            dropped[("entity", proposal.label, "not_in_text")] += 1
-            continue
-        proposed_text = chunk.text[span[0] : span[1]]
-        matches = proposed_mentions.setdefault(key, [])
-        already_listed = any(entity.label == proposal.label for entity, _ in matches)
-        matches.append((proposal, proposed_text))
-        if already_listed:
-            continue
-        if not normalize_candidate_text(proposed_text):
-            dropped[("entity", proposal.label, "no_word_characters")] += 1
-            continue
-        candidates.append(
-            CandidateRecord(
-                kind="entity",
-                label=proposal.label,
-                text=proposed_text,
-                reason="proposed_type",
-                chunk_id=chunk_id,
-            )
-        )
+    def resolve_endpoint(name: str) -> tuple[str | None, str | None, bool]:
+        """Return an endpoint's label, chunk text and whether it is in the chunk.
 
-    def resolve_endpoint(name: str) -> tuple[str | None, bool, str | None]:
-        """Return an endpoint's label, whether it is kept and its chunk text.
-
-        The text is None when the name was not located in the chunk. Candidates
-        store the chunk's spelling, so they match the entity's stored name.
+        The text is None when no kept entity has the name. The flag says
+        whether the name was located in the chunk at all.
         """
         key = endpoint_key(name)
-        kept = text_index.get(key, [])
+        indexes = text_index.get(key, [])
+        if not indexes:
+            return None, None, key in present
         spelling = mention_key(name)
-        exact_kept = next(
+        exact = next(
             (
                 index
-                for index in kept
+                for index in indexes
                 if mention_key(located[index][0].text) == spelling
             ),
             None,
         )
-        proposals = proposed_mentions.get(key, [])
-        exact_proposals = [
-            (proposal, text)
-            for proposal, text in proposals
-            if mention_key(proposal.text) == spelling
-        ]
-        if exact_kept is not None or (kept and not exact_proposals):
-            index = exact_kept if exact_kept is not None else kept[0]
-            return located[index][0].label, True, entities[index].text
-        options = exact_proposals or proposals
-        if not options:
-            return None, False, None
-        labels = {proposal.label for proposal, _ in options}
-        label = next(iter(labels)) if len(labels) == 1 else None
-        return label, False, options[0][1]
+        index = exact if exact is not None else indexes[0]
+        return located[index][0].label, entities[index].text, True
 
     relations: list[ExtractedRelation] = []
     seen_relations: set[tuple[str, str, str]] = set()
     seen_edges: set[tuple[str, int, int]] = set()
     seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
     declared = {relation.label for relation in schema.relations}
-    reply_relations = [
-        *reply.relations,
-        *reply.proposed_relations,
-    ]
-    for relation in reply_relations:
+    for relation in reply.relations:
         identity = (relation.label, relation.source_text, relation.target_text)
         if identity in seen_relations:
             continue
         seen_relations.add(identity)
-        is_proposed = relation.label not in declared
-        if is_proposed and not _is_proposable_label(relation.label, "relation", schema):
-            dropped[("relation", relation.label, "invalid_label")] += 1
+        if relation.label not in declared:
+            dropped[("relation", relation.label, "unknown_label")] += 1
             continue
-        source_endpoint = resolve_endpoint(relation.source_text)
-        target_endpoint = resolve_endpoint(relation.target_text)
-        source_label, source_kept, source_text = source_endpoint
-        target_label, target_kept, target_text = target_endpoint
-        if not is_proposed and source_kept and target_kept:
+        source_label, source_text, source_present = resolve_endpoint(
+            relation.source_text
+        )
+        target_label, target_text, target_present = resolve_endpoint(
+            relation.target_text
+        )
+        if source_text is not None and target_text is not None:
             chosen = _first_pair_matching(
                 relation,
                 text_index,
@@ -684,30 +591,23 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                 )
                 continue
         source_key = endpoint_key(relation.source_text)
-        target_key = endpoint_key(relation.target_text)
         if (
-            source_endpoint == target_endpoint
-            and source_key == target_key
+            source_text is not None
+            and source_text == target_text
             and len(text_index.get(source_key, [])) == 1
         ):
             continue
         if source_text is None or target_text is None:
-            dropped[("relation", relation.label, "not_in_text")] += 1
+            reason: DroppedReason = (
+                "unresolved_endpoint"
+                if source_present and target_present
+                else "not_in_text"
+            )
+            dropped[("relation", relation.label, reason)] += 1
             continue
-        if not (
-            normalize_candidate_text(source_text)
-            and normalize_candidate_text(target_text)
-        ):
-            dropped[("relation", relation.label, "no_word_characters")] += 1
-            continue
-        reason: CandidateReason = "off_pattern"
-        drop_reason: DroppedReason | None = "off_pattern"
         if source_label is None or target_label is None:
-            reason, drop_reason = "unresolved_endpoint", "unresolved_endpoint"
-        elif is_proposed:
-            reason, drop_reason = "proposed_type", None
-        elif not source_kept or not target_kept:
-            reason, drop_reason = "proposed_type", "proposed_type"
+            dropped[("relation", relation.label, "unresolved_endpoint")] += 1
+            continue
         rejection = (
             relation.label,
             source_label,
@@ -718,25 +618,11 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         if rejection in seen_rejections:
             continue
         seen_rejections.add(rejection)
-        candidates.append(
-            CandidateRecord(
-                kind="relation",
-                label=relation.label,
-                source_text=source_text,
-                target_text=target_text,
-                source_label=source_label,
-                target_label=target_label,
-                reason=reason,
-                chunk_id=chunk_id,
-            )
-        )
-        if drop_reason is not None:
-            dropped[("relation", relation.label, drop_reason)] += 1
+        dropped[("relation", relation.label, "off_pattern")] += 1
 
     return ExtractionResult(
         entities=entities,
         relations=relations,
-        candidates=candidates,
         dropped=[
             DroppedCount(
                 kind=kind, label=label, reason=reason, count=count, chunk_id=chunk_id
@@ -905,11 +791,11 @@ class GlinerExtractor(Extractor):
     label with the higher score is kept. Every kept entity and relation carries
     its confidence.
 
-    The extractor reports what it dropped as candidates in the result: relations
+    The extractor reports what it dropped as counts in the result: relations
     below the threshold, that match no pattern, or whose endpoint is not a kept
-    entity. With ``settings.candidates_enabled`` it also makes a second model
-    call at ``settings.band_floor`` and reports entity spans that score between
-    that floor and the entity threshold and do not overlap a kept entity.
+    entity. It also makes a second model call at ``settings.band_floor`` and
+    counts entity spans that score between that floor and the entity threshold
+    and do not overlap a kept entity.
 
     The model reports spans and types only, so extracted entities carry no
     property values. The result sets ``needs_properties`` when a kept entity has
@@ -971,11 +857,7 @@ class GlinerExtractor(Extractor):
             model = await self._load_model()
             settings = self.settings
             main_schema = self._build_schema(model, schema, band=False)
-            band_schema = (
-                self._build_schema(model, schema, band=True)
-                if settings.candidates_enabled
-                else None
-            )
+            band_schema = self._build_schema(model, schema, band=True)
             # Unlike asyncio.to_thread, run_in_executor does not copy the context,
             # so copy it here to keep the active trace span in the inference thread.
             raw, band_raw = await asyncio.get_running_loop().run_in_executor(
@@ -993,7 +875,7 @@ class GlinerExtractor(Extractor):
             result = decode_gliner(raw, band_raw, chunk, schema, settings)
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))
-            span.set_attribute("agrag.candidates_extracted", len(result.candidates))
+            span.set_attribute("agrag.dropped_extracted", len(result.dropped))
             return result
 
     async def _load_model(self) -> object:
@@ -1243,12 +1125,7 @@ class BAMLExtractor(LLMExtractor):
             typed_reply = _reply_from_baml(raw, schema)
             # The parsed object decides, not the located entities: a reply whose
             # names the chunk does not hold is still an answer.
-            nothing_parsed = not (
-                typed_reply.entities
-                or typed_reply.relations
-                or typed_reply.proposed_entities
-                or typed_reply.proposed_relations
-            )
+            nothing_parsed = not (typed_reply.entities or typed_reply.relations)
             if (
                 nothing_parsed
                 and reply_text is not None
@@ -1261,7 +1138,7 @@ class BAMLExtractor(LLMExtractor):
             )
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))
-            span.set_attribute("agrag.candidates_extracted", len(result.candidates))
+            span.set_attribute("agrag.dropped_extracted", len(result.dropped))
             return result
 
     def _default_client(self) -> object:

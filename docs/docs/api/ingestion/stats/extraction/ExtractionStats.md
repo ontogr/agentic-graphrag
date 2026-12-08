@@ -14,26 +14,10 @@ Extraction-stage results.
 - [**chunks_processed**](#agrag-ingestion-stats-extraction-ExtractionStats-chunks_processed) (<code>int</code>) – Chunks the stage processed.
 - [**entities_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-entities_extracted) (<code>int</code>) – Entities the extractor returned.
 - [**relations_extracted**](#agrag-ingestion-stats-extraction-ExtractionStats-relations_extracted) (<code>int</code>) – Relations the extractor returned.
-- [**dropped**](#agrag-ingestion-stats-extraction-ExtractionStats-dropped) (<code>list\[[DroppedCount](../../../common/data_models/dropped/DroppedCount.md)\]</code>) – Extractor discards counted by kind, label and reason. Always
-  filled, whether candidates are on or off.
-- [**candidates_written**](#agrag-ingestion-stats-extraction-ExtractionStats-candidates_written) (<code>int</code>) – Candidates this run wrote to the graph.
-- [**candidates_skipped**](#agrag-ingestion-stats-extraction-ExtractionStats-candidates_skipped) (<code>int</code>) – Discarded items not written because a reviewer
-  settled the key or both relation ends merged into one entity.
+- [**dropped**](#agrag-ingestion-stats-extraction-ExtractionStats-dropped) (<code>list\[[DroppedCount](../../../common/data_models/dropped/DroppedCount.md)\]</code>) – Extractor discards counted by kind, label and reason.
 - [**failures**](#agrag-ingestion-stats-extraction-ExtractionStats-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Per-item failures, capped per call.
 - [**failures_total**](#agrag-ingestion-stats-extraction-ExtractionStats-failures_total) (<code>int</code>) – Failures recorded before capping.
 - [**failures_truncated**](#agrag-ingestion-stats-extraction-ExtractionStats-failures_truncated) (<code>bool</code>) – Whether `failures` was cut to the cap.
-
-## `candidates_skipped` \{#agrag-ingestion-stats-extraction-ExtractionStats-candidates_skipped}
-
-```python
-candidates_skipped: int = 0
-```
-
-## `candidates_written` \{#agrag-ingestion-stats-extraction-ExtractionStats-candidates_written}
-
-```python
-candidates_written: int = 0
-```
 
 ## `chunks_processed` \{#agrag-ingestion-stats-extraction-ExtractionStats-chunks_processed}
 

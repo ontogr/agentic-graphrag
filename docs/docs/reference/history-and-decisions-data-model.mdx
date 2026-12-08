@@ -315,9 +315,6 @@ Each value is the string that is stored and returned.
 | `VerificationResult.status` | `PASS` | Every sub-question has supporting evidence, and nothing contradicts it. |
 | `VerificationResult.status` | `INSUFFICIENT` | One or more sub-questions lack supporting evidence. |
 | `VerificationResult.status` | `CONTRADICTORY` | Cited evidence conflicts, so further research cannot settle it. |
-| `CandidateState` (`Literal`) | `pending` | A candidate waits for review. |
-| `CandidateState` (`Literal`) | `approved` | A reviewer approved the candidate. |
-| `CandidateState` (`Literal`) | `rejected` | A reviewer rejected the candidate. |
 
 ### Agent result status
 
@@ -447,12 +444,11 @@ A class is public when its module name does not start with an underscore. `Cutov
 | `SchemaFormatError` | `ValueError` | An input cannot be imported as a supported schema format, for example an invalid OWL or Turtle document. |
 | `SchemaFormatMissingExtraError` | `SchemaFormatError` | The optional package for a schema format is not installed. Attributes: `component`, `extra`. |
 
-### Evidence, candidates, and agents
+### Evidence and agents
 
 | Class | Base | Raised when |
 | --- | --- | --- |
 | `MalformedEvidenceIdError` | `ValueError` | An evidence id is not in the canonical form, or it names an empty or reversed range. History and decision writes convert it to `support_malformed`. |
-| `PatchNotAppliedError` | `ValueError` | The active schema does not contain every item of a candidate patch. Attribute: `missing`. |
 | `AgentMissingExtraError` | `Exception` | The agent extra is not installed, or agent tracing needs the observability extra. Attribute: `extra`. |
 | `UnsupportedAgentProviderError` | `Exception` | The configured model provider has no agent mapping. |
 

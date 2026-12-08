@@ -48,7 +48,7 @@ print("truncated_by:", [bound.value for bound in view.truncated_by])
 ```
 
 ```text
-assertion  Maria Chen -[AUTHORED]-> Orion Planner  evidence: ['ev1:c:f24b301d...3e66aa77']
+assertion  Maria Chen -[CREATED]-> Orion Planner  evidence: ['ev1:c:f24b301d...3e66aa77']
 assertion  Maria Chen -[WORKS_FOR]-> Acme Robotics  evidence: ['ev1:c:f24b301d...3e66aa77']
 truncated_by: []
 ```
@@ -57,14 +57,14 @@ Both edges are assertions, and the passage `...3e66aa77` states both. Fetch that
 
 ### See which bound cut a walk
 
-`truncated_by` names every bound that cut a walk. The first starts at the planner and goes one step, the second follows only `AUTHORED` relations, and the third allows one edge:
+`truncated_by` names every bound that cut a walk. The first starts at the planner and goes one step, the second follows only `CREATED` relations, and the third allows one edge:
 
 ```python notest
 view = await explore_relationships(store, planner_id, scope=scope, depth=1)
 print([(n.name, n.depth) for n in view.nodes], [b.value for b in view.truncated_by])
 
 view = await explore_relationships(
-    store, maria_id, scope=scope, depth=1, relation_types=["AUTHORED"]
+    store, maria_id, scope=scope, depth=1, relation_types=["CREATED"]
 )
 print([e.relation_type for e in view.edges], [b.value for b in view.truncated_by])
 
@@ -74,7 +74,7 @@ print(len(view.edges), [b.value for b in view.truncated_by])
 
 ```text
 [('Maria Chen', 1)] ['depth']
-['AUTHORED'] []
+['CREATED'] []
 1 ['edges']
 ```
 
@@ -95,7 +95,7 @@ The agent calls `explore_relationships` on its own after `entity_search` returns
 An MCP client calls `explore_relationships` with an `entity_id` from an `entity_search` hit.
 
 ```json
-{"entity_id": "a0083936-0bf3-5836-9ebf-95cf350434ec", "depth": 1, "relation_types": ["AUTHORED"]}
+{"entity_id": "a0083936-0bf3-5836-9ebf-95cf350434ec", "depth": 1, "relation_types": ["CREATED"]}
 ```
 
 The parameter ranges and the MCP caps are in the [relationship exploration parameters](../reference/tools.mdx#relationship-exploration).
@@ -157,7 +157,7 @@ This is `view.model_dump_json(indent=2)` for the first example.
     {
       "source_id": "a0083936-0bf3-5836-9ebf-95cf350434ec",
       "target_id": "e1dca08d-5569-57b4-be51-638d800f4b79",
-      "relation_type": "AUTHORED",
+      "relation_type": "CREATED",
       "kind": "assertion",
       "evidence": [
         {

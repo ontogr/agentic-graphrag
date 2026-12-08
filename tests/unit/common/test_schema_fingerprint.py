@@ -43,7 +43,6 @@ _CHANGED: dict[str, Any] = {
     "escalation_threshold": 0.5,
     "escalation_budget": 0.5,
     "min_escalation_words": 3,
-    "candidates_enabled": False,
     "client_work": True,
     "mode": "llm",
 }
@@ -58,7 +57,6 @@ _ALWAYS_TRACKED = frozenset(
         "band_floor",
         "label_thresholds",
         "min_escalation_words",
-        "candidates_enabled",
         "client_work",
     }
 )

@@ -8,7 +8,6 @@ import pytest
 from mcp import Client
 from mcp.server import MCPServer
 
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
@@ -98,7 +97,6 @@ class TestReadInventory:
 
         by_name = {tool.name: tool for tool in listing.tools}
         for name in (
-            "build_candidate_patch",
             "list_matches",
             "preview_communities",
         ):
@@ -159,80 +157,6 @@ class TestReadInventory:
         assert status["state"] == "current"
         assert refused.is_error is True
         assert "outside the configured scope" in str(refused.content)
-
-    async def test_build_candidate_patch_uses_only_scoped_candidates(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Approved candidates from hidden documents do not enter the patch."""
-        token = uuid4().hex[:10]
-        label = f"PatchLabel{token}"
-        schema = GraphSchema(name="mcp-patch", version="1", entities=[], relations=[])
-        await publish_fixture_schema(evidence_env.store, schema)
-        visible = await _chunk_id(evidence_env.store, evidence_env.keep)
-        hidden = await _chunk_id(evidence_env.store, evidence_env.harbor)
-        records = [
-            CandidateRecord(
-                kind="entity",
-                label=label,
-                text=f"patchtext {token}",
-                reason="entity_band",
-                chunk_id=chunk_id,
-                state="approved",
-                sighting_count=3,
-            )
-            for chunk_id in (visible, hidden)
-        ]
-        for record in records:
-            await evidence_env.store.upsert_candidates([record])
-        try:
-            async with Client(self._server(evidence_env)) as client:
-                patch = await _structured(client, "build_candidate_patch", {})
-
-            assert patch["candidate_ids"] == [str(records[0].id)]
-            assert any(
-                addition["label"] == label
-                for addition in patch["additions"]["entities"]
-            )
-        finally:
-            await evidence_env.store.execute_write(
-                "MATCH (c:Candidate) WHERE c.id IN $ids DETACH DELETE c",
-                {"ids": [str(record.id) for record in records]},
-            )
-
-    async def test_build_candidate_patch_includes_all_approved_groups(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Include approved groups beyond the first page."""
-        token = uuid4().hex[:10]
-        await publish_fixture_schema(
-            evidence_env.store,
-            GraphSchema(name="mcp-patch-pages", version="1", entities=[], relations=[]),
-        )
-        chunk_id = await _chunk_id(evidence_env.store, evidence_env.keep)
-        records = [
-            CandidateRecord(
-                kind="entity",
-                label=f"Page{token}{index}",
-                text=f"page {token} {index}",
-                reason="entity_band",
-                chunk_id=chunk_id,
-                state="approved",
-                sighting_count=3,
-            )
-            for index in range(501)
-        ]
-        await evidence_env.store.upsert_candidates(records)
-        try:
-            async with Client(
-                self._server(evidence_env, max_response_chars=1000000)
-            ) as client:
-                patch = await _structured(client, "build_candidate_patch", {})
-            assert set(patch["candidate_ids"]) == {str(record.id) for record in records}
-        finally:
-            await evidence_env.store.execute_write(
-                "MATCH (c:Candidate) WHERE c.id IN $ids DETACH DELETE c",
-                {"ids": [str(record.id) for record in records]},
-            )
 
     async def test_list_matches_returns_empty_kinds_and_refuses_entity_id_on_blocks(
         self, evidence_env: EvidenceEnv
@@ -329,44 +253,6 @@ class TestReadInventory:
             )
 
         assert seen == match_ids[1:]
-
-    async def test_list_candidates_pages_groups_by_next_offset(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Walking next_offset lists each seeded pending group exactly once."""
-        token = uuid4().hex[:10]
-        labels = [f"PageLabel{token}{index}" for index in range(3)]
-        visible = await _chunk_id(evidence_env.store, evidence_env.keep)
-        records = [
-            CandidateRecord(
-                kind="entity",
-                label=label,
-                text=f"pagetext {token} {index}",
-                reason="entity_band",
-                chunk_id=visible,
-                sighting_count=3,
-            )
-            for index, label in enumerate(labels)
-        ]
-        await evidence_env.store.upsert_candidates(records)
-        seen: list[str] = []
-        try:
-            async with Client(self._server(evidence_env)) as client:
-                arguments: dict[str, Any] = {"limit": 1}
-                for _ in range(200):
-                    page = await _structured(client, "list_candidates", arguments)
-                    seen.extend(row["candidate"]["label"] for row in page["candidates"])
-                    if page["next_offset"] is None:
-                        break
-                    arguments = {"limit": 1, "offset": page["next_offset"]}
-        finally:
-            await evidence_env.store.execute_write(
-                "MATCH (c:Candidate) WHERE c.id IN $ids DETACH DELETE c",
-                {"ids": [str(record.id) for record in records]},
-            )
-
-        assert sorted(label for label in seen if token in label) == sorted(labels)
-        assert len(seen) == len(set(seen))
 
     async def test_preview_communities_is_a_dry_run(
         self, evidence_env: EvidenceEnv

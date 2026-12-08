@@ -23,7 +23,7 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
     value: StreamStateValueT
     state: typing_extensions.Literal["Pending", "Incomplete", "Complete"]
 # #########################################################################
-# Generated classes (11)
+# Generated classes (9)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -39,17 +39,6 @@ class BAMLExtractedRelation(BaseModel):
 class BAMLExtractionResult(BaseModel):
     model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
-    proposed_entities: typing.List["BAMLProposedEntity"]
-    proposed_relations: typing.List["BAMLProposedRelation"]
-
-class BAMLProposedEntity(BaseModel):
-    label: typing.Optional[str] = None
-    text: typing.Optional[str] = None
-
-class BAMLProposedRelation(BaseModel):
-    label: typing.Optional[str] = None
-    source_text: typing.Optional[str] = None
-    target_text: typing.Optional[str] = None
 
 class CandidateEntity(BaseModel):
     label: typing.Optional[str] = None
@@ -94,7 +83,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (11)
+# Model rebuilds (9)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -103,8 +92,6 @@ class SchemaTypeInput(BaseModel):
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()
-BAMLProposedEntity.model_rebuild()
-BAMLProposedRelation.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()

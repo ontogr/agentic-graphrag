@@ -19,11 +19,9 @@ A write whose fingerprint check detects a replacement raises
 **Functions:**
 
 - [**add**](#agrag-ingestion-graph-Graph-add) – Add content to the graph.
-- [**apply_patch**](#agrag-ingestion-graph-Graph-apply_patch) – Publish an additive schema patch and convert its approved candidates.
 - [**cancel_document_run**](#agrag-ingestion-graph-Graph-cancel_document_run) – Pause the running run of one document and keep the chunks it saved.
 - [**close**](#agrag-ingestion-graph-Graph-close) – Release the graph store. Close any external vector store separately.
 - [**consolidate**](#agrag-ingestion-graph-Graph-consolidate) – Run non-destructive resolution against every persisted raw entity.
-- [**convert_candidates**](#agrag-ingestion-graph-Graph-convert_candidates) – Turn approved candidates into graph data after applying their patch.
 - [**deactivate_match**](#agrag-ingestion-graph-Graph-deactivate_match) – Deactivate a match, keep its pair apart, and rebuild resolved entities.
 - [**delete_document**](#agrag-ingestion-graph-Graph-delete_document) – Soft-delete a document by closing its current HAS_PART edges.
 - [**detect_communities**](#agrag-ingestion-graph-Graph-detect_communities) – Detect entity communities via hierarchical Leiden.
@@ -185,35 +183,6 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
   regardless of `error_policy`. Documents committed earlier in this
   call remain committed.
 
-## `apply_patch` \{#agrag-ingestion-graph-Graph-apply_patch}
-
-```python
-apply_patch(patch:SchemaPatch | Path, *, version:str | None = None, export_to:Path | None = None, overwrite:bool = False, error_policy:ErrorPolicy = ErrorPolicy.RAISE) -> ApplyReport
-```
-
-Publish an additive schema patch and convert its approved candidates.
-
-A retry against the already published schema resumes conversion or
-export without advancing the version.
-
-**Parameters:**
-
-- **patch** (<code>[SchemaPatch](../../common/data_models/candidate_review/SchemaPatch.md) | Path</code>) – The approved schema patch or its JSON file.
-- **version** (<code>str | None</code>) – New schema version. None increments a numeric version.
-- **export_to** (<code>Path | None</code>) – Optional destination for the applied YAML schema.
-- **overwrite** (<code>bool</code>) – Whether to replace an existing export.
-- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – How to handle post-commit vector and embedding failures.
-
-**Returns:**
-
-- <code>[ApplyReport](../reports/conversion_report/ApplyReport.md)</code> – The schema version, publication state, conversion, and export path.
-
-**Raises:**
-
-- <code>ValueError</code> – The patch has a different base or needs an explicit version.
-- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – The stored schema has changed since this graph opened.
-- <code>OSError</code> – The export destination is invalid or could not be written.
-
 ## `cancel_document_run` \{#agrag-ingestion-graph-Graph-cancel_document_run}
 
 ```python
@@ -284,33 +253,6 @@ entity is not compared in this call and the report lists the failure.
   plus the count of uncertain LLM verdicts, failed LLM requests,
   pairs over the per-label cap, pairs skipped because LLM
   settings were missing, and every other failure.
-
-## `convert_candidates` \{#agrag-ingestion-graph-Graph-convert_candidates}
-
-```python
-convert_candidates(patch:SchemaPatch | Path, *, error_policy:ErrorPolicy = ErrorPolicy.RAISE) -> ConversionReport
-```
-
-Turn approved candidates into graph data after applying their patch.
-
-The graph must use the updated schema. Entity candidates become entity
-nodes in place or fold into an exact-name owner. Relation and property
-candidates become graph data. Graph writes are atomic; repeated calls
-skip candidates already converted.
-
-**Parameters:**
-
-- **patch** (<code>[SchemaPatch](../../common/data_models/candidate_review/SchemaPatch.md) | Path</code>) – The schema patch, or its JSON file path.
-- **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – How to report description embedding failures that
-  occur after the graph transaction commits.
-
-**Returns:**
-
-- <code>[ConversionReport](../reports/conversion_report/ConversionReport.md)</code> – Counts of converted data and reasons for skipped candidates.
-
-**Raises:**
-
-- <code>[PatchNotAppliedError](../../candidates/errors/PatchNotAppliedError.md)</code> – The active schema does not include the patch.
 
 ## `deactivate_match` \{#agrag-ingestion-graph-Graph-deactivate_match}
 
@@ -630,23 +572,22 @@ Hard-delete every stored version of a document and its evidence.
 The commit removes the chunk, section, table and figure nodes of every
 version. Each relation that cites those chunks in `source_chunk_ids`
 drops them, and a relation left with no evidence is deleted, whether or
-not a chunk still mentions its endpoints. Pending candidates that cite
-the chunks are deleted too. Entities that lose their last evidence, the
-ones mentioned by the chunks and the endpoints of the relations they
-cited, are pruned after the commit, as for a delete. The Document node
-and its activation records stay, and each dependent decision is flagged
-`source_removed`. Purging a key that has no stored content is a no-op.
+not a chunk still mentions its endpoints. Entities that lose their last
+evidence, the ones mentioned by the chunks and the endpoints of the
+relations they cited, are pruned after the commit, as for a delete. The
+Document node and its activation records stay, and each dependent
+decision is flagged `source_removed`. Purging a key that has no stored
+content is a no-op.
 
 This lives on `Graph` rather than `HistoryRetention`: a purge needs
 the graph schema, embedder and cutover settings to clean up, and
 `HistoryRetention` covers only project-scoped conversation history.
 
-Approved and rejected candidates remain without their removed evidence
-links. Community summaries remain until community detection runs again.
-Purge scans relationships for chunk citations and deletes content in one
+Community summaries remain until community detection runs again. Purge
+scans relationships for chunk citations and deletes content in one
 transaction. Preflight rejects more than 10,000 content nodes, cited
-relations, pending candidates, or combined mention and citation endpoint
-records before starting the cutover job.
+relations, or combined mention and citation endpoint records before
+starting the cutover job.
 
 **Parameters:**
 
@@ -845,9 +786,7 @@ Under `RAISE` the call raises `GraphStoreAliasConflictError`. Under
 - **loader** (<code>[Loader](../../loaders/base/Loader.md) | None</code>) – A loader override for a single-file `sources`.
 - **error_policy** (<code>[ErrorPolicy](../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates a stage failure. Any other
   policy records it and continues. A same-name conflict that
-  outlasts the wait is recorded under the same rule. Candidate
-  storage failures always abort replacement to preserve committed
-  evidence.
+  outlasts the wait is recorded under the same rule.
 - **read_options** (<code>[ReadOptions](../../loaders/types/ReadOptions.md) | None</code>) – How loaders read the replacement, including the
   normalization of its text. None uses `ReadOptions()` defaults.
 - **force** (<code>bool</code>) – Extract the entities again on the same chunks, even when the

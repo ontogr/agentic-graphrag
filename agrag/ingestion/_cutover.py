@@ -28,14 +28,7 @@ from agrag.common.data_models.vector_record import (
     VectorTarget,
     VectorWork,
 )
-from agrag.cypher.candidates import (
-    delete_reviewed_job_candidates_query,
-    delete_stale_candidates_query,
-)
-from agrag.cypher.client_work import (
-    delete_chunk_candidates_query,
-    set_chunk_llm_work_query,
-)
+from agrag.cypher.client_work import set_chunk_llm_work_query
 from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
     begin_commit_query,
@@ -55,7 +48,6 @@ from agrag.cypher.cutover_job_write import (
 )
 from agrag.cypher.documents import (
     flag_decisions_for_activation_query,
-    purge_candidate_evidence_query,
     purge_document_nodes_query,
     purge_relation_evidence_query,
     record_activation_query,
@@ -519,12 +511,10 @@ async def _purge_document_content(
     """Hard-delete every version's content of one document inside the commit.
 
     The relation evidence is stripped first, while the chunk ids it cites are
-    still on the chunks. Pending candidates that cite the chunks go next, then
-    the chunk, section, table and figure nodes.
+    still on the chunks, then the chunk, section, table and figure nodes.
     """
     params = {"document_node_id": str(document_node_id)}
     await txn.execute_write(purge_relation_evidence_query(), params)
-    await txn.execute_write(purge_candidate_evidence_query(), params)
     await txn.execute_write(purge_document_nodes_query(), params)
 
 
@@ -559,8 +549,6 @@ class CommitPlan:
 
     Attributes:
         close_document_node_id: The document whose open edges the commit closes.
-        candidate_document_node_id: The document whose stale candidates the
-            commit replaces.
         keep_node_ids: The nodes whose edges the close leaves open.
         in_place: The in-place refresh, when the commit keeps its chunks.
         change: The document change recorded as an activation, if any.
@@ -573,7 +561,6 @@ class CommitPlan:
     """
 
     close_document_node_id: UUID | None
-    candidate_document_node_id: UUID | None
     keep_node_ids: list[UUID]
     in_place: InPlaceRefresh | None
     change: DocumentChange | None
@@ -605,10 +592,6 @@ async def apply_plan_before_replay(
     }
     await txn.execute_write(retract_document_relation_evidence_query(), refresh_params)
     await txn.execute_write(delete_document_mentions_query(), refresh_params)
-    await txn.execute_write(
-        delete_chunk_candidates_query(),
-        {"chunk_ids": list(refresh_params["chunk_ids"])},
-    )
 
 
 async def apply_plan_after_fold(
@@ -653,16 +636,6 @@ async def apply_plan_after_fold(
             document_node_id=plan.close_document_node_id,
             job_id=job_id,
             keep_node_ids=plan.keep_node_ids,
-        )
-    if plan.candidate_document_node_id is not None:
-        # A review can settle a key after extraction's early lookup.
-        # Recheck while the new candidates are still invisible to readers.
-        await txn.execute_write(
-            delete_reviewed_job_candidates_query(), {"job_id": str(job_id)}
-        )
-        await txn.execute_write(
-            delete_stale_candidates_query(),
-            {"document_node_id": str(plan.candidate_document_node_id)},
         )
     change = plan.change
     if change is not None and change.verb == "purge":
@@ -920,7 +893,6 @@ async def _commit_pending_writes(
     token: UUID,
     graph_store: GraphStore,
     close_document_node_id: UUID | None,
-    candidate_document_node_id: UUID | None,
     keep_node_ids: Sequence[UUID],
     component_seed_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
@@ -931,7 +903,7 @@ async def _commit_pending_writes(
     lease_ttl_seconds: int,
     expected_schema_fingerprint: str | None,
 ) -> int:
-    """Expose pending writes, close old edges and replace pending candidates.
+    """Expose pending writes and close old edges.
 
     The deferred writes over committed rows run right after the flip, so a
     replay that hits a row another job owns fails the commit.
@@ -954,7 +926,6 @@ async def _commit_pending_writes(
     created_id_strings = [str(entity_id) for entity_id in created_entity_ids]
     plan = CommitPlan(
         close_document_node_id=close_document_node_id,
-        candidate_document_node_id=candidate_document_node_id,
         keep_node_ids=list(keep_node_ids),
         in_place=in_place,
         change=change,
@@ -1076,7 +1047,7 @@ async def _build_vector_work(
     deferred: DeferredWrites,
     change: DocumentChange | None,
 ) -> VectorWork:
-    """Capture vector writes and purge candidates before the commit starts."""
+    """Capture vector writes before the commit starts."""
     deletes: list[VectorTarget] = []
     if change is not None and change.verb == "purge":
         rows = await graph_store.execute_read(
@@ -1107,7 +1078,6 @@ async def run_cutover_job(
     close_document_node_id: UUID | None = None,
     in_place: InPlaceRefresh | None = None,
     keep_node_ids: Sequence[UUID] = (),
-    candidate_document_node_id: UUID | None = None,
     created_entity_ids: Sequence[UUID] = (),
     change: DocumentChange | None = None,
     tracer: Tracer | None = None,
@@ -1129,8 +1099,6 @@ async def run_cutover_job(
         components: The resolver components the job rebuilt.
         close_document_node_id: The document whose open HAS_PART edges are
             closed by the commit, if any.
-        candidate_document_node_id: The document whose old pending candidates
-            the commit replaces, if any.
         in_place: The refresh of a document that keeps its chunks, if any. Its
             entity and relation evidence is replaced and its chunks are
             re-stamped in the commit transaction.
@@ -1193,7 +1161,6 @@ async def run_cutover_job(
                 affected_entity_ids=affected_entity_ids,
                 components=components,
                 close_document_node_id=close_document_node_id,
-                candidate_document_node_id=candidate_document_node_id,
                 in_place=in_place,
                 keep_node_ids=keep_node_ids,
                 created_entity_ids=created_entity_ids,
@@ -1241,7 +1208,6 @@ async def _run_leased(
     affected_entity_ids: list[UUID],
     components: Sequence[MatchComponent],
     close_document_node_id: UUID | None,
-    candidate_document_node_id: UUID | None,
     in_place: InPlaceRefresh | None,
     keep_node_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
@@ -1282,7 +1248,6 @@ async def _run_leased(
             token=token,
             graph_store=graph_store,
             close_document_node_id=close_document_node_id,
-            candidate_document_node_id=candidate_document_node_id,
             keep_node_ids=keep_node_ids,
             component_seed_ids=component_seed_ids,
             created_entity_ids=created,

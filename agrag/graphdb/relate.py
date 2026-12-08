@@ -26,9 +26,6 @@ from agrag.common.data_models.index_record import IndexInfo, SearchCall
 from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, PENDING_TAGGED_NODE_LABELS
 from agrag.cypher.schema import (
-    candidate_id_constraint_query,
-    candidate_key_index_query,
-    candidate_state_index_query,
     cutover_job_document_key_constraint_query,
     cutover_job_state_index_query,
     fulltext_index_name,
@@ -567,9 +564,8 @@ class RelateGraphStore(CypherGraphStore):
                 self._ready_schema.add(query)
 
     async def _ensure_base_schema(self) -> None:
-        """Provision the schema used by cutover and candidate writes."""
+        """Provision the schema used by cutover writes."""
         await self._ensure_identity_constraint()
-        await self._ensure_candidate_schema()
         await self._ensure_schema(
             merge_alias_constraint_query(),
             cutover_job_document_key_constraint_query(),
@@ -587,14 +583,6 @@ class RelateGraphStore(CypherGraphStore):
         await self._ensure_schema(
             relation_id_constraint_query(rel_type),
             pending_relation_index_query(rel_type),
-        )
-
-    async def _ensure_candidate_schema(self) -> None:
-        """Provision the indexes and constraints used by candidate writes."""
-        await self._ensure_schema(
-            candidate_id_constraint_query(),
-            candidate_key_index_query(),
-            candidate_state_index_query(),
         )
 
     async def _batch_write(

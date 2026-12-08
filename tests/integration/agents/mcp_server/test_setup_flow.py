@@ -79,8 +79,6 @@ def _extraction_result(item: dict[str, Any], label: str) -> dict[str, Any]:
         "content_version": item["content_version"],
         "output": {
             "entities": [{"label": label, "text": _ENTITY}],
-            "proposed_entities": [],
-            "proposed_relations": [],
         },
     }
 

@@ -1,6 +1,5 @@
 """Cypher builders for guarded vector synchronization and repair."""
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
@@ -28,7 +27,6 @@ _SYSTEM_LABELS = (
     TABLE_LABEL,
     FIGURE_LABEL,
     SOURCE_LABEL,
-    CANDIDATE_LABEL,
     CUTOVER_JOB_LABEL,
     VECTOR_PLACEMENT_LABEL,
 )

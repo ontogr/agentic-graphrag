@@ -35,10 +35,8 @@ For the server setup and the other environment variables, see [Run the MCP serve
 |---|---|---|
 | `entities` | Empty list | A `label` that the schema declares, a `text` copied from the chunk, and optional `properties`. |
 | `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both copied from the chunk. |
-| `proposed_entities` | Empty list | A `label` that the schema does not declare, with the same `text` rule as `entities`. |
-| `proposed_relations` | Empty list | A `label` that the schema does not declare, plus `source_text` and `target_text`, both copied from the chunk. |
 
-Every `text`, `source_text`, and `target_text` must appear exactly in the chunk's `input.text`. The server checks this with a substring match, so copy the characters, case, and punctuation. The server checks that `label` in `entities` and `relations` is declared, and that each name in `properties` is declared for its entity label. It does not check the label of a `proposed_*` entry. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
+Every `text`, `source_text`, and `target_text` must appear exactly in the chunk's `input.text`. The server checks this with a substring match, so copy the characters, case, and punctuation. The server checks that `label` in `entities` and `relations` is declared, and that each name in `properties` is declared for its entity label. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
 
 5. Call `submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
 
@@ -82,9 +80,9 @@ Each refused result returns one error. The table lists the errors that the extra
 
 | `path` | `message` | Cause | Action |
 |---|---|---|---|
-| `entities[N].label` or `relations[N].label` | `label "..." is not in the schema` | The label is not declared in the schema. | Use a declared label, or move the item to `proposed_entities` or `proposed_relations`. |
-| `entities[N].text`, `proposed_entities[N].text` | `text "..." is not in the chunk` | The text is not an exact substring of the chunk. | Copy the text exactly from `input.text`. |
-| `relations[N].source_text` or `target_text`, and the same fields in `proposed_relations` | `text "..." is not in the chunk` | An endpoint is not an exact substring of the chunk. | Copy the endpoint exactly from `input.text`. |
+| `entities[N].label` or `relations[N].label` | `label "..." is not in the schema` | The label is not declared in the schema. | Use a declared label, or leave the item out. |
+| `entities[N].text` | `text "..." is not in the chunk` | The text is not an exact substring of the chunk. | Copy the text exactly from `input.text`. |
+| `relations[N].source_text` or `target_text` | `text "..." is not in the chunk` | An endpoint is not an exact substring of the chunk. | Copy the endpoint exactly from `input.text`. |
 | `entities[N].properties.NAME` | `property "NAME" is not declared for "LABEL".` | The entity label does not declare that property. | Remove the property. |
 | `item_id` | `the item is stale or no longer pending; list again` | The chunk is missing, or its document link is closed, for example after the document was removed. | List the work again. |
 | `content_version` | `the source changed; list the work again` | The chunk, the schema, or the extraction settings changed after the list call. | List the work again and resend with the new version. |

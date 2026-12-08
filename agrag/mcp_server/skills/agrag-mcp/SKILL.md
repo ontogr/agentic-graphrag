@@ -14,11 +14,11 @@ Call `guide` with no topic for this index. Call `guide` with a topic to load one
 ## Tool groups
 
 - Retrieval: `search_evidence`, `fetch_evidence`, `check_citations`, `navigate_document_tree`, `entity_search`, `explore_relationships`, `search_themes`, `get_schema`.
-- Documents and jobs: `list_documents`, `list_candidates`, `preview_schema_source`, `get_job`, `cancel_job`.
+- Documents and jobs: `list_documents`, `preview_schema_source`, `get_job`, `cancel_job`.
 - Tasks and decisions: `create_task`, `set_step`, `record_event`, `fetch_event`, `list_events`, `list_steps`, `get_task`, `record_decision`, `supersede_decision`, `reaffirm_decision`, `continue_decision_review`, `search_decisions`, `get_decision`, `list_support_history`, `list_decisions`, `list_decisions_for_review`, `list_conflicts`.
 - Writes and ingestion: `add_document`, `add_file`, `update_document`, `apply_schema_additions`, `repair_vectors`.
 - Client work: `list_pending_work`, `submit_work_results`. These need the `*` document scope.
-- Destructive: `delete_task`, `redact_event`, `reject_decision`, `delete_document`, `replace_schema`, `apply_schema_patch`, `deactivate_match`, `lift_keep_apart`, `review_candidates`, `prune_candidates`, `convert_candidates`, `apply_communities`, `consolidate_entities`, `reevaluate_matches`, `prune_vectors`. Read `agrag-destructive` before one of these calls.
+- Destructive: `delete_task`, `redact_event`, `reject_decision`, `delete_document`, `replace_schema`, `deactivate_match`, `lift_keep_apart`, `apply_communities`, `consolidate_entities`, `reevaluate_matches`, `prune_vectors`. Read `agrag-destructive` before one of these calls.
 
 ## Rules
 

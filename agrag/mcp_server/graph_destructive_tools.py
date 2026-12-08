@@ -10,7 +10,7 @@ that opens the graph, so those writers must be paused while a job runs.
 
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID
 
 from mcp.server import MCPServer
@@ -18,23 +18,8 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.resolve import Resolve
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field, ValidationError
+from pydantic import Field
 
-from agrag.candidates.review import list_candidates as list_candidate_groups
-from agrag.candidates.review import (
-    move_candidates,
-    reject_candidates,
-)
-from agrag.candidates.review import (
-    prune_candidates as prune_candidate_groups,
-)
-from agrag.common.data_models.candidate import CandidateState
-from agrag.common.data_models.candidate_review import (
-    CandidateGroup,
-    CandidateQuery,
-    SchemaPatch,
-    states_that_reach,
-)
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.presets import ShippedSchemaName
 from agrag.cypher.community_read import community_count_query
@@ -88,14 +73,6 @@ def _load(schema: ShippedSchemaName | dict[str, Any]) -> GraphSchema:
     try:
         return load_schema(schema)
     except SchemaLoadError as error:
-        raise ToolError(str(error)) from None
-
-
-def _parse_patch(raw: dict[str, Any]) -> SchemaPatch:
-    """Validate a patch sent back from a candidate patch read."""
-    try:
-        return SchemaPatch.model_validate(raw)
-    except ValidationError as error:
         raise ToolError(str(error)) from None
 
 
@@ -221,62 +198,6 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
         return f"Lift the keep apart block between {ids[0]} and {ids[1]}.", revision
 
-    async def review_groups(
-        keys: list[str], to_state: CandidateState
-    ) -> list[CandidateGroup]:
-        """List candidate groups in a state that can enter to_state."""
-        groups: list[CandidateGroup] = []
-        for state in states_that_reach(to_state):
-            groups.extend(
-                await list_candidate_groups(
-                    store,
-                    CandidateQuery(state=state),
-                    limit=len(keys),
-                    keys=frozenset(keys),
-                )
-            )
-        return groups
-
-    async def candidate_rows(
-        keys: list[str], action: str
-    ) -> list[dict[str, str | None]]:
-        """Resolve candidate keys to the groups that the action can review."""
-        to_state: CandidateState = "approved" if action == "approve" else "rejected"
-        reviewable = {group.key: group for group in await review_groups(keys, to_state)}
-        rows: list[dict[str, str | None]] = []
-        for key in keys:
-            group = reviewable.get(key)
-            if group is None:
-                raise ToolError(
-                    "the candidate key does not exist or cannot take this action"
-                )
-            rows.append({"key": key, "state": group.state})
-        return rows
-
-    async def candidate_preview(
-        ctx: Context[Any, Any], keys: list[str], action: str
-    ) -> tuple[str, str]:
-        """Describe the candidate groups an approved call would review."""
-        await require_writable(ctx)
-        await require_graph_scope(ctx)
-        rows = await candidate_rows(keys, action)
-        revision = _digest(*(f"{row['key']}:{row['state']}" for row in rows))
-        return f"{action} {len(rows)} candidate group(s).", revision
-
-    async def patch_preview(
-        ctx: Context[Any, Any], patch: SchemaPatch
-    ) -> tuple[str, str]:
-        """Bind approval to the patch and the stored schema it applies to."""
-        await require_graph_scope(ctx)
-        await require_schema()
-        stored = await read_stored_schema(store)
-        if stored is None:
-            raise ToolError(_NO_SCHEMA)
-        return (
-            f"Apply patch {patch.patch_id}.",
-            _digest(patch.patch_id, stored_schema_fingerprint(stored)),
-        )
-
     async def communities_preview(ctx: Context[Any, Any]) -> tuple[str, str]:
         """Bind approval to the current schema and community count."""
         await require_graph_scope(ctx)
@@ -329,25 +250,6 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             "Prune vectors whose nodes no longer exist.",
             stored_schema_fingerprint(stored),
         )
-
-    async def prune_candidates_preview(
-        ctx: Context[Any, Any],
-        include_rejected: bool,
-        older_than_days: int | None,
-        below_count: int | None,
-    ) -> tuple[str, str]:
-        """Dry-run a candidate prune and bind approval to its report."""
-        await require_graph_scope(ctx)
-        await require_schema()
-        report = await prune_candidate_groups(
-            store,
-            include_rejected=include_rejected,
-            pending_older_than_days=older_than_days,
-            below_count=below_count,
-            apply=False,
-        )
-        text = report.model_dump_json()
-        return f"Prune candidate groups: {text}", _digest(text)
 
     async def delete_gate(
         ctx: Context[Any, Any],
@@ -645,247 +547,6 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             apply=apply,
         )
 
-    async def review_gate(
-        ctx: Context[Any, Any],
-        keys: list[str],
-        action: Literal["approve", "reject"],
-        confirmation_token: str | None = None,
-    ) -> Any:
-        """Preview a candidate review and ask the client for consent."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        await require_writable(ctx)
-        return await gate_confirmation(
-            ctx,
-            state=state,
-            operation="review_candidates",
-            arguments={"keys": keys, "action": action},
-            scope=settings.scope,
-            preview=lambda: candidate_preview(ctx, keys, action),
-            confirmation_token=confirmation_token,
-        )
-
-    @server.tool(
-        annotations=_DESTRUCTIVE,
-        description=(
-            "Approve or reject candidate groups as a background job. approve "
-            "approves the groups; reject keeps them as suppression records. "
-            "Requires the server "
-            "scope '*', because a group can rest on documents outside a narrower "
-            "scope."
-            " Pause other graph writers until the job finishes; a change they "
-            "make after the preview is not caught by the approval check."
-        ),
-    )
-    async def review_candidates(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        confirmation: Annotated[ConfirmationResult, Resolve(review_gate)],
-        keys: Annotated[list[str], Field(min_length=1, max_length=200)],
-        action: Literal["approve", "reject"],
-        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, DestructiveOutcome]:
-        """Review in-scope candidates after the client confirms the change."""
-        state = sessions.state(ctx)
-        settings = state.settings
-
-        async def preview() -> tuple[str, str]:
-            return await candidate_preview(ctx, keys, action)
-
-        async def apply(revision: str) -> Any:
-            async def review(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
-                rows = await candidate_rows(keys, action)
-                if action == "approve":
-                    outcome = await move_candidates(store, rows, to_state="approved")
-                else:
-                    outcome = await reject_candidates(
-                        store, keys=[str(row["key"]) for row in rows]
-                    )
-                return outcome.model_dump(mode="json")
-
-            return await confirmed_job(
-                "review_candidates",
-                "reviewing candidates",
-                preview,
-                revision,
-                review,
-                document_keys=sorted(settings.scope),
-            )
-
-        return await run_destructive(
-            ctx,
-            confirmation,
-            state=state,
-            operation="review_candidates",
-            arguments={"keys": keys, "action": action},
-            scope=settings.scope,
-            preview=preview,
-            confirmation_token=confirmation_token,
-            timeout_seconds=settings.request_deadline_seconds,
-            response_limit=settings.max_response_chars,
-            apply=apply,
-        )
-
-    async def prune_candidates_gate(
-        ctx: Context[Any, Any],
-        include_rejected: bool,
-        pending_older_than_days: int | None,
-        below_count: int | None,
-        confirmation_token: str | None = None,
-    ) -> Any:
-        """Preview a candidate prune and ask the client for consent."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        await require_writable(ctx)
-        return await gate_confirmation(
-            ctx,
-            state=state,
-            operation="prune_candidates",
-            arguments={
-                "include_rejected": include_rejected,
-                "pending_older_than_days": pending_older_than_days,
-                "below_count": below_count,
-            },
-            scope=settings.scope,
-            preview=lambda: prune_candidates_preview(
-                ctx, include_rejected, pending_older_than_days, below_count
-            ),
-            confirmation_token=confirmation_token,
-        )
-
-    @server.tool(
-        annotations=_DESTRUCTIVE,
-        description=(
-            "Delete candidate groups that match a prune criterion, as a "
-            "background job after the client confirms the dry run."
-            " Pause other graph writers until the job finishes; a change they "
-            "make after the preview is not caught by the approval check."
-        ),
-    )
-    async def prune_candidates(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        confirmation: Annotated[ConfirmationResult, Resolve(prune_candidates_gate)],
-        include_rejected: bool = False,
-        pending_older_than_days: Annotated[int | None, Field(ge=1)] = None,
-        below_count: Annotated[int | None, Field(ge=1)] = None,
-        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, DestructiveOutcome]:
-        """Delete prunable candidates after the client confirms the change."""
-        state = sessions.state(ctx)
-        settings = state.settings
-
-        async def preview() -> tuple[str, str]:
-            return await prune_candidates_preview(
-                ctx, include_rejected, pending_older_than_days, below_count
-            )
-
-        async def apply(revision: str) -> Any:
-            async def prune(_graph: Graph, _handle: JobHandle) -> dict[str, Any]:
-                report = await prune_candidate_groups(
-                    store,
-                    include_rejected=include_rejected,
-                    pending_older_than_days=pending_older_than_days,
-                    below_count=below_count,
-                    apply=True,
-                )
-                return report.model_dump(mode="json")
-
-            return await confirmed_job(
-                "prune_candidates",
-                "pruning candidates",
-                preview,
-                revision,
-                prune,
-                document_keys=sorted(settings.scope),
-            )
-
-        return await run_destructive(
-            ctx,
-            confirmation,
-            state=state,
-            operation="prune_candidates",
-            arguments={
-                "include_rejected": include_rejected,
-                "pending_older_than_days": pending_older_than_days,
-                "below_count": below_count,
-            },
-            scope=settings.scope,
-            preview=preview,
-            confirmation_token=confirmation_token,
-            timeout_seconds=settings.request_deadline_seconds,
-            response_limit=settings.max_response_chars,
-            apply=apply,
-        )
-
-    async def convert_gate(
-        ctx: Context[Any, Any],
-        patch: dict[str, Any],
-        confirmation_token: str | None = None,
-    ) -> Any:
-        """Preview candidate conversion and ask the client for consent."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        await require_writable(ctx)
-        return await gate_confirmation(
-            ctx,
-            state=state,
-            operation="convert_candidates",
-            arguments={"patch": patch},
-            scope=settings.scope,
-            preview=lambda: patch_preview(ctx, _parse_patch(patch)),
-            confirmation_token=confirmation_token,
-        )
-
-    @server.tool(
-        annotations=_DESTRUCTIVE,
-        description=(
-            "Convert approved candidates under an applied patch, as a "
-            "background job. Pass the patch returned by build_candidate_patch."
-            " Pause other graph writers until the job finishes; a change they "
-            "make after the preview is not caught by the approval check."
-        ),
-    )
-    async def convert_candidates(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        confirmation: Annotated[ConfirmationResult, Resolve(convert_gate)],
-        patch: dict[str, Any],
-        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, DestructiveOutcome]:
-        """Convert approved candidates after the client confirms the patch."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        parsed = _parse_patch(patch)
-
-        async def preview() -> tuple[str, str]:
-            return await patch_preview(ctx, parsed)
-
-        async def apply(revision: str) -> Any:
-            async def convert(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
-                result = await graph.convert_candidates(parsed)
-                return result.model_dump(mode="json")
-
-            return await confirmed_job(
-                "convert_candidates",
-                "converting candidates",
-                preview,
-                revision,
-                convert,
-                document_keys=sorted(settings.scope),
-            )
-
-        return await run_destructive(
-            ctx,
-            confirmation,
-            state=state,
-            operation="convert_candidates",
-            arguments={"patch": patch},
-            scope=settings.scope,
-            preview=preview,
-            confirmation_token=confirmation_token,
-            timeout_seconds=settings.request_deadline_seconds,
-            response_limit=settings.max_response_chars,
-            apply=apply,
-        )
-
     async def communities_gate(
         ctx: Context[Any, Any], confirmation_token: str | None = None
     ) -> Any:
@@ -1138,76 +799,6 @@ def register_graph_destructive_tools(  # noqa: PLR0915
             arguments={},
             scope=settings.scope,
             preview=lambda: prune_vectors_preview(ctx),
-            confirmation_token=confirmation_token,
-            timeout_seconds=settings.request_deadline_seconds,
-            response_limit=settings.max_response_chars,
-            apply=apply,
-        )
-
-    async def schema_patch_gate(
-        ctx: Context[Any, Any],
-        patch: dict[str, Any],
-        confirmation_token: str | None = None,
-    ) -> Any:
-        """Preview a schema patch and ask the client for consent."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        await require_writable(ctx)
-        return await gate_confirmation(
-            ctx,
-            state=state,
-            operation="apply_schema_patch",
-            arguments={"patch": patch},
-            scope=settings.scope,
-            preview=lambda: patch_preview(ctx, _parse_patch(patch)),
-            confirmation_token=confirmation_token,
-        )
-
-    @server.tool(
-        annotations=_DESTRUCTIVE,
-        description=(
-            "Publish an approved schema patch and convert its candidates, as "
-            "a background job. Pass the patch returned by build_candidate_patch."
-            " Pause other graph writers until the job finishes; a change they "
-            "make after the preview is not caught by the approval check."
-        ),
-    )
-    async def apply_schema_patch(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        confirmation: Annotated[ConfirmationResult, Resolve(schema_patch_gate)],
-        patch: dict[str, Any],
-        confirmation_token: Annotated[str | None, Field(max_length=64)] = None,
-    ) -> Annotated[CallToolResult, DestructiveOutcome]:
-        """Apply a schema patch after the client confirms it."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        parsed = _parse_patch(patch)
-
-        async def preview() -> tuple[str, str]:
-            return await patch_preview(ctx, parsed)
-
-        async def apply(revision: str) -> Any:
-            async def publish(graph: Graph, _handle: JobHandle) -> dict[str, Any]:
-                result = await graph.apply_patch(parsed)
-                return result.model_dump(mode="json")
-
-            return await confirmed_job(
-                "apply_schema_patch",
-                "applying schema patch",
-                preview,
-                revision,
-                publish,
-                document_keys=sorted(settings.scope),
-            )
-
-        return await run_destructive(
-            ctx,
-            confirmation,
-            state=state,
-            operation="apply_schema_patch",
-            arguments={"patch": patch},
-            scope=settings.scope,
-            preview=preview,
             confirmation_token=confirmation_token,
             timeout_seconds=settings.request_deadline_seconds,
             response_limit=settings.max_response_chars,

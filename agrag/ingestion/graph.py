@@ -8,16 +8,12 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from importlib.util import find_spec
-from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
-from agrag.candidates.errors import PatchNotAppliedError
-from agrag.candidates.patch import read_patch, schema_with_patch, write_schema_file
 from agrag.chunking import Chunker
-from agrag.common.data_models.candidate_review import SchemaPatch
 from agrag.common.data_models.chunk import (
     CHUNK_FULLTEXT_PROPERTIES,
     CHUNK_LABEL,
@@ -84,10 +80,6 @@ from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.relate import RelateGraphStore
-from agrag.ingestion._candidate_conversion import (
-    check_patch_applied,
-    convert_candidates,
-)
 from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
 from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
 from agrag.ingestion._document_runs import (
@@ -100,7 +92,7 @@ from agrag.ingestion._escalation import (
     accept_escalated,
     combine_results,
     format_escalation,
-    keep_proposals,
+    keep_primary,
 )
 from agrag.ingestion._ingest import (
     CleanupStep,
@@ -149,10 +141,8 @@ from agrag.ingestion.extract import (
 from agrag.ingestion.match_blocks import lift_keep_apart
 from agrag.ingestion.reports import (
     AddResult,
-    ApplyReport,
     CommunityDetectionReport,
     ConsolidationReport,
-    ConversionReport,
     EscalationReport,
     ReevaluationReport,
     UpdateResult,
@@ -1043,7 +1033,6 @@ class Graph:
             embed_heading_path=self._embed_heading_path,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
-            write_candidates=self.extraction_settings.candidates_enabled,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
@@ -1123,9 +1112,7 @@ class Graph:
             loader: A loader override for a single-file ``sources``.
             error_policy: RAISE propagates a stage failure. Any other
                 policy records it and continues. A same-name conflict that
-                outlasts the wait is recorded under the same rule. Candidate
-                storage failures always abort replacement to preserve committed
-                evidence.
+                outlasts the wait is recorded under the same rule.
             read_options: How loaders read the replacement, including the
                 normalization of its text. None uses ``ReadOptions()`` defaults.
             force: Extract the entities again on the same chunks, even when the
@@ -1181,7 +1168,6 @@ class Graph:
             embed_heading_path=self._embed_heading_path,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
-            write_candidates=self.extraction_settings.candidates_enabled,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
@@ -1265,7 +1251,6 @@ class Graph:
             embed_heading_path=self._embed_heading_path,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
-            write_candidates=self.extraction_settings.candidates_enabled,
             cleanup=self._cleanup(),
             tracer=self._tracer,
             vector_store=self._vector_store,
@@ -1298,7 +1283,6 @@ class Graph:
             embed_heading_path=self._embed_heading_path,
             max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
-            write_candidates=self.extraction_settings.candidates_enabled,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(),
@@ -1365,23 +1349,22 @@ class Graph:
         The commit removes the chunk, section, table and figure nodes of every
         version. Each relation that cites those chunks in ``source_chunk_ids``
         drops them, and a relation left with no evidence is deleted, whether or
-        not a chunk still mentions its endpoints. Pending candidates that cite
-        the chunks are deleted too. Entities that lose their last evidence, the
-        ones mentioned by the chunks and the endpoints of the relations they
-        cited, are pruned after the commit, as for a delete. The Document node
-        and its activation records stay, and each dependent decision is flagged
-        ``source_removed``. Purging a key that has no stored content is a no-op.
+        not a chunk still mentions its endpoints. Entities that lose their last
+        evidence, the ones mentioned by the chunks and the endpoints of the
+        relations they cited, are pruned after the commit, as for a delete. The
+        Document node and its activation records stay, and each dependent
+        decision is flagged ``source_removed``. Purging a key that has no stored
+        content is a no-op.
 
         This lives on ``Graph`` rather than ``HistoryRetention``: a purge needs
         the graph schema, embedder and cutover settings to clean up, and
         ``HistoryRetention`` covers only project-scoped conversation history.
 
-        Approved and rejected candidates remain without their removed evidence
-        links. Community summaries remain until community detection runs again.
-        Purge scans relationships for chunk citations and deletes content in one
+        Community summaries remain until community detection runs again. Purge
+        scans relationships for chunk citations and deletes content in one
         transaction. Preflight rejects more than 10,000 content nodes, cited
-        relations, pending candidates, or combined mention and citation endpoint
-        records before starting the cutover job.
+        relations, or combined mention and citation endpoint records before
+        starting the cutover job.
 
         Args:
             document_key: The stable key of the document to purge.
@@ -1584,137 +1567,6 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
-
-    async def convert_candidates(
-        self,
-        patch: SchemaPatch | Path,
-        *,
-        error_policy: ErrorPolicy = ErrorPolicy.RAISE,
-    ) -> ConversionReport:
-        """Turn approved candidates into graph data after applying their patch.
-
-        The graph must use the updated schema. Entity candidates become entity
-        nodes in place or fold into an exact-name owner. Relation and property
-        candidates become graph data. Graph writes are atomic; repeated calls
-        skip candidates already converted.
-
-        Args:
-            patch: The schema patch, or its JSON file path.
-            error_policy: How to report description embedding failures that
-                occur after the graph transaction commits.
-
-        Returns:
-            Counts of converted data and reasons for skipped candidates.
-
-        Raises:
-            PatchNotAppliedError: The active schema does not include the patch.
-        """
-        await self._require_current_schema()
-        resolved = read_patch(patch) if isinstance(patch, Path) else patch
-        return await convert_candidates(
-            resolved,
-            graph_store=self._graph_store,
-            schema=self._schema,
-            embedder=self._embedder,
-            vector_sync=self._vector_sync,
-            error_policy=error_policy,
-            tracer=self._tracer,
-        )
-
-    async def apply_patch(
-        self,
-        patch: SchemaPatch | Path,
-        *,
-        version: str | None = None,
-        export_to: Path | None = None,
-        overwrite: bool = False,
-        error_policy: ErrorPolicy = ErrorPolicy.RAISE,
-    ) -> ApplyReport:
-        """Publish an additive schema patch and convert its approved candidates.
-
-        A retry against the already published schema resumes conversion or
-        export without advancing the version.
-
-        Args:
-            patch: The approved schema patch or its JSON file.
-            version: New schema version. None increments a numeric version.
-            export_to: Optional destination for the applied YAML schema.
-            overwrite: Whether to replace an existing export.
-            error_policy: How to handle post-commit vector and embedding failures.
-
-        Returns:
-            The schema version, publication state, conversion, and export path.
-
-        Raises:
-            ValueError: The patch has a different base or needs an explicit version.
-            StaleSchemaError: The stored schema has changed since this graph opened.
-            OSError: The export destination is invalid or could not be written.
-        """
-        if export_to is not None:
-            if not overwrite and (export_to.exists() or export_to.is_symlink()):
-                raise FileExistsError(export_to)
-            if export_to.is_dir():
-                raise IsADirectoryError(export_to)
-            if not export_to.parent.is_dir():
-                raise FileNotFoundError(export_to.parent)
-
-        await self._require_current_schema()
-        resolved = read_patch(patch) if isinstance(patch, Path) else patch
-        if resolved.base_schema.name != self._schema.name:
-            raise ValueError("The patch was planned against a different schema.")
-        published = False
-        try:
-            check_patch_applied(self._schema, resolved)
-        except PatchNotAppliedError:
-            schema = schema_with_patch(self._schema, resolved, version=version)
-            expected = stored_schema_fingerprint(self._schema)
-            await self._provision_patch_schema(schema)
-            await write_stored_schema(
-                self._graph_store, schema, expected_fingerprint=expected
-            )
-            self._schema = schema
-            published = True
-
-        try:
-            conversion = await self.convert_candidates(
-                resolved, error_policy=error_policy
-            )
-            if export_to is not None:
-                write_schema_file(self._schema, export_to, overwrite=overwrite)
-        except Exception as exc:
-            exc.add_note(
-                f"Schema version {self._schema.version!r} already includes the patch. "
-                "Retry to finish candidate conversion or export."
-            )
-            raise
-        return ApplyReport(
-            schema_version=self._schema.version,
-            schema_published=published,
-            conversion=conversion,
-            exported_to=str(export_to) if export_to is not None else None,
-        )
-
-    async def _provision_patch_schema(self, schema: GraphSchema) -> None:
-        """Prepare new schema labels and indexes before publishing the patch."""
-        existing = {entity.label for entity in self._schema.entities}
-        new_labels = [
-            entity.label for entity in schema.entities if entity.label not in existing
-        ]
-        store = self._graph_store
-        await store.register_labels(new_labels)
-        await store.register_relation_types(
-            [relation.label for relation in schema.relations]
-        )
-        await store.setup_constraints()
-        await store.setup_indexes()
-        await _ensure_entity_indexes(
-            store,
-            new_labels,
-            native_vectors=self._vector_store is None,
-            dimensions=await self._embedder.dimensions(),
-            distance=self._embedder.distance,
-        )
-        await _await_indexes_online(store)
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Reevaluate matches among the given entities.
@@ -2039,7 +1891,7 @@ class Graph:
                 combine_results(primary, escalated), self._schema
             )
         elif primary is not None:
-            merged = keep_proposals(primary, escalated)
+            merged = keep_primary(primary, escalated)
         else:
             merged = escalated
         rank_group = row.get("llm_rank_group")
@@ -2090,11 +1942,10 @@ class Graph:
                 placements={},
                 job_id=job_id,
                 deferred=deferred,
-                candidates=merged.candidates,
+                dropped=merged.dropped,
                 rebuilt_components=components,
                 reuse_chunks=True,
                 llm_enabled=False,
-                write_candidates=self.extraction_settings.candidates_enabled,
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )
@@ -2118,7 +1969,6 @@ class Graph:
                 llm_work=[applied],
             ),
             keep_node_ids=[chunk.id],
-            candidate_document_node_id=None,
             change=None,
             tracer=self._tracer,
             vector_sync=self._vector_sync,

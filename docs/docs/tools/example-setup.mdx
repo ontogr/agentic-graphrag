@@ -103,9 +103,9 @@ The extractor found these entities:
 | `Organization` | Acme Robotics, Orion |
 | `Software` | Orion Planner, Orion Maps, Fleet Monitor |
 | `Dataset` | floor plans |
-| `Product` | warehouse robots, robot battery |
+| `Object` | warehouse robots, robot battery |
 
-It also found the relations `Maria Chen AUTHORED Orion Planner` and `Maria Chen WORKS_FOR Acme Robotics`.
+It also found the relations `Maria Chen CREATED Orion Planner` and `Maria Chen WORKS_FOR Acme Robotics`.
 
 :::note[The extractor misses and invents some facts]
 A small local model did the extraction. It created an entity named `Orion` from a word that appears only inside the names of the planner and the map service, and it did not record that the planner depends on Orion Maps. The examples show these results as they are.

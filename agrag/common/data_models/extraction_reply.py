@@ -34,17 +34,10 @@ class ReplyRelation(BaseModel):
 class ExtractionReply(BaseModel):
     """The full reply to one extraction call.
 
-    Proposal lists hold items whose type the schema does not declare. A reply
-    that omits them is valid and carries no proposals.
-
     Attributes:
-        entities: Items with declared entity types.
-        relations: Items with declared relation types.
-        proposed_entities: Items with undeclared entity types.
-        proposed_relations: Items with undeclared relation types.
+        entities: The entities the model reported.
+        relations: The relations the model reported.
     """
 
     entities: list[ReplyEntity] = Field(default_factory=list)
     relations: list[ReplyRelation] = Field(default_factory=list)
-    proposed_entities: list[ReplyEntity] = Field(default_factory=list)
-    proposed_relations: list[ReplyRelation] = Field(default_factory=list)

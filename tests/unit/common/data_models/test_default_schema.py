@@ -14,12 +14,12 @@ class TestDefaultSchema:
         assert not DEFAULT_SCHEMA.allows("RELATED_TO", "Person", "Event")
 
     def test_general_relation_families_accept_their_intended_targets(self) -> None:
-        """Ownership, authorship, participation and dependency stay typed."""
+        """Ownership, creation, participation and dependency stay typed."""
         assert DEFAULT_SCHEMA.allows("PART_OF", "Project", "Project")
         assert DEFAULT_SCHEMA.allows("LOCATED_IN", "Event", "Location")
         assert DEFAULT_SCHEMA.allows("OWNS", "Organization", "Dataset")
-        assert DEFAULT_SCHEMA.allows("AUTHORED", "Person", "Publication")
+        assert DEFAULT_SCHEMA.allows("CREATED", "Person", "Work")
         assert DEFAULT_SCHEMA.allows("PARTICIPATED_IN", "Organization", "Event")
         assert DEFAULT_SCHEMA.allows("DEPENDS_ON", "Software", "Dataset")
-        assert DEFAULT_SCHEMA.allows("SUPPLIES", "Organization", "Product")
+        assert DEFAULT_SCHEMA.allows("SUPPLIES", "Organization", "Object")
         assert not DEFAULT_SCHEMA.allows("DEPENDS_ON", "Dataset", "Software")

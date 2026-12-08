@@ -16,19 +16,11 @@ The entities and relations one Extractor call found in one Chunk.
 - [**extractor_name**](#agrag-common-data_models-extraction-ExtractionResult-extractor_name) (<code>str</code>) – Which Extractor produced this result. Set by the
   Extractor itself. Useful for provenance when the pipeline mixes
   extractors.
-- [**candidates**](#agrag-common-data_models-extraction-ExtractionResult-candidates) (<code>list\[[CandidateRecord](../candidate/CandidateRecord.md)\]</code>) – Items the extractor found but did not keep, each with the
-  reason. Empty when the extractor does not report discards or when
-  candidates are turned off.
 - [**needs_properties**](#agrag-common-data_models-extraction-ExtractionResult-needs_properties) (<code>bool</code>) – Whether a kept entity has a type that declares
   properties. An extractor that cannot fill property values sets it
   so that a stronger extractor can read the chunk again.
-- [**dropped**](#agrag-common-data_models-extraction-ExtractionResult-dropped) (<code>list\[[DroppedCount](../dropped/DroppedCount.md)\]</code>) – Items removed without becoming candidate proposals.
-
-## `candidates` \{#agrag-common-data_models-extraction-ExtractionResult-candidates}
-
-```python
-candidates: list[CandidateRecord] = Field(default_factory=list)
-```
+- [**dropped**](#agrag-common-data_models-extraction-ExtractionResult-dropped) (<code>list\[[DroppedCount](../dropped/DroppedCount.md)\]</code>) – Items removed by the extractor or the schema check, counted by
+  kind, label and reason.
 
 ## `dropped` \{#agrag-common-data_models-extraction-ExtractionResult-dropped}
 

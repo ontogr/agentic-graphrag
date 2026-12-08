@@ -141,11 +141,6 @@ class TestRelationTypeReservedLabels:
         """Every neighbor-context system edge type is in the reserved set."""
         assert set(BUILTIN_RELATION_TYPES) <= RESERVED_RELATION_TYPES
 
-    @pytest.mark.parametrize("label", ["EVIDENCED_BY", "SOURCE", "TARGET"])
-    def test_candidate_edge_types_are_reserved(self, label: str) -> None:
-        """Candidate rows link to evidence and entities with these types."""
-        assert label in RESERVED_RELATION_TYPES
-
     def test_structural_edge_is_reserved_under_its_new_name(self) -> None:
         """The document-to-part edge is HAS_PART, so a schema cannot use it."""
         assert "HAS_PART" in RESERVED_RELATION_TYPES

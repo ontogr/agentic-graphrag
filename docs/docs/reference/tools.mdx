@@ -116,9 +116,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `redact_event` | Task destructive | No, MCP only | Removes event content and requires confirmation. |
 | `delete_task` | Task destructive | No, MCP only | Deletes task history and requires confirmation. |
 | `list_documents` | Graph read | No, MCP only | Lists current documents in scope, or returns the status of one key. Replies carry `embedding`. |
-| `list_candidates` | Graph read | No, MCP only | Groups candidates after applying document scope. |
 | `list_matches` | Graph read | No, MCP only | Lists committed matches or keep apart blocks with in-scope endpoints. |
-| `build_candidate_patch` | Graph read | No, MCP only | Builds a patch from approved candidates in scope without writing. |
 | `preview_communities` | Graph read | No, MCP only | Dry-runs community detection without writing or calling a model. |
 | `get_job` | Job read | No, MCP only | Reports status, progress and document runs. `wait_seconds` holds the call open for up to 20 seconds. Larger values wait 20 seconds, and negative values wait for nothing. |
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
@@ -130,10 +128,6 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `repair_vectors` | Graph write | No, MCP only | Re-embeds missing committed vectors. Runs as a job. Needs scope `*` and an external vector store. |
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
 | `replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |
-| `apply_schema_patch` | Graph destructive | No, MCP only | Publishes an approved schema patch and converts its candidates. Asks for confirmation. Runs as a job. |
-| `review_candidates` | Graph destructive | No, MCP only | Approves candidate groups, or rejects them. Asks for confirmation. Runs as a job. Requires scope `*`. |
-| `convert_candidates` | Graph destructive | No, MCP only | Converts approved candidates under a patch. Asks for confirmation. Runs as a job. |
-| `prune_candidates` | Graph destructive | No, MCP only | Deletes candidate groups that match a criterion. The first call is a dry run. Asks for confirmation. Runs as a job. |
 | `deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. Runs as a job. |
 | `lift_keep_apart` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. Runs as a job. |
 | `consolidate_entities` | Graph destructive | No, MCP only | Merges matching entities into resolved groups. The first call is a dry run. Asks for confirmation. Runs as a job. |
@@ -143,7 +137,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 ## Graph writes
 
-`apply_schema_additions` publishes a schema before the first add when you want a schema other than the default. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing or patching a stored schema uses `replace_schema` or `apply_schema_patch`, which ask the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
+`apply_schema_additions` publishes a schema before the first add when you want a schema other than the default. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing a stored schema uses `replace_schema`, which asks the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
 
 `add_document`, `add_file`, and `update_document` store a document under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
 
@@ -273,19 +267,15 @@ These MCP tools read graph state without writing or calling a model. They take n
 | Tool | Parameter | Type | Default | Range and notes |
 |---|---|---|---|---|
 | `list_documents` | `document_key` | string | None | Lists all visible documents, or reads the status of one visible key. Out-of-scope keys are refused. Without a key, the visible documents are in `documents`. With a key, `documents` is unset. |
-| `list_candidates` | `query` | string | None | Filters groups by a word query. With a query, the reply holds lexical hits and does not page. |
-| `list_candidates` | `limit` | integer | 100 | 1 to 200. |
-| `list_candidates` | `offset` | integer | 0 | 0 or more. Pass the `next_offset` of the previous page to continue. |
 | `list_matches` | `kind` | `active` or `blocks` | `active` | `blocks` lists keep apart records and does not accept `entity_id`. |
 | `list_matches` | `entity_id` | UUID | None | Limits active matches to one entity. |
 | `list_matches` | `limit` | integer | 100 | 1 to 500. |
 | `list_matches` | `after_key` | two strings | None | Keyset cursor. Pass the `next_after_key` of the previous page, or leave it out for the first page. |
-| `build_candidate_patch` | none | | | Builds the patch from approved candidates in scope. |
 | `preview_communities` | `max_cluster_size` | integer | 10 | 2 to 50. |
 | `preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
 | `get_schema` | `schema_format` | `canonical`, `json_schema`, `jsonld`, `shacl` | `canonical` | Returns `schema_format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
 
-`build_candidate_patch` returns the same `SchemaPatch` that a later apply step accepts. Its Python counterpart is `candidate_patch` in `agrag.candidates.patch`, so the MCP name differs from the Python name. `preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
+`preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
 
 ## Task and decision tools
 
