@@ -47,7 +47,7 @@ SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # for edits that leave the output alone.
 TABLE_RENDERING_VERSION = 1
 # Bump this number by hand whenever the packing rules change.
-PACKING_VERSION = 2
+PACKING_VERSION = 3
 CHUNKER_NAME = "section"
 _SEPARATOR = "\n\n"
 _MIN_CHARACTERS_PER_PIECE = 24
@@ -154,6 +154,9 @@ class Chunker:
     path. When a section ends and the open chunk holds fewer than ``min_size``
     tokens, the chunk goes on into the next section. A table never mixes with text:
     it becomes one chunk, or row groups that each repeat the header row.
+
+    A document that holds only headings has no text to join them to, so its
+    headings are its chunk text.
 
     A chunk joins the text of its pieces with a blank line. Size counts that joined
     text: every piece plus every blank line between pieces. A document whose units
@@ -347,6 +350,19 @@ class _Run:
                     self._add_text_unit(unit, i, position)
         self._flush()
         self._pending.clear()
+        if not self._chunks and not self._is_text:
+            # Without this, an outline with no body text could not be searched.
+            for i, section in enumerate(self._sections):
+                if not section.heading:
+                    continue
+                for piece in self._split_text(
+                    section.heading,
+                    i,
+                    self._heading_positions[i],
+                    size=chunker.size,
+                ):
+                    self._add(piece)
+            self._flush()
         return ChunkedDocument(chunks=self._chunks, placements=self._placements)
 
     def _split_text(

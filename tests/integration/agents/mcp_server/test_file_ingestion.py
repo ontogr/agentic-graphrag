@@ -116,6 +116,28 @@ class TestMcpFileIngestion:
             "Ferries",
         ]
 
+    async def test_headings_only_file_can_be_searched(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """An outline with no body text still returns its headings as a passage."""
+        outline = tmp_path / "outline.md"
+        outline.write_text("# Harbor\n\n## Lighthouse\n", encoding="utf-8")
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(outline)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            hits = found.structured_content["hits"]
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"] for hit in hits]}
+            )
+
+        assert job["state"] == "done", job
+        assert len(hits) == 1
+        assert "Lighthouse" in text_of(fetched)
+
     async def test_unreadable_files_store_nothing_and_publish_no_schema(
         self, empty_store: GraphStore, tmp_path: Path
     ) -> None:
