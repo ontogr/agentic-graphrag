@@ -2,17 +2,27 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from agrag.common.data_models.graph_schema import GraphSchema
 
 
 class McpAddSnapshot(BaseModel):
-    """The checked source of an add, independent of the client's files."""
+    """The checked text of an add."""
 
-    kind: Literal["add_file", "add_document"]
+    kind: Literal["add_document"] = "add_document"
     document_key: str
     text: str
+
+
+class McpFileSnapshot(BaseModel):
+    """The checked bytes of a file, independent of the client's files."""
+
+    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+
+    kind: Literal["add_file"] = "add_file"
+    document_key: str
+    data: bytes
 
 
 class McpSchemaAddition(BaseModel):
@@ -26,7 +36,8 @@ class McpWaitingWork(BaseModel):
     """Work and the session identity that authorized it."""
 
     operation: Annotated[
-        McpAddSnapshot | McpSchemaAddition, Field(discriminator="kind")
+        McpAddSnapshot | McpFileSnapshot | McpSchemaAddition,
+        Field(discriminator="kind"),
     ]
     scope: list[str]
     project_id: str

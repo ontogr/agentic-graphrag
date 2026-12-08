@@ -66,7 +66,7 @@ from agrag.mcp_server.settings import McpServerSettings
 
 settings = McpServerSettings()
 inside_link, outside_link = sys.argv[1], sys.argv[2]
-print("inside", read_ingest_file(settings, inside_link, cwd=Path.cwd())[1])
+print("inside", read_ingest_file(settings, inside_link, cwd=Path.cwd())[1].decode())
 try:
     read_ingest_file(settings, outside_link, cwd=Path.cwd())
 except ToolError:

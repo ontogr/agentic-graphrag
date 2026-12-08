@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from docx import Document as DocxDocument
 from mcp import Client
 
 from agrag.graphdb.base import GraphStore
@@ -52,6 +53,68 @@ class TestMcpFileIngestion:
         keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
         assert keys == [os.path.realpath(harbor)]
+
+    async def test_markdown_file_keeps_its_headings_and_table(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """Headings and tables survive, and a hit fetches the passage it names."""
+        notes = tmp_path / "Notes.MD"
+        notes.write_text(
+            "# Harbor\n\n## Ferries\n\nThe lighthouse logged ferries.\n\n"
+            "| Ferry | Berth |\n|---|---|\n| Aurora | 4 |\n",
+            encoding="utf-8",
+        )
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(notes)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            hit = found.structured_content["hits"][0]
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            parents = await client.call_tool(
+                "navigate_document_tree",
+                {"evidence_id": hit["evidence_id"], "relation": "parent"},
+            )
+            tables = await empty_store.execute_read(
+                "MATCH (t:Table) RETURN t.columns AS columns", {}
+            )
+
+        assert job["state"] == "done", job
+        assert hit["heading_path"] == ["Harbor", "Ferries"]
+        assert "The lighthouse logged ferries." in text_of(fetched)
+        assert parents.structured_content["items"][0]["heading_path"] == [
+            "Harbor",
+            "Ferries",
+        ]
+        assert [row["columns"] for row in tables] == [["Ferry", "Berth"]]
+
+    async def test_docx_file_is_added_with_its_headings(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A binary DOCX file is accepted and keeps its headings."""
+        report = tmp_path / "report.docx"
+        source = DocxDocument()
+        source.add_heading("Harbor", level=1)
+        source.add_heading("Ferries", level=2)
+        source.add_paragraph("The lighthouse logged ferries.")
+        source.save(str(report))
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(report)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+
+        assert job["state"] == "done", job
+        assert found.structured_content["hits"][0]["heading_path"] == [
+            "Harbor",
+            "Ferries",
+        ]
 
     async def test_refuses_paths_that_leave_the_roots_and_stores_nothing(
         self, empty_store: GraphStore, tmp_path: Path

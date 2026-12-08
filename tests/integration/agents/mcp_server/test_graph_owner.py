@@ -19,6 +19,7 @@ from typing import Any, Literal
 import anyio
 import httpx
 import pytest
+from docx import Document as DocxDocument
 from mcp import Client, StdioServerParameters
 from mcp.client.session import ClientRequestContext
 from mcp.types import ElicitRequestFormParams, ElicitRequestParams, ElicitResult
@@ -346,8 +347,10 @@ class TestWaitingJobs:
     ) -> None:
         """The owner ingests the checked file snapshot after installing the schema."""
         environment, runtime = owned_graph
-        source = tmp_path / "source.txt"
-        source.write_text(_DOCUMENT_TEXT, encoding="utf-8")
+        source = tmp_path / "source.docx"
+        docx = DocxDocument()
+        docx.add_paragraph(_DOCUMENT_TEXT)
+        docx.save(str(source))
         parameters = _proxy_parameters(
             environment, runtime, cwd=tmp_path, AGRAG_TEST_MODEL_DIR=str(tmp_path)
         )
@@ -372,7 +375,8 @@ class TestWaitingJobs:
             source.unlink()
 
             (tmp_path / "release").touch()
-            with anyio.fail_after(6):
+            # The first Docling import in a new owner process takes several seconds.
+            with anyio.fail_after(30):
                 installed = await finish_job(
                     client, schema.structured_content["job_id"]
                 )

@@ -1,13 +1,14 @@
 """Corpus walk, batching, and resumable streaming.
 
 This module is internal. ``Graph.add`` uses it to turn a set of sources into batches of
-Documents. Only ``normalize_inline_text`` is for use outside the loaders package, by
-``Graph.add``. Nothing else here is a supported interface.
+Documents. Only ``normalize_inline_text`` and ``load_prose_bytes`` are for use outside
+the loaders package. Nothing else here is a supported interface.
 """
 
 import asyncio
 import contextvars
 import hashlib
+import io
 import os
 import unicodedata
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator
@@ -443,6 +444,27 @@ class _CorpusWalk:
         if loader.family == DocumentFamily.PROSE:
             return None
         return start.record_index or 0
+
+
+async def load_prose_bytes(loader: Loader, source: SourceRef, data: bytes) -> Document:
+    """Read the one Document of a prose source whose bytes are already in memory.
+
+    The loader runs on the shared loader thread, off the event loop.
+
+    Args:
+        loader: A prose loader, which yields one Document per source.
+        source: The source the bytes came from.
+        data: The raw source bytes.
+
+    Returns:
+        The loaded Document.
+    """
+    documents = await _run_loader_call(
+        contextvars.copy_context(),
+        list,
+        loader.load(source, io.BytesIO(data), ReadOptions()),
+    )
+    return documents[0]
 
 
 def normalize_inline_text(
