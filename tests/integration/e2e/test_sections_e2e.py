@@ -16,6 +16,8 @@ The embedder and extractor are fake and deterministic. The test writes its outco
 ``reports/e2e/sections.json``.
 """
 
+import hashlib
+import json
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,9 +26,18 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
-from agrag.common.data_models.document import DOCUMENT_LABEL
+from agrag.common.data_models.document import (
+    DOCUMENT_LABEL,
+    Document,
+    DocumentFamily,
+    DocumentSection,
+    SourceFormat,
+    Unit,
+    UnitKind,
+)
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.provenance import BoundingBox, PageSpan
 from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.relations import fetch_all_relations_query_cursor
@@ -262,3 +273,47 @@ async def test_edit_versions_sections(env: _Env) -> None:
     written = write_artifact("sections", payload)
     assert written["closed_sections_after_edit"] == 3
     assert written["guide_outline_after_edit"] == [list(row) for row in edited]
+
+
+def _scan(env: _Env, page_no: int) -> Document:
+    """Return a page-layout document whose one paragraph sits on ``page_no``."""
+    text = "The ferry log."
+    span = PageSpan(page_no=page_no, bbox=BoundingBox(x0=0, y0=0, x1=1, y1=1))
+    return Document(
+        text=text,
+        title="scan",
+        uri=str(env.root / "scan.pdf"),
+        source_format=SourceFormat.PDF,
+        family=DocumentFamily.PROSE,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        loader_name="docling",
+        char_count=len(text),
+        sections=[
+            DocumentSection(
+                heading="",
+                depth=0,
+                units=[Unit(kind=UnitKind.PARAGRAPH, text=text, pages=[span])],
+            )
+        ],
+    )
+
+
+async def test_moved_page_text_is_stored_as_a_new_version(env: _Env) -> None:
+    """Text that only changes page replaces the stored page citation."""
+    await env.graph.add(documents=[_scan(env, 1)])
+    unchanged = await env.graph.add(documents=[_scan(env, 1)])
+    await env.graph.add(documents=[_scan(env, 2)])
+
+    rows = await _rows(
+        env,
+        "MATCH (d:Document)-[p:HAS_PART]->(:Section)-[:HAS_CHILD]->(c:Chunk) "
+        "WHERE d.uri STARTS WITH $prefix AND p.invalid_at IS NULL "
+        "AND c.invalid_at IS NULL RETURN c.provenance AS provenance",
+    )
+
+    assert unchanged.ingestion.unchanged == 1
+    assert [
+        span["page_no"]
+        for row in rows
+        for span in json.loads(row["provenance"])["page_spans"]
+    ] == [2]
