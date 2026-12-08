@@ -9,6 +9,7 @@ import contextlib
 import os
 import threading
 import time
+import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from docx import Document as DocxDocument
 from mcp import Client
 
 from agrag.graphdb.base import GraphStore
+from agrag.mcp_server import conversion
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
     graph_server,
@@ -137,6 +139,48 @@ class TestMcpFileIngestion:
         assert job["state"] == "done", job
         assert len(hits) == 1
         assert "Lighthouse" in text_of(fetched)
+
+    async def test_a_slow_conversion_is_stopped_and_the_next_one_runs(
+        self,
+        empty_store: GraphStore,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A timed-out conversion fails its job and releases the write lease."""
+        notes = tmp_path / "notes.md"
+        notes.write_text("# Harbor\n\nThe lighthouse logged ferries.\n")
+        # Large enough that converting it takes far longer than the patched limit.
+        slow = tmp_path / "slow.md"
+        slow.write_text("## Berth\n\nA ferry docked.\n\n" * 20_000)
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            # Start the worker first, so the limit stops a running conversion.
+            await run_job(client, "add_file", {"path": str(notes)})
+            with monkeypatch.context() as patched:
+                patched.setattr(conversion, "CONVERSION_TIMEOUT_SECONDS", 0.2)
+                stopped = await run_job(client, "add_file", {"path": str(slow)})
+            notes.write_text("# Harbor\n\nThe lighthouse closed.\n")
+            next_job = await run_job(client, "add_file", {"path": str(notes)})
+
+        assert stopped["state"] == "failed", stopped
+        assert "longer than" in stopped["error"]
+        assert next_job["state"] == "done", next_job
+
+    async def test_refuses_an_office_file_that_unpacks_too_large(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A small archive with huge contents is refused before conversion."""
+        packed = tmp_path / "packed.docx"
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", bytes(60_000_000))
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            result = await client.call_tool("add_file", {"path": str(packed)})
+
+        assert result.is_error is True
+        assert "unpacks" in text_of(result)
 
     async def test_unreadable_files_store_nothing_and_publish_no_schema(
         self, empty_store: GraphStore, tmp_path: Path

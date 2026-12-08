@@ -30,7 +30,8 @@ from agrag.loaders.common import build_prose_document, text_sections
 from agrag.loaders.docling import DoclingLoader, DoclingPdfLoader
 from agrag.loaders.errors import MissingExtraError
 from agrag.loaders.types import ReadOptions, SourceRef
-from agrag.loaders.walk import load_prose_bytes, normalize_inline_text
+from agrag.loaders.walk import normalize_inline_text
+from agrag.mcp_server.conversion import check_unpacked_size, convert_document
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
@@ -42,6 +43,7 @@ from agrag.schema.loader import load_schema
 
 # Other files are read as plain text, so a record file stays one document.
 _DOCLING_EXTENSIONS = DoclingLoader.extensions | DoclingPdfLoader.extensions
+_ZIP_EXTENSIONS = frozenset({".docx", ".pptx", ".xlsx"})
 
 
 def _file_source(document_key: str, data: bytes) -> SourceRef:
@@ -88,9 +90,7 @@ async def execute_graph_write(
         in _DOCLING_EXTENSIONS
     ):
         await handle.progress("reading file")
-        document = await load_prose_bytes(
-            registry.for_source(source), source, operation.data
-        )
+        document = await convert_document(source, operation.data)
     else:
         text = (
             operation.data.decode("utf-8")
@@ -227,6 +227,8 @@ def register_graph_write_tools(  # noqa: PLR0915
                 registry.for_source(source)
             except MissingExtraError as error:
                 raise ToolError(str(error)) from None
+            if source.extension in _ZIP_EXTENSIONS:
+                check_unpacked_size(data)
         else:
             try:
                 data.decode("utf-8")
