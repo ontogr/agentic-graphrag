@@ -49,6 +49,7 @@ from agrag.cypher.cutover_job_write import (
 from agrag.cypher.documents import (
     flag_decisions_for_activation_query,
     purge_document_nodes_query,
+    purge_entity_descriptions_query,
     purge_relation_evidence_query,
     record_activation_query,
     retire_document_version_query,
@@ -511,10 +512,12 @@ async def _purge_document_content(
     """Hard-delete every version's content of one document inside the commit.
 
     The relation evidence is stripped first, while the chunk ids it cites are
-    still on the chunks, then the chunk, section, table and figure nodes.
+    still on the chunks, then the entity descriptions it contributed, then the
+    chunk, section, table and figure nodes.
     """
     params = {"document_node_id": str(document_node_id)}
     await txn.execute_write(purge_relation_evidence_query(), params)
+    await txn.execute_write(purge_entity_descriptions_query(), params)
     await txn.execute_write(purge_document_nodes_query(), params)
 
 

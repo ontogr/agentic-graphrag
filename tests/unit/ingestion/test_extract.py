@@ -1709,7 +1709,9 @@ class TestHeadingContext:
         ):
             self.calls.append((text, section))
             return SimpleNamespace(
-                entities=[SimpleNamespace(label="Person", text="Ada")],
+                entities=[
+                    SimpleNamespace(label="Person", text="Ada", description=None)
+                ],
                 relations=[],
             )
 

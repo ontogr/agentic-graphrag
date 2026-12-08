@@ -225,8 +225,9 @@ def validate_extraction(
 
     The pipeline applies this to the result of every extractor, so a custom
     extractor cannot send an undeclared label to the graph. An entity
-    survives only when its label is a declared EntityType, and keeps only the
-    property keys that EntityType declares. A relation survives only when both
+    survives only when its label is a declared EntityType, and keeps the
+    built-in ``description`` plus only the property keys that EntityType
+    declares. A relation survives only when both
     of its entities survive and ``schema.allows`` accepts its label and
     resolved (source label, target label) pair. Undeclared property keys are
     removed and counted. Relation indices are remapped to the surviving
@@ -239,8 +240,8 @@ def validate_extraction(
     Returns:
         A copy of ``result`` holding only schema-declared entities and
         relations, with relation indices remapped, each entity's properties
-        limited to its declared keys, and a count for every removed item.
-        ``needs_properties`` is preserved.
+        limited to ``description`` and its declared keys, and a count for
+        every removed item. ``needs_properties`` is preserved.
     """
     entity_types_by_label = {
         entity_type.label: entity_type for entity_type in schema.entities
@@ -259,13 +260,13 @@ def validate_extraction(
             declared = {
                 key: value
                 for key, value in entity.properties.items()
-                if key in entity_type.properties
+                if key == "description" or key in entity_type.properties
             }
             if declared != entity.properties:
                 undeclared = [
                     key
                     for key in entity.properties
-                    if key not in entity_type.properties
+                    if key != "description" and key not in entity_type.properties
                 ]
                 dropped_properties += len(undeclared)
                 dropped.extend(
@@ -480,6 +481,7 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
             ReplyEntity(
                 label=entity.label or "",
                 text=entity.text or "",
+                description=entity.description or "",
                 properties=_raw_properties(entity),
             )
             for entity in getattr(raw, "entities", []) or []
@@ -543,17 +545,21 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             dropped[("entity", entity.label, "not_in_text")] += 1
         else:
             located.append((entity, span[0], span[1]))
-    entities = [
-        ExtractedEntity(
-            chunk_id=chunk_id,
-            label=entity.label,
-            text=chunk.text[start:end],
-            char_start=start,
-            char_end=end,
-            properties=dict(entity.properties),
+    entities: list[ExtractedEntity] = []
+    for entity, start, end in located:
+        properties = dict(entity.properties)
+        if entity.description.strip():
+            properties["description"] = entity.description
+        entities.append(
+            ExtractedEntity(
+                chunk_id=chunk_id,
+                label=entity.label,
+                text=chunk.text[start:end],
+                char_start=start,
+                char_end=end,
+                properties=properties,
+            )
         )
-        for entity, start, end in located
-    ]
     _log_missing_required_properties(chunk_id, entities, schema)
     text_index: dict[str, list[int]] = {}
     for index, (entity, _, _) in enumerate(located):

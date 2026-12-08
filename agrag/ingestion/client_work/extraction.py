@@ -76,8 +76,9 @@ def extraction_content_version(
 def extraction_output_schema(schema: GraphSchema) -> dict[str, object]:
     """Build the JSON schema for one client extraction result.
 
-    Properties appear only when an entity type declares them, and relations
-    appear only when the schema declares relation types.
+    Every entity accepts an optional ``description``. Declared properties
+    appear only when an entity type declares them, and relations appear only
+    when the schema declares relation types.
     """
     labels = [entity.label for entity in schema.entities]
     relation_labels = [relation.label for relation in schema.relations]
@@ -87,6 +88,7 @@ def extraction_output_schema(schema: GraphSchema) -> dict[str, object]:
         fields: dict[str, object] = {
             "label": label_schema,
             "text": {"type": "string", "minLength": 1},
+            "description": {"type": "string"},
         }
         if declares_properties:
             fields["properties"] = {
@@ -162,8 +164,9 @@ def validate_extraction_reply(
     """Validate one client result against the schema and its source chunk.
 
     Every known entity text must be copied exactly from the chunk, and every
-    label must be declared. A result with an error is refused before any write
-    job starts, and the returned errors tell the client what to change.
+    label must be declared. An entity ``description`` is accepted as a field
+    or as a property. A result with an error is refused before any write job
+    starts, and the returned errors tell the client what to change.
 
     Args:
         output: The result body submitted by the client.
@@ -210,7 +213,11 @@ def validate_extraction_reply(
                     ),
                 )
             )
-        unknown = set(item.properties) - property_names.get(item.label, set())
+        unknown = (
+            set(item.properties)
+            - property_names.get(item.label, set())
+            - {"description"}
+        )
         for name in sorted(unknown):
             errors.append(
                 WorkResultError(

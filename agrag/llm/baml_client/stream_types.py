@@ -30,6 +30,7 @@ class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
     label: typing.Optional[str] = None
     text: typing.Optional[str] = None
+    description: typing.Optional[str] = None
 
 class BAMLExtractedRelation(BaseModel):
     label: typing.Optional[str] = None

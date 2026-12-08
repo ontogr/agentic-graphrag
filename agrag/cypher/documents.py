@@ -330,6 +330,31 @@ def purge_relation_evidence_query() -> str:
     )
 
 
+def purge_entity_descriptions_query() -> str:
+    """Build Cypher clearing the descriptions of entities the document mentions.
+
+    A description summarizes every mention of an entity, and the graph does
+    not record which document contributed which part. A purge therefore drops
+    it whole, with any pending-summary metadata, rather than keep text from
+    the purged document. The entity node and its other properties stay. Must
+    run before the chunks are deleted, since it walks their MENTIONED_IN
+    edges.
+
+    Returns:
+        Parameterized Cypher expecting ``$document_node_id``. Returns
+        ``cleared``, the number of entities that lost a description.
+    """
+    return (
+        f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
+        "{document_node_id: $document_node_id})"
+        f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
+        "WHERE e.description IS NOT NULL "
+        "SET e.description = null, e.description_sources = [], "
+        "e.description_state = null "
+        "RETURN count(DISTINCT e) AS cleared"
+    )
+
+
 def document_cited_relation_endpoints_query() -> str:
     """Build Cypher listing the endpoints of relations that cite the document.
 

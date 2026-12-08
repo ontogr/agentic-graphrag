@@ -9,11 +9,14 @@ class ReplyEntity(BaseModel):
     Attributes:
         label: The entity type the model chose, or "" when it gave none.
         text: The surface form the model reported, or "" when it gave none.
+        description: One sentence about the entity, or "" when the model gave
+            none.
         properties: Property values keyed by name, when the model supplies them.
     """
 
     label: str = ""
     text: str = ""
+    description: str = ""
     properties: dict[str, object] = Field(default_factory=dict)
 
 
