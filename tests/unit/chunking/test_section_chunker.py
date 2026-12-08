@@ -137,6 +137,80 @@ class TestSplit:
         with pytest.raises(ChunkingError, match="offsets"):
             chunker.split("ab")
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "a\U0001f9ecb\U00013000" * 700,
+            "\U0001f9d1\u200d\U0001f52c" * 1500,
+            "word" * 400,
+            "alpha, " * 300,
+        ],
+        ids=["multi-byte-run", "zwj-emoji", "unbroken-word", "comma-run"],
+    )
+    def test_text_without_breaks_is_cut_into_pieces_within_the_budget(
+        self, text: str
+    ) -> None:
+        """Text with no usable break is cut into pieces that each fit the budget."""
+        chunker = Chunker()
+
+        pieces = chunker.split(text, token_budget=40)
+
+        assert len(pieces) > 1
+        for piece in pieces:
+            assert piece.text == text[piece.start_index : piece.end_index]
+            assert chunker.count_tokens(piece.text) <= 40
+        assert "".join(piece.text for piece in pieces) == text
+
+    @pytest.mark.parametrize(
+        ("text", "budget"),
+        [
+            ("he" + "\r\n" * 20, 3),
+            ("\r\n" * 50, 2),
+            ("\r\n" * 50, 8),
+            (")" * 29 + "\n" * 32, 10),
+        ],
+        ids=["crlf-b3", "crlf-run-b2", "crlf-run-b8", "paren-then-newlines-b10"],
+    )
+    def test_every_piece_longer_than_one_character_fits_the_budget(
+        self, text: str, budget: int
+    ) -> None:
+        """A piece of two or more characters never costs more than the budget."""
+        chunker = Chunker()
+
+        pieces = chunker.split(text, token_budget=budget)
+
+        for piece in pieces:
+            if len(piece.text) > 1:
+                assert chunker.count_tokens(piece.text) <= budget
+        assert "".join(piece.text for piece in pieces) == text
+
+    def test_a_word_that_fits_the_budget_is_not_cut_in_the_middle(self) -> None:
+        """Each boundary between pieces is at whitespace, so no word is split."""
+        words = [
+            "internationalization",
+            "antidisestablishmentarianism",
+            "electroencephalography",
+        ]
+        text = " ".join(words * 20)
+        chunker = Chunker()
+
+        pieces = chunker.split(text, token_budget=8)
+
+        assert len(pieces) > 1
+        for piece in pieces:
+            assert chunker.count_tokens(piece.text) <= 8
+        for previous in pieces[:-1]:
+            boundary = previous.end_index
+            assert text[boundary - 1].isspace() or text[boundary].isspace()
+
+    def test_one_character_over_the_budget_is_a_piece_on_its_own(self) -> None:
+        """Each character that costs more than the budget is its own piece."""
+        text = "\U0001f9ec\U0001f9ec"
+
+        pieces = Chunker(size=1, min_size=0).split(text)
+
+        assert [piece.text for piece in pieces] == ["\U0001f9ec", "\U0001f9ec"]
+
 
 class TestPacking:
     """Units of one section pack up to the size."""

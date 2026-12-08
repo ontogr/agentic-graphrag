@@ -13,13 +13,15 @@ Packs the sections of a Document into chunks.
 
 The chunker walks the sections in reading order. It packs the units of a
 section into a chunk until the next unit would pass `size` tokens. It splits a
-unit that is over `size` on its own, at paragraph, sentence, clause or word
-boundaries. A heading waits for the first text of its section and joins that
-text when the headings above it take no more than half of `size` tokens.
-A longer heading stays out of the body and reaches search through its heading
-path. When a section ends and the open chunk holds fewer than `min_size`
-tokens, the chunk goes on into the next section. A table never mixes with text:
-it becomes one chunk, or row groups that each repeat the header row.
+unit that is over `size` on its own, at paragraph, sentence or clause breaks.
+Text with none of those is cut before whitespace, and a run with no whitespace
+is cut between characters. A heading waits for the first text of its section
+and joins that text when the headings above it take no more than half of
+`size` tokens. A longer heading stays out of the body and reaches search
+through its heading path. When a section ends and the open chunk holds fewer
+than `min_size` tokens, the chunk goes on into the next section. A table
+never mixes with text: it becomes one chunk, or row groups that each repeat
+the header row.
 
 A document that holds only headings has no text to join them to, so its
 headings are its chunk text.
@@ -118,6 +120,10 @@ split(text:str, *, token_budget:int | None = None) -> list[TextPiece]
 ```
 
 Split a text into pieces of at most `token_budget` tokens.
+
+Text with no paragraph, sentence or clause break is cut before whitespace.
+A run with no whitespace is cut between characters. A single character
+that is over the budget is a piece on its own.
 
 **Parameters:**
 
