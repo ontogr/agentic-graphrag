@@ -6,6 +6,7 @@ flag, the document scope, and the stored schema before the job starts.
 
 import asyncio
 from functools import partial
+from pathlib import PurePath
 from typing import Annotated, Any
 
 from mcp.server import MCPServer
@@ -19,13 +20,18 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.mcp_job import McpJobReply
 from agrag.common.data_models.mcp_waiting_work import (
     McpAddSnapshot,
+    McpFileSnapshot,
     McpSchemaAddition,
     McpWaitingWork,
 )
 from agrag.common.data_models.presets import ShippedSchemaName
+from agrag.loaders import registry
 from agrag.loaders.common import build_prose_document, text_sections
+from agrag.loaders.docling import DoclingLoader, DoclingPdfLoader
+from agrag.loaders.errors import MissingExtraError
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
+from agrag.mcp_server.conversion import check_unpacked_size, convert_document
 from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
 from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
@@ -33,6 +39,20 @@ from agrag.mcp_server.results import bounded_value
 from agrag.mcp_server.sessions import MCP_SESSION_HEADER, SessionRegistry
 from agrag.schema.errors import SchemaLoadError
 from agrag.schema.loader import load_schema
+
+
+# Other files are read as plain text, so a record file stays one document.
+_DOCLING_EXTENSIONS = DoclingLoader.extensions | DoclingPdfLoader.extensions
+_ZIP_EXTENSIONS = frozenset({".docx", ".pptx", ".xlsx"})
+
+
+def _file_source(document_key: str, data: bytes) -> SourceRef:
+    """Describe a file for the loader registry."""
+    return SourceRef(
+        uri=document_key,
+        extension=PurePath(document_key).suffix.lower(),
+        byte_size=len(data),
+    )
 
 
 _WRITE = ToolAnnotations(
@@ -65,25 +85,39 @@ async def execute_graph_write(
         return {"schema": schema.name, "version": schema.version}
 
     document_key = operation.document_key
-    stored = await slot.ensure_schema(load_schema("default"))
-    options = ReadOptions()
-    normalized, normalization = normalize_inline_text(operation.text, options)
-    document = build_prose_document(
-        source=SourceRef(uri=document_key, extension=".txt"),
-        text=normalized,
-        encoding="utf-8",
-        source_format=SourceFormat.TXT,
-        loader_name="inline",
-        read_options=options,
-        title=document_key,
-        sections=text_sections(normalized),
-    ).model_copy(
-        update={
-            "normalization": normalization,
-            "document_key": document_key,
-        }
-    )
+    if isinstance(operation, McpFileSnapshot) and (
+        (source := _file_source(document_key, operation.data)).extension
+        in _DOCLING_EXTENSIONS
+    ):
+        await handle.progress("reading file")
+        document = await convert_document(source, operation.data)
+    else:
+        text = (
+            operation.data.decode("utf-8")
+            if isinstance(operation, McpFileSnapshot)
+            else operation.text
+        )
+        options = ReadOptions()
+        normalized, normalization = normalize_inline_text(text, options)
+        document = build_prose_document(
+            source=SourceRef(uri=document_key, extension=".txt"),
+            text=normalized,
+            encoding="utf-8",
+            source_format=SourceFormat.TXT,
+            loader_name="inline",
+            read_options=options,
+            title=document_key,
+            sections=text_sections(normalized),
+        ).model_copy(
+            update={
+                "normalization": normalization,
+                "document_key": document_key,
+            }
+        )
+    # Publish only after the source is read, so a failed or cancelled read
+    # leaves no schema behind.
     await handle.progress("adding document")
+    stored = await slot.ensure_schema(load_schema("default"))
     await slot.write(lambda graph: graph.add(documents=[document]))
     return {
         "document_key": document_key,
@@ -116,15 +150,16 @@ def register_graph_write_tools(  # noqa: PLR0915
             raise ToolError("the document key is outside the configured scope")
 
     async def start_or_queue(
-        ctx: Context[Any, Any], operation: McpAddSnapshot | McpSchemaAddition
+        ctx: Context[Any, Any],
+        operation: McpAddSnapshot | McpFileSnapshot | McpSchemaAddition,
     ) -> CallToolResult:
         """Start a write now or save its inputs while the model is preparing."""
         settings = sessions.state(ctx).settings
         scope = sorted(settings.scope)
-        if isinstance(operation, McpAddSnapshot):
-            keys = [operation.document_key]
-        else:
+        if isinstance(operation, McpSchemaAddition):
             keys = scope
+        else:
+            keys = [operation.document_key]
         work = McpWaitingWork(
             operation=operation,
             scope=scope,
@@ -158,14 +193,17 @@ def register_graph_write_tools(  # noqa: PLR0915
         check_document_write(ctx, document_key)
         return await start_or_queue(
             ctx,
-            McpAddSnapshot(kind="add_document", document_key=document_key, text=text),
+            McpAddSnapshot(document_key=document_key, text=text),
         )
 
     @server.tool(
         annotations=_WRITE,
         description=(
-            "Add one UTF-8 text file from the working directory or from a directory "
-            "in MCP_INGEST_ROOTS, as a background job. Read the job with get_job. "
+            "Add one file from the working directory or from a directory in "
+            "MCP_INGEST_ROOTS, as a background job. Read the job with get_job. "
+            "Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their "
+            "headings and tables. PDF and image files need the docling extra. "
+            "Every other file must be UTF-8 text. "
             "The document key is the file's resolved path. On a graph with no "
             "schema, the job publishes the default schema first, and its result "
             "names the schema used."
@@ -175,16 +213,29 @@ def register_graph_write_tools(  # noqa: PLR0915
         ctx: Context[Any, Any],
         path: Annotated[str, Field(min_length=1, max_length=4096)],
     ) -> Annotated[CallToolResult, McpJobReply]:
-        """Start a job that adds the text of one file under a configured root."""
+        """Start a job that adds one file under a configured root."""
         state = sessions.state(ctx)
         settings = state.settings
         if settings.read_only:
             raise ToolError("the server is read-only")
-        document_key, text = await asyncio.to_thread(
+        document_key, data = await asyncio.to_thread(
             read_ingest_file, settings, path, cwd=state.cwd
         )
+        source = _file_source(document_key, data)
+        if source.extension in _DOCLING_EXTENSIONS:
+            try:
+                registry.for_source(source)
+            except MissingExtraError as error:
+                raise ToolError(str(error)) from None
+            if source.extension in _ZIP_EXTENSIONS:
+                check_unpacked_size(data)
+        else:
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ToolError("the file is not UTF-8 text") from None
         return await start_or_queue(
-            ctx, McpAddSnapshot(kind="add_file", document_key=document_key, text=text)
+            ctx, McpFileSnapshot(document_key=document_key, data=data)
         )
 
     @server.tool(

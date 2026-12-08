@@ -125,7 +125,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `apply_schema_additions` | Graph write | No, MCP only | Publishes the first schema on an empty graph, or adds types and properties to a stored one. Never removes or tightens. Runs as a job. Needs scope `*`. |
 | `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. On a graph with no schema, publishes the default schema first. Runs as a job. |
-| `add_file` | Graph write | No, MCP only | Adds one UTF-8 file from the working directory or `MCP_INGEST_ROOTS`. On a graph with no schema, publishes the default schema first. Runs as a job. |
+| `add_file` | Graph write | No, MCP only | Adds one file from the working directory or `MCP_INGEST_ROOTS`. On a graph with no schema, publishes the default schema first. Runs as a job. |
 | `update_document` | Graph write | No, MCP only | Replaces the text of a stored document. Runs as a job. |
 | `repair_vectors` | Graph write | No, MCP only | Re-embeds missing committed vectors. Runs as a job. Needs scope `*` and an external vector store. |
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
@@ -145,13 +145,13 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 `apply_schema_additions` publishes a schema before the first add when you want a schema other than the default. On an empty graph it installs the full initial schema. On a stored graph it adds types and properties and refuses any removal or tightening. Replacing or patching a stored schema uses `replace_schema` or `apply_schema_patch`, which ask the client to confirm. The server refuses a schema that names an external base. Each of these tools needs scope `*`, because the schema applies to every document.
 
-`add_document`, `add_file`, and `update_document` take text under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
+`add_document`, `add_file`, and `update_document` store a document under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
 
 Graph writes run without a provider call. In the default `llm` extraction mode, the server queues extraction work for the client model. The `gliner` and `hybrid` modes run the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
 
 ## File ingestion roots
 
-`add_file` reads one UTF-8 file and stores it under its resolved absolute path. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
+`add_file` reads one file and stores it under its resolved absolute path. Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their headings and tables. PDF, PNG, JPEG, TIFF and BMP files need the `docling` extra. Every other file must be UTF-8 text. A conversion that takes more than 180 seconds fails its job, and a DOCX, PPTX or XLSX file that unpacks to more than 50,000,000 bytes is refused. `update_document` takes plain text, so it replaces those headings and tables with unstructured text. Run `add_file` again to keep them. The working directory is always an ingestion root. `MCP_INGEST_ROOTS` adds directories outside the working directory.
 
 The file is opened one path component at a time beneath a matching root. Parent paths, glob patterns, symbolic links, and files outside the roots are refused. The resolved path becomes the document key, and the server checks the document scope before it opens the file. The file text is ingested locally with the same extraction model as other writes, so adding a file makes no provider call.
 

@@ -9,13 +9,16 @@ import contextlib
 import os
 import threading
 import time
+import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from docx import Document as DocxDocument
 from mcp import Client
 
 from agrag.graphdb.base import GraphStore
+from agrag.mcp_server import conversion
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
     graph_server,
@@ -52,6 +55,153 @@ class TestMcpFileIngestion:
         keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
         assert keys == [os.path.realpath(harbor)]
+
+    async def test_markdown_file_keeps_its_headings_and_table(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """Headings and tables survive, and a hit fetches the passage it names."""
+        notes = tmp_path / "Notes.MD"
+        notes.write_text(
+            "# Harbor\n\n## Ferries\n\nThe lighthouse logged ferries.\n\n"
+            "| Ferry | Berth |\n|---|---|\n| Aurora | 4 |\n",
+            encoding="utf-8",
+        )
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(notes)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            hit = found.structured_content["hits"][0]
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            parents = await client.call_tool(
+                "navigate_document_tree",
+                {"evidence_id": hit["evidence_id"], "relation": "parent"},
+            )
+            tables = await empty_store.execute_read(
+                "MATCH (t:Table) RETURN t.columns AS columns", {}
+            )
+
+        assert job["state"] == "done", job
+        assert hit["heading_path"] == ["Harbor", "Ferries"]
+        assert "The lighthouse logged ferries." in text_of(fetched)
+        assert parents.structured_content["items"][0]["heading_path"] == [
+            "Harbor",
+            "Ferries",
+        ]
+        assert [row["columns"] for row in tables] == [["Ferry", "Berth"]]
+
+    async def test_docx_file_is_added_with_its_headings(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A binary DOCX file is accepted and keeps its headings."""
+        report = tmp_path / "report.docx"
+        source = DocxDocument()
+        source.add_heading("Harbor", level=1)
+        source.add_heading("Ferries", level=2)
+        source.add_paragraph("The lighthouse logged ferries.")
+        source.save(str(report))
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(report)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+
+        assert job["state"] == "done", job
+        assert found.structured_content["hits"][0]["heading_path"] == [
+            "Harbor",
+            "Ferries",
+        ]
+
+    async def test_headings_only_file_can_be_searched(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """An outline with no body text still returns its headings as a passage."""
+        outline = tmp_path / "outline.md"
+        outline.write_text("# Harbor\n\n## Lighthouse\n", encoding="utf-8")
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(outline)})
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            hits = found.structured_content["hits"]
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"] for hit in hits]}
+            )
+
+        assert job["state"] == "done", job
+        assert len(hits) == 1
+        assert "Lighthouse" in text_of(fetched)
+
+    async def test_a_slow_conversion_is_stopped_and_the_next_one_runs(
+        self,
+        empty_store: GraphStore,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A timed-out conversion fails its job and releases the write lease."""
+        notes = tmp_path / "notes.md"
+        notes.write_text("# Harbor\n\nThe lighthouse logged ferries.\n")
+        # Large enough that converting it takes far longer than the patched limit.
+        slow = tmp_path / "slow.md"
+        slow.write_text("## Berth\n\nA ferry docked.\n\n" * 20_000)
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            # Start the worker first, so the limit stops a running conversion.
+            await run_job(client, "add_file", {"path": str(notes)})
+            with monkeypatch.context() as patched:
+                patched.setattr(conversion, "CONVERSION_TIMEOUT_SECONDS", 0.2)
+                stopped = await run_job(client, "add_file", {"path": str(slow)})
+            notes.write_text("# Harbor\n\nThe lighthouse closed.\n")
+            next_job = await run_job(client, "add_file", {"path": str(notes)})
+
+        assert stopped["state"] == "failed", stopped
+        assert "longer than" in stopped["error"]
+        assert next_job["state"] == "done", next_job
+
+    async def test_refuses_an_office_file_that_unpacks_too_large(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A small archive with huge contents is refused before conversion."""
+        packed = tmp_path / "packed.docx"
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", bytes(60_000_000))
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            result = await client.call_tool("add_file", {"path": str(packed)})
+
+        assert result.is_error is True
+        assert "unpacks" in text_of(result)
+
+    async def test_unreadable_files_store_nothing_and_publish_no_schema(
+        self, empty_store: GraphStore, tmp_path: Path
+    ) -> None:
+        """A corrupt DOCX fails its job and a binary text file is refused."""
+        corrupt = tmp_path / "corrupt.docx"
+        corrupt.write_bytes(b"\xff\x00 not a document")
+        binary = tmp_path / "binary.txt"
+        binary.write_bytes(b"\xff\x00")
+        settings = {"ingest_roots": str(tmp_path)}
+
+        async with Client(graph_server(empty_store, **settings)) as client:
+            job = await run_job(client, "add_file", {"path": str(corrupt)})
+            refused = await client.call_tool("add_file", {"path": str(binary)})
+            schema = await client.call_tool("get_schema", {})
+            listed = await client.call_tool("list_documents", {})
+
+        assert job["state"] == "failed", job
+        assert "not UTF-8" in text_of(refused)
+        assert schema.is_error, schema.structured_content
+        assert listed.structured_content["documents"] == []
 
     async def test_refuses_paths_that_leave_the_roots_and_stores_nothing(
         self, empty_store: GraphStore, tmp_path: Path

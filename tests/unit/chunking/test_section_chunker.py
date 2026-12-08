@@ -501,13 +501,13 @@ class TestPageSources:
         assert chunks[0].text == "H\n\nbody"
         assert chunks[0].provenance == PageProvenance(page_spans=[])
 
-    def test_a_heading_only_source_makes_no_chunk(self) -> None:
-        """A heading with no units is dropped in page-layout mode too."""
+    def test_a_heading_only_source_makes_a_chunk_of_its_headings(self) -> None:
+        """A document with headings and no units stays searchable."""
         section = DocumentSection(heading="H", depth=1)
 
         chunks = _chunker().chunk(sectioned_document([section])).chunks
 
-        assert chunks == []
+        assert [(chunk.text, chunk.body_text) for chunk in chunks] == [("H", "H")]
 
 
 class TestLayout:

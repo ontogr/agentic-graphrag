@@ -1,4 +1,4 @@
-"""Read text files for MCP ingestion, only from the configured roots.
+"""Read files for MCP ingestion, only from the configured roots.
 
 The session's working directory and every directory in MCP_INGEST_ROOTS are
 roots. A path is accepted when its real location, with symbolic links and
@@ -24,8 +24,8 @@ _NOT_READABLE = "the path is not a readable file under a configured root"
 
 def read_ingest_file(
     settings: McpServerSettings, path: str, *, cwd: Path
-) -> tuple[str, str]:
-    """Return the document key and UTF-8 text of a file under a configured root.
+) -> tuple[str, bytes]:
+    """Return the document key and bytes of a file under a configured root.
 
     The key is the real location of the file. The root and scope checks run
     before the file is opened.
@@ -36,12 +36,12 @@ def read_ingest_file(
         cwd: The working directory of the session that asks for the file.
 
     Returns:
-        The document key and the decoded text.
+        The document key and the file bytes.
 
     Raises:
         ToolError: The path is a glob, its real location is outside every root,
             it is not a regular file, it is outside the document scope, or it is
-            too large or not UTF-8 text.
+            too large.
     """
     if any(character in path for character in "*?["):
         raise ToolError("glob patterns are not accepted; give one file path")
@@ -55,10 +55,7 @@ def read_ingest_file(
     data = _read_bytes(root, real_path)
     if len(data) > MAX_FILE_BYTES:
         raise ToolError("the file is larger than the ingestion limit")
-    try:
-        return real_path, data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ToolError("the file is not UTF-8 text") from None
+    return real_path, data
 
 
 def _root_containing(

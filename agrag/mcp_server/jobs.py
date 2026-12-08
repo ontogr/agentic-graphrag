@@ -21,7 +21,12 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.mcp_job import McpJob, McpJobReply, McpJobState
-from agrag.common.data_models.mcp_waiting_work import McpAddSnapshot, McpWaitingWork
+from agrag.common.data_models.mcp_waiting_work import (
+    McpAddSnapshot,
+    McpFileSnapshot,
+    McpSchemaAddition,
+    McpWaitingWork,
+)
 from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.cypher.cutover_job_write import acquire_lease_query, steal_terminal_job_query
 from agrag.cypher.mcp_jobs import (
@@ -246,9 +251,9 @@ class JobManager:
             work = McpWaitingWork.model_validate_json(row["waiting_work"])
             operation = work.operation
             keys = (
-                [operation.document_key]
-                if isinstance(operation, McpAddSnapshot)
-                else work.scope
+                work.scope
+                if isinstance(operation, McpSchemaAddition)
+                else [operation.document_key]
             )
             await self._start(
                 operation.kind,
@@ -338,11 +343,11 @@ class JobManager:
     ) -> McpJob:
         """Persist a waiting job without taking the graph lease."""
         operation = work.operation
-        size = (
-            len(operation.text.encode("utf-8"))
-            if isinstance(operation, McpAddSnapshot)
-            else 0
-        )
+        size = 0
+        if isinstance(operation, McpAddSnapshot):
+            size = len(operation.text.encode("utf-8"))
+        elif isinstance(operation, McpFileSnapshot):
+            size = len(operation.data)
         if size:
             rows = await self.store.execute_read(mcp_job_waiting_summary_query(), {})
             stored_bytes = rows[0]["bytes"] if rows else 0

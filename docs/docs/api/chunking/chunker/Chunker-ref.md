@@ -23,6 +23,9 @@ than `min_size` tokens, the chunk goes on into the next section. A table
 never mixes with text: it becomes one chunk, or row groups that each repeat
 the header row.
 
+A document that holds only headings has no text to join them to, so its
+headings are its chunk text.
+
 A chunk joins the text of its pieces with a blank line. Size counts that joined
 text: every piece plus every blank line between pieces. A document whose units
 all carry text offsets gives text provenance over the span of its units. A
