@@ -36,7 +36,7 @@ def _same(*labels: str) -> list[tuple[str, str]]:
 
 DEFAULT_SCHEMA = GraphSchema(
     name="default",
-    version="1",
+    version="2",
     entities=[
         EntityType(
             label="Person",

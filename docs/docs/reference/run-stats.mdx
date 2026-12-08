@@ -72,9 +72,7 @@ Each record in `failures` is a `StageFailure`.
 | `property` | property | The LLM returned a property key that the entity type does not declare. |
 | `schema_validation` | entity, relation | Schema validation removed an undeclared entity or an invalid relation. |
 | `not_in_text` | entity, relation | The reported name is not in the chunk text, so nothing is stored. |
-| `invalid_label` | entity, relation | The reported type uses a reserved or malformed label, so nothing is stored. |
-| `no_word_characters` | entity, relation | A reported name has no letters or digits, so it is not stored. |
-| `proposed_type` | entity, relation | The item uses a type that the schema does not declare, or the relation names such an entity. It is removed and counted. |
+| `unknown_label` | entity, relation | The reported type is not declared in the schema. |
 | `unmapped_endpoint` | relation | A relation endpoint has no merged entity. This reason appears in `merge.dropped`. |
 | `merged_self_loop` | relation | Both relation endpoints became one entity. This reason appears in `merge.dropped`. |
 
