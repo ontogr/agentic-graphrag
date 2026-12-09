@@ -4,6 +4,7 @@ from agrag.common.data_models.dropped import (
     DroppedCount,
     DroppedKind,
     DroppedReason,
+    ExtractionReport,
     sum_dropped,
 )
 
@@ -12,5 +13,6 @@ __all__ = [
     "DroppedCount",
     "DroppedKind",
     "DroppedReason",
+    "ExtractionReport",
     "sum_dropped",
 ]
