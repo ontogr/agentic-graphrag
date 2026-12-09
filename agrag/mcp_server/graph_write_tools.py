@@ -118,11 +118,12 @@ async def execute_graph_write(
     # leaves no schema behind.
     await handle.progress("adding document")
     stored = await slot.ensure_schema(load_schema("default"))
-    await slot.write(lambda graph: graph.add(documents=[document]))
+    result = await slot.write(lambda graph: graph.add(documents=[document]))
     return {
         "document_key": document_key,
         "schema": stored.name,
         "version": stored.version,
+        "report": result.report.model_dump(mode="json"),
     }
 
 
@@ -181,7 +182,11 @@ def register_graph_write_tools(  # noqa: PLR0915
             "Add one text document under a document key, as a background job. "
             "Read the job with get_job. Unchanged text is skipped. On a graph "
             "with no schema, the job publishes the default schema first, and its "
-            "result names the schema used."
+            "result names the schema used. The finished job's result carries "
+            "report, with the entities and relations saved and removed, removed "
+            "counts by reason, and the most common removed labels. In the "
+            "default llm extraction mode nothing is extracted when a document "
+            "is added, so the counts are zero until extraction work is submitted."
         ),
     )
     async def add_document(
@@ -206,7 +211,11 @@ def register_graph_write_tools(  # noqa: PLR0915
             "Every other file must be UTF-8 text. "
             "The document key is the file's resolved path. On a graph with no "
             "schema, the job publishes the default schema first, and its result "
-            "names the schema used."
+            "names the schema used. The finished job's result carries report, "
+            "with the entities and relations saved and removed, removed counts "
+            "by reason, and the most common removed labels. In the default llm "
+            "extraction mode nothing is extracted when a document is added, so "
+            "the counts are zero until extraction work is submitted."
         ),
     )
     async def add_file(
@@ -242,7 +251,10 @@ def register_graph_write_tools(  # noqa: PLR0915
         annotations=_WRITE,
         description=(
             "Replace the text of one stored document, as a background job. "
-            "Read the job with get_job. force re-stores text that is unchanged."
+            "Read the job with get_job. force re-stores text that is unchanged. "
+            "When the update changed the graph, the finished job's result "
+            "carries report, with the entities and relations saved and removed, "
+            "removed counts by reason, and the most common removed labels."
         ),
     )
     async def update_document(
@@ -264,7 +276,13 @@ def register_graph_write_tools(  # noqa: PLR0915
             result = await slot.write(
                 lambda graph: graph.update(document_key, text=text, force=force)
             )
-            return {"document_key": document_key, "no_op": result.no_op}
+            summary: dict[str, Any] = {
+                "document_key": document_key,
+                "no_op": result.no_op,
+            }
+            if result.add_result is not None:
+                summary["report"] = result.add_result.report.model_dump(mode="json")
+            return summary
 
         job = await jobs.start("update_document", update, document_keys=[document_key])
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
