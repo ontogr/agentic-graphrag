@@ -13,7 +13,6 @@ from uuid import uuid4
 import pytest
 
 from agrag.chunking import Chunker
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import (
@@ -47,8 +46,8 @@ pytestmark = pytest.mark.xdist_group(name="candidate_rows")
 class _ProbeGraphExtractor(Extractor):
     """Mention a person and an organization, linked, in chunks with a trigger word.
 
-    With ``describe`` set, a chunk naming the probe gives its mentions a description
-    and proposes a pending candidate, so the purge must clear that text too.
+    With ``describe`` set, a chunk naming the probe gives its mentions a
+    description, so the purge must clear that text too.
     """
 
     def __init__(
@@ -66,19 +65,8 @@ class _ProbeGraphExtractor(Extractor):
         if not any(trigger in chunk.text for trigger in self._triggers):
             return ExtractionResult(entities=[], relations=[], extractor_name="probe")
         properties: dict[str, object] = {}
-        candidates: list[CandidateRecord] = []
         if self._describe and self._name in chunk.text:
             properties = {"description": f"{self._name} dredging ledger"}
-            candidates = [
-                CandidateRecord(
-                    kind="entity",
-                    label="Person",
-                    text=f"{self._name} candidate",
-                    confidence=0.5,
-                    reason="entity_band",
-                    chunk_id=chunk.id,  # type: ignore[arg-type]
-                )
-            ]
         entities = [
             ExtractedEntity(
                 chunk_id=chunk.id,  # type: ignore[arg-type]
@@ -108,7 +96,6 @@ class _ProbeGraphExtractor(Extractor):
         return ExtractionResult(
             entities=entities,
             relations=relations,
-            candidates=candidates,
             extractor_name="probe",
         )
 
@@ -519,9 +506,9 @@ class TestDocumentPurge:
     async def test_purge_leaves_no_document_text_in_any_property(self) -> None:
         """A search over every node and relation property finds none of the text.
 
-        The document's chunk text, section heading, table cell, entity description
-        and pending candidate all carry the probe or a distinct phrase. After the
-        purge none of them is found on any node or relation.
+        The document's chunk text, section heading, table cell and entity
+        description all carry the probe or a distinct phrase. After the purge
+        none of them is found on any node or relation.
         """
         store = build_test_store()
         await store.connect()
@@ -533,11 +520,6 @@ class TestDocumentPurge:
             await graph.add(documents=[_structured_document(key, probe)])
             assert await _text_hits(store, probe) > 0
             assert await _text_hits(store, phrase) > 0
-            pending = await store.execute_read(
-                "MATCH (n:Candidate) WHERE n.text CONTAINS $probe RETURN count(n) AS n",
-                {"probe": probe},
-            )
-            assert pending[0]["n"] > 0
 
             await graph.purge_document(key)
 
@@ -545,83 +527,6 @@ class TestDocumentPurge:
             assert await _text_hits(store, phrase) == 0
             assert await _text_hits(store, f"{probe} heading") == 0
             assert await _text_hits(store, f"{probe} pier") == 0
-        finally:
-            await _cleanup(store, [key], probe)
-            await store.close()
-
-    async def test_purge_removes_pending_candidates_but_preserves_reviewed_ones(
-        self,
-    ) -> None:
-        """Purge removes every pending candidate but retains reviewed ones.
-
-        The structured document puts the probe in two chunks, so the extractor
-        proposes one pending candidate per chunk. Each pending candidate must be
-        evidenced by its own probe-bearing chunk, and all of them must go.
-        """
-        store = build_test_store()
-        await store.connect()
-        probe = f"purgeprobe{uuid4().hex[:8]}"
-        key = f"purge://{uuid4().hex}"
-        graph = await _open_graph(store, probe, (probe,), describe=True)
-        try:
-            await graph.add(documents=[_structured_document(key, probe)])
-            chunk_ids = await _chunk_ids(store, key)
-            assert chunk_ids
-            chunk_id = next(iter(chunk_ids))
-            reviewed = [
-                CandidateRecord(
-                    kind="entity",
-                    label="Person",
-                    text=f"{probe} approved",
-                    confidence=0.8,
-                    reason="entity_band",
-                    chunk_id=chunk_id,
-                    state="approved",
-                ),
-                CandidateRecord(
-                    kind="entity",
-                    label="Person",
-                    text=f"{probe} rejected",
-                    confidence=0.8,
-                    reason="entity_band",
-                    chunk_id=chunk_id,
-                    state="rejected",
-                ),
-            ]
-            written = await store.upsert_candidates(reviewed)
-            assert not written.failures
-            candidate_ids = [str(record.id) for record in reviewed]
-            pending = await store.execute_read(
-                "MATCH (candidate:Candidate)-[:EVIDENCED_BY]->(chunk:Chunk) "
-                "WHERE candidate.text = $text AND candidate.state = 'pending' "
-                "RETURN candidate.id AS id, chunk.id AS chunk_id, chunk.text AS text",
-                {"text": f"{probe} candidate"},
-            )
-            pending_ids = {str(row["id"]) for row in pending}
-            pending_chunk_ids = [str(row["chunk_id"]) for row in pending]
-            assert len(pending_ids) >= 2
-            assert len(pending) == len(pending_ids)
-            assert len(set(pending_chunk_ids)) == len(pending_chunk_ids)
-            assert set(pending_chunk_ids) <= chunk_ids
-            assert all(probe in row["text"] for row in pending)
-
-            await graph.purge_document(key)
-
-            survivors = await store.execute_read(
-                "MATCH (candidate:Candidate) WHERE candidate.id IN $ids "
-                "RETURN candidate.id AS id, candidate.state AS state",
-                {"ids": candidate_ids},
-            )
-            assert {row["id"]: row["state"] for row in survivors} == {
-                str(reviewed[0].id): "approved",
-                str(reviewed[1].id): "rejected",
-            }
-            removed_pending = await store.execute_read(
-                "MATCH (candidate:Candidate) WHERE candidate.id IN $ids "
-                "RETURN count(candidate) AS n",
-                {"ids": sorted(pending_ids)},
-            )
-            assert removed_pending[0]["n"] == 0
         finally:
             await _cleanup(store, [key], probe)
             await store.close()

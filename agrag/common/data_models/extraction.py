@@ -4,7 +4,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.dropped import DroppedCount
 
 
@@ -90,19 +89,16 @@ class ExtractionResult(BaseModel):
         extractor_name: Which Extractor produced this result. Set by the
             Extractor itself. Useful for provenance when the pipeline mixes
             extractors.
-        candidates: Items the extractor found but did not keep, each with the
-            reason. Empty when the extractor does not report discards or when
-            candidates are turned off.
         needs_properties: Whether a kept entity has a type that declares
             properties. An extractor that cannot fill property values sets it
             so that a stronger extractor can read the chunk again.
-        dropped: Items removed without becoming candidate proposals.
+        dropped: Items removed by the extractor or the schema check, counted by
+            kind, label and reason.
     """
 
     entities: list[ExtractedEntity]
     relations: list[ExtractedRelation]
     extractor_name: str
-    candidates: list[CandidateRecord] = Field(default_factory=list)
     dropped: list[DroppedCount] = Field(default_factory=list)
     needs_properties: bool = False
 

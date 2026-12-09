@@ -18,6 +18,9 @@ non-empty: invalid results are reported beside the ones that were applied.
   nothing was accepted or the graph applied the work directly.
 - [**accepted**](#agrag-common-data_models-client_work-SubmitOutcome-accepted) (<code>int</code>) – How many results passed validation and changed the graph.
 - [**errors**](#agrag-common-data_models-client_work-SubmitOutcome-errors) (<code>list\[[WorkResultError](WorkResultError.md)\]</code>) – One entry per refused result.
+- [**report**](#agrag-common-data_models-client_work-SubmitOutcome-report) (<code>[ExtractionReport](../dropped/ExtractionReport.md) | None</code>) – The counts of extracted items the applied results saved and
+  removed, final because the write finished inside the job. `None`
+  for match and community work.
 
 ## `accepted` \{#agrag-common-data_models-client_work-SubmitOutcome-accepted}
 
@@ -35,4 +38,10 @@ errors: list[WorkResultError] = Field(default_factory=list)
 
 ```python
 job_id: str | None = None
+```
+
+## `report` \{#agrag-common-data_models-client_work-SubmitOutcome-report}
+
+```python
+report: ExtractionReport | None = None
 ```

@@ -12,13 +12,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from agrag.common.data_models.dropped import ExtractionReport
+
 
 class PendingWorkKind(StrEnum):
     """The kinds of work a client model can perform."""
 
     EXTRACTION = "extraction"
     MATCH_VERIFICATION = "match_verification"
-    DESCRIPTION_MERGE = "description_merge"
     COMMUNITY_REPORT = "community_report"
 
 
@@ -77,16 +78,18 @@ class PendingWorkBatch(BaseModel):
         remaining: How many items of this kind are still pending after the page.
         instructions: Directions for the client model, including the warning
             that source text is untrusted data.
-        output_schema: JSON schema the result of every item must match.
+        output_schema: JSON schema the result of every item must match. Empty
+            for extraction, where the instructions carry the output format.
         schema_types: The graph types relevant to this batch, with their
-            descriptions and, for extraction, the allowed relation pairs.
+            descriptions. Empty for extraction, where the instructions list
+            the types.
         items: The pending items, weakest or oldest first.
     """
 
     kind: PendingWorkKind
     remaining: int
     instructions: str
-    output_schema: dict[str, object]
+    output_schema: dict[str, object] = Field(default_factory=dict)
     schema_types: list[dict[str, object]] = Field(default_factory=list)
     items: list[PendingWorkItem] = Field(default_factory=list)
 
@@ -136,8 +139,12 @@ class SubmitOutcome(BaseModel):
             nothing was accepted or the graph applied the work directly.
         accepted: How many results passed validation and changed the graph.
         errors: One entry per refused result.
+        report: The counts of extracted items the applied results saved and
+            removed, final because the write finished inside the job. ``None``
+            for match and community work.
     """
 
     job_id: str | None = None
     accepted: int = 0
     errors: list[WorkResultError] = Field(default_factory=list)
+    report: ExtractionReport | None = None

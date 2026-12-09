@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from collections.abc import Sequence
+
+from pydantic import BaseModel, Field, computed_field
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.dropped import ExtractionReport
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.stats import (
     ChunkingStats,
@@ -14,6 +17,37 @@ from agrag.ingestion.stats import (
     ResolutionStats,
     StorageStats,
 )
+
+
+def report_for(results: Sequence[AddResult]) -> ExtractionReport:
+    """Summarize saved and dropped extraction counts across results.
+
+    Args:
+        results: The add results to summarize.
+
+    Returns:
+        The combined extraction report.
+    """
+    entities_saved = sum(result.extraction.entities_extracted for result in results)
+    relations_extracted = sum(
+        result.extraction.relations_extracted for result in results
+    )
+    relations_dropped = sum(
+        item.count
+        for result in results
+        for item in result.merge.dropped
+        if item.kind == "relation"
+    )
+    dropped = [
+        item
+        for result in results
+        for item in (*result.extraction.dropped, *result.merge.dropped)
+    ]
+    return ExtractionReport.build(
+        entities_saved=entities_saved,
+        relations_saved=relations_extracted - relations_dropped,
+        dropped=dropped,
+    )
 
 
 class AddResult(BaseModel):
@@ -48,3 +82,9 @@ class AddResult(BaseModel):
     storage: StorageStats = Field(default_factory=StorageStats)
     chunks: list[Chunk] = Field(default_factory=list)
     refused_matches: int = 0
+
+    @computed_field
+    @property
+    def report(self) -> ExtractionReport:
+        """Saved and dropped extraction counts for this result."""
+        return report_for([self])

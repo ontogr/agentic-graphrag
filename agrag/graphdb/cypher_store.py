@@ -11,11 +11,6 @@ from uuid import UUID
 
 from opentelemetry.trace import Span, SpanKind, Tracer
 
-from agrag.common.data_models.candidate import (
-    CANDIDATE_EDGE_TYPES,
-    CANDIDATE_LABEL,
-    CandidateRecord,
-)
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
     NodeRecord,
@@ -26,10 +21,6 @@ from agrag.common.data_models.graph_record import (
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.common.validation import require_positive_batch_size
 from agrag.cypher._job_fence import fenced_write_query, job_live_query
-from agrag.cypher.candidates import (
-    blocked_candidate_keys_query,
-    upsert_candidates_query,
-)
 from agrag.cypher.entities import (
     MERGE_ALIAS_LABEL,
     NODE_IDENTITY_LABEL,
@@ -41,7 +32,7 @@ from agrag.cypher.relations import upsert_relation_query
 from agrag.cypher.schema import list_relation_types_query, vector_search_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreFenceError
-from agrag.graphdb.serialize import candidate_params, node_params, relation_params
+from agrag.graphdb.serialize import node_params, relation_params
 from agrag.observability import (
     DB_COLLECTION_NAME,
     DB_OPERATION_BATCH_SIZE,
@@ -233,10 +224,6 @@ class CypherGraphStore(GraphStore):
     async def _ensure_relation_constraint(self, rel_type: str) -> None:
         """Make relationship ids unique within one type, once."""
 
-    @abstractmethod
-    async def _ensure_candidate_schema(self) -> None:
-        """Create the candidate constraints and indexes, once."""
-
     @staticmethod
     @abstractmethod
     def _is_record_specific_error(exc: Exception) -> bool:
@@ -293,8 +280,7 @@ class CypherGraphStore(GraphStore):
         live = {
             row["label"]
             for row in rows
-            if row["label"]
-            not in {NODE_IDENTITY_LABEL, MERGE_ALIAS_LABEL, CANDIDATE_LABEL}
+            if row["label"] not in {NODE_IDENTITY_LABEL, MERGE_ALIAS_LABEL}
             and is_safe_identifier(row["label"])
         }
         return self._known_labels | live
@@ -443,10 +429,6 @@ class CypherGraphStore(GraphStore):
             for rel in relations:
                 try:
                     validate_identifier(rel.type)
-                    if rel.type in CANDIDATE_EDGE_TYPES:
-                        raise ValueError(
-                            f"{rel.type!r} is reserved for the candidate store"
-                        )
                 except ValueError as exc:
                     outcome.failures.append(
                         UpsertFailure(
@@ -483,62 +465,6 @@ class CypherGraphStore(GraphStore):
             span.set_attribute("agrag.written", outcome.written)
             span.set_attribute("agrag.failures_count", len(outcome.failures))
             return outcome
-
-    async def upsert_candidates(
-        self,
-        candidates: Sequence[CandidateRecord],
-        *,
-        batch_size: int = 256,
-        pending_job_id: UUID | None = None,
-    ) -> UpsertResult:
-        """Write candidates without changing nodes that already exist."""
-        with self._tracer.start_as_current_span(
-            "agrag.graphdb.upsert_candidates",
-            kind=SpanKind.INTERNAL,
-            attributes={"agrag.record_count": len(candidates)},
-        ) as span:
-            require_positive_batch_size(batch_size)
-            await self._ensure_candidate_schema()
-            for edge_type in sorted(CANDIDATE_EDGE_TYPES):
-                await self._ensure_relation_constraint(edge_type)
-            self._known_relation_types.update(CANDIDATE_EDGE_TYPES)
-            blocked = await self.blocked_candidate_keys(
-                [record.key for record in candidates]
-            )
-            outcome = UpsertResult()
-            records = []
-            for record in candidates:
-                if record.key in blocked:
-                    outcome.failures.append(
-                        UpsertFailure(
-                            id=str(record.id),
-                            error_type="ReviewedKeyBlocked",
-                            error_message="a reviewed candidate with this key exists",
-                        )
-                    )
-                    continue
-                records.append(candidate_params(record, pending_job_id=pending_job_id))
-            batch_outcome = await self._batch_write(
-                upsert_candidates_query(),
-                records,
-                batch_size,
-                require_returned_ids=True,
-                pending_job_id=pending_job_id,
-            )
-            outcome.written += batch_outcome.written
-            outcome.failures.extend(batch_outcome.failures)
-            span.set_attribute("agrag.written", outcome.written)
-            span.set_attribute("agrag.failures_count", len(outcome.failures))
-            return outcome
-
-    async def blocked_candidate_keys(self, keys: Sequence[str]) -> set[str]:
-        """Return keys with a committed candidate that is not pending."""
-        if not keys:
-            return set()
-        rows = await self.execute_read(
-            blocked_candidate_keys_query(), {"keys": list(keys)}
-        )
-        return {str(row["key"]) for row in rows}
 
     async def vector_search(
         self,

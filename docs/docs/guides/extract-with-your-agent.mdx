@@ -6,7 +6,7 @@ description: Let the connected MCP agent extract entities and relations, and ret
 
 # Extract with your agent
 
-With `EXTRACTION_MODE` set to `llm` (the default) or `hybrid`, the MCP server does not call a model for extraction. It stores each chunk as pending work. The MCP client's model, which is your agent, reads the chunk and returns the entities and relations it finds. The server checks each result against the schema and the chunk text, then saves the valid ones.
+With `EXTRACTION_MODE` set to `llm` (the default) or `hybrid`, the MCP server does not call a model for extraction. It stores each chunk as pending work. The MCP client's model, which is your agent, reads the chunk and returns the entities and relations it finds. The server parses each result, drops the items that the schema or the chunk cannot support, and saves the rest.
 
 This guide covers the loop of listing, submitting, and retrying, and the job states you read along the way. For the modes and their tradeoffs, see [Choose an extraction mode](./choose-an-extraction-mode.mdx). For what an extracted entity is, see [How extraction works](../concepts/extraction.mdx).
 
@@ -27,7 +27,7 @@ For the server setup and the other environment variables, see [Run the MCP serve
 
 2. Call `list_pending_work` with `kind` set to `extraction`. Pass `limit` to change the page size. The default is 5 items, and the maximum is 10. The response includes `remaining`, which counts the pending items after the page.
 
-3. Read the batch. It carries `instructions`, `output_schema`, `schema_types`, and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the chunk `text`, the `local_result` from the local model when one exists, and the `client_model` recorded for the chunk.
+3. Read the batch. It carries `instructions` and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the prompt `text` for the item, with the chunk passage between markers and the section heading when the chunk has one, and the `client_model` recorded for the chunk.
 
 4. Build an `output` for each item. The output has these fields.
 
@@ -35,10 +35,8 @@ For the server setup and the other environment variables, see [Run the MCP serve
 |---|---|---|
 | `entities` | Empty list | A `label` that the schema declares, a `text` copied from the chunk, and optional `properties`. |
 | `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both copied from the chunk. |
-| `proposed_entities` | Empty list | A `label` that the schema does not declare, with the same `text` rule as `entities`. |
-| `proposed_relations` | Empty list | A `label` that the schema does not declare, plus `source_text` and `target_text`, both copied from the chunk. |
 
-Every `text`, `source_text`, and `target_text` must appear exactly in the chunk's `input.text`. The server checks this with a substring match, so copy the characters, case, and punctuation. The server checks that `label` in `entities` and `relations` is declared, and that each name in `properties` is declared for its entity label. It does not check the label of a `proposed_*` entry. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
+Copy every `text`, `source_text`, and `target_text` exactly from the chunk passage inside `input.text`. The server matches them as substrings of the chunk text, so case and punctuation matter. Use only labels that the schema declares, and only property names that the entity label declares. An item with an unknown label, text that is not in the chunk, or an undeclared property is dropped and counted, and the rest of the result is still saved. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
 
 5. Call `submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
 
@@ -65,10 +63,11 @@ The call returns a job in the `pending` state. It does not wait for the results 
 
    - `accepted` counts the results that passed validation and changed the graph.
    - `errors` holds one entry for each refused result, with `item_id`, `path`, and `message`.
+   - `report` counts the extracted items that the server saved and removed, with the fields in [Extraction report](../reference/run-stats.mdx#extraction-report).
 
    An identical repeat of a result that was already saved is neither counted in `accepted` nor reported in `errors`.
 
-7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. If an error says the source changed or the item is stale, call `list_pending_work` again to get a new `content_version`. Do not resend the old version.
+7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors. The finished job's `result.report` counts the items the server saved and removed, so read it after the job is done. If an error says the source changed or the item is stale, call `list_pending_work` again to get a new `content_version`. Do not resend the old version.
 
 8. Call `list_pending_work` again. Refused items stay pending, so they appear in the list until a valid result is saved. Repeat the steps until `remaining` is 0 and `items` is empty.
 
@@ -82,15 +81,13 @@ Each refused result returns one error. The table lists the errors that the extra
 
 | `path` | `message` | Cause | Action |
 |---|---|---|---|
-| `entities[N].label` or `relations[N].label` | `label "..." is not in the schema` | The label is not declared in the schema. | Use a declared label, or move the item to `proposed_entities` or `proposed_relations`. |
-| `entities[N].text`, `proposed_entities[N].text` | `text "..." is not in the chunk` | The text is not an exact substring of the chunk. | Copy the text exactly from `input.text`. |
-| `relations[N].source_text` or `target_text`, and the same fields in `proposed_relations` | `text "..." is not in the chunk` | An endpoint is not an exact substring of the chunk. | Copy the endpoint exactly from `input.text`. |
-| `entities[N].properties.NAME` | `property "NAME" is not declared for "LABEL".` | The entity label does not declare that property. | Remove the property. |
 | `item_id` | `the item is stale or no longer pending; list again` | The chunk is missing, or its document link is closed, for example after the document was removed. | List the work again. |
 | `content_version` | `the source changed; list the work again` | The chunk, the schema, or the extraction settings changed after the list call. | List the work again and resend with the new version. |
 | `output` | `this item was applied with a different output` | The item already has a different saved result. | Do not resend. The saved result stays. |
 | `item_id` | `the same item appears twice with different results. Send one result per item.` | One submission holds two different results for the same item. | Send one result per item. |
-| `output` or `result` | A validation message from the reply or envelope model | The `output` does not match the reply shape, or the entry does not hold `item_id`, `content_version`, and `output`. | Correct the shape of the entry. |
+| `output` | `output needs an "entities" or "relations" key.` | A non-empty output has neither key. | Send `entities`, `relations`, or both. |
+| `output` | `"entities" must be a list or null.` or the same for `relations` | The key holds something other than a list or null. | Send a list, or null for none. |
+| `result` | A validation message from the envelope model | The entry does not hold `item_id`, `content_version`, and `output`. | Correct the shape of the entry. |
 
 A submission with more than 20 results is refused as a whole, with a tool error. Split the results into smaller submissions.
 

@@ -52,7 +52,6 @@ class TestExtractionSettings:
         assert settings.escalation_threshold == 0.75
         assert settings.escalation_budget == 0.2
         assert settings.min_escalation_words == 8
-        assert settings.candidates_enabled is True
 
     def test_reads_scalar_overrides_from_environment(
         self, monkeypatch: pytest.MonkeyPatch
@@ -62,7 +61,6 @@ class TestExtractionSettings:
         monkeypatch.setenv("EXTRACTION_DTYPE", "bf16")
         monkeypatch.setenv("EXTRACTION_ENTITY_THRESHOLD", "0.6")
         monkeypatch.setenv("EXTRACTION_MIN_ESCALATION_WORDS", "12")
-        monkeypatch.setenv("EXTRACTION_CANDIDATES_ENABLED", "false")
 
         settings = ExtractionSettings()
 
@@ -70,7 +68,6 @@ class TestExtractionSettings:
         assert settings.dtype == "bf16"
         assert settings.entity_threshold == 0.6
         assert settings.min_escalation_words == 12
-        assert settings.candidates_enabled is False
 
     def test_reads_overrides_from_dotenv(self, tmp_path: Path) -> None:
         """A working-directory .env file supplies extraction configuration."""

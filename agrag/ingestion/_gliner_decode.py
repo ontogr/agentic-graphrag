@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import (
@@ -126,11 +125,6 @@ def _endpoint_index(
     return matches[0] if len(matches) == 1 else None
 
 
-def _endpoint_label(index: int | None, entities: list[ExtractedEntity]) -> str | None:
-    """Return the label of a resolved endpoint, or None when unresolved."""
-    return None if index is None else entities[index].label
-
-
 def _relations(
     raw_relations: dict[str, list[dict[str, Any]]],
     *,
@@ -139,24 +133,24 @@ def _relations(
     schema: GraphSchema,
     settings: ExtractionSettings,
     entities: list[ExtractedEntity],
-) -> tuple[list[ExtractedRelation], list[CandidateRecord], list[DroppedCount]]:
+) -> tuple[list[ExtractedRelation], list[DroppedCount]]:
     """Keep the relations that pass the cut and the pattern check.
 
     The checks run in this order: the confidence cut, then endpoint
     resolution, then the pattern check. The first one that fails names the
-    reason of the candidate. A relation from an entity to itself is dropped
-    without a candidate.
+    reason of the dropped count. A relation from an entity to itself is
+    dropped without a count.
 
     Args:
         raw_relations: The ``relation_extraction`` value of a gliner2 result.
         chunk: The chunk the result came from.
         chunk_id: The id of ``chunk``.
         schema: The schema whose ``allows`` runs the pattern check.
-        settings: The thresholds and the candidate switch.
+        settings: The thresholds.
         entities: The kept entities that endpoints bind to.
 
     Returns:
-        The kept relations and the candidates for the rest.
+        The kept relations and one count per rejected relation.
     """
     by_span = {(item.char_start, item.char_end): i for i, item in enumerate(entities)}
     by_text: dict[str, list[int]] = {}
@@ -165,7 +159,6 @@ def _relations(
     declared = {item.label for item in schema.relations}
 
     kept: dict[tuple[int, int, str], float] = {}
-    candidates: list[CandidateRecord] = []
     dropped: list[DroppedCount] = []
     for label, pairs in raw_relations.items():
         if label not in declared:
@@ -200,21 +193,6 @@ def _relations(
                     chunk_id=chunk_id,
                 )
             )
-            if settings.candidates_enabled:
-                candidates.append(
-                    CandidateRecord(
-                        kind="relation",
-                        label=label,
-                        text="",
-                        source_text=str(head["text"]).strip(),
-                        target_text=str(tail["text"]).strip(),
-                        source_label=_endpoint_label(source, entities),
-                        target_label=_endpoint_label(target, entities),
-                        confidence=score,
-                        reason=reason,
-                        chunk_id=chunk_id,
-                    )
-                )
     relations = [
         ExtractedRelation(
             chunk_id=chunk_id,
@@ -226,10 +204,10 @@ def _relations(
         )
         for (source, target, label), score in sorted(kept.items())
     ]
-    return relations, candidates, dropped
+    return relations, dropped
 
 
-def _band_candidates(
+def _band_dropped(
     band_raw: dict[str, Any],
     *,
     chunk: Chunk,
@@ -237,17 +215,28 @@ def _band_candidates(
     schema: GraphSchema,
     settings: ExtractionSettings,
     entities: list[ExtractedEntity],
-) -> list[CandidateRecord]:
-    """Return entity candidates from the low-threshold call.
+) -> list[DroppedCount]:
+    """Count entity spans the low-threshold call found in the band.
 
-    A span is a candidate when it scores from ``band_floor`` up to, but not
+    A span is counted when it scores from ``band_floor`` up to, but not
     including, the cut of its label, and shares no character with a kept span.
     The low-threshold call can pick other spans than the main call, because
     gliner2 resolves overlap by the largest total score. So its output is read
     for the band only, never for kept entities.
+
+    Args:
+        band_raw: The result of the entity-only call at ``band_floor``.
+        chunk: The chunk the call read.
+        chunk_id: The id of ``chunk``.
+        schema: The schema that declares the labels.
+        settings: The thresholds.
+        entities: The entities the main call kept.
+
+    Returns:
+        One count per band span, by label.
     """
     kept_spans = [(item.char_start, item.char_end) for item in entities]
-    candidates: list[CandidateRecord] = []
+    dropped: list[DroppedCount] = []
     for mention in _mentions(band_raw.get("entities", {}), chunk.text, schema):
         cut = settings.label_thresholds.get(mention.label, settings.entity_threshold)
         if not settings.band_floor <= mention.confidence < cut:
@@ -255,17 +244,16 @@ def _band_candidates(
         span = (mention.start, mention.end)
         if any(_overlaps(span, kept) for kept in kept_spans):
             continue
-        candidates.append(
-            CandidateRecord(
+        dropped.append(
+            DroppedCount(
                 kind="entity",
                 label=mention.label,
-                text=mention.text,
-                confidence=mention.confidence,
                 reason="entity_band",
+                count=1,
                 chunk_id=chunk_id,
             )
         )
-    return candidates
+    return dropped
 
 
 def decode_gliner(
@@ -279,21 +267,21 @@ def decode_gliner(
 
     Entities come from ``raw`` only. Each span keeps its highest-scoring label
     and offsets as gliner2 reports them, trimmed of surrounding whitespace.
-    Relations pass the confidence cut and then ``GraphSchema.allows``. What
-    fails becomes a candidate when ``settings.candidates_enabled``.
+    Relations pass the confidence cut and then ``GraphSchema.allows``. Every
+    rejected relation and every band span is counted in ``dropped``.
 
     Args:
         raw: The result of the main call: entities at ``entity_threshold`` and
             relations from ``relation_floor``, with confidence and spans.
         band_raw: The result of the entity-only call at ``band_floor``, or None
-            when no band call ran.
+            when the band call raised.
         chunk: The chunk both calls read.
         schema: The schema both calls used.
-        settings: Thresholds and the candidate switch.
+        settings: Thresholds.
 
     Returns:
-        The kept entities and relations, the candidates, and whether a kept
-        entity has a type that declares properties.
+        The kept entities and relations, the dropped counts, and whether a
+        kept entity has a type that declares properties.
 
     Raises:
         ValueError: ``chunk.id`` is ``None``.
@@ -312,7 +300,7 @@ def decode_gliner(
         )
         for mention in _mentions(raw.get("entities", {}), chunk.text, schema)
     ]
-    relations, candidates, dropped = _relations(
+    relations, dropped = _relations(
         raw.get("relation_extraction", {}),
         chunk=chunk,
         chunk_id=chunk_id,
@@ -320,9 +308,9 @@ def decode_gliner(
         settings=settings,
         entities=entities,
     )
-    if settings.candidates_enabled and band_raw is not None:
-        candidates.extend(
-            _band_candidates(
+    if band_raw is not None:
+        dropped.extend(
+            _band_dropped(
                 band_raw,
                 chunk=chunk,
                 chunk_id=chunk_id,
@@ -336,7 +324,6 @@ def decode_gliner(
         entities=entities,
         relations=relations,
         extractor_name="gliner",
-        candidates=candidates,
         dropped=dropped,
         needs_properties=any(item.label in with_properties for item in entities),
     )

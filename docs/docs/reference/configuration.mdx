@@ -139,14 +139,13 @@ Class: `ExtractionSettings`. Prefix: `EXTRACTION_`.
 | `EXTRACTION_MODEL_NAME` | `fastino/gliner2.5-base-v1` | GLiNER checkpoint loaded by `GlinerExtractor`. |
 | `EXTRACTION_DTYPE` | `fp32` | Model precision: `fp32`, `fp16`, or `bf16`. The model loads in `fp32` before the extractor casts it. |
 | `EXTRACTION_ENTITY_THRESHOLD` | `0.5` | Minimum score for a kept entity span. |
-| `EXTRACTION_RELATION_THRESHOLD` | `0.7` | Minimum score for a kept relation. A relation below it becomes a candidate when candidates are enabled. |
-| `EXTRACTION_RELATION_FLOOR` | `0.3` | Minimum relation score returned by the model. Relations between this value and `EXTRACTION_RELATION_THRESHOLD` are reported as candidates. It cannot exceed `EXTRACTION_RELATION_THRESHOLD`. |
-| `EXTRACTION_BAND_FLOOR` | `0.3` | Minimum entity score in the band below `EXTRACTION_ENTITY_THRESHOLD`. When candidates are enabled, a second model call reports spans in this band that overlap no kept entity. It cannot exceed `EXTRACTION_ENTITY_THRESHOLD`. |
+| `EXTRACTION_RELATION_THRESHOLD` | `0.7` | Minimum score for a kept relation. A relation below it is removed and counted. |
+| `EXTRACTION_RELATION_FLOOR` | `0.3` | Minimum relation score returned by the model. Relations between this value and `EXTRACTION_RELATION_THRESHOLD` are removed and counted. It cannot exceed `EXTRACTION_RELATION_THRESHOLD`. |
+| `EXTRACTION_BAND_FLOOR` | `0.3` | Minimum entity score in the band below `EXTRACTION_ENTITY_THRESHOLD`. Spans in this band that overlap no kept entity are removed and counted. It cannot exceed `EXTRACTION_ENTITY_THRESHOLD`. |
 | `EXTRACTION_LABEL_THRESHOLDS` | `{}` | JSON object mapping entity or relation labels to their own thresholds. An entity label's threshold replaces `EXTRACTION_ENTITY_THRESHOLD` for that label. A relation label's threshold replaces `EXTRACTION_RELATION_THRESHOLD` as the cut for kept relations, and the model reads that relation at the lower of the threshold and `EXTRACTION_RELATION_FLOOR`. A label not in the schema has no effect. |
 | `EXTRACTION_ESCALATION_THRESHOLD` | `0.75` | A chunk is eligible for the LLM in `hybrid` mode when one of its entities scores below this value. |
 | `EXTRACTION_ESCALATION_BUDGET` | `0.2` | The share of the chunks in a batch that the LLM extractor can read, from `0` to `1`, or `all`. The count is the share of the batch rounded up, and at least one chunk goes to the LLM when the budget is above `0` and any chunk is eligible. `all` sets no limit, and `0` means no chunk goes to the LLM. |
 | `EXTRACTION_MIN_ESCALATION_WORDS` | `8` | Minimum words for a chunk with no entities to qualify for escalation in `hybrid` mode. |
-| `EXTRACTION_CANDIDATES_ENABLED` | `true` | Set to `false` to stop writing candidates. The dropped counts stay on. Disabling candidates also skips GLiNER's second model call for band entities. |
 
 All score values must be between `0` and `1`. `EXTRACTION_LABEL_THRESHOLDS` must be one JSON object. For example, the following `.env` values configure every field:
 
@@ -162,7 +161,6 @@ EXTRACTION_LABEL_THRESHOLDS={"Person": 0.7, "Organization": 0.6}
 EXTRACTION_ESCALATION_THRESHOLD=0.75
 EXTRACTION_ESCALATION_BUDGET=0.2
 EXTRACTION_MIN_ESCALATION_WORDS=8
-EXTRACTION_CANDIDATES_ENABLED=true
 ```
 
 The `EXTRACTION_LLM_` settings in [Extraction](#extraction) belong to `ExtractionLLMSettings`, not `ExtractionSettings`. `fp16` and `bf16` can reduce memory use, but speed and support depend on the device and PyTorch build. Test lower precision on your data before using it in production.

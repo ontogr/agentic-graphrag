@@ -38,8 +38,10 @@ class TestPresetApply:
         result.entities[0].description = "Changed in the result."
         result.relations[0].patterns.clear()
 
-        assert base.entities[0].description == "A person, living, dead, or fictional."
-        assert base.relations[0].patterns == [("Person", "Organization")]
+        assert base.entities[0].description == (
+            "A person, real or fictional, including gods and legendary people."
+        )
+        assert base.relations[0].patterns == [("Person", "Person")]
         assert preset.entities[0].description == "A manufactured item."
 
     def test_rejects_reapplying_preset_to_existing_label(self) -> None:

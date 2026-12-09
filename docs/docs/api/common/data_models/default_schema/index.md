@@ -5,7 +5,7 @@ sidebar_label: default_schema
 
 # `agrag.common.data_models.default_schema` \{#agrag-common-data_models-default_schema}
 
-The default schema: nine entity types and eight typed relations.
+The default schema: fourteen entity types and twenty-one typed relations.
 
 **Attributes:**
 

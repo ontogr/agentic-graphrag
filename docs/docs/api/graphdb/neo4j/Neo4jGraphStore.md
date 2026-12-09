@@ -19,7 +19,6 @@ driver's managed transactions with no added retry loop.
 
 **Functions:**
 
-- [**blocked_candidate_keys**](#agrag-graphdb-neo4j-Neo4jGraphStore-blocked_candidate_keys) – Return keys with a committed candidate that is not pending.
 - [**close**](#agrag-graphdb-neo4j-Neo4jGraphStore-close) – Close the driver, releasing its connection pool.
 - [**connect**](#agrag-graphdb-neo4j-Neo4jGraphStore-connect) – Open the driver, verify connectivity, and ensure the job key constraint.
 - [**ensure_fulltext_index**](#agrag-graphdb-neo4j-Neo4jGraphStore-ensure_fulltext_index) – Create a full-text index over node properties if it does not exist.
@@ -39,7 +38,6 @@ driver's managed transactions with no added retry loop.
 - [**setup_constraints**](#agrag-graphdb-neo4j-Neo4jGraphStore-setup_constraints) – Create `id` and `merge_key` uniqueness constraints per label.
 - [**setup_indexes**](#agrag-graphdb-neo4j-Neo4jGraphStore-setup_indexes) – Set up indexes now provided by the store's uniqueness constraints.
 - [**shortest_path_distance_query**](#agrag-graphdb-neo4j-Neo4jGraphStore-shortest_path_distance_query) – Build the Cypher that measures the shortest committed path.
-- [**upsert_candidates**](#agrag-graphdb-neo4j-Neo4jGraphStore-upsert_candidates) – Write candidates without changing nodes that already exist.
 - [**upsert_nodes**](#agrag-graphdb-neo4j-Neo4jGraphStore-upsert_nodes) – Write or merge nodes, honoring each record's full label set.
 - [**upsert_relations**](#agrag-graphdb-neo4j-Neo4jGraphStore-upsert_relations) – Write or merge relationships between existing nodes.
 - [**vector_search**](#agrag-graphdb-neo4j-Neo4jGraphStore-vector_search) – Search nodes by dense vector using the native vector index.
@@ -58,14 +56,6 @@ driver's managed transactions with no added retry loop.
   `__init__` imports nothing and the store calls this object
   directly instead of building one.
 - **tracer** (<code>Tracer | None</code>) – Opens every span this store's methods produce.
-
-## `blocked_candidate_keys` \{#agrag-graphdb-neo4j-Neo4jGraphStore-blocked_candidate_keys}
-
-```python
-blocked_candidate_keys(keys:Sequence[str]) -> set[str]
-```
-
-Return keys with a committed candidate that is not pending.
 
 ## `close` \{#agrag-graphdb-neo4j-Neo4jGraphStore-close}
 
@@ -325,8 +315,8 @@ endpoint changes.
 Also creates the range indexes on the pending tag property
 (`_pending_job_id`) that commit and rollback use to find a job's
 rows: one per label in `PENDING_TAGGED_NODE_LABELS` and one per
-known relationship type. The CutoverJob status index and the
-candidate schema are created here as well.
+known relationship type. The CutoverJob status index is created here
+as well.
 
 ## `setup_indexes` \{#agrag-graphdb-neo4j-Neo4jGraphStore-setup_indexes}
 
@@ -353,14 +343,6 @@ Build the Cypher that measures the shortest committed path.
 
 - <code>str</code> – A parameterized query expecting `$seed_ids` and `$target_ids`
 - <code>str</code> – that returns a `dist` for each pair joined by a path.
-
-## `upsert_candidates` \{#agrag-graphdb-neo4j-Neo4jGraphStore-upsert_candidates}
-
-```python
-upsert_candidates(candidates:Sequence[CandidateRecord], *, batch_size:int = 256, pending_job_id:UUID | None = None) -> UpsertResult
-```
-
-Write candidates without changing nodes that already exist.
 
 ## `upsert_nodes` \{#agrag-graphdb-neo4j-Neo4jGraphStore-upsert_nodes}
 

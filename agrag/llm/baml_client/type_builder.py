@@ -20,26 +20,18 @@ from .globals import DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIM
 class TypeBuilder(type_builder.TypeBuilder):
     def __init__(self):
         super().__init__(classes=set(
-          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","BAMLProposedEntity","BAMLProposedRelation","CandidateEntity","CommunityInput","CommunityReport","EntityPairInput","MatchVerdict","SchemaTypeInput",]
+          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityPairInput","MatchVerdict","SchemaTypeInput",]
         ), enums=set(
-          ["ExtractedEntityLabel","ExtractedRelationLabel",]
+          []
         ), runtime=DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIME)
 
     # #########################################################################
-    # Generated enums 2
+    # Generated enums 0
     # #########################################################################
-
-    @property
-    def ExtractedEntityLabel(self) -> "ExtractedEntityLabelBuilder":
-        return ExtractedEntityLabelBuilder(self)
-
-    @property
-    def ExtractedRelationLabel(self) -> "ExtractedRelationLabelBuilder":
-        return ExtractedRelationLabelBuilder(self)
 
 
     # #########################################################################
-    # Generated classes 11
+    # Generated classes 9
     # #########################################################################
 
     @property
@@ -51,16 +43,8 @@ class TypeBuilder(type_builder.TypeBuilder):
         return BAMLExtractedRelationViewer(self)
 
     @property
-    def BAMLExtractionResult(self) -> "BAMLExtractionResultBuilder":
-        return BAMLExtractionResultBuilder(self)
-
-    @property
-    def BAMLProposedEntity(self) -> "BAMLProposedEntityViewer":
-        return BAMLProposedEntityViewer(self)
-
-    @property
-    def BAMLProposedRelation(self) -> "BAMLProposedRelationViewer":
-        return BAMLProposedRelationViewer(self)
+    def BAMLExtractionResult(self) -> "BAMLExtractionResultViewer":
+        return BAMLExtractionResultViewer(self)
 
     @property
     def CandidateEntity(self) -> "CandidateEntityViewer":
@@ -89,115 +73,19 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
 # #########################################################################
-# Generated enums 2
+# Generated enums 0
 # #########################################################################
-
-class ExtractedEntityLabelAst:
-    def __init__(self, tb: type_builder.TypeBuilder):
-        _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.enum("ExtractedEntityLabel")
-        self._values: typing.Set[str] = set([  "PLACEHOLDER",  ])
-        self._vals = ExtractedEntityLabelValues(self._bldr, self._values)
-
-    def type(self) -> baml_py.FieldType:
-        return self._bldr.field()
-
-    @property
-    def values(self) -> "ExtractedEntityLabelValues":
-        return self._vals
-
-
-class ExtractedEntityLabelBuilder(ExtractedEntityLabelAst):
-    def __init__(self, tb: type_builder.TypeBuilder):
-        super().__init__(tb)
-
-    
-    def list_values(self) -> typing.List[typing.Tuple[str, baml_py.EnumValueBuilder]]:
-        return [(name, self._bldr.value(name)) for name in self._values]
-
-    def add_value(self, name: str) -> baml_py.EnumValueBuilder:
-        if name in self._values:
-            raise ValueError(f"Value {name} already exists.")
-        return self._bldr.value(name)
-    
-
-class ExtractedEntityLabelValues:
-    def __init__(self, enum_bldr: baml_py.EnumBuilder, values: typing.Set[str]):
-        self.__bldr = enum_bldr
-        self.__values = values # type: ignore (we know how to use this private attribute) # noqa: F821
-
-    
-    def __getattr__(self, name: str) -> baml_py.EnumValueBuilder:
-        if name not in self.__values:
-            raise AttributeError(f"Value {name} not found.")
-        return self.__bldr.value(name)
-
-    
-    @property
-    def PLACEHOLDER(self) -> baml_py.EnumValueBuilder:
-        return self.__bldr.value("PLACEHOLDER")
-    
-    
-
-
-class ExtractedRelationLabelAst:
-    def __init__(self, tb: type_builder.TypeBuilder):
-        _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.enum("ExtractedRelationLabel")
-        self._values: typing.Set[str] = set([  "PLACEHOLDER",  ])
-        self._vals = ExtractedRelationLabelValues(self._bldr, self._values)
-
-    def type(self) -> baml_py.FieldType:
-        return self._bldr.field()
-
-    @property
-    def values(self) -> "ExtractedRelationLabelValues":
-        return self._vals
-
-
-class ExtractedRelationLabelBuilder(ExtractedRelationLabelAst):
-    def __init__(self, tb: type_builder.TypeBuilder):
-        super().__init__(tb)
-
-    
-    def list_values(self) -> typing.List[typing.Tuple[str, baml_py.EnumValueBuilder]]:
-        return [(name, self._bldr.value(name)) for name in self._values]
-
-    def add_value(self, name: str) -> baml_py.EnumValueBuilder:
-        if name in self._values:
-            raise ValueError(f"Value {name} already exists.")
-        return self._bldr.value(name)
-    
-
-class ExtractedRelationLabelValues:
-    def __init__(self, enum_bldr: baml_py.EnumBuilder, values: typing.Set[str]):
-        self.__bldr = enum_bldr
-        self.__values = values # type: ignore (we know how to use this private attribute) # noqa: F821
-
-    
-    def __getattr__(self, name: str) -> baml_py.EnumValueBuilder:
-        if name not in self.__values:
-            raise AttributeError(f"Value {name} not found.")
-        return self.__bldr.value(name)
-
-    
-    @property
-    def PLACEHOLDER(self) -> baml_py.EnumValueBuilder:
-        return self.__bldr.value("PLACEHOLDER")
-    
-    
-
 
 
 # #########################################################################
-# Generated classes 11
+# Generated classes 9
 # #########################################################################
 
 class BAMLExtractedEntityAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractedEntity")
-        self._properties: typing.Set[str] = set([  "label",  "text",  ])
+        self._properties: typing.Set[str] = set([  "label",  "text",  "description",  ])
         self._props = BAMLExtractedEntityProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -249,6 +137,10 @@ class BAMLExtractedEntityProperties:
     @property
     def text(self) -> baml_py.ClassPropertyBuilder:
         return self.__bldr.property("text")
+    
+    @property
+    def description(self) -> baml_py.ClassPropertyBuilder:
+        return self.__bldr.property("description")
     
     
 
@@ -304,7 +196,7 @@ class BAMLExtractionResultAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractionResult")
-        self._properties: typing.Set[str] = set([  "entities",  "proposed_entities",  "proposed_relations",  ])
+        self._properties: typing.Set[str] = set([  "entities",  "relations",  ])
         self._props = BAMLExtractionResultProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -315,25 +207,13 @@ class BAMLExtractionResultAst:
         return self._props
 
 
-class BAMLExtractionResultBuilder(BAMLExtractionResultAst):
+class BAMLExtractionResultViewer(BAMLExtractionResultAst):
     def __init__(self, tb: type_builder.TypeBuilder):
         super().__init__(tb)
 
     
-    def add_property(self, name: str, type: baml_py.FieldType) -> baml_py.ClassPropertyBuilder:
-        if name in self._properties:
-            raise ValueError(f"Property {name} already exists.")
-        return self._bldr.property(name).type(type)
-
-    def list_properties(self) -> typing.List[typing.Tuple[str, baml_py.ClassPropertyBuilder]]:
-        return self._bldr.list_properties()
-
-    def remove_property(self, name: str) -> None:
-        self._bldr.remove_property(name)
-
-    def reset(self) -> None:
-        self._bldr.reset()
-
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
     
 
 
@@ -343,113 +223,14 @@ class BAMLExtractionResultProperties:
         self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
 
     
-    def __getattr__(self, name: str) -> baml_py.ClassPropertyBuilder:
-        if name not in self.__properties:
-            raise AttributeError(f"Property {name} not found.")
-        return self.__bldr.property(name)
-
     
     @property
-    def entities(self) -> baml_py.ClassPropertyBuilder:
-        return self.__bldr.property("entities")
+    def entities(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("entities"))
     
     @property
-    def proposed_entities(self) -> baml_py.ClassPropertyBuilder:
-        return self.__bldr.property("proposed_entities")
-    
-    @property
-    def proposed_relations(self) -> baml_py.ClassPropertyBuilder:
-        return self.__bldr.property("proposed_relations")
-    
-    
-
-
-class BAMLProposedEntityAst:
-    def __init__(self, tb: type_builder.TypeBuilder):
-        _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.class_("BAMLProposedEntity")
-        self._properties: typing.Set[str] = set([  "label",  "text",  ])
-        self._props = BAMLProposedEntityProperties(self._bldr, self._properties)
-
-    def type(self) -> baml_py.FieldType:
-        return self._bldr.field()
-
-    @property
-    def props(self) -> "BAMLProposedEntityProperties":
-        return self._props
-
-
-class BAMLProposedEntityViewer(BAMLProposedEntityAst):
-    def __init__(self, tb: type_builder.TypeBuilder):
-        super().__init__(tb)
-
-    
-    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
-        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
-    
-
-
-class BAMLProposedEntityProperties:
-    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
-        self.__bldr = bldr
-        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
-
-    
-    
-    @property
-    def label(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("label"))
-    
-    @property
-    def text(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("text"))
-    
-    
-
-
-class BAMLProposedRelationAst:
-    def __init__(self, tb: type_builder.TypeBuilder):
-        _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.class_("BAMLProposedRelation")
-        self._properties: typing.Set[str] = set([  "label",  "source_text",  "target_text",  ])
-        self._props = BAMLProposedRelationProperties(self._bldr, self._properties)
-
-    def type(self) -> baml_py.FieldType:
-        return self._bldr.field()
-
-    @property
-    def props(self) -> "BAMLProposedRelationProperties":
-        return self._props
-
-
-class BAMLProposedRelationViewer(BAMLProposedRelationAst):
-    def __init__(self, tb: type_builder.TypeBuilder):
-        super().__init__(tb)
-
-    
-    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
-        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
-    
-
-
-class BAMLProposedRelationProperties:
-    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
-        self.__bldr = bldr
-        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
-
-    
-    
-    @property
-    def label(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("label"))
-    
-    @property
-    def source_text(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("source_text"))
-    
-    @property
-    def target_text(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("target_text"))
+    def relations(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("relations"))
     
     
 

@@ -30,7 +30,6 @@ from agrag.common.data_models.provenance import TextProvenance
 from agrag.eval.judge import ChatModelJudge
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.extract import BAMLExtractor, ExtractionLLMSettings
-from agrag.ingestion.merge import resolve_description
 from agrag.ingestion.resolve.resolver import LLMVerify
 from agrag.loaders.types import ErrorPolicy
 from tests.integration.llm._local_llm import (
@@ -286,50 +285,6 @@ class TestResolution:
         call = _assert_llm_subtree(spans, "agrag.resolution.llm_verify")
         assert (call.attributes or {})["agrag.llm.function"] == "VerifyEntityMatches"
         write_span_tree(span_tree_path("resolution.json"), spans)
-
-
-class TestMerge:
-    """The merge path reports whether it summarized."""
-
-    async def test_merge_uses_global_llm_settings(
-        self, local: LocalLLM, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """Description merge uses the configured global endpoint and model."""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("EXTRACTION_LLM_CLIENTS", raising=False)
-        monkeypatch.setenv("LLM_BASE_URL", local.url("merge"))
-        monkeypatch.setenv("LLM_API_KEY", SECRET)
-        monkeypatch.setenv("LLM_MODEL_NAME", "local-merge")
-
-        value, conflicted, failure = await resolve_description(["first", "second"])
-
-        assert value == "merged description"
-        assert conflicted
-        assert failure is None
-        assert [request["model"] for request in local.received] == ["local-merge"]
-
-    async def test_merge_records_a_successful_summary(
-        self, local: LocalLLM, capture: tuple[Any, InMemorySpanExporter]
-    ) -> None:
-        """resolve_description marks agrag.summarized true on success."""
-        tracer, exporter = capture
-
-        value, conflicted, failure = await resolve_description(
-            ["a clinic downtown", "a downtown clinic"],
-            settings=_settings(local, "ok"),
-            tracer=tracer,
-        )
-
-        assert conflicted is True
-        assert failure is None
-        spans = exporter.get_finished_spans()
-        resolve = _one(spans, "agrag.merge.resolve_description")
-        assert (resolve.attributes or {})["agrag.summarized"] is True
-        assert (resolve.attributes or {})["agrag.description_count"] == 2
-        call = _assert_llm_subtree(spans, "agrag.merge.resolve_description")
-        assert (call.attributes or {})["agrag.llm.function"] == "SummarizeDescriptions"
-        assert isinstance(value, str)
-        write_span_tree(span_tree_path("merge.json"), spans)
 
 
 class TestCommunity:

@@ -8,7 +8,7 @@ sidebar_label: enrichment
 The small seam between client work tools and the enrichment handlers.
 
 The extraction kind and the Graph and MCP dispatch live with client
-extraction work. This module owns only the three enrichment kinds, so both
+extraction work. This module owns only the two enrichment kinds, so both
 halves can be combined without changing either handler.
 
 **Functions:**

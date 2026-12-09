@@ -20,7 +20,6 @@ rollback, so callers keep every statement of such a group safe to repeat.
 
 **Functions:**
 
-- [**blocked_candidate_keys**](#agrag-graphdb-falkordb-FalkorDBGraphStore-blocked_candidate_keys) – Return keys with a committed candidate that is not pending.
 - [**close**](#agrag-graphdb-falkordb-FalkorDBGraphStore-close) – Close the client, releasing its connection pool.
 - [**connect**](#agrag-graphdb-falkordb-FalkorDBGraphStore-connect) – Open the client and verify connectivity and server settings.
 - [**ensure_fulltext_index**](#agrag-graphdb-falkordb-FalkorDBGraphStore-ensure_fulltext_index) – Create a full-text index over node properties if it does not exist.
@@ -39,7 +38,6 @@ rollback, so callers keep every statement of such a group safe to repeat.
 - [**setup_constraints**](#agrag-graphdb-falkordb-FalkorDBGraphStore-setup_constraints) – Create `id` and `merge_key` uniqueness constraints per label.
 - [**setup_indexes**](#agrag-graphdb-falkordb-FalkorDBGraphStore-setup_indexes) – Set up indexes now provided by the store's uniqueness constraints.
 - [**shortest_path_distance_query**](#agrag-graphdb-falkordb-FalkorDBGraphStore-shortest_path_distance_query) – Build the path-distance query within a bounded number of hops.
-- [**upsert_candidates**](#agrag-graphdb-falkordb-FalkorDBGraphStore-upsert_candidates) – Write candidates without changing nodes that already exist.
 - [**upsert_nodes**](#agrag-graphdb-falkordb-FalkorDBGraphStore-upsert_nodes) – Write or merge nodes, refusing an embedding of the wrong length.
 - [**upsert_relations**](#agrag-graphdb-falkordb-FalkorDBGraphStore-upsert_relations) – Write or merge relationships between existing nodes.
 - [**vector_search**](#agrag-graphdb-falkordb-FalkorDBGraphStore-vector_search) – Search nodes by dense vector using the native vector index.
@@ -56,14 +54,6 @@ rollback, so callers keep every statement of such a group safe to repeat.
 - **settings** (<code>[FalkorDBSettings](../settings/FalkorDBSettings.md) | None</code>) – Connection settings. Defaults to `FalkorDBSettings()`.
 - **client** (<code>FalkorDB | None</code>) – A pre-built `falkordb.asyncio.FalkorDB` client, for tests.
 - **tracer** (<code>Tracer | None</code>) – Opens every span this store's methods produce.
-
-## `blocked_candidate_keys` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-blocked_candidate_keys}
-
-```python
-blocked_candidate_keys(keys:Sequence[str]) -> set[str]
-```
-
-Return keys with a committed candidate that is not pending.
 
 ## `close` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-close}
 
@@ -329,14 +319,6 @@ Build the path-distance query within a bounded number of hops.
 FalkorDB's `shortestPath` cannot skip rows that belong to an
 in-flight job, so the query takes the shortest committed path among the
 paths of up to `MAX_PATH_HOPS` relationships.
-
-## `upsert_candidates` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-upsert_candidates}
-
-```python
-upsert_candidates(candidates:Sequence[CandidateRecord], *, batch_size:int = 256, pending_job_id:UUID | None = None) -> UpsertResult
-```
-
-Write candidates without changing nodes that already exist.
 
 ## `upsert_nodes` \{#agrag-graphdb-falkordb-FalkorDBGraphStore-upsert_nodes}
 

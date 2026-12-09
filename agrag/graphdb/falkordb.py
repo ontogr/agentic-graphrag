@@ -20,7 +20,6 @@ from uuid import UUID
 
 from opentelemetry.trace import SpanKind, Tracer
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.cutover_job import (
     CUTOVER_JOB_LABEL,
 )
@@ -51,6 +50,7 @@ from agrag.cypher.schema import (
     falkordb_constraints_query,
     falkordb_fulltext_index_query,
     falkordb_fulltext_search_call,
+    falkordb_index_options_query,
     falkordb_indexes_query,
     falkordb_range_index_query,
     falkordb_vector_index_query,
@@ -772,17 +772,6 @@ class FalkorDBGraphStore(CypherGraphStore):
             ],
         )
 
-    async def _ensure_candidate_schema(self) -> None:
-        """Create the candidate constraints and indexes, once."""
-        await self._ensure_once(
-            "candidate",
-            [
-                _SchemaObject(CANDIDATE_LABEL, ("id",), unique=True),
-                _SchemaObject(CANDIDATE_LABEL, ("key",)),
-                _SchemaObject(CANDIDATE_LABEL, ("state",)),
-            ],
-        )
-
     async def _ensure_base_schema(self) -> None:
         """Create the fixed constraints and indexes every write path relies on."""
         await self._ensure_identity_constraint()
@@ -805,7 +794,6 @@ class FalkorDBGraphStore(CypherGraphStore):
                 for label in PENDING_TAGGED_NODE_LABELS
             ],
         )
-        await self._ensure_candidate_schema()
 
     async def setup_constraints(self) -> None:
         """Create ``id`` and ``merge_key`` uniqueness constraints per label.
@@ -987,7 +975,8 @@ class FalkorDBGraphStore(CypherGraphStore):
         self._known_labels.add(label)
         self._vector_properties.add(vector_property)
         key = (label, vector_property)
-        if key not in await self._vector_settings():
+        settings = await self._vector_settings()
+        if key not in settings:
             try:
                 await self.execute_write(
                     falkordb_vector_index_query(
@@ -997,9 +986,8 @@ class FalkorDBGraphStore(CypherGraphStore):
             except Exception as exc:
                 if "already indexed" not in str(exc):
                     raise
-        live_similarity, live_dimensions = (await self._vector_settings()).get(
-            key, (similarity, dimensions)
-        )
+            settings = await self._vector_settings()
+        live_similarity, live_dimensions = settings.get(key, (similarity, dimensions))
         if live_dimensions is not None and live_dimensions != dimensions:
             raise EmbeddingDimensionMismatchError(
                 expected=live_dimensions, actual=dimensions
@@ -1087,7 +1075,7 @@ class FalkorDBGraphStore(CypherGraphStore):
         each entry is keyed by ``(label, property)``.
         """
         settings: dict[tuple[str, str], tuple[str, int | None]] = {}
-        for row in await self.execute_read(falkordb_indexes_query()):
+        for row in await self.execute_read(falkordb_index_options_query()):
             for prop, options in (row["options"] or {}).items():
                 if isinstance(options, Mapping) and "similarityFunction" in options:
                     settings[(row["label"], prop)] = (

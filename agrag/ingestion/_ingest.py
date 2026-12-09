@@ -20,7 +20,6 @@ from opentelemetry.trace import Tracer
 
 from agrag.chunking import Chunker
 from agrag.chunking.chunker import ChunkedDocument, ChunkPlacement
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import ChunkLlmWork
 from agrag.common.data_models.document import (
@@ -49,7 +48,6 @@ from agrag.cypher.documents import (
     document_cited_relation_ids_query,
     document_content_ids_query,
     document_mentioned_entities_query,
-    document_pending_candidate_ids_query,
     update_document_dates_query,
 )
 from agrag.cypher.relations import entities_in_documents_query
@@ -283,7 +281,6 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
     documents: list[Document],
     entities: list[ExtractedEntity],
     relations: list[ExtractedRelation],
-    candidates: list[CandidateRecord],
     extraction_failures: list[StageFailure],
     dropped: Sequence[DroppedCount] = (),
 ) -> list[
@@ -293,7 +290,6 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
         list[Document],
         list[ExtractedEntity],
         list[ExtractedRelation],
-        list[CandidateRecord],
         list[StageFailure],
         list[DroppedCount],
     ]
@@ -365,15 +361,6 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
                 update={"source_index": source_index, "target_index": target_index}
             )
         )
-    candidates_by_key: dict[str, list[CandidateRecord]] = {
-        key: [] for key in ordered_keys
-    }
-    for candidate in candidates:
-        owner_key = _key_or_first_slice(
-            key_by_chunk_id.get(candidate.chunk_id),
-            kind=f"Candidate of chunk {candidate.chunk_id}",
-        )
-        candidates_by_key.setdefault(owner_key, []).append(candidate)
     failures_by_key: dict[str, list[StageFailure]] = {key: [] for key in ordered_keys}
     for failure in extraction_failures:
         try:
@@ -402,7 +389,6 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
             documents_by_key[key],
             entities_by_key[key],
             relations_by_key[key],
-            candidates_by_key[key],
             failures_by_key[key],
             dropped_by_key[key],
         )
@@ -505,12 +491,6 @@ def _merge_add_results(
                 result.extraction.relations_extracted for result in results
             ),
             dropped=sum_dropped(result.extraction.dropped for result in results),
-            candidates_written=sum(
-                result.extraction.candidates_written for result in results
-            ),
-            candidates_skipped=sum(
-                result.extraction.candidates_skipped for result in results
-            ),
             failures=extraction_items,
             failures_total=extraction_total,
             failures_truncated=extraction_truncated,
@@ -614,7 +594,6 @@ async def _commit_batch(  # noqa: PLR0913
     max_llm_pairs: int,
     llm_concurrency: int,
     on_progress: Callable[[AddResult], None] | None,
-    write_candidates: bool,
     cleanup: CleanupStep,
     previous_hashes: Mapping[str, str | None],
     first_unit: bool,
@@ -643,16 +622,14 @@ async def _commit_batch(  # noqa: PLR0913
         max_llm_pairs: The cap on LLM-judged entity pairs per document.
         llm_concurrency: Maximum concurrent LLM verification requests.
         on_progress: Receives resolver progress as partial AddResults.
-        write_candidates: Whether candidates are written to the graph.
         cleanup: The post-commit cleanup step of each Cutover Job.
-        llm_enabled: Whether resolution and description merging may call a
-            server-side LLM.
+        llm_enabled: Whether resolution may call a server-side LLM.
         previous_hashes: The content hash each key held before this call, for
             keys that have a stored Document node. Keys missing from the
             mapping are first adds.
         first_unit: Whether this job starts the document's version. Only the
-            first job writes the version activation and replaces the document's
-            pending candidates. Later jobs add chunks to the same version.
+            first job writes the version activation. Later jobs add chunks to
+            the same version.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
         previous_chunk: The chunk before ``flat_batch`` in reading order, when
@@ -672,7 +649,6 @@ async def _commit_batch(  # noqa: PLR0913
             list[Document],
             list[ExtractedEntity],
             list[ExtractedRelation],
-            list[CandidateRecord],
             list[StageFailure],
             list[DroppedCount],
         ],
@@ -682,7 +658,6 @@ async def _commit_batch(  # noqa: PLR0913
             slice_documents,
             slice_entities,
             slice_relations,
-            slice_candidates,
             slice_failures,
             slice_dropped,
         ) = document_slice
@@ -711,9 +686,7 @@ async def _commit_batch(  # noqa: PLR0913
                 max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
                 on_progress=on_progress,
-                candidates=slice_candidates,
                 dropped=slice_dropped,
-                write_candidates=write_candidates,
                 deferred=deferred,
                 vector_store=vector_store,
                 vector_sync=vector_sync,
@@ -736,7 +709,6 @@ async def _commit_batch(  # noqa: PLR0913
             components=components,
             deferred=deferred,
             created_entity_ids=created_entity_ids,
-            candidate_document_node_id=document_node_id if first_unit else None,
             change=(
                 DocumentChange(
                     document_node_id=document_node_id,
@@ -761,7 +733,6 @@ async def _commit_batch(  # noqa: PLR0913
         document_documents,
         document_entities,
         document_relations,
-        document_candidates,
         document_failures,
         document_dropped,
     ) in _group_by_document(
@@ -769,7 +740,6 @@ async def _commit_batch(  # noqa: PLR0913
         batch_documents,
         extracted.entities,
         extracted.relations,
-        extracted.candidates,
         extracted.failures,
         extracted.dropped,
     ):
@@ -790,7 +760,6 @@ async def _commit_batch(  # noqa: PLR0913
                         written_documents,
                         document_entities,
                         document_relations,
-                        document_candidates,
                         document_failures,
                         document_dropped,
                     ),
@@ -827,13 +796,11 @@ class SaveContext:
         embed_heading_path: Whether chunk vectors include the heading path.
         max_llm_pairs: The cap on LLM-judged entity pairs per document.
         llm_concurrency: Maximum concurrent LLM verification requests.
-        write_candidates: Whether candidates are written to the graph.
         cleanup: The post-commit cleanup step of each Cutover Job.
         tracer: The tracer for the write spans.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
-        llm_enabled: Whether resolution and description merging may call a
-            server-side LLM.
+        llm_enabled: Whether resolution may call a server-side LLM.
         on_progress: Receives resolver progress, or None.
     """
 
@@ -849,7 +816,6 @@ class SaveContext:
     embed_heading_path: bool
     max_llm_pairs: int
     llm_concurrency: int
-    write_candidates: bool
     cleanup: CleanupStep
     tracer: Tracer
     vector_store: VectorStore | None
@@ -928,11 +894,6 @@ def _chunk_slice(
         report=extracted.report
         if carries_unassigned
         else EscalationReport(mode=extracted.report.mode),
-        candidates=[
-            candidate
-            for candidate in extracted.candidates
-            if candidate.chunk_id == chunk_id
-        ],
         dropped=[
             dropped_count
             for dropped_count in extracted.dropped
@@ -1118,7 +1079,6 @@ async def _publish_unit(
         max_llm_pairs=context.max_llm_pairs,
         llm_concurrency=context.llm_concurrency,
         on_progress=context.on_progress,
-        write_candidates=context.write_candidates,
         cleanup=context.cleanup,
         previous_hashes={document_key: expected_hash},
         first_unit=first_unit,
@@ -1141,7 +1101,6 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
     relations: list[ExtractedRelation] = []
     failures: list[StageFailure] = []
     reports: list[EscalationReport] = []
-    candidates: list[CandidateRecord] = []
     dropped: list[DroppedCount] = []
     llm_work: dict[UUID, ChunkLlmWork] = {}
     for batch in batches:
@@ -1158,7 +1117,6 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
         )
         failures.extend(batch.failures)
         reports.append(batch.report)
-        candidates.extend(batch.candidates)
         dropped.extend(batch.dropped)
         llm_work.update(batch.llm_work)
     return ExtractionBatch(
@@ -1166,7 +1124,6 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
         relations=relations,
         failures=failures,
         report=EscalationReport.merge(reports),
-        candidates=candidates,
         dropped=dropped,
         llm_work=llm_work,
     )
@@ -1265,7 +1222,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
     embed_heading_path: bool,
     max_llm_pairs: int,
     llm_concurrency: int,
-    write_candidates: bool,
     cleanup: CleanupStep,
     tracer: Tracer,
     vector_store: VectorStore | None = None,
@@ -1323,7 +1279,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             embed_heading_path=embed_heading_path,
             max_llm_pairs=max_llm_pairs,
             llm_concurrency=llm_concurrency,
-            write_candidates=write_candidates,
             cleanup=cleanup,
             tracer=tracer,
             vector_store=vector_store,
@@ -1405,7 +1360,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     embed_heading_path=embed_heading_path,
                     max_llm_pairs=max_llm_pairs,
                     llm_concurrency=llm_concurrency,
-                    write_candidates=write_candidates,
                     cleanup=cleanup,
                     tracer=tracer,
                     vector_sync=vector_sync,
@@ -1542,7 +1496,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
     embed_heading_path: bool,
     max_llm_pairs: int,
     llm_concurrency: int,
-    write_candidates: bool,
     cleanup: CleanupStep,
     tracer: Tracer,
     vector_store: VectorStore | None = None,
@@ -1704,7 +1657,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             embed_heading_path=embed_heading_path,
             max_llm_pairs=max_llm_pairs,
             llm_concurrency=llm_concurrency,
-            write_candidates=write_candidates,
             cleanup=cleanup,
             tracer=tracer,
             vector_store=vector_store,
@@ -1833,9 +1785,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     embed_heading_path=embed_heading_path,
                     max_llm_pairs=max_llm_pairs,
                     llm_concurrency=llm_concurrency,
-                    candidates=extracted.candidates,
                     dropped=extracted.dropped,
-                    write_candidates=write_candidates,
                     deferred=deferred,
                     reuse_chunks=in_place,
                     vector_store=vector_store,
@@ -1865,11 +1815,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 keep_node_ids=keep_node_ids,
                 tracer=tracer,
                 in_place=in_place_refresh,
-                candidate_document_node_id=(
-                    found.document_node_id
-                    if found is not None
-                    else Document.node_id_for(document_key=document_key)
-                ),
                 change=change,
                 vector_sync=vector_sync,
                 expected_schema_fingerprint=stored_schema_fingerprint(schema),
@@ -1967,7 +1912,6 @@ async def delete_document(  # noqa: PLR0913
             cleanup=cleanup,
             deferred=DeferredWrites(),
             close_document_node_id=found.document_node_id,
-            candidate_document_node_id=found.document_node_id,
             change=change,
             tracer=tracer,
             vector_sync=vector_sync,
@@ -2018,14 +1962,6 @@ async def purge_document(  # noqa: PLR0913
                 f"Cannot purge document {document_key!r}: it exceeds the "
                 f"safe limit of {_PURGE_RECORD_LIMIT} cited relations."
             )
-        pending_candidates = await graph_store.execute_read(
-            document_pending_candidate_ids_query(), bounded_params
-        )
-        if len(pending_candidates) > _PURGE_RECORD_LIMIT:
-            raise ValueError(
-                f"Cannot purge document {document_key!r}: it exceeds the "
-                f"safe limit of {_PURGE_RECORD_LIMIT} pending candidates."
-            )
         mentioned = await graph_store.execute_read(
             document_mentioned_entities_query(), bounded_params
         )
@@ -2065,7 +2001,6 @@ async def purge_document(  # noqa: PLR0913
             cleanup=cleanup,
             deferred=DeferredWrites(),
             close_document_node_id=found.document_node_id,
-            candidate_document_node_id=found.document_node_id,
             change=change,
             tracer=tracer,
             vector_sync=vector_sync,

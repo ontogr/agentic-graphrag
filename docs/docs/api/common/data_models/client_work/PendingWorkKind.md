@@ -12,7 +12,6 @@ The kinds of work a client model can perform.
 **Attributes:**
 
 - [**COMMUNITY_REPORT**](#agrag-common-data_models-client_work-PendingWorkKind-COMMUNITY_REPORT) –
-- [**DESCRIPTION_MERGE**](#agrag-common-data_models-client_work-PendingWorkKind-DESCRIPTION_MERGE) –
 - [**EXTRACTION**](#agrag-common-data_models-client_work-PendingWorkKind-EXTRACTION) –
 - [**MATCH_VERIFICATION**](#agrag-common-data_models-client_work-PendingWorkKind-MATCH_VERIFICATION) –
 
@@ -20,12 +19,6 @@ The kinds of work a client model can perform.
 
 ```python
 COMMUNITY_REPORT = 'community_report'
-```
-
-## `DESCRIPTION_MERGE` \{#agrag-common-data_models-client_work-PendingWorkKind-DESCRIPTION_MERGE}
-
-```python
-DESCRIPTION_MERGE = 'description_merge'
 ```
 
 ## `EXTRACTION` \{#agrag-common-data_models-client_work-PendingWorkKind-EXTRACTION}

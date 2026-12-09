@@ -2,11 +2,10 @@
 
 import contextlib
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import (
     PENDING_JOB_ID_PROPERTY,
@@ -90,50 +89,6 @@ def relation_params(
     }
 
 
-def candidate_params(
-    record: CandidateRecord, *, pending_job_id: UUID | None = None
-) -> dict[str, Any]:
-    """Build the driver parameters for one candidate and its links."""
-    properties: dict[str, Any] = {
-        "kind": record.kind,
-        "label": record.label,
-        "reason": record.reason,
-        "key": record.key,
-        "state": record.state,
-        "sighting_count": record.sighting_count,
-        "confidence": record.confidence,
-        "schema_fingerprint": record.schema_fingerprint,
-        "chunk_id": str(record.chunk_id),
-        "created_at": datetime.now(UTC).isoformat(),
-    }
-    for name, value in (
-        ("text", record.text),
-        ("source_text", record.source_text),
-        ("target_text", record.target_text),
-        ("source_label", record.source_label),
-        ("target_label", record.target_label),
-    ):
-        if value:
-            properties[name] = value
-    for name, entity_id in (
-        ("source_entity_id", record.source_entity_id),
-        ("target_entity_id", record.target_entity_id),
-    ):
-        if entity_id is not None:
-            properties[name] = str(entity_id)
-    return {
-        "id": str(record.evidence_edge_id),
-        "candidate_id": str(record.id),
-        "chunk_id": str(record.chunk_id),
-        "properties": properties,
-        "source_entity_id": _convert(record.source_entity_id),
-        "source_edge_id": _convert(record.source_edge_id),
-        "target_entity_id": _convert(record.target_entity_id),
-        "target_edge_id": _convert(record.target_edge_id),
-        "pending_job_id": _convert(pending_job_id),
-    }
-
-
 def parse_entity_node(node: object) -> Entity | None:
     """Parse one stored entity's property dict into an Entity.
 
@@ -161,8 +116,6 @@ def parse_entity_node(node: object) -> Entity | None:
         "source_chunk_ids",
         "created_at",
         "embedding",
-        "description_sources",
-        "description_state",
         "id",
         PENDING_JOB_ID_PROPERTY,
     }
@@ -183,12 +136,6 @@ def parse_entity_node(node: object) -> Entity | None:
         }
         if node.get("embedding") is not None:
             entity_fields["embedding"] = list(node["embedding"])
-        if isinstance(node.get("description_sources"), list):
-            entity_fields["description_sources"] = [
-                str(value) for value in node["description_sources"]
-            ]
-        if node.get("description_state") in ("pending", "summarized"):
-            entity_fields["description_state"] = node["description_state"]
         created_at = node.get("created_at")
         if isinstance(created_at, str):
             with contextlib.suppress(ValueError):

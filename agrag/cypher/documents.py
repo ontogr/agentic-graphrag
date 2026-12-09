@@ -1,6 +1,5 @@
 """Cypher reads and writes for persisted Document nodes."""
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL, EVIDENCED_BY
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.decision import HAS_SUPPORT
@@ -331,6 +330,29 @@ def purge_relation_evidence_query() -> str:
     )
 
 
+def purge_entity_descriptions_query() -> str:
+    """Build Cypher clearing the descriptions of entities the document mentions.
+
+    A description summarizes every mention of an entity, and the graph does
+    not record which document contributed which part. A purge therefore drops
+    it whole rather than keep text from the purged document. The entity node
+    and its other properties stay. Must run before the chunks are deleted,
+    since it walks their MENTIONED_IN edges.
+
+    Returns:
+        Parameterized Cypher expecting ``$document_node_id``. Returns
+        ``cleared``, the number of entities that lost a description.
+    """
+    return (
+        f"MATCH (c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
+        "{document_node_id: $document_node_id})"
+        f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
+        "WHERE e.description IS NOT NULL "
+        "SET e.description = null "
+        "RETURN count(DISTINCT e) AS cleared"
+    )
+
+
 def document_cited_relation_endpoints_query() -> str:
     """Build Cypher listing the endpoints of relations that cite the document.
 
@@ -366,32 +388,6 @@ def document_cited_relation_ids_query() -> str:
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
         "WITH r, n WHERE n > 0 "
         "RETURN r.id AS id LIMIT $limit"
-    )
-
-
-def document_pending_candidate_ids_query() -> str:
-    """Build Cypher reading a bounded set of pending candidates on document chunks."""
-    return (
-        f"MATCH (n:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->"
-        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_node_id: $document_node_id}) "
-        "WHERE n.state = 'pending' RETURN DISTINCT n.id AS id LIMIT $limit"
-    )
-
-
-def purge_candidate_evidence_query() -> str:
-    """Build Cypher deleting pending candidates evidenced by any version's chunks.
-
-    Returns:
-        Parameterized Cypher expecting ``$document_node_id``. Returns ``deleted``.
-    """
-    return (
-        f"MATCH (n:{CANDIDATE_LABEL})-[:{EVIDENCED_BY}]->"
-        f"(c:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{document_node_id: $document_node_id}) "
-        "WHERE n.state = 'pending' "
-        "WITH DISTINCT n "
-        "DETACH DELETE n RETURN count(n) AS deleted"
     )
 
 

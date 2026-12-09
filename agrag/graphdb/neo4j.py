@@ -27,9 +27,6 @@ from agrag.cypher.entities import (
 )
 from agrag.cypher.relations import upsert_relation_query
 from agrag.cypher.schema import (
-    candidate_id_constraint_query,
-    candidate_key_index_query,
-    candidate_state_index_query,
     cutover_job_document_key_constraint_query,
     cutover_job_state_index_query,
     fulltext_index_name,
@@ -320,8 +317,6 @@ class Neo4jGraphStore(CypherGraphStore):
         self._cutover_job_state_index_lock = asyncio.Lock()
         self._pending_tag_indexes_ready = False
         self._pending_tag_indexes_lock = asyncio.Lock()
-        self._candidate_schema_ready = False
-        self._candidate_schema_lock = asyncio.Lock()
         self._relation_type_constraints_ready: set[str] = set()
         self._relation_constraint_lock = asyncio.Lock()
 
@@ -505,7 +500,6 @@ class Neo4jGraphStore(CypherGraphStore):
             await self._ensure_cutover_job_constraint()
             await self._ensure_cutover_job_state_index()
             await self._ensure_pending_tag_indexes()
-            await self._ensure_candidate_schema()
             async with self.session() as session:
                 try:
 
@@ -536,15 +530,14 @@ class Neo4jGraphStore(CypherGraphStore):
         Also creates the range indexes on the pending tag property
         (``_pending_job_id``) that commit and rollback use to find a job's
         rows: one per label in ``PENDING_TAGGED_NODE_LABELS`` and one per
-        known relationship type. The CutoverJob status index and the
-        candidate schema are created here as well.
+        known relationship type. The CutoverJob status index is created here
+        as well.
         """
         await self._ensure_identity_constraint()
         await self._ensure_merge_alias_constraint()
         await self._ensure_cutover_job_constraint()
         await self._ensure_cutover_job_state_index()
         await self._ensure_pending_tag_indexes()
-        await self._ensure_candidate_schema()
         # Read the existing names once so the cost does not grow with the
         # number of constraints already in the database. Creates keep
         # IF NOT EXISTS because another writer can create one in between.
@@ -642,18 +635,6 @@ class Neo4jGraphStore(CypherGraphStore):
             for label in PENDING_TAGGED_NODE_LABELS:
                 await self.execute_write(pending_node_index_query(label))
             self._pending_tag_indexes_ready = True
-
-    async def _ensure_candidate_schema(self) -> None:
-        """Create candidate constraints and indexes once."""
-        if self._candidate_schema_ready:
-            return
-        async with self._candidate_schema_lock:
-            if self._candidate_schema_ready:
-                return
-            await self.execute_write(candidate_id_constraint_query())
-            await self.execute_write(candidate_key_index_query())
-            await self.execute_write(candidate_state_index_query())
-            self._candidate_schema_ready = True
 
     async def _ensure_relation_constraint(self, rel_type: str) -> None:
         """Create a relationship type's ``id`` uniqueness constraint once.

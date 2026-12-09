@@ -56,7 +56,7 @@ class TestApplyMergeAliasConflictIntegration:
             bob_mention = ExtractedEntity(
                 chunk_id=uuid4(), label=label, text="Bob", char_start=0, char_end=3
             )
-            plan_a, _ = await compute_merge(
+            plan_a = await compute_merge(
                 existing_entities=[], mentions=[bob_mention], schema=schema
             )
             await apply_merge(plan_a, graph_store=store, schema=schema)
@@ -64,7 +64,7 @@ class TestApplyMergeAliasConflictIntegration:
             robert_mention = ExtractedEntity(
                 chunk_id=uuid4(), label=label, text="Robert", char_start=0, char_end=6
             )
-            plan_b, _ = await compute_merge(
+            plan_b = await compute_merge(
                 existing_entities=[],
                 mentions=[robert_mention, bob_mention],
                 schema=schema,

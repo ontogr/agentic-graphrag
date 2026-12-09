@@ -7,7 +7,6 @@ identifier-validation contract shared by every Cypher builder.
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from agrag.common.data_models.candidate import CANDIDATE_EDGE_TYPES
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
@@ -60,7 +59,6 @@ _NON_ENTITY_RELATIONS = _cypher_string_list(
         UNVERIFIED_MATCH,
         *_STRUCTURE_RELATIONS,
         *_HISTORY_RELATIONS,
-        *sorted(CANDIDATE_EDGE_TYPES),
     )
 )
 
@@ -233,7 +231,7 @@ def bfs_expand_query(
     intermediate path nodes only, never returned as BFS results. Section,
     Table, Figure, Source and DocumentActivation nodes are never returned
     either. Every path node
-    must carry the identity label, so paths cannot cross candidates.
+    must carry the identity label.
 
     Args:
         depth: The maximum BFS hops. Clamped to [1, 10].
@@ -474,8 +472,8 @@ def fetch_all_relations_query_cursor(
     ``last_b=""``, ``last_type=""`` and ``last_rel_id=""``. It excludes
     every edge an in-flight Cutover Job wrote. Optional schema filters limit
     both endpoints to declared entity labels and relationships to declared
-    types. With no filters, the query skips mention, membership, structure,
-    history and candidate edge types, and excludes Chunk and Community
+    types. With no filters, the query skips mention, membership, structure
+    and history edge types, and excludes Chunk and Community
     endpoints.
 
     The relationship type and id break ties on ``(a.id, b.id)``: two
@@ -557,8 +555,7 @@ def upsert_relation_query(rel_type: str) -> str:
     Neither value is recomputed when a source chunk is later retracted, because
     the edge keeps no per-chunk scores.
 
-    Both endpoints must carry the identity label. Candidate edge types are
-    reserved for the candidate store and cannot be written here.
+    Both endpoints must carry the identity label.
 
     The Cutover Job tag is set only when the ``MERGE`` creates the
     relationship, so the tag means "this job created this edge". A write
@@ -579,11 +576,9 @@ def upsert_relation_query(rel_type: str) -> str:
         processed.
 
     Raises:
-        ValueError: ``rel_type`` is unsafe or reserved for candidate edges.
+        ValueError: ``rel_type`` is unsafe.
     """
     safe_type = validate_identifier(rel_type)
-    if safe_type in CANDIDATE_EDGE_TYPES:
-        raise ValueError(f"{safe_type!r} is reserved for the candidate store")
     own = own_row_expression("r", "record.pending_job_id")
     own_stale = own_row_expression("stale", "record.pending_job_id")
     return (

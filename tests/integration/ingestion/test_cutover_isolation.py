@@ -101,7 +101,7 @@ async def _merge_mention(
     replaces the committed one. Returns the mention's chunk id.
     """
     chunk_id = uuid4()
-    plan, _ = await compute_merge(
+    plan = await compute_merge(
         existing_entities=[entity],
         mentions=[
             ExtractedEntity(

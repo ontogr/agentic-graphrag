@@ -28,11 +28,11 @@ the model returns the same words under a parent type and a child type, the
 label with the higher score is kept. Every kept entity and relation carries
 its confidence.
 
-The extractor reports what it dropped as candidates in the result: relations
+The extractor reports what it dropped as counts in the result: relations
 below the threshold, that match no pattern, or whose endpoint is not a kept
-entity. With `settings.candidates_enabled` it also makes a second model
-call at `settings.band_floor` and reports entity spans that score between
-that floor and the entity threshold and do not overlap a kept entity.
+entity. It also makes a second model call at `settings.band_floor` and
+counts entity spans that score between that floor and the entity threshold
+and do not overlap a kept entity.
 
 The model reports spans and types only, so extracted entities carry no
 property values. The result sets `needs_properties` when a kept entity has

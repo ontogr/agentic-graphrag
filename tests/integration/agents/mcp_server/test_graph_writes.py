@@ -37,6 +37,16 @@ _INLINE_SCHEMA = {
 }
 
 
+def _item_for(items: list[dict[str, Any]], text: str) -> dict[str, Any]:
+    """Return the pending item whose prompt holds ``text``."""
+    return next(item for item in items if text in item["input"]["text"])
+
+
+def _relation(label: str, source: str, target: str) -> dict[str, str]:
+    """Return one relation in the shape a client submits."""
+    return {"label": label, "source_text": source, "target_text": target}
+
+
 @pytest.fixture
 async def empty_store() -> AsyncIterator[GraphStore]:
     """Yield an unconnected store whose graph has no schema yet."""
@@ -72,9 +82,8 @@ class TestMcpGraphWrites:
             assert added["state"] == "done"
             result = await client.call_tool("list_pending_work", {"kind": "extraction"})
             assert result.is_error is False
-            assert [
-                item["input"]["text"] for item in result.structured_content["items"]
-            ] == ["Ada met Bob in Paris."]
+            [item] = result.structured_content["items"]
+            assert "Ada met Bob in Paris." in item["input"]["text"]
 
     async def test_add_reply_counts_run_chunks_and_results_make_source_current(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -144,10 +153,10 @@ class TestMcpGraphWrites:
                 assert job.is_error is False
                 assert job.structured_content["state"] == "done"
 
-    async def test_valid_results_are_saved_and_the_invalid_one_is_returned(
+    async def test_readable_results_are_saved_and_bad_items_are_dropped(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A submission saves its valid results and returns only the invalid one."""
+        """A submission saves every readable result and drops unsupported items."""
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
         texts = {
             "notes/ada.txt": "Ada met Bob in Paris.",
@@ -162,14 +171,10 @@ class TestMcpGraphWrites:
                 )
                 assert added["state"] == "done"
             listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
-            items = {
-                item["input"]["text"]: item
-                for item in listed.structured_content["items"]
-            }
-            invalid_id = items[texts["notes/paris.txt"]]["item_id"]
+            items = listed.structured_content["items"]
 
             def extraction_result(text: str, output: dict[str, Any]) -> dict[str, Any]:
-                item = items[text]
+                item = _item_for(items, text)
                 return {
                     "item_id": item["item_id"],
                     "content_version": item["content_version"],
@@ -184,7 +189,22 @@ class TestMcpGraphWrites:
                     "results": [
                         extraction_result(
                             texts["notes/ada.txt"],
-                            {"entities": [{"label": "Person", "text": "Ada"}]},
+                            {
+                                "entities": [
+                                    {
+                                        "label": "Person",
+                                        "text": "Ada",
+                                        "properties": {"shoe_size": "9"},
+                                    },
+                                    {"label": "Person", "text": "Bob"},
+                                    {"label": "Spaceship", "text": "Paris"},
+                                ],
+                                "relations": [
+                                    _relation("KNOWS", "Ada", "Bob"),
+                                    _relation("FLEW_TO", "Ada", "Bob"),
+                                    _relation("LIVES_IN", "Ada", "Bob"),
+                                ],
+                            },
                         ),
                         extraction_result(
                             texts["notes/bob.txt"],
@@ -200,17 +220,53 @@ class TestMcpGraphWrites:
             remaining = await client.call_tool(
                 "list_pending_work", {"kind": "extraction"}
             )
+            hits = {
+                name: {
+                    hit["name"]
+                    for hit in (
+                        await client.call_tool(
+                            "entity_search", {"query": name, "mode": "lexical"}
+                        )
+                    ).structured_content["hits"]
+                }
+                for name in ("Ada", "Bob", "Atlantis")
+            }
+            shoe_size_rows = await empty_store.execute_read(
+                "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
+                {},
+            )
+            relation_rows = await empty_store.execute_read(
+                "MATCH ()-[r]->() WHERE type(r) IN $labels RETURN type(r) AS type",
+                {"labels": ["KNOWS", "FLEW_TO", "LIVES_IN"]},
+            )
 
+        report = submitted["result"]["report"]
         assert submitted["state"] == "done"
         assert submitted["embedding"] == "ready"
-        assert submitted["result"]["accepted"] == 2
-        assert [error["item_id"] for error in submitted["result"]["errors"]] == [
-            invalid_id
-        ]
-        assert submitted["result"]["errors"][0]["message"]
-        assert [
-            item["input"]["text"] for item in remaining.structured_content["items"]
-        ] == [texts["notes/paris.txt"]]
+        assert submitted["result"]["accepted"] == 3
+        assert submitted["result"]["errors"] == []
+        assert report["entities_saved"] == 3
+        assert report["relations_saved"] == 1
+        assert report["entities_removed"] == 2
+        assert report["relations_removed"] == 2
+        assert report["removed_by_reason"] == {
+            "unknown_label": 2,
+            "property": 1,
+            "off_pattern": 1,
+            "not_in_text": 1,
+        }
+        assert report["top_removed_labels"] == {
+            "FLEW_TO": 1,
+            "LIVES_IN": 1,
+            "Person": 1,
+            "Spaceship": 1,
+        }
+        assert shoe_size_rows[0]["count"] == 0
+        assert [row["type"] for row in relation_rows] == ["KNOWS"]
+        assert remaining.structured_content["items"] == []
+        assert "Ada" in hits["Ada"]
+        assert "Bob" in hits["Bob"]
+        assert "Atlantis" not in hits["Atlantis"]
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -228,11 +284,8 @@ class TestMcpGraphWrites:
                 )
                 assert added["state"] == "done"
             listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
-            items = {
-                item["input"]["text"]: item
-                for item in listed.structured_content["items"]
-            }
-            ada, bob = items[texts[0]], items[texts[1]]
+            items = listed.structured_content["items"]
+            ada, bob = _item_for(items, texts[0]), _item_for(items, texts[1])
 
             submitted = await run_job(
                 client,
@@ -265,9 +318,8 @@ class TestMcpGraphWrites:
         assert [error["item_id"] for error in submitted["result"]["errors"]] == [
             bob["item_id"]
         ]
-        assert [
-            item["input"]["text"] for item in remaining.structured_content["items"]
-        ] == [texts[1]]
+        [remaining_item] = remaining.structured_content["items"]
+        assert texts[1] in remaining_item["input"]["text"]
 
     @pytest.mark.parametrize(("mode", "pending"), [("hybrid", 1), ("gliner", 0)])
     async def test_selected_local_mode_controls_client_work(

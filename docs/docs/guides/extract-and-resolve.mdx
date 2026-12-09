@@ -51,7 +51,7 @@ asyncio.run(main())
 
 The extractor keeps a name only when it appears in the chunk with matching case and whole-word boundaries. It locates repeated names in order, accepts names that span a line break, and drops names that it cannot locate. It also drops undeclared labels and relations that use a dropped entity.
 
-For entity types with properties, the LLM returns values stated in the text. The extractor removes undeclared property keys and returns them as property candidates. LLM entities and relations have no confidence score.
+For entity types with properties, the LLM returns values stated in the text. The extractor removes undeclared property keys. LLM entities and relations have no confidence score.
 
 To record what the extractor does, pass a `tracer` to it. See [Trace an agent run](./trace-an-agent-run.mdx).
 
@@ -145,8 +145,6 @@ async def main() -> None:
     result = await GlinerExtractor().extract(chunk, DEFAULT_SCHEMA)
     for entity in result.entities:
         print(entity.label, entity.text, entity.confidence)
-    for candidate in result.candidates:
-        print(candidate.reason, candidate.label, candidate.confidence)
 
 
 asyncio.run(main())
@@ -156,7 +154,7 @@ Each kept entity and relation has a `confidence`. The extractor keeps an entity 
 
 A stored relation edge records which extractor found it in `extractors`: `gliner`, `llm`, or both when both read the same chunk. It also records `confidence`, the highest score among the extracted relations for that edge. An edge found only by the LLM has no `confidence`. Both values only grow as the edge is written again. They are not lowered when a source chunk is later removed or replaced, so treat them as a record of the best evidence the edge has had.
 
-`result.candidates` lists proposed candidate records, including proposed types. GLiNER reports relation drops in extraction statistics whether candidate writing is enabled or not. Set `EXTRACTION_CANDIDATES_ENABLED=false` to stop writing candidate records; GLiNER still makes one model call for each chunk and skips the entity-band candidate pass. With candidates on, it makes two calls.
+GLiNER reports the items it removes in the extraction statistics. An entity or relation below its threshold, a relation whose endpoint types the schema does not allow, and an undeclared property are removed and counted.
 
 The default chunk size fits the model in one pass. See [Configure chunking](./configure-chunking.mdx) before you set a much larger size.
 

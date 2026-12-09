@@ -1,4 +1,4 @@
-"""Integration tests for client match, description and report work."""
+"""Integration tests for client match and report work."""
 
 import asyncio
 import importlib.util
@@ -14,24 +14,17 @@ from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.graphdb.entities import load_entities
 from agrag.ingestion import _resolution_maintenance as maintenance_module
 from agrag.ingestion import extract as extract_module
-from agrag.ingestion import merge as merge_module
 from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
     list_pending_communities,
-)
-from agrag.ingestion.client_work.descriptions import (
-    apply_description_summary,
-    list_pending_descriptions,
 )
 from agrag.ingestion.client_work.matches import (
     apply_match_verdict,
@@ -41,7 +34,6 @@ from agrag.ingestion.client_work.matches import (
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
-from agrag.ingestion.merge import apply_merge, compute_merge, no_llm_descriptions
 from agrag.ingestion.resolve import resolver as resolver_module
 from agrag.ingestion.resolve.resolver import (
     ResolutionGroup,
@@ -206,7 +198,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second],
-                llm_enabled=False,
             )
             await store_unverified_matches(
                 store,
@@ -345,12 +336,6 @@ class TestClientEnrichmentWork:
                 no_match_pairs=[(0, 1)],
             )
 
-        original_resolve_description = merge_module.resolve_description
-
-        async def require_llm_disabled(*args: Any, **kwargs: Any) -> Any:
-            assert kwargs["llm_enabled"] is False
-            return await original_resolve_description(*args, **kwargs)
-
         match_at = datetime.now(UTC)
         try:
             await store.upsert_nodes(
@@ -379,13 +364,9 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second, third],
-                llm_enabled=False,
             )
 
             monkeypatch.setattr(maintenance_module, "resolve_among", no_match)
-            monkeypatch.setattr(
-                merge_module, "resolve_description", require_llm_disabled
-            )
 
             report = await graph.reevaluate([first.id, second.id])
 
@@ -433,151 +414,6 @@ class TestClientEnrichmentWork:
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
-
-    async def test_joined_description_pending_until_summary_applied(self) -> None:
-        """A joined description stays pending until a client summary is applied."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            assert len(items) == 1
-            assert items[0]["input"]["description_sources"] == ["first", "second"]
-
-            outcome = await apply_description_summary(
-                store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={"description": "Acme builds things"},
-                embedder=_FixedEmbedder(),
-            )
-            assert outcome["status"] == "applied"
-            rows = await store.execute_read(
-                f"MATCH (e:{label} {{id: $id}}) "
-                "RETURN e.description AS description, "
-                "e.description_state AS state",
-                {"id": str(entity.id)},
-            )
-            assert rows == [
-                {"description": "Acme builds things", "state": "summarized"}
-            ]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_later_mention_extends_sources_not_joined_text(self) -> None:
-        """A later mention extends stored sources instead of nesting joined text."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            existing = (await load_entities(store, [entity.id]))[entity.id]
-            mention = ExtractedEntity(
-                label=label,
-                text="Acme",
-                chunk_id=uuid4(),
-                char_start=0,
-                char_end=4,
-                properties={"description": "third"},
-            )
-            plan, failures = await compute_merge(
-                existing_entities=[existing],
-                mentions=[mention],
-                schema=schema,
-                llm_enabled=False,
-            )
-            assert failures == []
-            assert plan.survivor.description_sources == ["first", "second", "third"]
-            assert plan.survivor.properties["description"] == "first | second | third"
-            await store.upsert_nodes(label, [plan.survivor.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            assert items[0]["input"]["description_sources"] == [
-                "first",
-                "second",
-                "third",
-            ]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_server_merge_clears_pending_description_metadata(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A server summary replaces stale client description work."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        mention = ExtractedEntity(
-            label=label,
-            text="Acme",
-            chunk_id=uuid4(),
-            char_start=0,
-            char_end=4,
-            properties={"description": "third"},
-        )
-
-        async def summarize(*args: Any, **kwargs: Any) -> tuple[str, bool, None]:
-            return "updated summary", True, None
-
-        monkeypatch.setattr(merge_module, "resolve_description", summarize)
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            existing = (await load_entities(store, [entity.id]))[entity.id]
-            plan, failures = await compute_merge(
-                existing_entities=[existing],
-                mentions=[mention],
-                schema=schema,
-                llm_enabled=True,
-            )
-            assert failures == []
-            await apply_merge(plan, graph_store=store, schema=schema)
-
-            rows = await store.execute_read(
-                f"MATCH (e:{label} {{id: $id}}) "
-                "RETURN e.description AS description, "
-                "e.description_state AS state, "
-                "e.description_sources AS sources",
-                {"id": str(entity.id)},
-            )
-
-            assert rows == [
-                {
-                    "description": "updated summary",
-                    "state": "summarized",
-                    "sources": [],
-                }
-            ]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
     async def test_only_heavy_communities_are_pending_templates(self) -> None:
@@ -818,7 +654,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[first, second],
-                llm_enabled=False,
             )
 
         async def pause_transaction(work: Any) -> Any:
@@ -872,7 +707,6 @@ class TestClientEnrichmentWork:
                         match_id_for(first.id, second.id),
                         graph_store=store,
                         schema=schema,
-                        llm_enabled=False,
                     )
                 release.set()
                 outcome = await answer
@@ -1163,42 +997,6 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
-    async def test_pending_description_sources_all_reach_the_merge(self) -> None:
-        """Every pending source takes part in a later mention's description merge."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            existing = (await load_entities(store, [entity.id]))[entity.id]
-            mention = ExtractedEntity(
-                label=label,
-                text="Acme",
-                chunk_id=uuid4(),
-                char_start=0,
-                char_end=4,
-                properties={"description": "third"},
-            )
-            with no_llm_descriptions():
-                plan, _ = await compute_merge(
-                    existing_entities=[existing],
-                    mentions=[mention],
-                    schema=schema,
-                )
-            assert plan.survivor.properties["description"] == ("first | second | third")
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
     async def test_report_is_stale_when_member_changes_during_embedding(self) -> None:
         """Reject a report if a member changes while its embedding is computed."""
         store = build_test_store()
@@ -1380,57 +1178,6 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
-    async def test_failed_description_embedding_leaves_the_item_retryable(
-        self,
-    ) -> None:
-        """An embedding failure fails the summary and keeps the entity pending."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-
-        class _FlakyEmbedder(_FixedEmbedder):
-            def __init__(self) -> None:
-                self.calls = 0
-
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                self.calls += 1
-                if self.calls == 1:
-                    raise RuntimeError("embedding unavailable")
-                return await super().embed(texts)
-
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            embedder = _FlakyEmbedder()
-            failed_attempt = await apply_description_summary(
-                store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={"description": "Acme builds things"},
-                embedder=embedder,
-            )
-            assert failed_attempt["status"] == "failed"
-            assert len(await list_pending_descriptions(store, limit=10)) == 1
-            retry_outcome = await apply_description_summary(
-                store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={"description": "Acme builds things"},
-                embedder=embedder,
-            )
-            assert retry_outcome["status"] == "applied"
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
     async def test_graph_lists_match_work_with_remaining_count(self) -> None:
         """A pending batch lists one page of pairs and counts the rest."""
         store = build_test_store()
@@ -1561,7 +1308,6 @@ class TestClientEnrichmentWork:
                 graph_store=store,
                 schema=schema,
                 members=[ada, grace],
-                llm_enabled=False,
             )
             old_resolved = previous.resolved_entities[0]
             await vector_store.upsert(
@@ -1688,49 +1434,6 @@ class TestClientEnrichmentWork:
             await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
 
-    async def test_graph_applies_a_client_description_summary(self) -> None:
-        """A submitted summary is applied through the graph for a joined entity."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            graph = Graph(
-                schema=schema,
-                graph_store=store,
-                embedder=_FixedEmbedder(),
-                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            )
-            batch = await graph.list_pending_work(
-                PendingWorkKind.DESCRIPTION_MERGE, limit=10
-            )
-            item = batch.items[0]
-            outcome = await graph.submit_work_results(
-                PendingWorkKind.DESCRIPTION_MERGE,
-                [
-                    WorkResult(
-                        item_id=item.item_id,
-                        content_version=item.content_version,
-                        output={"description": "Acme builds things"},
-                    )
-                ],
-            )
-            assert outcome.accepted == 1
-            assert outcome.errors == []
-            assert await list_pending_descriptions(store, limit=10) == []
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
     async def test_applied_report_reaches_the_external_vector_store(self) -> None:
         """A client report is also written to the external community vectors."""
         store = build_test_store()
@@ -1787,105 +1490,6 @@ class TestClientEnrichmentWork:
             await vector_store.delete_collection(VectorKind.COMMUNITY)
             await vector_store.close()
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_applied_description_reaches_the_external_vector_store(
-        self,
-    ) -> None:
-        """A client summary is also written to the external entity vectors."""
-        store = build_test_store()
-        await store.connect()
-        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
-        await vector_store.initialize()
-        await vector_store.ensure_collection(
-            VectorKind.ENTITY,
-            dimensions=FAKE_EMBEDDING_DIMENSIONS,
-            distance=Distance.COSINE,
-        )
-        sync = VectorSync(
-            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
-        )
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            outcome = await apply_description_summary(
-                store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={"description": "Acme builds things"},
-                embedder=_FixedEmbedder(),
-                vector_sync=sync,
-            )
-            assert outcome["status"] == "applied"
-            hits = await vector_store.search(
-                VectorKind.ENTITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
-            )
-            assert entity.id in [hit.id for hit in hits]
-        finally:
-            await vector_store.delete_collection(VectorKind.ENTITY)
-            await vector_store.close()
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_retried_description_summary_syncs_the_external_vector(
-        self,
-    ) -> None:
-        """A retry after a failed vector sync repairs the external entity vector."""
-        store = build_test_store()
-        await store.connect()
-        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
-        await vector_store.initialize()
-        await vector_store.ensure_collection(
-            VectorKind.ENTITY,
-            dimensions=FAKE_EMBEDDING_DIMENSIONS,
-            distance=Distance.COSINE,
-        )
-        sync = VectorSync(
-            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
-        )
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity = Entity(
-            id=uuid4(),
-            label=label,
-            name="Acme",
-            properties={"description": "first | second"},
-            description_sources=["first", "second"],
-            description_state="pending",
-        )
-        try:
-            await store.upsert_nodes(label, [entity.to_node_record()])
-            items = await list_pending_descriptions(store, limit=10)
-            apply_kwargs = {
-                "item_id": items[0]["item_id"],
-                "content_version": items[0]["content_version"],
-                "output": {"description": "Acme builds things"},
-                "embedder": _FixedEmbedder(),
-                "vector_sync": sync,
-            }
-            vector_store.fail_next_upsert = True
-            with pytest.raises(RuntimeError, match="external vector sync failed"):
-                await apply_description_summary(store, **apply_kwargs)
-
-            retry = await apply_description_summary(store, **apply_kwargs)
-
-            assert retry["status"] == "unchanged"
-            hits = await vector_store.search(
-                VectorKind.ENTITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
-            )
-            assert entity.id in [hit.id for hit in hits]
-        finally:
-            await vector_store.delete_collection(VectorKind.ENTITY)
-            await vector_store.close()
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
@@ -1980,7 +1584,6 @@ class TestClientEnrichmentWork:
             label="Person",
             name="Acme Industries",
             properties={"description": "first"},
-            description_sources=["first"],
             embedding=[0.25] * FAKE_EMBEDDING_DIMENSIONS,
         )
         second = Entity(
@@ -1988,7 +1591,6 @@ class TestClientEnrichmentWork:
             label="Person",
             name="Acme Industry",
             properties={"description": "second"},
-            description_sources=["second"],
             embedding=[0.25] * FAKE_EMBEDDING_DIMENSIONS,
         )
         try:
@@ -2032,14 +1634,12 @@ class TestClientEnrichmentWork:
             label="Person",
             name="Acme Industries",
             properties={"description": "first"},
-            description_sources=["first"],
         )
         second = Entity(
             id=uuid4(),
             label="Person",
             name="Acme Industry",
             properties={"description": "second"},
-            description_sources=["second"],
         )
         try:
             await store.upsert_nodes(

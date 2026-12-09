@@ -27,6 +27,7 @@ outside the ingestion pipeline too -- and are not re-exported here.
 
 - [**ChunkingStats**](chunking/ChunkingStats.md) – Chunking-stage results.
 - [**DroppedCount**](../../common/data_models/dropped/DroppedCount.md) – Count items removed by one rule for one label.
+- [**ExtractionReport**](../../common/data_models/dropped/ExtractionReport.md) – Counts of extracted items saved or removed.
 - [**ExtractionStats**](extraction/ExtractionStats.md) – Extraction-stage results.
 - [**IngestStats**](ingest/IngestStats.md) – Ingestion-stage results.
 - [**MergeStats**](merge/MergeStats.md) – Merge-stage results.

@@ -9,7 +9,6 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
@@ -58,8 +57,6 @@ _RESERVED_ENTITY_PROPERTY_NAMES = frozenset(
         "source_chunk_ids",
         "created_at",
         "embedding",
-        "description_sources",
-        "description_state",
         PENDING_JOB_ID_PROPERTY,
     }
 )
@@ -76,7 +73,6 @@ RESERVED_ENTITY_LABELS = frozenset(
         COMMUNITY_LABEL,
         RESOLVED_ENTITY_LABEL,
         CUTOVER_JOB_LABEL,
-        CANDIDATE_LABEL,
         "VectorPlacement",
         MCP_JOB_LABEL,
         TASK_LABEL,
@@ -118,9 +114,6 @@ RESERVED_RELATION_TYPES = frozenset(
         "RESOLVED_AS",
         "KEEP_APART",
         UNVERIFIED_MATCH,
-        "EVIDENCED_BY",
-        "SOURCE",
-        "TARGET",
     }
 )
 

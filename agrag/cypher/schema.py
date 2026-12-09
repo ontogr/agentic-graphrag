@@ -7,7 +7,6 @@ identifier-validation contract shared by every Cypher builder.
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from agrag.common.data_models.candidate import CANDIDATE_LABEL
 from agrag.common.data_models.cutover_job import (
     CUTOVER_JOB_LABEL,
     CUTOVER_JOB_STATE_INDEX,
@@ -229,8 +228,7 @@ def pending_node_index_query(label: str) -> str:
     ``_Node`` becomes ``pending_job_node_Node``.
 
     Args:
-        label: The node label. Must be a well-formed identifier; the
-            candidate label is accepted.
+        label: The node label. Must be a well-formed identifier.
 
     Returns:
         A Cypher query creating the range index if absent.
@@ -276,30 +274,6 @@ def list_relation_types_query() -> str:
         A Cypher query returning one ``relationshipType`` row per type.
     """
     return "CALL db.relationshipTypes() YIELD relationshipType RETURN relationshipType"
-
-
-def candidate_id_constraint_query() -> str:
-    """Build a uniqueness constraint for candidate ids."""
-    return (
-        "CREATE CONSTRAINT candidate_id_unique IF NOT EXISTS "
-        f"FOR (c:{CANDIDATE_LABEL}) REQUIRE c.id IS UNIQUE"
-    )
-
-
-def candidate_key_index_query() -> str:
-    """Build an index for candidate key lookups."""
-    return (
-        "CREATE INDEX candidate_key_index IF NOT EXISTS "
-        f"FOR (c:{CANDIDATE_LABEL}) ON (c.key)"
-    )
-
-
-def candidate_state_index_query() -> str:
-    """Build an index for candidate state lookups."""
-    return (
-        "CREATE INDEX candidate_state_index IF NOT EXISTS "
-        f"FOR (c:{CANDIDATE_LABEL}) ON (c.state)"
-    )
 
 
 def vector_index_name(label: str, vector_property: str) -> str:
@@ -463,6 +437,19 @@ def falkordb_indexes_query() -> str:
         ``properties``, its ``options`` keyed by property, and its ``status``.
     """
     return "CALL db.indexes()"
+
+
+def falkordb_index_options_query() -> str:
+    """Build the FalkorDB query listing the options of each index.
+
+    Reading only these two columns is much faster than reading whole index rows,
+    whose ``info`` maps are large.
+
+    Returns:
+        A Cypher query returning one row per index, with its ``label`` and its
+        ``options`` keyed by property.
+    """
+    return "CALL db.indexes() YIELD label, options"
 
 
 def falkordb_constraints_query() -> str:

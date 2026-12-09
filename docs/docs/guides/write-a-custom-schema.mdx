@@ -68,7 +68,7 @@ True
 ['Organization']
 ```
 
-A relation pattern that names a parent also covers its children. The default `SUPPLIES` relation runs from `Organization` to `Product`, so it accepts a `Vendor` as its source.
+A relation pattern that names a parent also covers its children. The default `SUPPLIES` relation runs from `Organization` to `Object`, so it accepts a `Vendor` as its source.
 
 Some changes to a default type need an extra key. Declaring a label that the default schema already has, such as `Person`, raises an error. To replace the default type, add `"override": true` to its entity object. To remove a default type or relation, list its label in `exclude`. To let a default relation accept a new type, add a relation object with `add_patterns`, for example `{"label": "LOCATED_IN", "add_patterns": ["Vendor->Location"]}`. The [schema file format](../reference/schema-file-format.mdx) lists the rules for each key.
 

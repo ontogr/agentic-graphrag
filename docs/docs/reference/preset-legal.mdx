@@ -47,16 +47,16 @@ for schema in (by_name, by_apply, by_extends):
 ```
 
 ```text
-default+legal 11 8
-default+legal 11 8
-custom 11 8
+default+legal 16 21
+default+legal 16 21
+custom 16 21
 ```
 
 `apply` returns a new schema and does not change `DEFAULT_SCHEMA`. It raises `ValueError` when the schema already declares one of the preset labels, so apply the preset once. [Use a preset](../guides/use-a-preset.mdx) lists the same limits.
 
 ## Size of the resulting schema
 
-The default schema has nine entity types and eight relation types. With the legal preset, the schema has 11 entity types and 8 relation types. Both presets together give 14 entity types and 8 relation types.
+The default schema has fourteen entity types and twenty-one relation types. With the legal preset, the schema has 16 entity types and 21 relation types. Both presets together give 19 entity types and 21 relation types.
 
 ## Relations for the new types
 
@@ -107,7 +107,7 @@ print(schema.allows("GOVERNED_BY", "Contract", "Regulation"))
 ```
 
 ```text
-custom 11 9
+custom 16 22
 GOVERNED_BY [('Contract', 'Regulation')]
 True
 True

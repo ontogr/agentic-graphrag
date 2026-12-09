@@ -4,7 +4,7 @@ Raw dicts here have the shape that gliner2 returns for
 ``include_confidence=True, include_spans=True``. The tests cover: the label
 choice when one span returns under several labels, native offsets and their
 whitespace trim, the relation cut and the pattern check, endpoints that match
-no kept span, the entity band, and the candidate switch.
+no kept span, and the entity band.
 """
 
 import hashlib
@@ -189,10 +189,10 @@ class TestDecodeGliner:
             1,
         )
         assert relation.confidence == 0.7
-        assert result.candidates == []
+        assert result.dropped == []
 
-    def test_relation_below_the_cut_becomes_a_candidate(self) -> None:
-        """A relation under 0.7 is not kept and is returned as a candidate."""
+    def test_relation_below_the_cut_is_counted(self) -> None:
+        """A relation under 0.7 is not kept and is counted."""
         ada, acme = _hit("Ada Lovelace", 0.9), _hit("Acme Corp", 0.9)
         raw = {
             "entities": {"Person": [ada], "Organization": [acme]},
@@ -202,33 +202,12 @@ class TestDecodeGliner:
         result = _decode(raw)
 
         assert result.relations == []
-        (candidate,) = result.candidates
-        assert candidate.kind == "relation"
-        assert candidate.reason == "below_relation_cut"
-        assert candidate.label == "WORKS_AT"
-        assert (candidate.source_text, candidate.target_text) == (
-            "Ada Lovelace",
-            "Acme Corp",
-        )
-        assert candidate.confidence == 0.55
-
-    def test_relation_drop_is_counted_when_candidate_writing_is_disabled(self) -> None:
-        """Relation discards remain visible when candidate records are off."""
-        ada, acme = _hit("Ada Lovelace", 0.9), _hit("Acme Corp", 0.9)
-        raw = {
-            "entities": {"Person": [ada], "Organization": [acme]},
-            "relation_extraction": {"WORKS_AT": [_edge(acme, ada, 0.9)]},
-        }
-
-        result = _decode(raw, settings=ExtractionSettings(candidates_enabled=False))
-
-        assert result.candidates == []
         assert [
             (item.kind, item.label, item.reason, item.count) for item in result.dropped
-        ] == [("relation", "WORKS_AT", "off_pattern", 1)]
+        ] == [("relation", "WORKS_AT", "below_relation_cut", 1)]
 
-    def test_endpoint_without_a_kept_span_becomes_a_candidate(self) -> None:
-        """A relation whose tail is not a kept entity keeps its endpoint text."""
+    def test_endpoint_without_a_kept_span_is_counted(self) -> None:
+        """A relation whose tail is not a kept entity is counted unresolved."""
         ada, bolt = _hit("Ada Lovelace", 0.9), _hit("Bolt Ltd", 0.9)
         raw = {
             "entities": {"Person": [ada]},
@@ -238,14 +217,12 @@ class TestDecodeGliner:
         result = _decode(raw)
 
         assert result.relations == []
-        (candidate,) = result.candidates
-        assert candidate.reason == "unresolved_endpoint"
-        assert candidate.target_text == "Bolt Ltd"
-        assert candidate.source_label == "Person"
-        assert candidate.target_label is None
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [("relation", "WORKS_AT", "unresolved_endpoint", 1)]
 
-    def test_relation_off_pattern_becomes_a_candidate(self) -> None:
-        """A relation whose endpoint labels fit no pattern is a candidate."""
+    def test_relation_off_pattern_is_counted(self) -> None:
+        """A relation whose endpoint labels fit no pattern is counted."""
         ada, acme = _hit("Ada Lovelace", 0.9), _hit("Acme Corp", 0.9)
         raw = {
             "entities": {"Person": [ada], "Organization": [acme]},
@@ -255,9 +232,9 @@ class TestDecodeGliner:
         result = _decode(raw)
 
         assert result.relations == []
-        (candidate,) = result.candidates
-        assert candidate.reason == "off_pattern"
-        assert candidate.source_text == "Acme Corp"
+        assert [
+            (item.kind, item.label, item.reason, item.count) for item in result.dropped
+        ] == [("relation", "WORKS_AT", "off_pattern", 1)]
 
     def test_pattern_check_accepts_a_child_of_the_pattern_label(self) -> None:
         """WORKS_AT names Organization, and a Vendor endpoint satisfies it."""
@@ -272,7 +249,7 @@ class TestDecodeGliner:
         assert [r.label for r in result.relations] == ["WORKS_AT"]
 
     def test_relation_between_one_entity_and_itself_is_dropped(self) -> None:
-        """A self relation is neither kept nor a candidate."""
+        """A self relation is neither kept nor counted."""
         ada = _hit("Ada Lovelace", 0.9)
         raw = {
             "entities": {"Person": [ada]},
@@ -282,7 +259,7 @@ class TestDecodeGliner:
         result = _decode(raw)
 
         assert result.relations == []
-        assert result.candidates == []
+        assert result.dropped == []
 
     def test_endpoint_matches_by_unique_text_when_offsets_differ(self) -> None:
         """An endpoint with shifted offsets still binds when its text is unique."""
@@ -323,21 +300,21 @@ class TestDecodeGliner:
         result = _decode(raw, settings=settings)
 
         assert result.relations == []
-        assert [c.reason for c in result.candidates] == ["below_relation_cut"]
+        assert [item.reason for item in result.dropped] == ["below_relation_cut"]
 
-    def test_unshared_band_span_becomes_an_entity_candidate(self) -> None:
-        """A 0.3 to 0.5 span away from every kept span is an entity candidate."""
+    def test_unshared_band_span_is_counted_as_an_entity(self) -> None:
+        """A 0.3 to 0.5 span away from every kept span is counted."""
         raw = {"entities": {"Person": [_hit("Ada Lovelace", 0.9)]}}
         band = {"entities": {"Organization": [_hit("Bolt Ltd", 0.4)]}}
 
         result = _decode(raw, band=band)
 
-        (candidate,) = result.candidates
-        assert (candidate.kind, candidate.reason) == ("entity", "entity_band")
-        assert (candidate.label, candidate.text, candidate.confidence) == (
+        (dropped,) = result.dropped
+        assert (dropped.kind, dropped.label, dropped.reason, dropped.count) == (
+            "entity",
             "Organization",
-            "Bolt Ltd",
-            0.4,
+            "entity_band",
+            1,
         )
 
     @pytest.mark.parametrize(
@@ -345,29 +322,14 @@ class TestDecodeGliner:
         [("Ada", 0.4), ("Bolt Ltd", 0.5), ("Bolt Ltd", 0.2)],
         ids=["overlaps-kept-span", "at-entity-threshold", "below-band-floor"],
     )
-    def test_band_span_outside_the_band_is_not_a_candidate(
+    def test_band_span_outside_the_band_is_not_counted(
         self, needle: str, confidence: float
     ) -> None:
         """Overlap with a kept span, or a score outside the band, gives nothing."""
         raw = {"entities": {"Person": [_hit("Ada Lovelace", 0.9)]}}
         band = {"entities": {"Organization": [_hit(needle, confidence)]}}
 
-        assert _decode(raw, band=band).candidates == []
-
-    def test_no_candidates_when_candidates_are_off(self) -> None:
-        """The switch removes relation and band candidates alike."""
-        ada, acme = _hit("Ada Lovelace", 0.9), _hit("Acme Corp", 0.9)
-        raw = {
-            "entities": {"Person": [ada], "Organization": [acme]},
-            "relation_extraction": {"WORKS_AT": [_edge(ada, acme, 0.4)]},
-        }
-        band = {"entities": {"Organization": [_hit("Bolt Ltd", 0.4)]}}
-
-        result = _decode(
-            raw, band=band, settings=ExtractionSettings(candidates_enabled=False)
-        )
-
-        assert result.candidates == []
+        assert _decode(raw, band=band).dropped == []
 
     @pytest.mark.parametrize(
         ("label", "expected"),
@@ -387,5 +349,5 @@ class TestDecodeGliner:
 
         assert result.entities == []
         assert result.relations == []
-        assert result.candidates == []
+        assert result.dropped == []
         assert result.needs_properties is False

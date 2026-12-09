@@ -49,9 +49,9 @@ See [Ontologies](../concepts/ontologies.mdx), [Define a graph schema](../guides/
 
 ## Entity and relationship extraction
 
-<Diagram name="extraction-and-resolution" alt="The extraction mode decides who reads each chunk: an LLM in llm mode, the default; GLiNER first and then an LLM for unsure chunks in hybrid mode; or GLiNER alone in gliner mode. A schema check keeps what your schema defines and saves the rest for review. Resolution then compares entities in steps, from cheap checks to an LLM, and stores each match as a link." />
+<Diagram name="extraction-and-resolution" alt="The extraction mode decides who reads each chunk: an LLM in llm mode, the default; GLiNER first and then an LLM for unsure chunks in hybrid mode; or GLiNER alone in gliner mode. A schema check keeps what your schema defines and removes and counts the rest. Resolution then compares entities in steps, from cheap checks to an LLM, and stores each match as a link." />
 
-<Diagram name="entity-extraction-hybrid" ext="svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." />
+<Diagram name="entity-extraction-hybrid" ext="svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and results outside the schema are removed and counted." />
 
 - You choose the mode: `gliner` runs only the local model, `hybrid` adds LLM review, and `llm` (the default) sends every chunk to the LLM.
 - In `gliner` mode, a local model reads every chunk and finds entities and relations on your machine, so a graph can be built without an LLM key.
@@ -59,10 +59,9 @@ See [Ontologies](../concepts/ontologies.mdx), [Define a graph schema](../guides/
 - The schema is part of the LLM prompt. BAML builds the allowed entity and relation labels from it, so the model can only return declared types, and validation removes anything else.
 - Calls to an LLM work with many providers. Retries are built in, and fallback or rotation across several models is supported.
 - You set separate confidence thresholds for each entity and relation type.
-- Items that your schema does not allow are saved as candidates, with links to their source passages.
-- You can list, search, approve, or reject candidates. Approving returns a schema patch for you to review, and your own schema file is never edited. Approved candidates then become entities, relations, or properties.
+- Items that your schema does not allow are removed and counted.
 
-See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/define-a-graph-schema.mdx), [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx), and [Review candidates](../guides/review-candidates.mdx).
+See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/define-a-graph-schema.mdx), and [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx).
 
 ## Entity resolution
 
@@ -91,7 +90,7 @@ See [Entity resolution](../concepts/resolution.mdx) and [Consolidate duplicates]
 - An LLM writes a title, summary, rating, and findings for the larger communities. A simple template covers the rest.
 - Each report is embedded, so `search_themes` can answer broad questions from the summaries and return the passages that support each theme.
 - Thematic search matches a broad question against the embedded reports by meaning. It returns the matching themes with their entities and the passages that mention them, inside the documents in scope, and never the report text.
-- Communities cluster the entities that your schema defines. Document structure, links to passages, and candidates are left out of the clustering.
+- Communities cluster the entities that your schema defines. Document structure and links to passages are left out of the clustering.
 - Writing communities replaces the earlier groups in one step, so a rerun is safe.
 
 See [Communities](../concepts/communities.mdx).

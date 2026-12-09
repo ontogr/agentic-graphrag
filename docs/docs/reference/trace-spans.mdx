@@ -73,7 +73,6 @@ Every public `Graph` call opens one root span.
 | `agrag.ingestion.reevaluate` | `Graph.reevaluate` runs | `agrag.entity_count` |
 | `agrag.ingestion.deactivate_match` | `Graph.deactivate_match` runs | `agrag.match_id` |
 | `agrag.ingestion.reconcile_created_entities` | New entities are checked against existing ones after a commit | `agrag.created_entity_count` |
-| `agrag.candidates.convert` | `Graph.convert_candidates` runs | `agrag.candidate_count` |
 | `agrag.ingestion.cutover_job` | An add, update, or delete runs as one document job | `agrag.verb`, `agrag.document_key`, `agrag.job_id` |
 | `agrag.ingestion.ingest_chunks` | The shared step that resolves, merges, and stores extracted chunks | none |
 
@@ -110,7 +109,6 @@ agrag.ingestion.add
       agrag.storage.embed_chunks
       agrag.storage.upsert_relations
       agrag.storage.upsert_mentioned_in
-      agrag.storage.upsert_candidates            only with candidates
       agrag.storage.embed_survivors
     agrag.merge.rebuild_components
 ```
@@ -137,7 +135,6 @@ agrag.ingestion.add
 | `agrag.storage.upsert_documents` | `agrag.record_count`, `agrag.nodes_written` |
 | `agrag.storage.upsert_relations` | `agrag.record_count`, `agrag.relationships_written` |
 | `agrag.storage.upsert_mentioned_in` | `agrag.record_count`, `agrag.relationships_written` |
-| `agrag.storage.upsert_candidates` | `agrag.record_count`, `agrag.candidates_written` |
 | `agrag.storage.embed_survivors` | none |
 | `agrag.community.embed_batch` | `agrag.batch_size` |
 
@@ -158,7 +155,6 @@ The Neo4j store opens these spans. Reads and writes carry the query text and the
 | `agrag.graphdb.upsert_nodes` | `db.collection.name` (the label), `agrag.record_count`, `agrag.written`, `agrag.failures_count`, `db.operation.batch.size` (`0` for an empty write, absent for a write of one record) |
 | `agrag.graphdb.upsert_relations` | `agrag.record_count`, `agrag.written`, `agrag.failures_count`, `db.operation.batch.size` (`0` for an empty write, absent for a write of one record) |
 | `agrag.graphdb.load_entities` | `agrag.requested_count`, `agrag.loaded_count` |
-| `agrag.graphdb.upsert_candidates` | `agrag.record_count` |
 | `agrag.graphdb.vector_search` | `db.collection.name` (the label), `agrag.limit`, `agrag.k_final`, `agrag.index_missing` (when the index does not exist. The search then returns no hits) |
 
 ## Qdrant spans
@@ -217,10 +213,10 @@ Each LLM path also opens one small domain span carrying its own ids and counts.
 
 | Path | Domain span | Attributes |
 |---|---|---|
-| Extraction, BAML | `agrag.extraction.baml` | `agrag.chunk_id`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.candidates_extracted`, `agrag.extraction.heading_context` (bool, whether a section line was sent), `agrag.extraction.unparsable` (bool, set when the reply held no usable answer) |
-| Extraction, GLiNER | `agrag.extraction.gliner`, and `agrag.extraction.model_load` around the one-time model build | `agrag.chunk_id`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.candidates_extracted`. `agrag.model` is on the load span |
+| Extraction, BAML | `agrag.extraction.baml` | `agrag.chunk_id`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.extraction.heading_context` (bool, whether a section line was sent), `agrag.extraction.unparsable` (bool, set when the reply held no usable answer) |
+| Extraction, GLiNER | `agrag.extraction.gliner`, and `agrag.extraction.model_load` around the one-time model build | `agrag.chunk_id`, `agrag.entities_extracted`, `agrag.relations_extracted`. `agrag.model` is on the load span |
 | Extraction, escalate | `agrag.extraction.escalate` | `agrag.chunks_total`, `agrag.chunks_eligible`, `agrag.chunks_escalated`, `agrag.chunks_zero_relation` (eligible chunks with at least two kept entities and no relation, counted before the budget cut) |
-| Extraction, chunk | `agrag.extraction.extract_chunk` | `agrag.chunk_id`, `agrag.extraction.phase`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.candidates_extracted`, `agrag.long_entity_names` (entities whose name is longer than 120 characters) |
+| Extraction, chunk | `agrag.extraction.extract_chunk` | `agrag.chunk_id`, `agrag.extraction.phase`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.long_entity_names` (entities whose name is longer than 120 characters) |
 | Resolution | `agrag.resolution.llm_verify` | `agrag.pair_count`, `agrag.match_count`, `agrag.uncertain_count`, `agrag.request_failed` (bool), `agrag.llm_unavailable` (bool) |
 | Merge | `agrag.merge.resolve_description` | `agrag.description_count`, `agrag.summarized` (bool) |
 | Community | `agrag.community.report_batch` | `agrag.batch_size` |

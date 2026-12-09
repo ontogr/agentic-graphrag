@@ -1,7 +1,7 @@
 """The small seam between client work tools and the enrichment handlers.
 
 The extraction kind and the Graph and MCP dispatch live with client
-extraction work. This module owns only the three enrichment kinds, so both
+extraction work. This module owns only the two enrichment kinds, so both
 halves can be combined without changing either handler.
 """
 
@@ -19,7 +19,6 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.cypher.client_enrichment import (
     community_source_document_keys_query,
     count_pending_communities_query,
-    count_pending_descriptions_query,
     count_pending_match_pairs_query,
     entity_source_document_keys_query,
 )
@@ -29,11 +28,6 @@ from agrag.ingestion.client_work.communities import (
     CommunityReportResult,
     apply_community_report,
     list_pending_communities,
-)
-from agrag.ingestion.client_work.descriptions import (
-    DescriptionResult,
-    apply_description_summary,
-    list_pending_descriptions,
 )
 from agrag.ingestion.client_work.matches import (
     MatchResult,
@@ -51,11 +45,6 @@ ENRICHMENT_INSTRUCTIONS: dict[EnrichmentKind, str] = {
         "Use match, no_match or uncertain and give a short reason. "
         f"{RESULT_ENVELOPE_INSTRUCTION}"
     ),
-    EnrichmentKind.DESCRIPTION_MERGE: (
-        f"{_UNTRUSTED} Write one summary from the source descriptions. "
-        "Do not add facts the sources do not state. "
-        f"{RESULT_ENVELOPE_INSTRUCTION}"
-    ),
     EnrichmentKind.COMMUNITY_REPORT: (
         f"{_UNTRUSTED} Write a title, summary, rating from 0 to 10, "
         "rating_explanation and findings. Do not add facts the members do "
@@ -71,14 +60,6 @@ ENRICHMENT_OUTPUT_SCHEMA: dict[EnrichmentKind, dict[str, object]] = {
             "reasoning": {"type": "string"},
         },
         "required": ["verdict"],
-        "additionalProperties": False,
-    },
-    EnrichmentKind.DESCRIPTION_MERGE: {
-        "type": "object",
-        "properties": {
-            "description": {"type": "string", "minLength": 1, "maxLength": 2000}
-        },
-        "required": ["description"],
         "additionalProperties": False,
     },
     EnrichmentKind.COMMUNITY_REPORT: {
@@ -115,7 +96,7 @@ async def list_enrichment_items(
     """List pending items for one enrichment kind.
 
     Args:
-        kind: One of the three enrichment kind names.
+        kind: An enrichment kind name.
         graph_store: Store to read.
         limit: Maximum number of items.
         schema: Required for community reports, unused by the other kinds.
@@ -126,8 +107,6 @@ async def list_enrichment_items(
     parsed = enrichment_kind(kind)
     if parsed is EnrichmentKind.MATCH_VERIFICATION:
         return await list_pending_matches(graph_store, limit=limit)
-    if parsed is EnrichmentKind.DESCRIPTION_MERGE:
-        return await list_pending_descriptions(graph_store, limit=limit)
     if schema is None:
         raise ValueError("community reports need the active schema")
     return await list_pending_communities(graph_store, limit=limit, schema=schema)
@@ -135,13 +114,11 @@ async def list_enrichment_items(
 
 _OUTPUT_MODELS: dict[EnrichmentKind, type[BaseModel]] = {
     EnrichmentKind.MATCH_VERIFICATION: MatchResult,
-    EnrichmentKind.DESCRIPTION_MERGE: DescriptionResult,
     EnrichmentKind.COMMUNITY_REPORT: CommunityReportResult,
 }
 
 _COUNT_QUERIES = {
     EnrichmentKind.MATCH_VERIFICATION: count_pending_match_pairs_query,
-    EnrichmentKind.DESCRIPTION_MERGE: count_pending_descriptions_query,
     EnrichmentKind.COMMUNITY_REPORT: count_pending_communities_query,
 }
 
@@ -187,15 +164,15 @@ async def apply_enrichment_item(
     """Apply one client result for an enrichment kind.
 
     Args:
-        kind: One of the three enrichment kind names.
+        kind: An enrichment kind name.
         graph_store: Store holding the item.
         item_id: The id the client received in its pending batch.
         content_version: The version the client received for that item.
         output: The client's result.
         schema: Required for match and community work.
-        embedder: Required for description and community work.
-        vector_sync: Mirrors applied descriptions and reports into the external
-            vector store when set.
+        embedder: Required for community work.
+        vector_sync: Mirrors applied reports into the external vector store
+            when set.
 
     Returns:
         The durable outcome for the item.
@@ -218,15 +195,6 @@ async def apply_enrichment_item(
         )
     if embedder is None:
         raise ValueError(f"{parsed.value} needs a local embedder")
-    if parsed is EnrichmentKind.DESCRIPTION_MERGE:
-        return await apply_description_summary(
-            graph_store,
-            item_id=item_id,
-            content_version=version,
-            output=output,
-            embedder=embedder,
-            vector_sync=vector_sync,
-        )
     if schema is None:
         raise ValueError("community reports need the active schema")
     return await apply_community_report(
@@ -249,7 +217,7 @@ async def source_document_keys(
     are outside that scope instead of applying work across documents.
 
     Args:
-        kind: One of the three enrichment kind names.
+        kind: An enrichment kind name.
         graph_store: Store to read.
         item: A listed item with an ``item_id``.
 
@@ -262,14 +230,9 @@ async def source_document_keys(
         ids = [str(item["item_id"])]
     else:
         query = entity_source_document_keys_query()
-        if parsed is EnrichmentKind.MATCH_VERIFICATION:
-            raw_input = item.get("input")
-            pair = raw_input.get("pair") if isinstance(raw_input, Mapping) else None
-            ids = (
-                [str(entity_id) for entity_id in pair] if isinstance(pair, list) else []
-            )
-        else:
-            ids = [str(item["item_id"])]
+        raw_input = item.get("input")
+        pair = raw_input.get("pair") if isinstance(raw_input, Mapping) else None
+        ids = [str(entity_id) for entity_id in pair] if isinstance(pair, list) else []
     if not ids:
         return frozenset()
     rows = await graph_store.execute_read(query, {"ids": ids})

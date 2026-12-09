@@ -26,7 +26,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Citations and provenance:** Every passage keeps its source document and location, and every relation links to the passages that support it. Agents cite the passages they fetched, and a citation check flags any source they did not read. The retrieval tools enforce a document scope, so an agent cannot read outside it.
 - **Decision traces:** Agents record each decision with its rationale and links to the passages, conversation events, and earlier decisions behind it. When a source document changes, the decision is flagged for review and left out of precedent search until someone reaffirms, replaces, or rejects it.
 - **Agent memory:** Conversation history, tool calls, and task steps persist in the graph. An agent can resume a task in a later session or another process, rerun only the unfinished steps, and search earlier decisions in the same project.
-- **Ontology-driven extraction:** Bring your ontology as OWL or RDFS Turtle, Pydantic models, YAML, or JSON, and export it as JSON Schema, JSON-LD, or SHACL. Extraction returns only the custom entity and relation types you declare, and new types the models propose wait as candidates for your approval.
+- **Ontology-driven extraction:** Bring your ontology as OWL or RDFS Turtle, Pydantic models, YAML, or JSON, and export it as JSON Schema, JSON-LD, or SHACL. Extraction returns only the custom entity and relation types you declare. The model never proposes or adds a type.
 - **Structure-aware chunking:** Docling parses Markdown, HTML, and Office files, and PDFs and images with the `docling` extra. Sections, tables, and figures become graph nodes, so an agent can move from a matching chunk to its section, its neighbors, or a whole table with its header row.
 - **Incremental updates and versioning:** Add, update, or delete one document without rebuilding the graph. Unchanged documents are skipped. A changed document gets a new version, and an old evidence id still returns the cited text, marked superseded.
 - **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
@@ -196,7 +196,7 @@ Enterprise knowledge already has a defined structure. Platforms such as Palantir
 - **Graph creation:** Each entity type becomes a node label, and a type with parents also carries the labels of its parents. Relations become typed relationships between the allowed pairs, and each label gets its own indexes.
 - **Retrieval:** Entity search and relationship exploration read the schema stored in the graph. They search and follow only the labels and relation types it declares. Each entity shows its own type, or the nearest declared parent.
 - **Agents:** The built-in agent and any MCP client use the same labels and relation types, and every entity they get back carries its schema label and properties.
-- **Change:** The models can propose entity and relation types that your schema does not declare. A proposal that appears in its source passage is saved as a candidate with a link to that passage. Approving one returns a schema patch to apply.
+- **Change:** Edit the schema to add or remove types and relations. The model never proposes or adds a type, and results outside the schema are removed and counted.
 
 #### Ontologies
 
@@ -215,7 +215,7 @@ Schemas export to JSON Schema, JSON-LD (an OWL vocabulary), and SHACL shapes. Fo
 #### Default schema and domain-specific presets
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/default-schema.svg" alt="Nine entity types and the eight relations that join them. A person works for an organization. A person or organization authors, owns, and takes part in other types. Software depends on software or a dataset, and organizations supply products. An organization, event, or project is located in a location. Four types can be part of their own kind." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/default-schema.svg" alt="Fourteen entity types with representative relations from the twenty-one that the default schema declares. People work for and lead organizations, create and own things, and are family of or know each other. Software and projects depend on software or a dataset. Events are located in places and follow conditions. Objects are made of substances, substances affect organisms, methods are used for and cause conditions, and works are about concepts." width="860">
 </p>
 
 Each entity type and relation, with the pairs it joins, is defined in the [default schema reference](https://ontogr.github.io/agentic-graphrag/stable/reference/default-schema). The domain-specific presets are [operations](https://ontogr.github.io/agentic-graphrag/stable/reference/preset-operations) and [legal](https://ontogr.github.io/agentic-graphrag/stable/reference/preset-legal).
@@ -227,12 +227,12 @@ Each entity type and relation, with the pairs it joins, is defined in the [defau
 Extraction reads each chunk and returns typed entities and the relationships between them, all declared in your schema.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction-hybrid.svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and proposed types and other results outside the schema become candidates that you review. Approval returns a schema patch." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-extraction-hybrid.svg" alt="In hybrid mode, GLiNER reads each chunk on your machine, and chunks the local model is unsure about go to an LLM through BAML, within a budget. Your schema feeds both models and the schema check. Declared results enter the graph, and results outside the schema are removed and counted." width="860">
 </p>
 
 - **GLiNER:** [GLiNER](https://github.com/urchade/GLiNER) is a compact encoder model trained to extract any entity types you define. Your schema's types and descriptions are its input. It runs on your machine, reads every chunk, and returns entities and relations with confidence scores, with no API calls and no LLM key. You choose the mode: `llm` (the default, LLM only), `hybrid` (the local model first, then the LLM), or `gliner` (local model only). Through MCP, the connected agent does the LLM work.
 - **Schema-constrained LLM:** In `llm` mode, the LLM reads every chunk. In hybrid mode, it reads the chunks the local model is least sure about, chunks with no local entity and at least eight words, and chunks with an entity whose type declares or inherits properties, up to the budget you set. [BAML](https://boundaryml.com/) builds its allowed entity and relation labels from your schema at call time, so it can only return declared types. It keeps, corrects, or adds to the local entities. It does not remove a local entity that it leaves out. Validation then removes anything undeclared, including relations whose pair of types is not allowed.
-- **Candidate review:** Anything outside the schema, or below a confidence threshold, is saved as a candidate with a link to its source chunk, and it stays out of search. You approve or reject each one. Approval returns a schema patch. You apply it, raise the schema version, and convert approved candidates into entities, relations, or properties. A rejected candidate is not created again.
+- **Schema fit:** Anything outside the schema, or below a confidence threshold, is removed from the result and counted in the run statistics. It never enters the graph or search.
 
 ### Entity resolution
 
@@ -272,7 +272,7 @@ The steps, in order:
 - **Clustering:** Hierarchical Leiden ([Traag et al.](https://doi.org/10.1038/s41598-019-41695-z)), from the native implementation in [graspologic](https://github.com/graspologic-org/graspologic), groups entities that are densely connected by relations. Each relation is weighted by the passages that state it, and a relation with no supporting passage weighs zero. The graph keeps one level of groups, each with at least two entities.
 - **Reports:** A well-supported group gets an LLM-written report with a title, summary, and findings. Other groups, and every group when no LLM is set up, get a template report with no LLM call. Through MCP, the client's model can write reports for groups that are still templates.
 - **Thematic search:** Each report is embedded, so a broad question, such as the main themes of a corpus, is matched against the reports by meaning. Theme search returns the matching themes with their entities and the passages that mention them, inside your document scope. It never returns the report text.
-- **Schema fit:** Communities group the entities your schema defines through their relations, and extraction writes only the relations your schema declares. Document structure, links from entities to passages, history, and candidates are not part of the clustering. `Community` is a graph-owned label, so a schema cannot declare an entity type with that name.
+- **Schema fit:** Communities group the entities your schema defines through their relations, and extraction writes only the relations your schema declares. Document structure, links from entities to passages, and history are not part of the clustering. `Community` is a graph-owned label, so a schema cannot declare an entity type with that name.
 - **Freshness:** Detection runs when you ask, with a dry run by default, and applying it replaces the previous communities. Membership is as current as the last run, and deleted or superseded passages drop out at once.
 
 ### Retrieval

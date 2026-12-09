@@ -8,15 +8,11 @@ with get_job.
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from mcp import Client
 
-from agrag.candidates.patch import candidate_patch
-from agrag.candidates.review import list_candidates
-from agrag.common.data_models.candidate import CandidateState
-from agrag.common.data_models.candidate_review import CandidateQuery, CandidateRecord
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.cutover_job_write import acquire_lease_query
@@ -26,7 +22,6 @@ from agrag.cypher.resolution_read import list_matches_query
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
-from agrag.schema.stored import read_stored_schema
 from tests.integration._backend import isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.agents.mcp_server._graph_client import (
@@ -110,33 +105,6 @@ async def seed_near_duplicate_organizations(store: GraphStore) -> None:
     await store.upsert_nodes(
         "Organization", [entity.to_node_record() for entity in entities]
     )
-
-
-async def seed_candidate(
-    client: Client, store: GraphStore, *, state: CandidateState = "pending"
-) -> CandidateRecord:
-    """Ingest a document and write one candidate that cites its chunk."""
-    await run_job(
-        client,
-        "add_document",
-        {"document_key": "notes/gamma.txt", "text": "Gamma is in the notes."},
-    )
-    rows = await store.execute_read(
-        "MATCH (d:Document {document_key: $key})-[:HAS_PART]->(chunk:Chunk) "
-        "RETURN chunk.id AS id LIMIT 1",
-        {"key": "notes/gamma.txt"},
-    )
-    record = CandidateRecord(
-        kind="entity",
-        label="Person",
-        text="Gamma",
-        reason="proposed_type",
-        chunk_id=UUID(str(rows[0]["id"])),
-        state=state,
-    )
-    written = await store.upsert_candidates([record])
-    assert written.written == 1
-    return record
 
 
 class TestMcpGraphOperations:
@@ -246,74 +214,11 @@ class TestMcpGraphOperations:
         assert "block" in lifted_preview["preview"]
         assert remaining == []
 
-    async def test_review_refuses_an_unknown_candidate_key_on_the_full_scope(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """An unknown candidate key is reported as unknown, not as out of scope."""
-        async with Client(graph_server(seeded_store)) as client:
-            refused = await client.call_tool(
-                "review_candidates", {"keys": ["missing"], "action": "reject"}
-            )
-
-        assert refused.is_error is True
-        assert "does not exist" in text_of(refused)
-
-    async def test_candidate_review_and_prune_change_only_after_approval(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """Rejecting and pruning candidates both wait for a token."""
-        async with Client(graph_server(seeded_store)) as client:
-            record = await seed_candidate(client, seeded_store)
-            _, rejected_applied = await confirm(
-                client,
-                "review_candidates",
-                {"keys": [record.key], "action": "reject"},
-            )
-            rejected = await finish_job(client, rejected_applied["job_id"])
-            groups = await list_candidates(
-                seeded_store, CandidateQuery(state="rejected")
-            )
-            replay = await client.call_tool(
-                "review_candidates", {"keys": [record.key], "action": "reject"}
-            )
-            _, pruned_applied = await confirm(
-                client, "prune_candidates", {"include_rejected": True}
-            )
-            pruned = await finish_job(client, pruned_applied["job_id"])
-            after = await list_candidates(seeded_store, CandidateQuery(state=None))
-
-        assert rejected["result"]["changed"] == [record.key]
-        assert [group.key for group in groups] == [record.key]
-        assert replay.is_error is True
-        assert pruned["result"]["deleted"] == 1
-        assert after == []
-
-    async def test_reject_undoes_an_approved_candidate_group(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """Rejecting an approved candidate group moves it to rejected."""
-        async with Client(graph_server(seeded_store)) as client:
-            record = await seed_candidate(client, seeded_store, state="approved")
-            _, applied = await confirm(
-                client,
-                "review_candidates",
-                {"keys": [record.key], "action": "reject"},
-            )
-            rejected = await finish_job(client, applied["job_id"])
-            groups = await list_candidates(
-                seeded_store, CandidateQuery(state="rejected")
-            )
-
-        assert rejected["result"]["changed"] == [record.key]
-        assert [group.key for group in groups] == [record.key]
-
     @pytest.mark.parametrize(
         "tool",
         [
             "deactivate_match",
             "lift_keep_apart",
-            "review_candidates",
-            "prune_candidates",
         ],
     )
     async def test_quick_writes_are_refused_while_a_job_holds_the_graph_lease(
@@ -324,13 +229,8 @@ class TestMcpGraphOperations:
         arguments = {
             "deactivate_match": {"match_id": match_id},
             "lift_keep_apart": {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
-            "review_candidates": {"keys": ["missing"], "action": "reject"},
-            "prune_candidates": {"include_rejected": True},
         }[tool]
         async with Client(graph_server(seeded_store)) as client:
-            if tool == "review_candidates":
-                record = await seed_candidate(client, seeded_store)
-                arguments = {**arguments, "keys": [record.key]}
             await seeded_store.execute_write(
                 "MATCH (lock:CutoverJob {document_key: $key}) "
                 "SET lock.state = 'pending', lock.lease_token = $token, "
@@ -351,47 +251,6 @@ class TestMcpGraphOperations:
 
         assert applied.is_error is True
         assert "already running" in text_of(applied)
-
-    async def test_review_reaches_a_key_below_the_first_page_of_groups(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """A key ranked past the first page of candidate groups can be reviewed."""
-        busy = [
-            CandidateRecord(
-                kind="entity",
-                label="Person",
-                text=f"Busy {index}",
-                reason="entity_band",
-                chunk_id=uuid4(),
-                sighting_count=2,
-            )
-            for index in range(201)
-        ]
-        quiet = CandidateRecord(
-            kind="entity",
-            label="Person",
-            text="Quiet",
-            reason="entity_band",
-            chunk_id=uuid4(),
-            sighting_count=1,
-        )
-        rows = [
-            {**record.model_dump(mode="json"), "key": record.key}
-            for record in [*busy, quiet]
-        ]
-        await seeded_store.execute_write(
-            "UNWIND $rows AS properties CREATE (c:Candidate) SET c += properties",
-            {"rows": rows},
-        )
-        async with Client(graph_server(seeded_store)) as client:
-            _, applied = await confirm(
-                client,
-                "review_candidates",
-                {"keys": [quiet.key], "action": "reject"},
-            )
-            rejected = await finish_job(client, applied["job_id"])
-
-        assert rejected["result"]["changed"] == [quiet.key]
 
     async def test_consolidation_approval_applies_to_an_unchanged_graph(
         self, seeded_store: GraphStore
@@ -459,37 +318,15 @@ class TestMcpGraphOperations:
 
         assert job.structured_content["state"] == "done"
 
-    @pytest.mark.parametrize("tool", ["convert_candidates", "apply_schema_patch"])
-    async def test_patch_operations_run_as_jobs_after_confirmation(
-        self, seeded_store: GraphStore, tool: str
-    ) -> None:
-        """A patch from the stored schema can be converted or applied."""
-        schema = await read_stored_schema(seeded_store)
-        assert schema is not None
-        patch = await candidate_patch(seeded_store, schema)
-        async with Client(graph_server(seeded_store)) as client:
-            _, applied = await confirm(
-                client, tool, {"patch": patch.model_dump(mode="json")}
-            )
-            job = await client.call_tool(
-                "get_job", {"job_id": applied["job_id"], "wait_seconds": 20}
-            )
-
-        assert job.structured_content["state"] == "done"
-
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
             ("apply_schema_additions", {"schema": _SCHEMA}),
             ("deactivate_match", {"match_id": _ENTITY_A}),
             ("lift_keep_apart", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
-            ("review_candidates", {"keys": ["missing"], "action": "reject"}),
-            ("prune_candidates", {"include_rejected": True}),
-            ("convert_candidates", {"patch": {}}),
             ("apply_communities", {}),
             ("consolidate_entities", {}),
             ("reevaluate_matches", {"entity_ids": []}),
-            ("apply_schema_patch", {"patch": {}}),
         ],
     )
     async def test_read_only_server_refuses_before_a_preview(

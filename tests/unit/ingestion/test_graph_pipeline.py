@@ -12,7 +12,6 @@ import pytest
 
 import agrag.ingestion._resolution_maintenance as maintenance_module
 from agrag.chunking.chunker import ChunkedDocument, Chunker
-from agrag.common.data_models.candidate import CandidateRecord
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.chunk import Chunk as ChunkModel
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -195,20 +194,6 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         """Record a relation upsert."""
         self.upsert_relations_calls.append(list(relations))
         return UpsertResult(written=len(relations))
-
-    async def upsert_candidates(
-        self,
-        candidates: Sequence[CandidateRecord],
-        *,
-        batch_size: int = 256,
-        pending_job_id: UUID | None = None,
-    ) -> UpsertResult:
-        """Report every candidate written."""
-        return UpsertResult(written=len(candidates))
-
-    async def blocked_candidate_keys(self, keys: Sequence[str]) -> set[str]:
-        """Return no reviewed candidate keys."""
-        return set()
 
     async def ensure_vector_index(self, **kw: Any) -> None:
         """No-op vector index creation."""
@@ -1066,8 +1051,8 @@ class TestGraphAddPipeline:
             from agrag.ingestion.merge import MergePlan  # noqa: PLC0415
 
             if mentions[0].text == "Alice":
-                return MergePlan(survivor=e_s, conflicts=[]), []
-            return MergePlan(survivor=e_t, conflicts=[]), []
+                return MergePlan(survivor=e_s, conflicts=[])
+            return MergePlan(survivor=e_t, conflicts=[])
 
         with (
             mock.patch.object(gmod, "compute_merge", side_effect=fake_compute),
@@ -1167,7 +1152,7 @@ class TestGraphAddPipeline:
         ):
             from agrag.ingestion.merge import MergePlan  # noqa: PLC0415
 
-            return MergePlan(survivor=survivor, conflicts=[]), []
+            return MergePlan(survivor=survivor, conflicts=[])
 
         with (
             mock.patch.object(gmod, "compute_merge", side_effect=fake_compute),

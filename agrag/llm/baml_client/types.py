@@ -37,43 +37,27 @@ def get_checks(checks: typing.Dict[CheckName, Check]) -> typing.List[Check]:
 def all_succeeded(checks: typing.Dict[CheckName, Check]) -> bool:
     return all(check.status == "succeeded" for check in get_checks(checks))
 # #########################################################################
-# Generated enums (2)
+# Generated enums (0)
 # #########################################################################
 
-class ExtractedEntityLabel(str, Enum):
-    PLACEHOLDER = "PLACEHOLDER"
-
-class ExtractedRelationLabel(str, Enum):
-    PLACEHOLDER = "PLACEHOLDER"
-
 # #########################################################################
-# Generated classes (11)
+# Generated classes (9)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
-    label: typing.Union[ExtractedEntityLabel, str]
-    text: str
+    label: typing.Optional[str] = None
+    text: typing.Optional[str] = None
+    description: typing.Optional[str] = None
 
 class BAMLExtractedRelation(BaseModel):
-    label: typing.Union[ExtractedRelationLabel, str]
-    source_text: str
-    target_text: str
+    label: typing.Optional[str] = None
+    source_text: typing.Optional[str] = None
+    target_text: typing.Optional[str] = None
 
 class BAMLExtractionResult(BaseModel):
-    model_config = ConfigDict(extra='allow')
     entities: typing.List["BAMLExtractedEntity"]
-    proposed_entities: typing.List["BAMLProposedEntity"]
-    proposed_relations: typing.List["BAMLProposedRelation"]
-
-class BAMLProposedEntity(BaseModel):
-    label: str
-    text: str
-
-class BAMLProposedRelation(BaseModel):
-    label: str
-    source_text: str
-    target_text: str
+    relations: typing.List["BAMLExtractedRelation"]
 
 class CandidateEntity(BaseModel):
     label: str
@@ -118,7 +102,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (11)
+# Model rebuilds (9)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -127,8 +111,6 @@ class SchemaTypeInput(BaseModel):
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()
-BAMLProposedEntity.model_rebuild()
-BAMLProposedRelation.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()

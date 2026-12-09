@@ -168,9 +168,9 @@ result = await graph.purge_document("apollo-notes")
 
 The call hard-deletes the chunks, sections, tables and figures of every version of the document, with their `MENTIONED_IN` links and relation evidence. Entities that lose their last evidence are removed. Evidence ids from the document then fetch as `unavailable`. The document node and its activation records stay, so the history shows that the purge happened. Decisions that cite the document are flagged for review with the reason `source_removed`. A key with no stored content gives `no_op=True`.
 
-Pending candidates that cite the document are deleted. Approved and rejected candidates stay, but their links to deleted chunks are removed. Community summaries are not rebuilt by purge; run community detection again to refresh them.
+Community summaries are not rebuilt by purge; run community detection again to refresh them.
 
-Purge belongs to `Graph`, not `HistoryRetention`, because it removes ingested content and runs graph cleanup. It scans relationships for `source_chunk_ids` citations, including relations whose endpoints no longer have `MENTIONED_IN` links. These array membership checks have no index. Content deletion runs in one transaction on Neo4j. FalkorDB runs statements in order without multi-statement rollback, subject to its [commit recovery behavior](./configure-storage-backends.mdx#crash-recovery-of-a-commit). Before starting the cutover job, preflight rejects more than 10,000 content nodes, cited relations, pending candidates, or combined `MENTIONED_IN` and citation endpoint records with `ValueError`. An entity counted in both endpoint sets counts twice toward this limit. Large graphs can still take time to scan.
+Purge belongs to `Graph`, not `HistoryRetention`, because it removes ingested content and runs graph cleanup. It scans relationships for `source_chunk_ids` citations, including relations whose endpoints no longer have `MENTIONED_IN` links. These array membership checks have no index. Content deletion runs in one transaction on Neo4j. FalkorDB runs statements in order without multi-statement rollback, subject to its [commit recovery behavior](./configure-storage-backends.mdx#crash-recovery-of-a-commit). Before starting the cutover job, preflight rejects more than 10,000 content nodes, cited relations, or combined `MENTIONED_IN` and citation endpoint records with `ValueError`. An entity counted in both endpoint sets counts twice toward this limit. Large graphs can still take time to scan.
 
 ## See what stays in the graph
 
@@ -215,10 +215,6 @@ What happens to entities:
 - The document node stays. Its current content hash is cleared.
 
 A re-extraction that keeps the chunks works the same way for entities and relations. The document keeps its version, entities that only the old run produced are removed, and entities that the new run also finds stay. A relation loses this document's evidence from the old run, and it is removed when no evidence is left.
-
-## Candidates
-
-`Graph.update` replaces the document's pending candidates with candidates from the new run. `Graph.delete_document` removes its pending candidates. Approved and rejected candidates stay. A failed update leaves the candidates unchanged.
 
 ## If a call stops halfway
 

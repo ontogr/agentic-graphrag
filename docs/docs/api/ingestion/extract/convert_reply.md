@@ -11,15 +11,14 @@ convert_reply(reply:ExtractionReply, chunk:Chunk, schema:GraphSchema) -> Extract
 
 Turn one typed reply into an extraction result for a single chunk.
 
-Known entities keep the spans `locate_mentions` finds in `chunk.text`.
-A proposed type is saved as a candidate only when its label is valid and
-its text is in the chunk. Candidates store names as the chunk spells them,
-and a name without letters or digits is dropped. A declared relation whose
-endpoint pair the
-schema rejects becomes an `off_pattern` candidate. A relation touching a
-proposed entity becomes a `proposed_type` candidate and converts after
-that type is approved. Every item not kept produces one counted drop. LLM
-candidates carry no confidence.
+An entity keeps the span `locate_mentions` finds in `chunk.text`. An
+item with a blank name or endpoint is counted as `missing_field`, and
+one with an undeclared or blank label as `unknown_label`. An entity
+whose text is not in the chunk is counted as `not_in_text`. A relation
+is kept when both endpoints name kept entities and the schema allows the
+pair. A relation whose endpoint text is missing is counted as
+`not_in_text` or `unresolved_endpoint`, and a disallowed pair as
+`off_pattern`. Every item not kept produces one counted drop.
 
 **Parameters:**
 
@@ -29,7 +28,7 @@ candidates carry no confidence.
 
 **Returns:**
 
-- <code>[ExtractionResult](../../common/data_models/extraction/ExtractionResult.md)</code> – The entities, relations, candidates and drop counts for this chunk.
+- <code>[ExtractionResult](../../common/data_models/extraction/ExtractionResult.md)</code> – The entities, relations and drop counts for this chunk.
 
 **Raises:**
 
