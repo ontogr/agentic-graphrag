@@ -42,6 +42,11 @@ def _item_for(items: list[dict[str, Any]], text: str) -> dict[str, Any]:
     return next(item for item in items if text in item["input"]["text"])
 
 
+def _relation(label: str, source: str, target: str) -> dict[str, str]:
+    """Return one relation in the shape a client submits."""
+    return {"label": label, "source_text": source, "target_text": target}
+
+
 @pytest.fixture
 async def empty_store() -> AsyncIterator[GraphStore]:
     """Yield an unconnected store whose graph has no schema yet."""
@@ -184,7 +189,22 @@ class TestMcpGraphWrites:
                     "results": [
                         extraction_result(
                             texts["notes/ada.txt"],
-                            {"entities": [{"label": "Person", "text": "Ada"}]},
+                            {
+                                "entities": [
+                                    {
+                                        "label": "Person",
+                                        "text": "Ada",
+                                        "properties": {"shoe_size": "9"},
+                                    },
+                                    {"label": "Person", "text": "Bob"},
+                                    {"label": "Spaceship", "text": "Paris"},
+                                ],
+                                "relations": [
+                                    _relation("KNOWS", "Ada", "Bob"),
+                                    _relation("FLEW_TO", "Ada", "Bob"),
+                                    _relation("LIVES_IN", "Ada", "Bob"),
+                                ],
+                            },
                         ),
                         extraction_result(
                             texts["notes/bob.txt"],
@@ -211,11 +231,38 @@ class TestMcpGraphWrites:
                 }
                 for name in ("Ada", "Bob", "Atlantis")
             }
+            shoe_size_rows = await empty_store.execute_read(
+                "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
+                {},
+            )
+            relation_rows = await empty_store.execute_read(
+                "MATCH ()-[r]->() WHERE type(r) IN $labels RETURN type(r) AS type",
+                {"labels": ["KNOWS", "FLEW_TO", "LIVES_IN"]},
+            )
 
+        report = submitted["result"]["report"]
         assert submitted["state"] == "done"
         assert submitted["embedding"] == "ready"
         assert submitted["result"]["accepted"] == 3
         assert submitted["result"]["errors"] == []
+        assert report["entities_saved"] == 3
+        assert report["relations_saved"] == 1
+        assert report["entities_removed"] == 2
+        assert report["relations_removed"] == 2
+        assert report["removed_by_reason"] == {
+            "unknown_label": 2,
+            "property": 1,
+            "off_pattern": 1,
+            "not_in_text": 1,
+        }
+        assert report["top_removed_labels"] == {
+            "FLEW_TO": 1,
+            "LIVES_IN": 1,
+            "Person": 1,
+            "Spaceship": 1,
+        }
+        assert shoe_size_rows[0]["count"] == 0
+        assert [row["type"] for row in relation_rows] == ["KNOWS"]
         assert remaining.structured_content["items"] == []
         assert "Ada" in hits["Ada"]
         assert "Bob" in hits["Bob"]
