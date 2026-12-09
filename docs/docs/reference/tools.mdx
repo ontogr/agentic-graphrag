@@ -94,7 +94,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
 | `list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions and items with an id and content version. The kinds are `extraction`, `match_verification`, and `community_report`. Needs the `*` document scope. |
-| `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each readable extraction result and drops the items the schema or the chunk cannot support, counting each drop. Returns stale, conflicting or unreadable results in `errors`. Match and community results are checked as one batch. Needs the `*` document scope. |
+| `submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each readable extraction result and drops the items the schema or the chunk cannot support, counting each drop. The job result carries `report` with the saved and removed counts for extraction work. Returns stale, conflicting or unreadable results in `errors`. Match and community results are checked as one batch. Needs the `*` document scope. |
 | `get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `list_events` | Task read | Yes | |
 | `fetch_event` | Task read | Yes | |
@@ -122,9 +122,9 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `cancel_job` | Job write | No, MCP only | Requests cancellation at a safe point. |
 | `guide` | Guidance | No, MCP only | Returns a workflow guide for a topic, or the index with no topic. Read-only. |
 | `apply_schema_additions` | Graph write | No, MCP only | Publishes the first schema on an empty graph, or adds types and properties to a stored one. Never removes or tightens. Runs as a job. Needs scope `*`. |
-| `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. On a graph with no schema, publishes the default schema first. Runs as a job. |
-| `add_file` | Graph write | No, MCP only | Adds one file from the working directory or `MCP_INGEST_ROOTS`. On a graph with no schema, publishes the default schema first. Runs as a job. |
-| `update_document` | Graph write | No, MCP only | Replaces the text of a stored document. Runs as a job. |
+| `add_document` | Graph write | No, MCP only | Adds or changes one text document under a key. On a graph with no schema, publishes the default schema first. Runs as a job, and the job result carries `report`. |
+| `add_file` | Graph write | No, MCP only | Adds one file from the working directory or `MCP_INGEST_ROOTS`. On a graph with no schema, publishes the default schema first. Runs as a job, and the job result carries `report`. |
+| `update_document` | Graph write | No, MCP only | Replaces the text of a stored document. Runs as a job, and the job result carries `report` when the update changed the graph. |
 | `repair_vectors` | Graph write | No, MCP only | Re-embeds missing committed vectors. Runs as a job. Needs scope `*` and an external vector store. |
 | `delete_document` | Graph destructive | No, MCP only | Removes a document. `purge` also deletes every stored version. Asks for confirmation. Runs as a job. |
 | `replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |

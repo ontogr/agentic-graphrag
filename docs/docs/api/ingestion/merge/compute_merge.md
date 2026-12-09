@@ -6,7 +6,7 @@ sidebar_label: compute_merge
 # `agrag.ingestion.merge.compute_merge` \{#agrag-ingestion-merge-compute_merge}
 
 ```python
-compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None, description_settings:Any | None = None, description_client:Any | None = None, job_id:UUID | str | None = None, tracer:Tracer | None = None, llm_enabled:bool = True) -> tuple[MergePlan, list[StageFailure]]
+compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None, job_id:UUID | str | None = None) -> MergePlan
 ```
 
 Compute how existing_entities and mentions combine into one Entity.
@@ -25,19 +25,14 @@ property values and accepted merge-key aliases.
 - **rules** (<code>[PropertyRules](PropertyRules.md) | None</code>) – Per-property conflict resolution. Defaults to keep_first. The
   name is always a single string: under merge_all it takes the
   canonical entity's name, or the first mention's when none exists.
-- **description_settings** (<code>Any | None</code>) – LLM settings for description summarization.
-- **description_client** (<code>Any | None</code>) – Injected LLM client for tests.
 - **job_id** (<code>UUID | str | None</code>) – The Cutover Job this merge runs under. A brand-new entity
   derives its id from (job_id, merge_key) instead of uuid4, so
   replaying the job after a crash reproduces the same id. None
   keeps today's random-id behavior for callers outside a job.
-- **tracer** (<code>Tracer | None</code>) – Passed to description summarization.
-- **llm_enabled** (<code>bool</code>) – Whether a model may summarize descriptions. False keeps
-  the joined value and records its sources as pending work.
 
 **Returns:**
 
-- <code>tuple\[[MergePlan](MergePlan.md), list\[[StageFailure](../../common/data_models/stage_failure/StageFailure.md)\]\]</code> – The computed MergePlan and any description-LLM failures.
+- <code>[MergePlan](MergePlan.md)</code> – The computed MergePlan.
 
 **Raises:**
 

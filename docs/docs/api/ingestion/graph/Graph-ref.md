@@ -436,8 +436,10 @@ list_pending_work(kind:PendingWorkKind, *, limit:int) -> PendingWorkBatch
 Return one page of pending work for a client model to perform.
 
 Each item carries an id, a content version and the untrusted source
-text. The batch also carries the model instructions, the output schema
-and the graph types the result may name.
+text. The batch also carries the model instructions. For extraction,
+the instructions are the BAML extraction prompt's system message plus
+the result envelope, and each item's input holds the prompt's user
+message for that chunk.
 
 **Parameters:**
 

@@ -160,6 +160,10 @@ Some operations return a job ID while work runs in the background. Call `get_job
 
 Job replies, and the replies of `search_evidence`, `list_documents` and `submit_work_results`, include `embedding`. It is the embedding readiness of the server, such as `ready` or `model_preparing`. A job reply also lists the `runs` of the documents it names. Each run gives `chunks_total`, `chunks_done`, `chunks_left` and `chunks_failed`.
 
+The finished job of `add_document`, `add_file`, `update_document` and `submit_work_results` for extraction work carries `report` in its result. Read it from the job that `get_job` returns. `report` gives `entities_saved`, `relations_saved`, `entities_removed`, `relations_removed`, `removed_by_reason` and `top_removed_labels`. The counts cover extracted items, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out.
+
+`update_document` includes `report` only when the update changed the graph. In the default `llm` extraction mode an add extracts nothing, so its counts are zero and the `submit_work_results` job holds the counts for the submitted results.
+
 A job holds the graph write lease while it runs. If the server loses that lease, the job stops and `get_job` reports `failed` with the error `lost the write lease`. A graph write that was already sent to the database can still finish after the job reports `failed`. Check the graph before you run the operation again.
 
 ## Give clients the workflow guides

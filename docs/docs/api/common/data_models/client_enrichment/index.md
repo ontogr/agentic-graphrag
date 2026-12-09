@@ -5,7 +5,7 @@ sidebar_label: client_enrichment
 
 # `agrag.common.data_models.client_enrichment` \{#agrag-common-data_models-client_enrichment}
 
-Models shared by the client match, description and report work kinds.
+Models shared by the client match and report work kinds.
 
 **Classes:**
 

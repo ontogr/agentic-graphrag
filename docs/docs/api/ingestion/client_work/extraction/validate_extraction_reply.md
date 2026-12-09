@@ -6,21 +6,22 @@ sidebar_label: validate_extraction_reply
 # `agrag.ingestion.client_work.extraction.validate_extraction_reply` \{#agrag-ingestion-client_work-extraction-validate_extraction_reply}
 
 ```python
-validate_extraction_reply(output:Mapping[str, object], chunk:Chunk, schema:GraphSchema) -> tuple[ExtractionReply | None, list[WorkResultError]]
+validate_extraction_reply(output:Mapping[str, object]) -> tuple[ExtractionReply | None, list[WorkResultError]]
 ```
 
-Validate one client result against the schema and its source chunk.
+Parse one client extraction result into the shared reply model.
 
-Every known entity text must be copied exactly from the chunk, and every
-label must be declared. A result with an error is refused before any write
-job starts, and the returned errors tell the client what to change.
+A malformed item never rejects the result. Each unreadable field falls
+back to "" or {}, a non-object element becomes an all-blank item, and
+unknown keys are ignored, so `convert_reply` and `validate_extraction`
+can drop and count them. The result is refused only when it cannot be read
+as a whole: a non-empty output with neither `entities` nor `relations`,
+or one of those keys holding a value that is neither a list nor null.
 
 **Parameters:**
 
 - **output** (<code>Mapping\[str, object\]</code>) – The result body submitted by the client.
-- **chunk** (<code>[Chunk](../../../common/data_models/chunk/Chunk-ref.md)</code>) – The chunk the client read. It is untrusted input.
-- **schema** (<code>[GraphSchema](../../../common/data_models/graph_schema/GraphSchema.md)</code>) – The schema the result must conform to.
 
 **Returns:**
 
-- <code>tuple\[[ExtractionReply](../../../common/data_models/extraction_reply/ExtractionReply.md) | None, list\[[WorkResultError](../../../common/data_models/client_work/WorkResultError.md)\]\]</code> – The validated reply and no errors, or `None` with the errors found.
+- <code>tuple\[[ExtractionReply](../../../common/data_models/extraction_reply/ExtractionReply.md) | None, list\[[WorkResultError](../../../common/data_models/client_work/WorkResultError.md)\]\]</code> – The parsed reply and no errors, or `None` with the error found.

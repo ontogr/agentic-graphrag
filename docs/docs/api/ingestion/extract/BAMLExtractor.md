@@ -15,14 +15,15 @@ Extract entities and relations with an LLM through a typed BAML function.
 
 The extractor calls `ExtractEntitiesAndRelations` on the clients in
 `ExtractionLLMSettings` and retries failed calls with the backoff from
-its configuration. The model sees each label with its description through
-the enum values. The model answers with labels and names only. The
-extractor finds each name in the chunk text and drops a name that is not
-there. The response type comes from the graph schema, so the model can
-return only declared labels. When an entity type declares properties, the
-model also fills a `properties` value for each entity. A reply that holds
-no JSON answer raises `UnparsableExtractionError`. Needs a reachable LLM
-endpoint.
+its configuration. The prompt lists each declared entity and relation type
+with its description, and every allowed relation pair. The model answers
+with labels and names only. The extractor finds each name in the chunk text
+and drops a name that is not there. The reply type accepts any string
+label, so an undeclared label, a missing label or a missing field is
+counted as a drop instead of disappearing inside BAML. When an entity type
+declares properties, the model also fills a `properties` value for each
+entity. A reply that holds no JSON answer raises
+`UnparsableExtractionError`. Needs a reachable LLM endpoint.
 
 **Parameters:**
 

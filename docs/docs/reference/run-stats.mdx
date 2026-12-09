@@ -16,6 +16,7 @@ title: Run statistics
 | `escalation` | `EscalationReport` | How many chunks the LLM extractor read and how many it left to the first extractor. See [Escalation report](#escalation-report). |
 | `resolution` | `ResolutionStats` | `exact_match_hits`, `in_batch_groups`, `ambiguous_count`, `failed_llm_requests`, `cap_truncated_pairs`, and `llm_unavailable_pairs`. |
 | `merge` | `MergeStats` | `nodes_created`, `nodes_updated`, `conflicts_resolved`, `dropped`, and the failure fields. |
+| `report` | `ExtractionReport` | The counts in [Extraction report](#extraction-report). |
 | `storage` | `StorageStats` | `nodes_written`, `relationships_written`, and the failure fields. |
 | `chunks` | list of `Chunk` | Every chunk the call produced. Empty unless you pass `return_chunks=True`. |
 
@@ -60,6 +61,21 @@ Each record in `failures` is a `StageFailure`.
 ## Merge statistics
 
 `AddResult.merge.dropped` lists relations that the merge stage could not write. Each entry has the same `DroppedCount` fields.
+
+## Extraction report
+
+`AddResult.report` is an `ExtractionReport` that counts the extracted items this result saved and removed. It includes the extraction drops and the relations that the merge stage dropped.
+
+| Field | Meaning |
+| --- | --- |
+| `entities_saved` | Extracted entities that were kept. |
+| `relations_saved` | Extracted relations that were kept. Relations that the merge stage dropped are excluded. |
+| `entities_removed` | Extracted entities that were removed. |
+| `relations_removed` | Extracted relations that were removed. |
+| `removed_by_reason` | The number of removed items for each reason, across entities, relations, and properties. See [Drop reasons](#drop-reasons). |
+| `top_removed_labels` | Up to five entity and relation labels with the most removed items, most common first. A removed entity counts under the label it was reported with, which is its entity type when its text is not in the chunk. |
+
+The counts are of extracted items, not graph nodes or edges. They cannot include anything the model left out of its output, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out. The report holds counts and labels, never example texts.
 
 ## Drop reasons
 

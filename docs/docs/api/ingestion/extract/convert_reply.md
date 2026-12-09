@@ -12,11 +12,11 @@ convert_reply(reply:ExtractionReply, chunk:Chunk, schema:GraphSchema) -> Extract
 Turn one typed reply into an extraction result for a single chunk.
 
 An entity keeps the span `locate_mentions` finds in `chunk.text`. An
-entity whose label the schema does not declare is counted as
-`unknown_label`, and one whose text is not in the chunk as
-`not_in_text`. A relation is kept when both endpoints name kept entities
-and the schema allows the pair. A relation with an undeclared label is
-counted as `unknown_label`, one whose endpoint text is missing as
+item with a blank name or endpoint is counted as `missing_field`, and
+one with an undeclared or blank label as `unknown_label`. An entity
+whose text is not in the chunk is counted as `not_in_text`. A relation
+is kept when both endpoints name kept entities and the schema allows the
+pair. A relation whose endpoint text is missing is counted as
 `not_in_text` or `unresolved_endpoint`, and a disallowed pair as
 `off_pattern`. Every item not kept produces one counted drop.
 

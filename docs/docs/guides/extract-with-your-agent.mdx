@@ -63,10 +63,11 @@ The call returns a job in the `pending` state. It does not wait for the results 
 
    - `accepted` counts the results that passed validation and changed the graph.
    - `errors` holds one entry for each refused result, with `item_id`, `path`, and `message`.
+   - `report` counts the extracted items that the server saved and removed, with the fields in [Extraction report](../reference/run-stats.mdx#extraction-report).
 
    An identical repeat of a result that was already saved is neither counted in `accepted` nor reported in `errors`.
 
-7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors; they are counted in the extraction statistics. If an error says the source changed or the item is stale, call `list_pending_work` again to get a new `content_version`. Do not resend the old version.
+7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors. The finished job's `result.report` counts the items the server saved and removed, so read it after the job is done. If an error says the source changed or the item is stale, call `list_pending_work` again to get a new `content_version`. Do not resend the old version.
 
 8. Call `list_pending_work` again. Refused items stay pending, so they appear in the list until a valid result is saved. Repeat the steps until `remaining` is 0 and `items` is empty.
 

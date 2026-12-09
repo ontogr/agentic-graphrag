@@ -17,11 +17,8 @@ Merge-stage results.
   across every merge this call performed.
 - [**dropped**](#agrag-ingestion-stats-merge-MergeStats-dropped) (<code>list\[[DroppedCount](../../../common/data_models/dropped/DroppedCount.md)\]</code>) – Relations removed because an endpoint has no merged entity
   or both endpoints became one entity.
-- [**failures**](#agrag-ingestion-stats-merge-MergeStats-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Includes an LLM failure during description
-  summarization. The merge still falls back to concatenation and
-  completes, but the failure is recorded here. Also includes a
-  failed read of a mention's persisted candidates: that mention
-  is not merged in this call.
+- [**failures**](#agrag-ingestion-stats-merge-MergeStats-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Includes a failed read of a mention's persisted
+  candidates: that mention is not merged in this call.
 - [**failures_total**](#agrag-ingestion-stats-merge-MergeStats-failures_total) (<code>int</code>) – Failures recorded before capping.
 - [**failures_truncated**](#agrag-ingestion-stats-merge-MergeStats-failures_truncated) (<code>bool</code>) – Whether `failures` was cut to the cap.
 

@@ -13,7 +13,7 @@ List pending items for one enrichment kind.
 
 **Parameters:**
 
-- **kind** (<code>str</code>) – One of the three enrichment kind names.
+- **kind** (<code>str</code>) – An enrichment kind name.
 - **graph_store** (<code>[GraphStore](../../../graphdb/base/GraphStore.md)</code>) – Store to read.
 - **limit** (<code>int</code>) – Maximum number of items.
 - **schema** (<code>[GraphSchema](../../../common/data_models/graph_schema/GraphSchema.md) | None</code>) – Required for community reports, unused by the other kinds.

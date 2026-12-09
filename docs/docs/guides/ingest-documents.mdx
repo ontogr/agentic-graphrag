@@ -329,6 +329,8 @@ asyncio.run(main())
 
 `result.escalation` reports the chunks that an LLM extractor read. See [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx).
 
+`result.report` counts the extracted items that were saved and removed. [Extraction report](../reference/run-stats.mdx#extraction-report) describes each field.
+
 An unknown format raises `UnsupportedFormatError`. A format that needs docling, without the extra installed, raises `MissingExtraError`. With `SKIP` or `QUARANTINE`, the policy handles those sources instead of stopping the run.
 
 ## Recover an interrupted add

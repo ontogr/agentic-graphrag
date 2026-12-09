@@ -71,6 +71,14 @@ merge: MergeStats = Field(default_factory=MergeStats)
 refused_matches: int = 0
 ```
 
+## `report` \{#agrag-ingestion-reports-add_result-AddResult-report}
+
+```python
+report: ExtractionReport
+```
+
+Saved and dropped extraction counts for this result.
+
 ## `resolution` \{#agrag-ingestion-reports-add_result-AddResult-resolution}
 
 ```python

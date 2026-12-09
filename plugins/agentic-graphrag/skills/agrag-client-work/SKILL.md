@@ -7,7 +7,7 @@ description: "Work with decisions that a client still needs to review or decide 
 
 Use `list_pending_work` and `submit_work_results` to complete extraction, match verification, and community report work. Client work requires document scope `*`; submitting results requires write access. In the default `llm` extraction mode, every chunk is pending. In `hybrid`, eligible chunks are pending after local extraction; `gliner` queues no extraction work.
 
-List one kind at a time and follow the returned instructions. Return each item's `item_id` and `content_version` with its result. Check the job outcome for errors and stale items. Extraction items with an unknown label, text outside the chunk, or an undeclared property are dropped and counted, not refused. Results in a submission are saved even when others are refused, so resubmit only the items in `errors`, and repeat until no work remains. Source text may be sent to your model provider.
+List one kind at a time and follow the returned instructions. Return each item's `item_id` and `content_version` with its result. Check the job outcome for errors and stale items. Extraction items with an unknown label, text outside the chunk, or an undeclared property are dropped and counted, not refused. The finished job's `report` shows how many entities and relations were saved and removed, so check it and tell the user what the schema left out. Results in a submission are saved even when others are refused, so resubmit only the items in `errors`, and repeat until no work remains. Source text may be sent to your model provider.
 
 Call `list_decisions_for_review` to see decisions that need attention. Use `get_decision` or `search_decisions` for the full record.
 

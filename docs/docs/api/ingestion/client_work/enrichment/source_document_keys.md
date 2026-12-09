@@ -16,7 +16,7 @@ are outside that scope instead of applying work across documents.
 
 **Parameters:**
 
-- **kind** (<code>str</code>) – One of the three enrichment kind names.
+- **kind** (<code>str</code>) – An enrichment kind name.
 - **graph_store** (<code>[GraphStore](../../../graphdb/base/GraphStore.md)</code>) – Store to read.
 - **item** (<code>Mapping\[str, object\]</code>) – A listed item with an `item_id`.
 
