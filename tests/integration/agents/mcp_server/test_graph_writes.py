@@ -148,10 +148,10 @@ class TestMcpGraphWrites:
                 assert job.is_error is False
                 assert job.structured_content["state"] == "done"
 
-    async def test_valid_results_are_saved_and_the_invalid_one_is_returned(
+    async def test_readable_results_are_saved_and_bad_items_are_dropped(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A submission saves its valid results and returns only the invalid one."""
+        """A submission saves every readable result and drops unsupported items."""
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
         texts = {
             "notes/ada.txt": "Ada met Bob in Paris.",
@@ -167,7 +167,6 @@ class TestMcpGraphWrites:
                 assert added["state"] == "done"
             listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
             items = listed.structured_content["items"]
-            invalid_id = _item_for(items, texts["notes/paris.txt"])["item_id"]
 
             def extraction_result(text: str, output: dict[str, Any]) -> dict[str, Any]:
                 item = _item_for(items, text)
@@ -201,16 +200,26 @@ class TestMcpGraphWrites:
             remaining = await client.call_tool(
                 "list_pending_work", {"kind": "extraction"}
             )
+            hits = {
+                name: {
+                    hit["name"]
+                    for hit in (
+                        await client.call_tool(
+                            "entity_search", {"query": name, "mode": "lexical"}
+                        )
+                    ).structured_content["hits"]
+                }
+                for name in ("Ada", "Bob", "Atlantis")
+            }
 
         assert submitted["state"] == "done"
         assert submitted["embedding"] == "ready"
-        assert submitted["result"]["accepted"] == 2
-        assert [error["item_id"] for error in submitted["result"]["errors"]] == [
-            invalid_id
-        ]
-        assert submitted["result"]["errors"][0]["message"]
-        [remaining_item] = remaining.structured_content["items"]
-        assert texts["notes/paris.txt"] in remaining_item["input"]["text"]
+        assert submitted["result"]["accepted"] == 3
+        assert submitted["result"]["errors"] == []
+        assert remaining.structured_content["items"] == []
+        assert "Ada" in hits["Ada"]
+        assert "Bob" in hits["Bob"]
+        assert "Atlantis" not in hits["Atlantis"]
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch

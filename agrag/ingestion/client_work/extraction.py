@@ -6,14 +6,32 @@ import json
 from collections.abc import Mapping, Sequence
 from uuid import UUID
 
-from pydantic import ValidationError
-
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import ChunkLlmWork, WorkResultError
 from agrag.common.data_models.extraction import ExtractionResult
-from agrag.common.data_models.extraction_reply import ExtractionReply, ReplyEntity
-from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.extraction_reply import (
+    ExtractionReply,
+    ReplyEntity,
+    ReplyRelation,
+)
 from agrag.common.fingerprint import fingerprint_of
+
+
+def _reply_text(item: Mapping[str, object], name: str) -> str:
+    """Return one reply field as text, or "" when it is absent or not text."""
+    value = item.get(name)
+    return value if isinstance(value, str) else ""
+
+
+def _reply_mapping(value: object) -> Mapping[str, object]:
+    """Return one list element as an object, or an empty one."""
+    return value if isinstance(value, Mapping) else {}
+
+
+def _reply_properties(item: Mapping[str, object]) -> dict[str, object]:
+    """Return an item's properties, or an empty mapping when it has none."""
+    value = item.get("properties")
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def attach_llm_work(
@@ -60,103 +78,68 @@ def extraction_content_version(
 
 
 def validate_extraction_reply(
-    output: Mapping[str, object], chunk: Chunk, schema: GraphSchema
+    output: Mapping[str, object],
 ) -> tuple[ExtractionReply | None, list[WorkResultError]]:
-    """Validate one client result against the schema and its source chunk.
+    """Parse one client extraction result into the shared reply model.
 
-    Every known entity text must be copied exactly from the chunk, and every
-    label must be declared. An entity ``description`` is accepted as a field
-    or as a property. A result with an error is refused before any write job
-    starts, and the returned errors tell the client what to change.
+    A malformed item never rejects the result. Each unreadable field falls
+    back to "" or {}, a non-object element becomes an all-blank item, and
+    unknown keys are ignored, so ``convert_reply`` and ``validate_extraction``
+    can drop and count them. The result is refused only when it cannot be read
+    as a whole: a non-empty output with neither ``entities`` nor ``relations``,
+    or one of those keys holding a value that is neither a list nor null.
 
     Args:
         output: The result body submitted by the client.
-        chunk: The chunk the client read. It is untrusted input.
-        schema: The schema the result must conform to.
 
     Returns:
-        The validated reply and no errors, or ``None`` with the errors found.
+        The parsed reply and no errors, or ``None`` with the error found.
     """
-    errors: list[WorkResultError] = []
-    try:
-        reply = ExtractionReply.model_validate(dict(output))
-    except ValidationError as error:
-        return None, [WorkResultError(item_id="", path="output", message=str(error))]
-    labels = {entity.label for entity in schema.entities}
-    relation_labels = {relation.label for relation in schema.relations}
-    property_names = {
-        entity.label: set(entity.properties) for entity in schema.entities
-    }
-    items: list[tuple[str, ReplyEntity]] = [
-        (f"entities[{index}]", item) for index, item in enumerate(reply.entities)
-    ]
-    for path, item in items:
-        if item.label not in labels:
-            choices = ", ".join(sorted(labels)) or "no entity types"
-            errors.append(
+    if output and "entities" not in output and "relations" not in output:
+        return None, [
+            WorkResultError(
+                item_id="",
+                path="output",
+                message='output needs an "entities" or "relations" key.',
+            )
+        ]
+    lists: dict[str, list[object]] = {}
+    for key in ("entities", "relations"):
+        value = output.get(key)
+        if value is None:
+            lists[key] = []
+        elif isinstance(value, list):
+            lists[key] = value
+        else:
+            return None, [
                 WorkResultError(
                     item_id="",
-                    path=f"{path}.label",
-                    message=(
-                        f'label "{item.label}" is not in the schema. '
-                        f"Use one of: {choices}."
-                    ),
+                    path="output",
+                    message=f'"{key}" must be a list or null.',
                 )
-            )
-        if item.text not in chunk.text:
-            errors.append(
-                WorkResultError(
-                    item_id="",
-                    path=f"{path}.text",
-                    message=(
-                        f'text "{item.text}" is not in the chunk. '
-                        "Copy the exact text from the chunk."
-                    ),
+            ]
+    return (
+        ExtractionReply(
+            entities=[
+                ReplyEntity(
+                    label=_reply_text(item, "label"),
+                    text=_reply_text(item, "text"),
+                    description=_reply_text(item, "description"),
+                    properties=_reply_properties(item),
                 )
-            )
-        unknown = (
-            set(item.properties)
-            - property_names.get(item.label, set())
-            - {"description"}
-        )
-        for name in sorted(unknown):
-            errors.append(
-                WorkResultError(
-                    item_id="",
-                    path=f"{path}.properties.{name}",
-                    message=(f'property "{name}" is not declared for "{item.label}".'),
+                for item in map(_reply_mapping, lists["entities"])
+            ],
+            relations=[
+                ReplyRelation(
+                    label=_reply_text(item, "label"),
+                    source_text=_reply_text(item, "source_text"),
+                    target_text=_reply_text(item, "target_text"),
                 )
-            )
-    for index, relation in enumerate(reply.relations):
-        path = f"relations[{index}]"
-        if relation.label not in relation_labels:
-            choices = ", ".join(sorted(relation_labels)) or "no relation types"
-            errors.append(
-                WorkResultError(
-                    item_id="",
-                    path=f"{path}.label",
-                    message=(
-                        f'label "{relation.label}" is not in the schema. '
-                        f"Use one of: {choices}."
-                    ),
-                )
-            )
-        for field in ("source_text", "target_text"):
-            text = getattr(relation, field)
-            if text not in chunk.text:
-                errors.append(
-                    WorkResultError(
-                        item_id="",
-                        path=f"{path}.{field}",
-                        message=(
-                            f'text "{text}" is not in the chunk. '
-                            "Copy the exact text from the chunk."
-                        ),
-                    )
-                )
-    if errors:
-        return None, errors
-    return reply, []
+                for item in map(_reply_mapping, lists["relations"])
+            ],
+        ),
+        [],
+    )
 
 
 def stored_local_result(local_result: str | None) -> ExtractionResult | None:

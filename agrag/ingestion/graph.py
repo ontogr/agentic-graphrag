@@ -1806,9 +1806,7 @@ class Graph:
                     "provenance": row["provenance"],
                 }
             )
-            reply, reply_errors = validate_extraction_reply(
-                result.output, chunk, self._schema
-            )
+            reply, reply_errors = validate_extraction_reply(result.output)
             if reply is None:
                 errors.extend(
                     error.model_copy(update={"item_id": result.item_id})
@@ -1918,7 +1916,9 @@ class Graph:
         primary = stored_local_result(
             local_result if isinstance(local_result, str) else None
         )
-        escalated = convert_reply(reply, chunk, self._schema)
+        escalated = validate_extraction(
+            convert_reply(reply, chunk, self._schema), self._schema
+        )
         if primary is not None and accept_escalated(primary, escalated):
             merged = validate_extraction(
                 combine_results(primary, escalated), self._schema
