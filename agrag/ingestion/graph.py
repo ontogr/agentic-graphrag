@@ -146,6 +146,7 @@ from agrag.ingestion.reports import (
     ReevaluationReport,
     UpdateResult,
 )
+from agrag.ingestion.reports.add_result import report_for
 from agrag.ingestion.resolve import BUILTIN_RELATION_TYPES
 from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
@@ -1778,7 +1779,7 @@ class Graph:
                 return SubmitOutcome(errors=submission_errors)
             return await self._submit_enrichment_work(kind, results)
         if not results:
-            return SubmitOutcome(errors=submission_errors)
+            return SubmitOutcome(errors=submission_errors, report=report_for([]))
         rows = await self._graph_store.execute_read(
             chunk_work_query(), {"chunk_ids": [result.item_id for result in results]}
         )
@@ -1815,15 +1816,22 @@ class Graph:
                 continue
             accepted_items.append((result, row, chunk, reply))
         accepted = 0
+        applied_results: list[AddResult] = []
         for result, row, chunk, reply in accepted_items:
             try:
-                await self._apply_extraction_result(result, row, chunk, reply)
+                applied_results.append(
+                    await self._apply_extraction_result(result, row, chunk, reply)
+                )
             except _ResultNotAppliedError as refusal:
                 if refusal.error is not None:
                     errors.append(refusal.error)
                 continue
             accepted += 1
-        return SubmitOutcome(accepted=accepted, errors=errors)
+        return SubmitOutcome(
+            accepted=accepted,
+            errors=errors,
+            report=report_for(applied_results),
+        )
 
     async def _list_enrichment_work(
         self, kind: PendingWorkKind, *, limit: int
@@ -1903,8 +1911,11 @@ class Graph:
         row: dict[str, object],
         chunk: Chunk,
         reply: ExtractionReply,
-    ) -> None:
+    ) -> AddResult:
         """Apply one validated extraction result in its own write job.
+
+        Returns:
+            The add result of the write the job committed.
 
         Raises:
             _ResultNotAppliedError: The item changed after the submission read it,
@@ -1949,7 +1960,7 @@ class Graph:
         deferred = DeferredWrites()
         components: list[MatchComponent] = []
 
-        async def pending_write(job_id: UUID) -> object:
+        async def pending_write(job_id: UUID) -> AddResult:
             current_rows = await self._graph_store.execute_read(
                 chunk_work_query(), {"chunk_ids": [str(chunk.id)]}
             )
@@ -1984,7 +1995,7 @@ class Graph:
             )
             return batch_result.add_result
 
-        await run_cutover_job(
+        add_result, _, _ = await run_cutover_job(
             verb="update",
             document_key=document_key,
             affected_entity_ids=affected,
@@ -2007,6 +2018,7 @@ class Graph:
             vector_sync=self._vector_sync,
             expected_schema_fingerprint=stored_schema_fingerprint(self._schema),
         )
+        return add_result
 
     async def repair_vectors(
         self, kinds: Sequence[VectorKind] | None = None, *, prune: bool = False

@@ -12,6 +12,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from agrag.common.data_models.dropped import ExtractionReport
+
 
 class PendingWorkKind(StrEnum):
     """The kinds of work a client model can perform."""
@@ -137,8 +139,12 @@ class SubmitOutcome(BaseModel):
             nothing was accepted or the graph applied the work directly.
         accepted: How many results passed validation and changed the graph.
         errors: One entry per refused result.
+        report: The counts of extracted items the applied results saved and
+            removed, final because the write finished inside the job. ``None``
+            for match and community work.
     """
 
     job_id: str | None = None
     accepted: int = 0
     errors: list[WorkResultError] = Field(default_factory=list)
+    report: ExtractionReport | None = None
