@@ -57,7 +57,7 @@ from agrag.vectordb.base import VectorStore
 _LOGGER = logging.getLogger(__name__)
 _LEG_FAILED_MESSAGE = "search leg failed"
 _RERANK_FAILED_MESSAGE = "rerank failed"
-_SNIPPET_CHARS = 240
+_SNIPPET_CHARS = 1200
 _MAX_CANDIDATES = 1000
 _FULLTEXT_TYPE = "FULLTEXT"
 _VECTOR_TYPE = "VECTOR"

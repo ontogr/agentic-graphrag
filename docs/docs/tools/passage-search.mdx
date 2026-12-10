@@ -21,7 +21,7 @@ Passage search finds the chunks of your documents that match a query and returns
 
 ## Overview
 
-Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a 240-character preview and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the whole passage.
+Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a preview of up to 1,200 characters and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the whole passage.
 
 - `lexical` matches the words of the query. Use it when the query holds an exact word, an identifier, a defined term, or a name.
 - `semantic` compares the meaning of the query with the meaning of each chunk. Use it when the query describes an idea in words the document may not use.
@@ -131,7 +131,7 @@ Each hit has these fields.
 | `content_hash` | The content hash of the version the chunk belongs to. |
 | `location` | `page_numbers` for a paged source, and `char_start` and `char_end` when the loader recorded offsets. For the Markdown file in the example they are `null` and an empty list. |
 | `heading_path` | The headings above the chunk, from the outermost to the innermost. Empty when there are none. |
-| `snippet` | The first 240 characters of the chunk. |
+| `snippet` | The first 1,200 characters of the chunk. |
 | `score` | An ordering value for this call. It is not a confidence. |
 | `legs` | The searches that found the chunk, `lexical`, `semantic`, or both. |
 

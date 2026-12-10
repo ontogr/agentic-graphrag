@@ -68,7 +68,7 @@ class McpServerSettings(BaseSettings):
     scope_document_keys: str = "*"
     ingest_roots: str = ""
     max_hits: int = Field(default=10, ge=1)
-    max_snippet_chars: int = Field(default=240, ge=1)
+    max_snippet_chars: int = Field(default=1200, ge=1)
     max_fetch_chars: int = Field(default=4000, ge=1)
     max_fetch_ids: int = Field(default=20, ge=1, le=20)
     max_response_chars: int = Field(default=60000, ge=1)

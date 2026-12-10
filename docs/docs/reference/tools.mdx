@@ -393,7 +393,7 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 
 | Limit | Built-in agent | MCP server |
 |---|---|---|
-| Preview length of a hit | 240 characters | `MCP_MAX_SNIPPET_CHARS`, default 240 |
+| Preview length of a hit | Up to 1,200 characters | `MCP_MAX_SNIPPET_CHARS`, default 1,200; set a lower value to shorten MCP previews |
 | Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 60000 |
 | Time for each store read | none | `MCP_REQUEST_DEADLINE_SECONDS`, default 30 |
 | Stored text of one event | 32000 characters. A completed step result must fit. | 32000 characters. The event records the hash of the full text and a `truncated` flag. |
