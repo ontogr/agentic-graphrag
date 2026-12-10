@@ -21,7 +21,7 @@ Passage search finds the chunks of your documents that match a query and returns
 
 ## Overview
 
-Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a preview of up to 1,200 characters and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the whole passage.
+Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a preview of up to 1,200 characters and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the text named by the id, subject to scope and fetch limits. A complete fetch is required before citing the id, even when the preview contains the whole chunk.
 
 - `lexical` matches the words of the query. Use it when the query holds an exact word, an identifier, a defined term, or a name.
 - `semantic` compares the meaning of the query with the meaning of each chunk. Use it when the query describes an idea in words the document may not use.
@@ -131,7 +131,7 @@ Each hit has these fields.
 | `content_hash` | The content hash of the version the chunk belongs to. |
 | `location` | `page_numbers` for a paged source, and `char_start` and `char_end` when the loader recorded offsets. For the Markdown file in the example they are `null` and an empty list. |
 | `heading_path` | The headings above the chunk, from the outermost to the innermost. Empty when there are none. |
-| `snippet` | The first 1,200 characters of the chunk. |
+| `snippet` | The start of the chunk, up to 1,200 characters. MCP can shorten the preview further. |
 | `score` | An ordering value for this call. It is not a confidence. |
 | `legs` | The searches that found the chunk, `lexical`, `semantic`, or both. |
 
@@ -197,5 +197,5 @@ The first score is 1/61 + 1/61, because both searches ranked the chunk first. Th
 ## Related
 
 - [How passage search works](../concepts/how-passage-search-works.mdx) describes which chunks are visible, how each search ranks, and how hybrid mode fuses the rankings.
-- [Fetch evidence](./fetch-evidence.mdx) reads the whole passage behind a hit.
+- [Fetch evidence](./fetch-evidence.mdx) describes how to read the text named by an evidence id and check whether the fetch was complete.
 - [Find and cite evidence](../guides/find-and-cite-evidence.mdx) runs a search, a fetch, and a citation check from Python.

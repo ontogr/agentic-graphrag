@@ -31,8 +31,8 @@ class McpServerSettings(BaseSettings):
         ingest_roots: Comma-separated directories outside the working directory
             that file tools may read. Env: ``MCP_INGEST_ROOTS``.
         max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
-        max_snippet_chars: The most characters of a hit snippet. Env:
-            ``MCP_MAX_SNIPPET_CHARS``.
+        max_snippet_chars: A second cap that can only shorten the search preview
+            of up to 1,200 characters. Env: ``MCP_MAX_SNIPPET_CHARS``.
         max_fetch_chars: The most characters returned for each fetched id. Env:
             ``MCP_MAX_FETCH_CHARS``.
         max_fetch_ids: The most evidence ids one fetch or citation check takes.

@@ -300,7 +300,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `RELATE_GRAPH_DIR` | discovered | The graph directory for Relate. Python and MCP use the same setting. |
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_MAX_HITS` | `10` | The most hits one search returns. |
-| `MCP_MAX_SNIPPET_CHARS` | `1200` | The maximum characters in one hit snippet. Set a lower value to shorten MCP previews. |
+| `MCP_MAX_SNIPPET_CHARS` | `1200` | A second cap on each search preview. It can only shorten the preview, which already holds up to 1,200 characters. |
 | `MCP_MAX_FETCH_CHARS` | `4000` | The most characters returned for each fetched evidence id. |
 | `MCP_MAX_FETCH_IDS` | `20` | The most evidence ids one fetch or citation check takes. Accepts 1 to 20. A value above 20 stops the server at startup. |
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | The most characters of one result as sent. Search, fetch, and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count the UTF-8 bytes of that JSON. Their results are not cut, so a result over the cap returns an error. |

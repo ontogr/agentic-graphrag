@@ -21,6 +21,8 @@ import Diagram from '@site/src/components/Diagram';
 5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands.
 6. The call builds one hit for each chunk, with the evidence id, the document key, the title, the location, a preview of up to 1,200 characters, the score, and the searches that found it.
 
+The MCP server also applies `MCP_MAX_SNIPPET_CHARS`. This second cap can only shorten the preview.
+
 ## Which chunks are visible
 
 A chunk is visible when it has an open `HAS_PART` edge from a current document version, belongs to a document in scope, and no ingestion job is still writing it. These rules are part of each search query, so a hidden chunk never takes a result slot. Superseded text and text outside the scope cannot appear in a result.
