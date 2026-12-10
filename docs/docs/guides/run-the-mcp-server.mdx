@@ -119,7 +119,7 @@ These tools work with only a document scope. Each tool reads the documents you l
 
 | Tool | What it does | Call it when |
 | --- | --- | --- |
-| `search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and a 240-character preview. | You have a question and no passage yet. |
+| `search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and a preview of up to 1,200 characters. | You have a question and no passage yet. |
 | `fetch_evidence` | Returns the exact text for evidence ids, with the title, source, and version status. | You are about to quote or cite a passage. |
 | `navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | A hit is cut off, or you need the section or the table rows around it. |
 | `entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
@@ -188,7 +188,7 @@ The server caps what it returns. A result states when it left items out.
 | --- | --- | --- |
 | `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
-| `MCP_MAX_SNIPPET_CHARS` | `240` | Characters in one snippet. |
+| `MCP_MAX_SNIPPET_CHARS` | `1200` | A second cap that can only shorten search previews. |
 | `MCP_MAX_FETCH_CHARS` | `4000` | Characters for each fetched id. |
 | `MCP_MAX_FETCH_IDS` | `20` | Ids in one fetch or citation check, from 1 to 20. |
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | Characters in one result. |

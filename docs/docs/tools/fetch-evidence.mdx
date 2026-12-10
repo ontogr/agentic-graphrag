@@ -14,19 +14,20 @@ Fetch evidence returns the exact stored text for each evidence id you give it, i
 | MCP tool | `fetch_evidence` |
 | Required inputs | `evidence_ids`. Python also needs `store`, `scope`, and `max_chars`. |
 | Optional inputs | `max_chars` on MCP |
-| Returns | One `FetchOutcome` for each id |
+| Returns | One `FetchOutcome` per id unless the MCP reply budget drops trailing outcomes |
 | Needs | Evidence ids from a search, an entity hit, or a navigation result |
 | Reads | The version of the document that each id names, current or superseded |
 | API reference | [`agrag.evidence.fetch_evidence`](../api/evidence/fetch/fetch_evidence.md) |
 
 ## Overview
 
-A search result holds only a short preview. Fetch returns the whole passage, along with the document title, the source address, and whether the version is still current. The agent and the MCP server record every complete fetch, and the [citation check](./check-citations.mdx) accepts only recorded ids.
+Fetch returns the text named by the evidence id, subject to scope and fetch limits. The outcome also gives the document title, the source address, and whether the version is current. A complete fetch is required before citing the id, even when the search preview contains the whole chunk. The agent and the MCP server record each complete fetch for the [citation check](./check-citations.mdx).
 
 - A chunk id returns the stored text of that chunk.
 - A span id returns the text of its character range.
 - A range that no chunk fully covers comes back cut to the covered part and marked `partial`.
 - Text longer than `max_chars` comes back cut and marked `truncated`.
+- The MCP server drops trailing outcomes when the reply exceeds its size budget.
 
 An id from an earlier version of an updated document still returns its text, and the outcome is labeled `superseded`. A missing id and an id outside the scope both return `unavailable`, so the response does not reveal which documents exist.
 

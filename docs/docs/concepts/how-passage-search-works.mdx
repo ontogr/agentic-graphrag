@@ -19,7 +19,9 @@ import Diagram from '@site/src/components/Diagram';
 3. Each search asks its index for twice the number of visible chunks it needs, and drops the chunks that are not visible. It needs `limit` chunks. In hybrid mode with a reranker, it needs at least 30 (`RETRIEVAL_RERANK_CANDIDATES`) when that is more than `limit`.
 4. When the first read leaves fewer visible chunks than the search needs, and the index filled that read, the search reads again with up to 1000 candidates. With an external vector store, the semantic search uses the store's `max_results` as its ceiling instead. The result sets `truncated` when that read also leaves the search short and the index filled it.
 5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands.
-6. The call builds one hit for each chunk, with the evidence id, the document key, the title, the location, a preview of the first 240 characters, the score, and the searches that found it.
+6. The call builds one hit for each chunk, with the evidence id, the document key, the title, the location, a preview of up to 1,200 characters, the score, and the searches that found it.
+
+The MCP server also applies `MCP_MAX_SNIPPET_CHARS`. This second cap can only shorten the preview.
 
 ## Which chunks are visible
 

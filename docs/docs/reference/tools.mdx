@@ -393,12 +393,14 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 
 | Limit | Built-in agent | MCP server |
 |---|---|---|
-| Preview length of a hit | 240 characters | `MCP_MAX_SNIPPET_CHARS`, default 240 |
+| Preview length of a hit | Up to 1,200 characters | `MCP_MAX_SNIPPET_CHARS`, default 1,200. This second cap can only shorten the preview. |
 | Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 60000 |
 | Time for each store read | none | `MCP_REQUEST_DEADLINE_SECONDS`, default 30 |
 | Stored text of one event | 32000 characters. A completed step result must fit. | 32000 characters. The event records the hash of the full text and a `truncated` flag. |
 | Request ID | Not used. | 1 to 64 characters. |
 | Tool calls in one run | `max_tool_calls`, default 20 | none |
 | Steps in one run | `recursion_limit`, default 50 | none |
+
+Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. With previews of up to 1,200 characters, a large search can exceed the default 60,000-character reply budget. The server drops the lowest-ranked hits until the reply fits. A reply can have `truncated: false` even when a preview contains only the start of its chunk.
 
 Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count UTF-8 bytes. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.

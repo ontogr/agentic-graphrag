@@ -590,6 +590,25 @@ class TestSharedEvidenceTools:
 class TestOutputLimits:
     """Server caps apply whatever the caller asks for, and results say so."""
 
+    async def test_default_search_snippet_contains_a_complete_short_chunk(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Return a complete chunk that fits within the default preview."""
+        env = evidence_env
+        passage = (
+            "The observatory records calibration measurements. " * 5
+            + "The telescope is aligned before each reading."
+        )
+        await env.graph.add(documents=[make_document(env.keep, passage)])
+
+        async with Client(_server(env.store, env)) as client:
+            structured = await _structured(
+                client, "search_evidence", {"query": "observatory", "mode": "lexical"}
+            )
+
+        [hit] = EvidenceSearchResult.model_validate(structured).hits
+        assert hit.snippet == passage
+
     @pytest.mark.parametrize(
         ("limit", "expected_truncated"),
         [(None, False), (10, True), (50, True)],

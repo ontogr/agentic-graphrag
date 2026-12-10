@@ -38,7 +38,7 @@ Each pair of lines is one match. The number is a score that puts the matches in 
 
 ### Step 2. Read
 
-[Fetch evidence](../tools/fetch-evidence.mdx) takes an id and returns the whole passage:
+[Fetch evidence](../tools/fetch-evidence.mdx) returns the text named by an id, subject to scope and fetch limits. A complete fetch for the first match looks like this:
 
 ```text
 ok current Acme Robotics engineering notes
@@ -49,7 +49,7 @@ Robot logs are kept for 30 days and then deleted. A customer can ask Acme Roboti
 
 The first line has three parts. `ok` is the status of the fetch, and it means the text is complete. `current` is the version of the document, and it means the document has not changed since this id was made. After an edit, the old id returns the old text marked `superseded`. The last part is the document title, and the passage follows on the next lines.
 
-The passage answers the question: the data is deleted within 10 business days. Only text read this way can be cited.
+The passage answers the question: the data is deleted within 10 business days. A complete fetch is required before citing the id, even when the search preview contains the whole chunk.
 
 ### Step 3. Answer and check
 
@@ -232,7 +232,7 @@ All three read the same graph. Semantic and hybrid search embed the query with t
 <details>
 <summary>Design choices</summary>
 
-Search returns previews and not full text. A list of ten previews is short enough to scan at once, and only a fetch makes an id citable, so a fetch call read every cited passage.
+Search returns previews of up to 1,200 characters. A short chunk can fit in its preview. Citation checks still require a complete fetch.
 
 The scope sits outside the model. A model that can name any document key can read any document, so the caller sets the scope when it builds the agent or starts the server and the tools apply it in the query.
 

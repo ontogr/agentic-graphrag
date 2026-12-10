@@ -27,9 +27,10 @@ from tests.integration.ingestion.test_cutover_crash_recovery import (
 )
 
 
-# The default lease TTL is 60 seconds. A takeover that waits for expiry must
-# still fail this bound, so it stays well below that TTL.
-_TAKEOVER_TIMEOUT_SECONDS = 30
+# Give recovery time on busy runners while keeping its deadline well before
+# the killed writer's lease expires.
+_TAKEOVER_TIMEOUT_SECONDS = 90
+_TAKEOVER_LEASE_TTL_SECONDS = 180
 
 # A contender that waits for a live lease to expire would hang on its holder's
 # renewal, so this bound stays below the 60-second TTL.
@@ -40,6 +41,8 @@ async def _write_under_lease(
     store: GraphStore,
     document_key: str,
     pending_write: Callable[[UUID], Awaitable[None]],
+    *,
+    settings: CutoverJobSettings | None = None,
 ) -> None:
     """Run a cutover whose pending writes are supplied by the test."""
 
@@ -56,7 +59,7 @@ async def _write_under_lease(
         document_key=document_key,
         affected_entity_ids=[],
         graph_store=store,
-        settings=CutoverJobSettings(),
+        settings=settings if settings is not None else CutoverJobSettings(),
         pending_write=pending_write,
         cleanup=cleanup,
         deferred=DeferredWrites(),
@@ -70,7 +73,9 @@ async def _hold_in_subprocess(document_key: str, mode: str) -> None:
         raise ValueError(backend)
     store = build_graph_store(backend)
     await store.connect()
-    graph = await _open_graph(store, _NoopExtractor())
+    graph = await _open_graph(
+        store, _NoopExtractor(), lease_ttl_seconds=_TAKEOVER_LEASE_TTL_SECONDS
+    )
 
     async def hold(*_args: Any, **_kwargs: Any) -> None:
         """Signal only after the job acquired its lease."""
@@ -82,7 +87,12 @@ async def _hold_in_subprocess(document_key: str, mode: str) -> None:
             monkeypatch.setattr(ingest, "ingest_chunks", hold)
             await graph.add(documents=[_document(document_key, "A new harbor log.")])
     else:
-        await _write_under_lease(store, document_key, hold)
+        await _write_under_lease(
+            store,
+            document_key,
+            hold,
+            settings=CutoverJobSettings(lease_ttl_seconds=_TAKEOVER_LEASE_TTL_SECONDS),
+        )
 
 
 class TestCutoverDeadLease:

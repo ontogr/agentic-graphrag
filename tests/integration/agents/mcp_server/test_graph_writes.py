@@ -375,6 +375,32 @@ class TestMcpGraphWrites:
         assert stored.structured_content["schema"]["name"] == default_name
         assert found.structured_content["hits"]
 
+    async def test_search_evidence_returns_1200_characters_of_a_long_chunk(
+        self, empty_store: GraphStore
+    ) -> None:
+        """MCP search returns the full configured snippet from a long chunk."""
+        key = "notes/long-lighthouse.txt"
+        text = "lighthouse " * 149 + "lighthouse"
+
+        async with Client(graph_server(empty_store)) as client:
+            added = await run_job(
+                client, "add_document", {"document_key": key, "text": text}
+            )
+            assert added["state"] == "done"
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            assert found.is_error is False, text_of(found)
+            [hit] = found.structured_content["hits"]
+            fetched = await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+
+        assert fetched.is_error is False, text_of(fetched)
+        [passage] = fetched.structured_content["outcomes"]
+        assert passage["text"] == text
+        assert hit["snippet"] == text[:1200]
+
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
         self, empty_store: GraphStore
     ) -> None:
