@@ -20,7 +20,7 @@ from mcp import Client, StdioServerParameters
 
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
-    CitationResult,
+    CheckedAnswer,
     CitationVerdict,
     EvidenceSearchResult,
     FetchResult,
@@ -165,13 +165,17 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         )
         outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
         checked = await session.call_tool(
-            "check_citations", {"evidence_ids": [hits[0].evidence_id]}
+            "check_citations",
+            {
+                "question": "What did the document say?",
+                "draft": f"Answer [{hits[0].evidence_id}].",
+            },
         )
 
     assert outcome.status is FetchStatus.OK
     assert outcome.text is not None
     assert _SENTENCE in outcome.text
-    verdicts = CitationResult.model_validate(checked.structured_content).checks
+    verdicts = CheckedAnswer.model_validate(checked.structured_content).checks
     assert verdicts[0].verdict is CitationVerdict.VALID
 
     write_artifact(

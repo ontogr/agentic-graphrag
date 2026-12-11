@@ -8,7 +8,7 @@ import pytest
 
 from agrag.common.data_models.evidence import FetchOutcome, FetchStatus
 from agrag.evidence import render_citations
-from agrag.evidence.render import grouped_sources
+from agrag.evidence.render import render_citation_parts
 from tests.integration.retrieval.evidence._corpus import span_evidence_id
 
 
@@ -29,9 +29,9 @@ class TestReadableCitations:
             uri="https://example.org/report",
         )
 
-        sources = grouped_sources(f"Claim [{_ID}].", [_ID], [fetched])
+        _, sources, _ = render_citation_parts(f"Claim [{_ID}].", [_ID], [fetched])
 
-        assert sources == [
+        assert [source.model_dump() for source in sources] == [
             {
                 "number": 1,
                 "evidence_id": _ID,

@@ -22,6 +22,7 @@ The result of fetching one evidence id.
 - [**document_metadata**](#agrag-common-data_models-evidence-FetchOutcome-document_metadata) (<code>dict\[str, str\]</code>) – Scalar metadata of the current document record. Empty
   for an earlier ingest.
 - [**uri**](#agrag-common-data_models-evidence-FetchOutcome-uri) (<code>str | None</code>) – Valid HTTP(S) source URL, when available.
+- [**source_path**](#agrag-common-data_models-evidence-FetchOutcome-source_path) (<code>str | None</code>) – Local file path, when available.
 - [**location**](#agrag-common-data_models-evidence-FetchOutcome-location) (<code>[EvidenceLocation](EvidenceLocation.md) | None</code>) – Passage location, including page provenance when available.
 - [**heading_path**](#agrag-common-data_models-evidence-FetchOutcome-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the
   innermost. For a span, the headings of the chunk where the range
@@ -117,6 +118,12 @@ published_at: date | None = None
 
 ```python
 reference: EvidenceReference | None = None
+```
+
+## `source_path` \{#agrag-common-data_models-evidence-FetchOutcome-source_path}
+
+```python
+source_path: str | None = None
 ```
 
 ## `status` \{#agrag-common-data_models-evidence-FetchOutcome-status}

@@ -12,8 +12,12 @@ here are the values that the evidence operations exchange with callers.
 
 **Classes:**
 
+- [**CheckedAnswer**](CheckedAnswer.md) – The rendered answer, citation checks and machine-readable summary.
 - [**CitationCheck**](CitationCheck.md) – The verdict for one cited evidence id.
+- [**CitationProblem**](CitationProblem.md) – A rejected citation and the action a caller can take to fix it.
 - [**CitationResult**](CitationResult.md) – The verdicts of one citation check call.
+- [**CitationSource**](CitationSource.md) – One numbered source shared by passages of the same document version.
+- [**CitationSummary**](CitationSummary.md) – The answer status, uncited sentences and numbered source details.
 - [**CitationVerdict**](CitationVerdict.md) – Whether a citation traces to evidence the caller fetched.
 - [**EvidenceKind**](EvidenceKind.md) – The two forms of evidence reference.
 - [**EvidenceLocation**](EvidenceLocation.md) – Where a passage sits in its source.

@@ -17,4 +17,5 @@ text that was fetched in scope. It does not show that the text supports a claim.
 **Functions:**
 
 - [**check_citations**](check_citations.md) – Return one verdict for each cited evidence id, in the order given.
+- [**find_uncited_sentences**](find_uncited_sentences.md) – Return sentences without a citation to valid evidence.
 - [**parse_citations**](parse_citations.md) – Extract canonical evidence ids and malformed citation-like tokens.

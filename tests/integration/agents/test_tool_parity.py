@@ -1,11 +1,7 @@
-"""Integration tests that the three tool surfaces expose one contract.
+"""Compare Python, built-in agent and MCP evidence tool behavior.
 
-The public Python functions in ``agrag.evidence``, the agent tools built by
-``make_core_tools`` and the MCP tools registered by ``build_server`` must take
-the same model-facing arguments with the same defaults and bounds, describe
-themselves with the same strings, and return the same results for the same
-query. Surface-only parameters (``ctx``, ``callbacks``) and injected
-parameters are not part of the contract.
+The draft citation tool has its own arguments. Evidence reads and citation
+verdicts use the same scope and return the same underlying evidence.
 """
 
 import inspect
@@ -15,6 +11,7 @@ from mcp import Client
 
 from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.evidence import (
+    CheckedAnswer,
     CitationResult,
     EvidenceSearchMode,
     EvidenceSearchResult,
@@ -162,12 +159,12 @@ def _agent_schema(tool: Any) -> dict[str, Any]:
 
 
 class TestParity:
-    """The Python functions, agent tools and MCP tools expose one contract."""
+    """Shared evidence operations agree across the public entry points."""
 
     async def test_python_functions_take_the_model_facing_arguments(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Each Python function's signature matches the section 2 contract."""
+        """Each Python function's signature matches the documented contract."""
         for name, (arguments, injected) in _PYTHON_CONTRACT.items():
             function = _PYTHON_FUNCTIONS[name]
             parameters = inspect.signature(function).parameters
@@ -184,10 +181,10 @@ class TestParity:
                         parameters[argument].kind is inspect.Parameter.KEYWORD_ONLY
                     ), (name, argument)
 
-    async def test_agent_and_mcp_argument_schemas_are_identical(
+    async def test_agent_and_mcp_argument_schemas_share_evidence_inputs(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Each tool's argument schema is the same on the agent and the server."""
+        """The MCP citation tool accepts a draft and the other tools share inputs."""
         agent_tools = _agent_tools(evidence_env)
         server = build_server(
             evidence_env.store,
@@ -200,7 +197,11 @@ class TestParity:
             tool.name: _strip_titles(tool.input_schema) for tool in listing.tools
         }
 
-        for name in _PYTHON_CONTRACT:
+        assert set(mcp_schemas["check_citations"]["properties"]) == {
+            "question",
+            "draft",
+        }
+        for name in _PYTHON_CONTRACT.keys() - {"check_citations"}:
             agent_properties = {
                 argument: spec
                 for argument, spec in _agent_schema(agent_tools[name])[
@@ -241,7 +242,9 @@ class TestParity:
 
         for name, description in descriptions.items():
             assert agent_tools[name].description == description, name
-            assert mcp_descriptions[name] == description, name
+            if name != "check_citations":
+                assert mcp_descriptions[name] == description, name
+        assert "draft" in (mcp_descriptions["check_citations"] or "")
 
     async def test_search_returns_the_same_hits_on_all_three_surfaces(
         self, evidence_env: EvidenceEnv
@@ -318,10 +321,14 @@ class TestParity:
             assert not fetch_call.is_error
             mcp_fetch = FetchResult.model_validate(fetch_call.structured_content)
             citation_call = await client.call_tool(
-                "check_citations", {"evidence_ids": ids}
+                "check_citations",
+                {
+                    "question": "What does the source say?",
+                    "draft": f"Claim [{', '.join(ids)}].",
+                },
             )
             assert not citation_call.is_error
-            mcp_checks = CitationResult.model_validate(citation_call.structured_content)
+            mcp_checks = CheckedAnswer.model_validate(citation_call.structured_content)
 
         assert [
             outcome.model_dump(mode="json") for outcome in python_fetch.outcomes

@@ -194,6 +194,7 @@ def _chunk_outcome(
         published_at=stored.published_at if current else None,
         document_metadata=(stored.document_metadata or {}) if current else {},
         uri=stored.uri,
+        source_path=_local_source_path(stored.uri),
         location=location,
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
@@ -285,6 +286,7 @@ def _span_outcome(
         published_at=first.published_at if current else None,
         document_metadata=(first.document_metadata or {}) if current else {},
         uri=first.uri,
+        source_path=_local_source_path(first.uri),
         location=EvidenceLocation(
             char_start=covered_start,
             char_end=covered_start + len(text),
@@ -306,3 +308,10 @@ def _source_bounds(chunk: Chunk) -> tuple[int, int]:
     if bounds is None:
         raise ValueError("only chunks with an exact source range have offsets")
     return bounds
+
+
+def _local_source_path(uri: str | None) -> str | None:
+    """Return a stored local path, excluding URI schemes used by other sources."""
+    if not uri or "://" in uri:
+        return None
+    return uri

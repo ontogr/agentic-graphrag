@@ -105,7 +105,7 @@ Customer data is deleted within 10 business days. [1]
 [1] Acme Robotics engineering notes
 ```
 
-Pass `render_citations` only ids that `check_citations` marked valid, together with the fetch outcomes of the same run. The reference has a link only when the source has a valid HTTP or HTTPS address. A local file such as `acme-notes.md` gives a plain numbered reference with the title.
+Pass `render_citations` only ids that `check_citations` marked valid, together with the fetch outcomes of the same run. The reference has a link only when the source has a valid HTTP or HTTPS address. The Sources list includes titles, heading paths, source locations and dates when available. A local file such as `acme-notes.md` displays a plain file reference.
 
 ## Usage
 
@@ -119,16 +119,16 @@ The agent has a `check_citations` tool, and the run checks the answer again afte
 
 ### On the MCP server
 
-An MCP client calls `check_citations` with the ids its answer cites. The server compares them with the ids it fetched since it started. The client builds its own numbered references from the `citation_markdown` of each complete fetch, as described in [Citations in MCP clients](../concepts/agent-loop.mdx#citations-in-mcp-clients).
+Call `check_citations` with `question` set to the user's original question and `draft` set to the complete answer. Include evidence ids in square brackets before the punctuation at the end of each sourced sentence. Use `answer_markdown` for the final answer, and inspect `summary` for the status and source data.
 
-```json
-{"evidence_ids": ["ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:efae06f9-f4e7-5a7a-af99-d7f5d7c4d6ef"]}
-```
+| Reply field | Meaning |
+| --- | --- |
+| `answer_markdown` | The answer with numbered references and a Sources list. Null if any citation needs repair. |
+| `summary` | The original question, answer status, uncited sentences and source entries. Each source includes its number, evidence id, title, heading path, publication date, location, link and ingest label. |
+| `checks` | One verdict for each distinct evidence id in the draft. |
+| `problems` | Rejected ids and malformed bracket tokens with a next step for each. |
+| `truncated` | Number of source entries removed to meet the response size limit. |
 
-The id limit is in the [citation check parameters](../reference/tools.mdx#citation-check).
+A draft is `answered` if every sentence has a valid citation, `partial` if some sentences do, and `not_found` if none do. The server splits sentences after a period, question mark or exclamation mark followed by whitespace outside square brackets and code spans.
 
-## Related
-
-- [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes the id formats and why `valid` is weaker than "supports the claim".
-- [Fetch evidence](./fetch-evidence.mdx) produces the fetched ids that this check compares against.
-- Use [Decision traces](../guides/decision-traces.mdx) to record decisions with supports from evidence fetched in the same session.
+A source with a valid HTTP(S) URL uses that URL. An unmapped local file is displayed as a path with its line or page range when known. Inline text has no link. To link local files to a web repository, set `MCP_SOURCE_LINK_ROOTS` to a JSON object such as `{"/repo/docs": "https://github.com/org/repo/blob/main/docs"}`. The server uses the longest matching directory prefix and adds a line fragment such as `#L18-L24` when the source lines are available.

@@ -105,16 +105,22 @@ def find_uncited_sentences(text: str, valid_evidence_ids: Iterable[str]) -> list
                 bracket_depth += 1
             elif char == "]" and bracket_depth:
                 bracket_depth -= 1
-            elif char in ".?!" and not bracket_depth and index + 1 < len(text):
-                if text[index + 1].isspace():
-                    sentence = text[sentence_start : index + 1].strip()
-                    if sentence and not set(parse_citations(sentence).ids) & valid_ids:
-                        sentences.append(sentence)
-                    sentence_start = index + 1
+            elif (
+                char in ".?!"
+                and not bracket_depth
+                and index + 1 < len(text)
+                and text[index + 1].isspace()
+            ):
+                sentence = text[sentence_start : index + 1].strip()
+                if sentence and not valid_ids.intersection(
+                    parse_citations(sentence).ids
+                ):
+                    sentences.append(sentence)
+                sentence_start = index + 1
         index += 1
 
     sentence = text[sentence_start:].strip()
-    if sentence and not set(parse_citations(sentence).ids) & valid_ids:
+    if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
         sentences.append(sentence)
     return sentences
 
