@@ -24,7 +24,7 @@ def split_front_matter(raw: bytes) -> tuple[bytes, dict[object, object]]:
 
     try:
         metadata = yaml.safe_load(b"".join(lines[1:closing_index]))
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         return raw, {}
     if not isinstance(metadata, dict):
         return raw, {}
