@@ -456,16 +456,26 @@ class TestDocumentDates:
             assert "import x" in guide_text
 
             initial_calls, initial_embeds = extractor.calls, len(embedder.texts)
-            markdown.write_text(markdown.read_text().replace("draft", "published"))
+            markdown.write_text(
+                markdown.read_text()
+                .replace("draft", "published")
+                .replace("title: Release notes\n", "title: Release notes 2\n")
+            )
             await graph.add(sources=tmp_path)
             after = await store.execute_read(query, {})
             assert [row["id"] for row in after] == [row["id"] for row in before]
             assert [row["activation_sequence"] for row in after] == [
                 row["activation_sequence"] for row in before
             ]
-            published = [row for row in after if row["title"] == "Release notes"]
+            published = [row for row in after if row["title"] == "Release notes 2"]
+            assert published
             assert all(
-                json.loads(row["metadata"])["status"] == "published"
+                json.loads(row["metadata"])
+                == {
+                    "title": "Release notes 2",
+                    "date": "2026-11-29",
+                    "status": "published",
+                }
                 for row in published
             )
             assert extractor.calls == initial_calls
