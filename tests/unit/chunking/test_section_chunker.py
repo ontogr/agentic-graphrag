@@ -736,3 +736,25 @@ class TestLineRanges:
         for chunk in result.chunks:
             assert chunk.provenance.line_start is None
             assert chunk.provenance.line_end is None
+
+    def test_a_chunk_with_a_unit_that_has_no_line_range_has_none(self) -> None:
+        """A chunk that holds a unit without line bounds has no line range."""
+        section = DocumentSection(
+            heading="",
+            depth=0,
+            units=[
+                Unit(
+                    kind=UnitKind.PARAGRAPH,
+                    text="alpha beta",
+                    line_start=1,
+                    line_end=1,
+                ),
+                paragraph("gamma delta"),
+            ],
+        )
+
+        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
+
+        assert chunk.text == "alpha beta\n\ngamma delta"
+        assert chunk.provenance.line_start is None
+        assert chunk.provenance.line_end is None

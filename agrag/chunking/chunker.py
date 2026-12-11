@@ -607,6 +607,8 @@ class _Run:
             piece.line_start for piece in pieces if piece.line_start is not None
         ]
         line_ends = [piece.line_end for piece in pieces if piece.line_end is not None]
+        # A piece without line bounds would leave part of the chunk's text unlocated.
+        lines_known = len(line_starts) == len(pieces) == len(line_ends)
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
@@ -616,8 +618,8 @@ class _Run:
             provenance = TextProvenance(
                 char_start=min(starts),
                 char_end=max(ends),
-                line_start=min(line_starts) if line_starts else None,
-                line_end=max(line_ends) if line_ends else None,
+                line_start=min(line_starts) if lines_known else None,
+                line_end=max(line_ends) if lines_known else None,
             )
             # The source slice keeps any heading that sits between two pieces, so
             # the body length matches the offsets and fetch can slice it.
@@ -625,8 +627,8 @@ class _Run:
         else:
             provenance = PageProvenance(
                 page_spans=_by_page([span for piece in pieces for span in piece.pages]),
-                line_start=min(line_starts) if line_starts else None,
-                line_end=max(line_ends) if line_ends else None,
+                line_start=min(line_starts) if lines_known else None,
+                line_end=max(line_ends) if lines_known else None,
             )
             body_text = _SEPARATOR.join(
                 piece.text for piece in pieces if not piece.is_heading
