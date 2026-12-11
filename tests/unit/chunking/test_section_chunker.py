@@ -689,3 +689,99 @@ class TestIds:
 
         assert first == [c.id for c in chunks]
         assert {c.extraction_fingerprint for c in chunks} == {"e" * 16}
+
+
+class TestLineRanges:
+    """A chunk reports line bounds only when they describe its whole text."""
+
+    def test_a_chunk_of_one_whole_unit_keeps_its_line_range(self) -> None:
+        """A unit that fits one chunk keeps its line range."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH, text="alpha beta", line_start=4, line_end=6
+        )
+        section = DocumentSection(heading="", depth=0, units=[unit])
+
+        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
+
+        assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 6)
+
+    def test_a_packed_heading_keeps_the_line_range_of_its_body(self) -> None:
+        """A heading packed into a chunk does not remove its body's line range."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH, text="beta gamma", line_start=4, line_end=4
+        )
+        section = DocumentSection(heading="Alpha", depth=1, units=[unit])
+
+        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
+
+        assert chunk.text == "Alpha\n\nbeta gamma"
+        assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 4)
+
+    def test_pieces_of_a_split_unit_claim_no_line_range(self) -> None:
+        """Pieces of a unit split by size do not claim the unit's whole range."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH,
+            text=_words(60, "w"),
+            line_start=1,
+            line_end=3,
+        )
+        section = DocumentSection(heading="", depth=0, units=[unit])
+
+        chunks = (
+            _chunker(size=20, min_size=5).chunk(sectioned_document([section])).chunks
+        )
+
+        assert len(chunks) > 1
+        for chunk in chunks:
+            assert chunk.provenance.line_start is None
+            assert chunk.provenance.line_end is None
+
+    def test_pieces_of_a_split_single_line_unit_keep_that_line(self) -> None:
+        """Pieces of a unit on one source line all claim that line."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH, text=_words(60, "w"), line_start=7, line_end=7
+        )
+        section = DocumentSection(heading="", depth=0, units=[unit])
+
+        chunks = (
+            _chunker(size=20, min_size=5).chunk(sectioned_document([section])).chunks
+        )
+
+        assert len(chunks) > 1
+        for chunk in chunks:
+            assert (chunk.provenance.line_start, chunk.provenance.line_end) == (7, 7)
+
+    def test_split_table_groups_claim_no_line_range(self) -> None:
+        """Row groups of a table split by size do not claim the table's range."""
+        rows = [["k", "v"], *[[f"row{i}", "x"] for i in range(30)]]
+        table = Unit(kind=UnitKind.TABLE, text="", rows=rows, line_start=1, line_end=31)
+        section = DocumentSection(heading="", depth=0, units=[table])
+
+        result = _chunker(size=30).chunk(sectioned_document([section]))
+
+        assert len(result.chunks) > 1
+        for chunk in result.chunks:
+            assert chunk.provenance.line_start is None
+            assert chunk.provenance.line_end is None
+
+    def test_a_chunk_with_a_unit_that_has_no_line_range_has_none(self) -> None:
+        """A chunk that holds a unit without line bounds has no line range."""
+        section = DocumentSection(
+            heading="",
+            depth=0,
+            units=[
+                Unit(
+                    kind=UnitKind.PARAGRAPH,
+                    text="alpha beta",
+                    line_start=1,
+                    line_end=1,
+                ),
+                paragraph("gamma delta"),
+            ],
+        )
+
+        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
+
+        assert chunk.text == "alpha beta\n\ngamma delta"
+        assert chunk.provenance.line_start is None
+        assert chunk.provenance.line_end is None

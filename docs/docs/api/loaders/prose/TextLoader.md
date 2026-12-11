@@ -7,7 +7,7 @@ sidebar_label: TextLoader
 
 Bases: <code>[ProseLoader](../base/ProseLoader.md)</code>
 
-Reads plain-text and log files as one document each.
+Reads plain-text and log files with original 1-based line ranges.
 
 **Attributes:**
 

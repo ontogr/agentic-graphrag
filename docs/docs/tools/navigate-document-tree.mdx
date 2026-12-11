@@ -163,7 +163,7 @@ An item has these fields.
 | `kind` | `text` for running text and `table` for a table passage. |
 | `text` | The passage text, cut to the character budget of the call. |
 | `text_truncated` | True when the text was cut to fit the budget. |
-| `location` | Page numbers, and character offsets when the loader recorded them. |
+| `location` | Source lines, page numbers or character offsets when the loader recorded them. |
 
 The result also has `status`, `truncated`, `truncated_by`, `version_status`, and `multi_section`.
 
@@ -175,7 +175,7 @@ The result also has `status`, `truncated`, `truncated_by`, `version_status`, and
 | `malformed` | The id does not decode. |
 | `failed` | The store failed while reading the neighbors. |
 
-The call applies `limit` and then the `max_chars` budget. The first item that does not fit is cut to the remaining budget and marked `text_truncated`, and later items are dropped. `truncated_by` lists `limit` when more items existed and `chars` when the text budget ran out, so it can list both. `version_status` reports whether the version of the starting passage is `current` or `superseded`.
+The call applies `limit` and then the `max_chars` budget. The first item that does not fit is cut to the remaining budget and marked `text_truncated`, and later items are dropped. `truncated_by` lists `limit` when more items existed and `chars` when the text budget ran out, so it can list both. `version_status` reports whether the version of the starting passage is `latest_ingest` or `earlier_ingest`.
 
 <details>
 <summary>Full JSON of the `siblings` result</summary>
@@ -198,7 +198,7 @@ This is `result.model_dump_json(indent=2)` for the `siblings` call in the exampl
   ],
   "truncated": false,
   "truncated_by": [],
-  "version_status": "current",
+  "version_status": "latest_ingest",
   "multi_section": true,
   "detail": null
 }

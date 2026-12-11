@@ -7,22 +7,22 @@ sidebar_label: VersionStatus
 
 Bases: <code>StrEnum</code>
 
-Whether the fetched text is the current version of its document.
+Whether the fetched text is from the latest ingest of its document.
 
 **Attributes:**
 
-- [**CURRENT**](#agrag-common-data_models-evidence-VersionStatus-CURRENT) – The content hash equals the document's current content hash.
-- [**SUPERSEDED**](#agrag-common-data_models-evidence-VersionStatus-SUPERSEDED) – The document has changed since this text was written. The
-  text is still returned, and it is not searchable.
+- [**LATEST_INGEST**](#agrag-common-data_models-evidence-VersionStatus-LATEST_INGEST) – The passage belongs to the document's latest ingest.
+- [**EARLIER_INGEST**](#agrag-common-data_models-evidence-VersionStatus-EARLIER_INGEST) – The same document has been re-ingested since this text
+  was written. The earlier text can still be fetched by id.
 
-## `CURRENT` \{#agrag-common-data_models-evidence-VersionStatus-CURRENT}
+## `EARLIER_INGEST` \{#agrag-common-data_models-evidence-VersionStatus-EARLIER_INGEST}
 
 ```python
-CURRENT = 'current'
+EARLIER_INGEST = 'earlier_ingest'
 ```
 
-## `SUPERSEDED` \{#agrag-common-data_models-evidence-VersionStatus-SUPERSEDED}
+## `LATEST_INGEST` \{#agrag-common-data_models-evidence-VersionStatus-LATEST_INGEST}
 
 ```python
-SUPERSEDED = 'superseded'
+LATEST_INGEST = 'latest_ingest'
 ```

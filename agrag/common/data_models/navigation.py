@@ -96,7 +96,7 @@ class NavigationResult(BaseModel):
         items: The passages, in the order of the relation.
         truncated: True when a bound cut the items or the text.
         truncated_by: The bounds that cut the result, when ``truncated``.
-        version_status: Whether the version of the starting passage is current.
+        version_status: Whether the starting passage comes from the latest ingest.
             None when no passage was resolved.
         multi_section: True when the starting passage covers more than one
             section, so ``parent`` returns one item per section.

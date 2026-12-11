@@ -43,7 +43,7 @@ The docling loaders live in `agrag.loaders.docling`. PDF and image files need th
 - [**MalformedRecordError**](errors/MalformedRecordError.md) – One record in a record-family source does not parse.
 - [**MissingExtraError**](errors/MissingExtraError.md) – A loader exists for this format, but its package extra is not installed.
 - [**ReadOptions**](types/ReadOptions.md) – Per-source reader configuration.
-- [**TextLoader**](prose/TextLoader.md) – Reads plain-text and log files as one document each.
+- [**TextLoader**](prose/TextLoader.md) – Reads plain-text and log files with original 1-based line ranges.
 - [**UnsupportedFormatError**](errors/UnsupportedFormatError.md) – No registered loader can read this source's format.
 - [**XmlLoader**](prose/XmlLoader.md) – Reads an XML file as the text of its elements.
 

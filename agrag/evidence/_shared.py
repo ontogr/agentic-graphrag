@@ -1,10 +1,12 @@
 """Helpers shared by search, fetch, navigation and citation checks."""
 
 import asyncio
+import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, TypeVar
 
 from agrag.common.data_models.chunk import Chunk
@@ -309,6 +311,8 @@ class StoredChunk:
     activation_sequence: int | None = None
     title: str | None = None
     uri: str | None = None
+    published_at: date | None = None
+    document_metadata: dict[str, str] | None = None
 
 
 def stored_chunk(row: Mapping[str, Any]) -> StoredChunk:
@@ -330,6 +334,12 @@ def stored_chunk(row: Mapping[str, Any]) -> StoredChunk:
         activation_sequence=row.get("activation_sequence"),
         title=row.get("title"),
         uri=row.get("uri"),
+        published_at=(
+            date.fromisoformat(row["published_at"]) if row.get("published_at") else None
+        ),
+        document_metadata=json.loads(row["document_metadata"])
+        if row.get("document_metadata")
+        else {},
     )
 
 
@@ -344,13 +354,17 @@ def chunk_location(chunk: Chunk) -> EvidenceLocation:
         location for any other chunk.
     """
     bounds = text_offsets(chunk)
-    if bounds is not None:
-        return EvidenceLocation(char_start=bounds[0], char_end=bounds[1])
-    if isinstance(chunk.provenance, PageProvenance):
-        return EvidenceLocation(
-            page_numbers=[span.page_no for span in chunk.provenance.page_spans]
-        )
-    return EvidenceLocation()
+    provenance = chunk.provenance
+    location = EvidenceLocation(
+        char_start=bounds[0] if bounds is not None else None,
+        char_end=bounds[1] if bounds is not None else None,
+    )
+    if isinstance(provenance, (TextProvenance, PageProvenance)):
+        location.line_start = provenance.line_start
+        location.line_end = provenance.line_end
+    if isinstance(provenance, PageProvenance):
+        location.page_numbers = [span.page_no for span in provenance.page_spans]
+    return location
 
 
 def choose_chunk_set(rows: Sequence[StoredChunk]) -> list[StoredChunk] | None:

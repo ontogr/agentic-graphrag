@@ -18,10 +18,11 @@ sets. A range that no chunk covers is cut to the covered part, which is marked
 `unavailable`. A missing id and an id outside the scope give the same
 outcome. A chunk reference returns the stored text of that chunk.
 
-The status of a version is `current` when the id's content hash matches the
-document's current content hash. Older content remains fetchable as
-`superseded` while the source is live and retained. Soft deletion hides
-all text for the source; purge removes it.
+Chunks with open version edges and the current content hash report
+`latest_ingest`. Chunks from closed versions remain fetchable as
+`earlier_ingest` while the source is live. Publication date and metadata
+come from the currently stored document record, so they are returned only
+for `latest_ingest` outcomes. Soft deletion hides its text.
 
 **Parameters:**
 

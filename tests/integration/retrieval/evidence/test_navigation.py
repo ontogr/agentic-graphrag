@@ -515,7 +515,7 @@ class TestNavigate:
         )
 
         assert _markers(result.items) == ["configureone"]
-        assert result.version_status is VersionStatus.SUPERSEDED
+        assert result.version_status is VersionStatus.EARLIER_INGEST
 
     async def test_deleted_id_is_unavailable_when_navigating(
         self, nav_env: NavEnv

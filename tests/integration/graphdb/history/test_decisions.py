@@ -482,7 +482,7 @@ async def test_refuses_superseded_passage_as_support(store, project, documents):
         store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
     )
     assert stale.outcomes[0].status is FetchStatus.OK
-    assert stale.outcomes[0].version_status is VersionStatus.SUPERSEDED
+    assert stale.outcomes[0].version_status is VersionStatus.EARLIER_INGEST
 
     history = DecisionTraces(store, project_id=project, agent_id="agent")
     result = await history.record_decision(

@@ -8,7 +8,14 @@ so the expected values do not depend on the code under test.
 import json
 from uuid import UUID, uuid4
 
-from agrag.common.data_models.document import Document
+from agrag.common.data_models.document import (
+    Document,
+    DocumentFamily,
+    DocumentSection,
+    SourceFormat,
+    Unit,
+    UnitKind,
+)
 from agrag.common.data_models.evidence import (
     CitationVerdict,
     EvidenceKind,
@@ -112,7 +119,7 @@ class TestExactFetch:
         assert outcome.content_hash == sha256_of(KEEP_TEXT)
         assert outcome.covered_range == (_GOLD_START, _GOLD_END)
         assert outcome.partial is False
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_span_across_chunk_boundaries_is_exact(
         self, evidence_env: EvidenceEnv
@@ -183,7 +190,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT[start:end]
-        assert outcome.version_status is VersionStatus.SUPERSEDED
+        assert outcome.version_status is VersionStatus.EARLIER_INGEST
         assert outcome.content_hash == sha256_of(HARBOR_TEXT)
 
         new_sentence = "The crew replaced the brass lantern gasket on the third landing"
@@ -197,7 +204,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT_V2[start:end]
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_chunk_reference_returns_the_chunk_text(
         self, evidence_env: EvidenceEnv
@@ -221,7 +228,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == chunk_text
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_wrong_content_hash_is_unavailable(
         self, evidence_env: EvidenceEnv
@@ -532,3 +539,124 @@ class TestFetchScopeAndLimits:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == GOLD_SENTENCE
+
+
+_LINE_FIRST = "Alpha words stay on the first line."
+_LINE_THIRD = "Golf words sit on the third line."
+
+
+def make_line_document(key: str) -> Document:
+    """Build a two-paragraph document whose units carry source line ranges.
+
+    The first paragraph is on line 1 and the second on line 3. Both fit one chunk.
+    """
+    text = f"{_LINE_FIRST}\n\n{_LINE_THIRD}"
+    units = [
+        Unit(
+            kind=UnitKind.PARAGRAPH,
+            text=_LINE_FIRST,
+            char_start=0,
+            char_end=len(_LINE_FIRST),
+            line_start=1,
+            line_end=1,
+        ),
+        Unit(
+            kind=UnitKind.PARAGRAPH,
+            text=_LINE_THIRD,
+            char_start=len(text) - len(_LINE_THIRD),
+            char_end=len(text),
+            line_start=3,
+            line_end=3,
+        ),
+    ]
+    return Document(
+        text=text,
+        title=key.rsplit("/", 1)[-1],
+        uri=key,
+        document_key=key,
+        source_format=SourceFormat.MARKDOWN,
+        family=DocumentFamily.PROSE,
+        content_hash=sha256_of(text),
+        loader_name="inline",
+        encoding="utf-8",
+        char_count=len(text),
+        line_count=3,
+        sections=[DocumentSection(heading="", depth=0, units=units)],
+    )
+
+
+class TestSpanLines:
+    """A span reports source lines only when its text covers those lines."""
+
+    async def test_span_cut_from_a_chunk_reports_no_lines(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A quote cut from the first paragraph does not claim the chunk's lines."""
+        key = evidence_env.key("span-lines-cut")
+        document = make_line_document(key)
+        await evidence_env.graph.add(documents=[document])
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, document.text, 0, 10),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.text == document.text[:10]
+        assert outcome.location is not None
+        assert outcome.location.line_start is None
+        assert outcome.location.line_end is None
+
+    async def test_span_over_whole_units_reports_their_lines(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A span over both paragraphs reports the lines they occupy."""
+        key = evidence_env.key("span-lines-whole")
+        document = make_line_document(key)
+        await evidence_env.graph.add(documents=[document])
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, document.text, 0, len(document.text)),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.text == document.text
+        assert outcome.location is not None
+        assert (outcome.location.line_start, outcome.location.line_end) == (1, 3)
+
+
+class TestChunkLines:
+    """A chunk reference reports source lines only for the text it returns."""
+
+    async def test_chunk_cut_by_max_chars_reports_no_lines(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A chunk cut to max_chars does not claim the lines of the whole chunk."""
+        key = evidence_env.key("chunk-lines-cut")
+        document = make_line_document(key)
+        await evidence_env.graph.add(documents=[document])
+        [row] = await evidence_env.store.execute_read(
+            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
+            "WHERE r.invalid_at IS NULL RETURN c.id AS id",
+            {"key": key},
+        )
+        reference = EvidenceReference(
+            kind=EvidenceKind.CHUNK,
+            document_node_id=Document.node_id_for(document_key=key),
+            content_hash_prefix=sha256_of(document.text)[:16],
+            chunk_id=UUID(row["id"]),
+        )
+
+        outcome = await _fetch_one(
+            evidence_env,
+            encode_evidence_id(reference),
+            scope_keys=frozenset({key}),
+            max_chars=10,
+        )
+
+        assert outcome.status is FetchStatus.TRUNCATED
+        assert outcome.text == document.text[:10]
+        assert outcome.location is not None
+        assert outcome.location.line_start is None
+        assert outcome.location.line_end is None

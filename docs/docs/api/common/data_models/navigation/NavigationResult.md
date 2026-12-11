@@ -15,7 +15,7 @@ The result of one navigation call.
 - [**items**](#agrag-common-data_models-navigation-NavigationResult-items) (<code>list\[[NavigationItem](NavigationItem.md)\]</code>) – The passages, in the order of the relation.
 - [**truncated**](#agrag-common-data_models-navigation-NavigationResult-truncated) (<code>bool</code>) – True when a bound cut the items or the text.
 - [**truncated_by**](#agrag-common-data_models-navigation-NavigationResult-truncated_by) (<code>list\[[TruncationReason](TruncationReason.md)\]</code>) – The bounds that cut the result, when `truncated`.
-- [**version_status**](#agrag-common-data_models-navigation-NavigationResult-version_status) (<code>[VersionStatus](../evidence/VersionStatus.md) | None</code>) – Whether the version of the starting passage is current.
+- [**version_status**](#agrag-common-data_models-navigation-NavigationResult-version_status) (<code>[VersionStatus](../evidence/VersionStatus.md) | None</code>) – Whether the starting passage comes from the latest ingest.
   None when no passage was resolved.
 - [**multi_section**](#agrag-common-data_models-navigation-NavigationResult-multi_section) (<code>bool</code>) – True when the starting passage covers more than one
   section, so `parent` returns one item per section.

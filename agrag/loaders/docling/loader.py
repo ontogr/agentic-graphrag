@@ -36,6 +36,7 @@ from agrag.loaders.docling._sections import (
     read_body,
     sections_from_docling,
 )
+from agrag.loaders.docling._source_lines import assign_source_lines
 from agrag.loaders.errors import DocumentConversionError, MissingExtraError
 from agrag.loaders.types import ReadOptions, SourceRef
 
@@ -107,9 +108,11 @@ class DoclingLoader(ProseLoader):
         raw = read_within_limit(stream, source, read_options)
         source_format = self._formats[source.extension]
         body_bytes, front_matter = raw, {}
+        header_line_offset = 0
         try:
             if source_format is SourceFormat.MARKDOWN:
                 body_bytes, front_matter = split_front_matter(raw)
+                header_line_offset = len(raw[: len(raw) - len(body_bytes)].splitlines())
                 if source.extension == ".mdx":
                     body_bytes = preprocess_mdx(body_bytes)
             parsed = self._convert(source, body_bytes)
@@ -124,6 +127,12 @@ class DoclingLoader(ProseLoader):
             ) from exc
         body = read_body(parsed)
         sections = sections_from_docling(body, self._heading_depths(body))
+        if source_format in (
+            SourceFormat.MARKDOWN,
+            SourceFormat.ASCIIDOC,
+            SourceFormat.HTML,
+        ):
+            assign_source_lines(sections, body_bytes, header_line_offset, source.uri)
         try:
             loader_version: str | None = version("docling")
         except PackageNotFoundError:

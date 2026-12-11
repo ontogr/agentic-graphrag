@@ -11,6 +11,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
@@ -74,6 +75,7 @@ class _VisibleChunk:
     chunk: Chunk
     document_key: str
     title: str
+    published_at: date | None
     score: float
 
 
@@ -695,6 +697,11 @@ def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
                 chunk=chunk,
                 document_key=row["document_key"],
                 title=row["title"] or "",
+                published_at=(
+                    date.fromisoformat(row["published_at"])
+                    if row.get("published_at")
+                    else None
+                ),
                 score=float(row["score"]),
             )
         )
@@ -743,6 +750,7 @@ def _hit(entry: _Fused) -> EvidenceSearchHit:
         evidence_id=entry.visible.evidence_id,
         document_key=entry.visible.document_key,
         title=entry.visible.title,
+        published_at=entry.visible.published_at,
         content_hash=chunk.content_hash,
         location=chunk_location(chunk),
         heading_path=list(chunk.heading_path),

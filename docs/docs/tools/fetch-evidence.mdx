@@ -91,7 +91,7 @@ print(old[0].text.split("\n")[-1])
 
 ```text
 ok superseded
-Acme Robotics engineering notes, superseded version
+Acme Robotics engineering notes, earlier ingest
 Robot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.
 ```
 
@@ -147,10 +147,12 @@ An outcome has these fields.
 | `status` | The status in the table below. |
 | `text` | The exact stored text, or `null` when no text is returned. |
 | `document_key`, `title`, `uri` | The document the text belongs to. `uri` is set only for a valid HTTP or HTTPS address, so it is `null` for a local file. |
-| `location` | Page numbers, and character offsets when the loader recorded them. |
+| `location` | Source lines, page numbers or character offsets when the loader recorded them. |
+| `published_at` | Publication date on the current document record as an ISO date, or `null`. Only `latest_ingest` outcomes get a date. An `earlier_ingest` outcome gives `null`, because the current record may describe a newer version. |
+| `document_metadata` | The current document record’s scalar metadata as strings, or an empty object. Only `latest_ingest` outcomes get metadata. An `earlier_ingest` outcome gives an empty object. |
 | `heading_path` | The headings above the text, from the outermost to the innermost. For a span, the heading path of the chunk where the range starts. |
 | `content_hash` | The full content hash of the version. |
-| `version_status` | `current` when the hash is the document's current hash, and `superseded` when the document has changed since. |
+| `version_status` | `latest_ingest` for the current text or `earlier_ingest` when the same document has been re-ingested since this text was written. |
 | `covered_range` | The offsets of the returned text, when it is a range. |
 | `partial` | True when the requested range was not fully covered. |
 | `citation_markdown` | A source reference for a complete fetch, or `null`. |
@@ -190,7 +192,7 @@ This is `outcomes[0].model_dump_json(indent=2)` for the first example.
   "location": { "char_start": null, "char_end": null, "page_numbers": [] },
   "heading_path": ["Acme Robotics engineering notes", "Data retention"],
   "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
-  "version_status": "current",
+  "version_status": "latest_ingest",
   "observed_activation_sequence": 1,
   "covered_range": null,
   "partial": false,

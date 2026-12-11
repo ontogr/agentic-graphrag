@@ -343,7 +343,7 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         )
         _require(
             bool(current.outcomes)
-            and current.outcomes[0].version_status is VersionStatus.SUPERSEDED,
+            and current.outcomes[0].version_status is VersionStatus.EARLIER_INGEST,
             "old evidence was not marked superseded after M1",
         )
         stale_reaffirm = await decisions.reaffirm_decision(

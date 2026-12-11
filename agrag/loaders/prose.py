@@ -1,5 +1,7 @@
 """Prose readers: plain text and XML."""
 
+import re
+from bisect import bisect_right
 from collections.abc import Iterator
 from typing import BinaryIO
 
@@ -20,7 +22,7 @@ from agrag.loaders.types import ReadOptions, SourceRef
 
 
 class TextLoader(ProseLoader):
-    """Reads plain-text and log files as one document each.
+    """Reads plain-text and log files with original 1-based line ranges.
 
     Attributes:
         extensions: The ``.txt`` and ``.log`` extensions.
@@ -50,6 +52,15 @@ class TextLoader(ProseLoader):
         raw = read_within_limit(stream, source, read_options)
         decoded = decode_text(raw, read_options)
         source_format = EXTENSION_FORMAT[source.extension]
+        sections = text_sections(decoded.text)
+        line_starts = [
+            match.end() for match in re.finditer(r"\r\n|\r|\n", decoded.text)
+        ]
+        for section in sections:
+            for unit in section.units:
+                if unit.char_start is not None and unit.char_end is not None:
+                    unit.line_start = bisect_right(line_starts, unit.char_start) + 1
+                    unit.line_end = bisect_right(line_starts, unit.char_end - 1) + 1
         yield build_prose_document(
             source=source,
             text=decoded.text,
@@ -58,7 +69,7 @@ class TextLoader(ProseLoader):
             loader_name="text",
             read_options=read_options,
             title=source_title(source),
-            sections=text_sections(decoded.text),
+            sections=sections,
             source_hash=raw_source_hash(raw),
         )
 

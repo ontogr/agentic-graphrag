@@ -51,10 +51,11 @@ async def fetch_evidence(
     ``unavailable``. A missing id and an id outside the scope give the same
     outcome. A chunk reference returns the stored text of that chunk.
 
-    The status of a version is ``current`` when the id's content hash matches the
-    document's current content hash. Older content remains fetchable as
-    ``superseded`` while the source is live and retained. Soft deletion hides
-    all text for the source; purge removes it.
+    Chunks with open version edges and the current content hash report
+    ``latest_ingest``. Chunks from closed versions remain fetchable as
+    ``earlier_ingest`` while the source is live. Publication date and metadata
+    come from the currently stored document record, so they are returned only
+    for ``latest_ingest`` outcomes. Soft deletion hides its text.
 
     Args:
         store: The graph store to read.
@@ -155,9 +156,9 @@ def _unavailable(evidence_id: str) -> FetchOutcome:
 
 def _version_status(stored: StoredChunk, content_hash: str) -> VersionStatus:
     """Return whether a version's full content hash is the document's current one."""
-    if stored.current_content_hash == content_hash:
-        return VersionStatus.CURRENT
-    return VersionStatus.SUPERSEDED
+    if stored.closed_at is None and stored.current_content_hash == content_hash:
+        return VersionStatus.LATEST_INGEST
+    return VersionStatus.EARLIER_INGEST
 
 
 def _limited(text: str, max_chars: int) -> tuple[str, bool]:
@@ -177,6 +178,12 @@ def _chunk_outcome(
     text, cut = _limited(stored.chunk.text, max_chars)
     bounds = text_range(stored.chunk)
     covered = None if bounds is None else (bounds[0], bounds[0] + len(text))
+    version_status = _version_status(stored, stored.chunk.content_hash)
+    current = version_status is VersionStatus.LATEST_INGEST
+    location = chunk_location(stored.chunk)
+    if cut:
+        # The chunk's lines describe its whole text, which the cut text does not hold.
+        location = location.model_copy(update={"line_start": None, "line_end": None})
     return FetchOutcome(
         evidence_id=evidence_id,
         status=FetchStatus.TRUNCATED if cut else FetchStatus.OK,
@@ -184,11 +191,13 @@ def _chunk_outcome(
         reference=reference,
         document_key=stored.document_key,
         title=stored.title,
+        published_at=stored.published_at if current else None,
+        document_metadata=(stored.document_metadata or {}) if current else {},
         uri=stored.uri,
-        location=chunk_location(stored.chunk),
+        location=location,
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
-        version_status=_version_status(stored, stored.chunk.content_hash),
+        version_status=version_status,
         observed_activation_sequence=stored.activation_sequence,
         covered_range=covered,
     )
@@ -217,7 +226,9 @@ def _span_outcome(
 
     parts: list[str] = []
     covered_start: int | None = None
+    covered_locations: list[EvidenceLocation] = []
     covered_heading: list[str] = []
+    lines_exact = True
     cursor = start
     for row in sorted(chunk_set, key=lambda row: _source_bounds(row.chunk)[0]):
         if cursor >= end:
@@ -233,7 +244,9 @@ def _span_outcome(
         elif chunk_start > cursor:
             # A gap ends the covered part.
             break
+        covered_locations.append(chunk_location(row.chunk))
         stop = min(end, chunk_end)
+        lines_exact = lines_exact and cursor == chunk_start and stop == chunk_end
         body = row.chunk.body_text
         parts.append(body[cursor - chunk_start : stop - chunk_start])
         cursor = stop
@@ -242,7 +255,20 @@ def _span_outcome(
         return _unavailable(evidence_id)
     text, cut = _limited("".join(parts), max_chars)
     partial = (covered_start, cursor) != (start, end)
+    # Lines are reported only when the returned text holds every covered chunk
+    # in full, so the range never names lines that the quote does not contain.
+    known_starts = [
+        loc.line_start for loc in covered_locations if loc.line_start is not None
+    ]
+    known_ends = [loc.line_end for loc in covered_locations if loc.line_end is not None]
+    lines_known = (
+        lines_exact
+        and not cut
+        and len(known_starts) == len(known_ends) == len(covered_locations)
+    )
     first = chunk_set[0]
+    version_status = _version_status(first, first.chunk.content_hash)
+    current = version_status is VersionStatus.LATEST_INGEST
     if cut:
         status = FetchStatus.TRUNCATED
     elif partial:
@@ -256,13 +282,18 @@ def _span_outcome(
         reference=reference,
         document_key=first.document_key,
         title=first.title,
+        published_at=first.published_at if current else None,
+        document_metadata=(first.document_metadata or {}) if current else {},
         uri=first.uri,
         location=EvidenceLocation(
-            char_start=covered_start, char_end=covered_start + len(text)
+            char_start=covered_start,
+            char_end=covered_start + len(text),
+            line_start=min(known_starts) if lines_known else None,
+            line_end=max(known_ends) if lines_known else None,
         ),
         heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
-        version_status=_version_status(first, first.chunk.content_hash),
+        version_status=version_status,
         observed_activation_sequence=first.activation_sequence,
         covered_range=(covered_start, covered_start + len(text)),
         partial=partial,

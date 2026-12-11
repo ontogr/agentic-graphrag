@@ -17,13 +17,17 @@ The result of fetching one evidence id.
 - [**reference**](#agrag-common-data_models-evidence-FetchOutcome-reference) (<code>[EvidenceReference](EvidenceReference.md) | None</code>) – The decoded reference, or None for a malformed id.
 - [**document_key**](#agrag-common-data_models-evidence-FetchOutcome-document_key) (<code>str | None</code>) – The key of the document, when the document is readable.
 - [**title**](#agrag-common-data_models-evidence-FetchOutcome-title) (<code>str | None</code>) – Stored document title, when readable.
+- [**published_at**](#agrag-common-data_models-evidence-FetchOutcome-published_at) (<code>date | None</code>) – Publication date of the current document record, when
+  available. None for an earlier ingest.
+- [**document_metadata**](#agrag-common-data_models-evidence-FetchOutcome-document_metadata) (<code>dict\[str, str\]</code>) – Scalar metadata of the current document record. Empty
+  for an earlier ingest.
 - [**uri**](#agrag-common-data_models-evidence-FetchOutcome-uri) (<code>str | None</code>) – Valid HTTP(S) source URL, when available.
 - [**location**](#agrag-common-data_models-evidence-FetchOutcome-location) (<code>[EvidenceLocation](EvidenceLocation.md) | None</code>) – Passage location, including page provenance when available.
 - [**heading_path**](#agrag-common-data_models-evidence-FetchOutcome-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the
   innermost. For a span, the headings of the chunk where the range
   starts. Empty when there are none.
 - [**content_hash**](#agrag-common-data_models-evidence-FetchOutcome-content_hash) (<code>str | None</code>) – The full content hash of the version the text came from.
-- [**version_status**](#agrag-common-data_models-evidence-FetchOutcome-version_status) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether that version is current, when text is
+- [**version_status**](#agrag-common-data_models-evidence-FetchOutcome-version_status) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether the text comes from the latest ingest, when text is
   returned.
 - [**observed_activation_sequence**](#agrag-common-data_models-evidence-FetchOutcome-observed_activation_sequence) (<code>int | None</code>) – The document activation sequence observed in
   the same read as the text, including for a superseded version.
@@ -67,6 +71,12 @@ detail: str | None = None
 document_key: str | None = None
 ```
 
+## `document_metadata` \{#agrag-common-data_models-evidence-FetchOutcome-document_metadata}
+
+```python
+document_metadata: dict[str, str] = Field(default_factory=dict)
+```
+
 ## `evidence_id` \{#agrag-common-data_models-evidence-FetchOutcome-evidence_id}
 
 ```python
@@ -95,6 +105,12 @@ observed_activation_sequence: int | None = None
 
 ```python
 partial: bool = False
+```
+
+## `published_at` \{#agrag-common-data_models-evidence-FetchOutcome-published_at}
+
+```python
+published_at: date | None = None
 ```
 
 ## `reference` \{#agrag-common-data_models-evidence-FetchOutcome-reference}

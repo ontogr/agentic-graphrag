@@ -120,6 +120,8 @@ class Unit(BaseModel):
             empty.
         char_end: The end character offset of the unit, exclusive. Set together with
             ``char_start``.
+        line_start: The first source line, numbered from 1.
+        line_end: The last source line, numbered from 1, inclusive.
         pages: The pages and boxes the unit covers. A source with page layout sets
             this field.
         caption: The caption of a table or figure.
@@ -133,6 +135,8 @@ class Unit(BaseModel):
     text: str
     char_start: int | None = None
     char_end: int | None = None
+    line_start: int | None = None
+    line_end: int | None = None
     pages: list[PageSpan] = Field(default_factory=list)
     caption: str | None = None
     rows: list[list[str]] = Field(default_factory=list)
