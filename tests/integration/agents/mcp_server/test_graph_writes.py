@@ -402,6 +402,37 @@ class TestMcpGraphWrites:
         assert old.structured_content["hits"] == []
         assert len(new.structured_content["hits"]) == 1
 
+    async def test_inline_note_under_a_path_key_is_not_linked_as_a_local_file(
+        self, empty_store: GraphStore
+    ) -> None:
+        """A cited inline note keeps its path-shaped key out of links and paths."""
+        key = "notes/harbor.txt"
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(
+                client,
+                "add_document",
+                {"document_key": key, "text": "The lighthouse logged ferry signals."},
+            )
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            [hit] = found.structured_content["hits"]
+            await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            draft = f"The lighthouse logged ferry signals [{hit['evidence_id']}]."
+            checked = await client.call_tool(
+                "check_citations",
+                {"question": "What did the lighthouse log?", "draft": draft},
+            )
+
+        assert checked.is_error is False, text_of(checked)
+        answer = checked.structured_content["answer_markdown"]
+        [source] = checked.structured_content["summary"]["sources"]
+        assert "inline://" not in answer
+        assert source["link"] is None
+        assert "### Sources" in answer
+
     async def test_search_evidence_returns_1200_characters_of_a_long_chunk(
         self, empty_store: GraphStore
     ) -> None:
