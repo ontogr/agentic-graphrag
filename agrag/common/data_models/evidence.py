@@ -390,8 +390,10 @@ class FetchOutcome(BaseModel):
         reference: The decoded reference, or None for a malformed id.
         document_key: The key of the document, when the document is readable.
         title: Stored document title, when readable.
-        published_at: Publication date, when available.
-        document_metadata: Stored document metadata.
+        published_at: Publication date of the current document record, when
+            available. None for an earlier ingest.
+        document_metadata: Scalar metadata of the current document record. Empty
+            for an earlier ingest.
         uri: Valid HTTP(S) source URL, when available.
         location: Passage location, including page provenance when available.
         heading_path: The headings above the passage, from the outermost to the

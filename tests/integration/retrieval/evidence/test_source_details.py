@@ -97,11 +97,15 @@ async def test_search_and_fetch_report_source_details(tmp_path: Path) -> None:
         assert results[2].document_metadata == {}
 
         markdown.write_text(
-            markdown.read_text().replace("adds filters", "adds sorting")
+            markdown.read_text()
+            .replace("adds filters", "adds sorting")
+            .replace("date: 2026-11-29", "date: 2026-12-05")
         )
         await graph.add(sources=markdown)
         earlier = await fetch_evidence(store, [results[0].evidence_id], scope=scope)
         assert earlier.outcomes[0].version_status is VersionStatus.EARLIER_INGEST
+        assert earlier.outcomes[0].published_at is None
+        assert earlier.outcomes[0].document_metadata == {}
 
         write_artifact(
             "evidence_source_details",

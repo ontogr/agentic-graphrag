@@ -21,7 +21,8 @@ outcome. A chunk reference returns the stored text of that chunk.
 Chunks with open version edges and the current content hash report
 `latest_ingest`. Chunks from closed versions remain fetchable as
 `earlier_ingest` while the source is live. Publication date and metadata
-describe the currently stored document record. Soft deletion hides its text.
+come from the currently stored document record, so they are returned only
+for `latest_ingest` outcomes. Soft deletion hides its text.
 
 **Parameters:**
 

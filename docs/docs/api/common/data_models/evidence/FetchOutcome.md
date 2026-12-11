@@ -17,8 +17,10 @@ The result of fetching one evidence id.
 - [**reference**](#agrag-common-data_models-evidence-FetchOutcome-reference) (<code>[EvidenceReference](EvidenceReference.md) | None</code>) – The decoded reference, or None for a malformed id.
 - [**document_key**](#agrag-common-data_models-evidence-FetchOutcome-document_key) (<code>str | None</code>) – The key of the document, when the document is readable.
 - [**title**](#agrag-common-data_models-evidence-FetchOutcome-title) (<code>str | None</code>) – Stored document title, when readable.
-- [**published_at**](#agrag-common-data_models-evidence-FetchOutcome-published_at) (<code>date | None</code>) – Publication date, when available.
-- [**document_metadata**](#agrag-common-data_models-evidence-FetchOutcome-document_metadata) (<code>dict\[str, str\]</code>) – Stored document metadata.
+- [**published_at**](#agrag-common-data_models-evidence-FetchOutcome-published_at) (<code>date | None</code>) – Publication date of the current document record, when
+  available. None for an earlier ingest.
+- [**document_metadata**](#agrag-common-data_models-evidence-FetchOutcome-document_metadata) (<code>dict\[str, str\]</code>) – Scalar metadata of the current document record. Empty
+  for an earlier ingest.
 - [**uri**](#agrag-common-data_models-evidence-FetchOutcome-uri) (<code>str | None</code>) – Valid HTTP(S) source URL, when available.
 - [**location**](#agrag-common-data_models-evidence-FetchOutcome-location) (<code>[EvidenceLocation](EvidenceLocation.md) | None</code>) – Passage location, including page provenance when available.
 - [**heading_path**](#agrag-common-data_models-evidence-FetchOutcome-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the

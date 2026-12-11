@@ -54,7 +54,8 @@ async def fetch_evidence(
     Chunks with open version edges and the current content hash report
     ``latest_ingest``. Chunks from closed versions remain fetchable as
     ``earlier_ingest`` while the source is live. Publication date and metadata
-    describe the currently stored document record. Soft deletion hides its text.
+    come from the currently stored document record, so they are returned only
+    for ``latest_ingest`` outcomes. Soft deletion hides its text.
 
     Args:
         store: The graph store to read.
@@ -177,6 +178,8 @@ def _chunk_outcome(
     text, cut = _limited(stored.chunk.text, max_chars)
     bounds = text_range(stored.chunk)
     covered = None if bounds is None else (bounds[0], bounds[0] + len(text))
+    version_status = _version_status(stored, stored.chunk.content_hash)
+    current = version_status is VersionStatus.LATEST_INGEST
     return FetchOutcome(
         evidence_id=evidence_id,
         status=FetchStatus.TRUNCATED if cut else FetchStatus.OK,
@@ -184,13 +187,13 @@ def _chunk_outcome(
         reference=reference,
         document_key=stored.document_key,
         title=stored.title,
-        published_at=stored.published_at,
-        document_metadata=stored.document_metadata or {},
+        published_at=stored.published_at if current else None,
+        document_metadata=(stored.document_metadata or {}) if current else {},
         uri=stored.uri,
         location=chunk_location(stored.chunk),
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
-        version_status=_version_status(stored, stored.chunk.content_hash),
+        version_status=version_status,
         observed_activation_sequence=stored.activation_sequence,
         covered_range=covered,
     )
@@ -260,6 +263,8 @@ def _span_outcome(
         and len(known_starts) == len(known_ends) == len(covered_locations)
     )
     first = chunk_set[0]
+    version_status = _version_status(first, first.chunk.content_hash)
+    current = version_status is VersionStatus.LATEST_INGEST
     if cut:
         status = FetchStatus.TRUNCATED
     elif partial:
@@ -273,8 +278,8 @@ def _span_outcome(
         reference=reference,
         document_key=first.document_key,
         title=first.title,
-        published_at=first.published_at,
-        document_metadata=first.document_metadata or {},
+        published_at=first.published_at if current else None,
+        document_metadata=(first.document_metadata or {}) if current else {},
         uri=first.uri,
         location=EvidenceLocation(
             char_start=covered_start,
@@ -284,7 +289,7 @@ def _span_outcome(
         ),
         heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
-        version_status=_version_status(first, first.chunk.content_hash),
+        version_status=version_status,
         observed_activation_sequence=first.activation_sequence,
         covered_range=(covered_start, covered_start + len(text)),
         partial=partial,

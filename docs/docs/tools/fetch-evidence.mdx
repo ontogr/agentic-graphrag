@@ -148,8 +148,8 @@ An outcome has these fields.
 | `text` | The exact stored text, or `null` when no text is returned. |
 | `document_key`, `title`, `uri` | The document the text belongs to. `uri` is set only for a valid HTTP or HTTPS address, so it is `null` for a local file. |
 | `location` | Source lines, page numbers or character offsets when the loader recorded them. |
-| `published_at` | Publication date on the current document record as an ISO date, or `null`. |
-| `document_metadata` | The current document record’s scalar metadata as strings, or an empty object. |
+| `published_at` | Publication date on the current document record as an ISO date, or `null`. Only `latest_ingest` outcomes get a date. An `earlier_ingest` outcome gives `null`, because the current record may describe a newer version. |
+| `document_metadata` | The current document record’s scalar metadata as strings, or an empty object. Only `latest_ingest` outcomes get metadata. An `earlier_ingest` outcome gives an empty object. |
 | `heading_path` | The headings above the text, from the outermost to the innermost. For a span, the heading path of the chunk where the range starts. |
 | `content_hash` | The full content hash of the version. |
 | `version_status` | `latest_ingest` for the current text or `earlier_ingest` when the same document has been re-ingested since this text was written. |
