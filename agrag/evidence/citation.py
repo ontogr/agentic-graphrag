@@ -67,6 +67,58 @@ def parse_citations(text: str) -> ParsedCitations:
     )
 
 
+def find_uncited_sentences(text: str, valid_evidence_ids: Iterable[str]) -> list[str]:
+    """Return sentences without a citation to valid evidence.
+
+    Sentence boundaries are periods, question marks, or exclamation marks
+    followed by whitespace outside bracket groups and Markdown code spans.
+
+    Args:
+        text: Draft text to inspect.
+        valid_evidence_ids: Evidence ids that count as valid citations.
+
+    Returns:
+        Trimmed, non-empty sentences whose parsed citation ids are not valid.
+    """
+    valid_ids = set(valid_evidence_ids)
+    sentences: list[str] = []
+    sentence_start = 0
+    bracket_depth = 0
+    code_delimiter_length: int | None = None
+    index = 0
+
+    while index < len(text):
+        char = text[index]
+        if char == "`":
+            run_end = index + 1
+            while run_end < len(text) and text[run_end] == "`":
+                run_end += 1
+            run_length = run_end - index
+            if code_delimiter_length is None:
+                code_delimiter_length = run_length
+            elif run_length == code_delimiter_length:
+                code_delimiter_length = None
+            index = run_end
+            continue
+        if code_delimiter_length is None:
+            if char == "[":
+                bracket_depth += 1
+            elif char == "]" and bracket_depth:
+                bracket_depth -= 1
+            elif char in ".?!" and not bracket_depth and index + 1 < len(text):
+                if text[index + 1].isspace():
+                    sentence = text[sentence_start : index + 1].strip()
+                    if sentence and not set(parse_citations(sentence).ids) & valid_ids:
+                        sentences.append(sentence)
+                    sentence_start = index + 1
+        index += 1
+
+    sentence = text[sentence_start:].strip()
+    if sentence and not set(parse_citations(sentence).ids) & valid_ids:
+        sentences.append(sentence)
+    return sentences
+
+
 async def check_citations(
     store: GraphStore,
     evidence_ids: Sequence[str],
