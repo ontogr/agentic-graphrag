@@ -393,11 +393,16 @@ class TestDocumentDates:
             "---\ntitle: Setup guide\ndate: 2026-12-01\n...\n"
             "import Diagram from './Diagram'\n\n# Setup\n\n"
             '<Diagram\n  name="diagram-only-marker" />\n\n'
+            '<Panel name="panel-only-marker">\n\n'
             "<details><summary>Setup requirements</summary>\n\n"
             "Keep a copy of the config.\n\n</details>\n\n"
-            "```python\nimport x\n```\n"
+            "```python\nimport x\n```\n\n</Panel>\n"
         )
         (tmp_path / "plain.md").write_text("# Plain notes\n\nOrdinary Markdown.\n")
+
+        (tmp_path / "invalid-date.md").write_text(
+            "---\ntitle: Untimed\ndate: unknown\n---\n# Undated\n\nDate unknown.\n"
+        )
 
         store = build_test_store()
         await store.connect()
@@ -416,10 +421,16 @@ class TestDocumentDates:
                 "Release notes",
                 "Setup guide",
                 "Plain notes",
+                "Untimed",
             }
             for row in before:
                 assert "status:" not in row["text"]
                 assert "---" not in row["text"]
+            untimed = [row for row in before if row["title"] == "Untimed"]
+            assert all(row["published_at"] is None for row in untimed)
+            assert all(
+                json.loads(row["metadata"])["date"] == "unknown" for row in untimed
+            )
             notes = [row for row in before if row["title"] == "Release notes"]
             assert all(row["heading_path"] == ["Changes"] for row in notes)
             assert all(row["published_at"] == "2026-11-29" for row in notes)
@@ -438,6 +449,8 @@ class TestDocumentDates:
             guide_text = "\n".join(row["text"] for row in guide)
             assert "import Diagram" not in guide_text
             assert "diagram-only-marker" not in guide_text
+            assert "panel-only-marker" not in guide_text
+            assert "Panel" not in guide_text
             assert "Setup requirements" in guide_text
             assert "Keep a copy of the config." in guide_text
             assert "import x" in guide_text
