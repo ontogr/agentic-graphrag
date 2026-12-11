@@ -114,18 +114,26 @@ def _settled_staleness(
     return None
 
 
+def _passage_text(support: DocumentSupport, row: StoredChunk) -> str:
+    """Return the text a support reads from a current chunk."""
+    if support.reference_kind is EvidenceKind.CHUNK:
+        return row.chunk.text
+    return row.chunk.body_text
+
+
 def _cited_passage(
     support: DocumentSupport, cited: list[StoredChunk]
 ) -> tuple[str, list[str]] | None:
     """Return the cited text and its heading path, or None when unreadable.
 
-    A chunk reference reads the body of the chunk. A span reference is built from
-    the chunks of the cited version the same way fetch builds it.
+    A chunk reference reads the chunk text that fetch returns, including any
+    inline headings. A span reference is built from the body text of the chunks
+    of the cited version the same way fetch builds it.
     """
     if support.reference_kind is EvidenceKind.CHUNK:
         for row in cited:
             if row.chunk.id == support.chunk_id:
-                return row.chunk.body_text, list(row.chunk.heading_path)
+                return _passage_text(support, row), list(row.chunk.heading_path)
         return None
     if support.char_start is None or support.char_end is None:
         raise ValueError("a span support needs char_start and char_end")
@@ -152,11 +160,11 @@ def _passage_unchanged(
 ) -> bool:
     """Return whether a current passage still holds the cited text.
 
-    A chunk reference needs a current chunk with the same body text. A span
-    may cross overlapping or adjacent chunks with contiguous source offsets.
+    A chunk reference needs a current chunk with the same text. A span may
+    cross overlapping or adjacent chunks with contiguous source offsets.
     """
     if support.reference_kind is EvidenceKind.CHUNK:
-        return any(row.chunk.body_text == old_text for row in current)
+        return any(_passage_text(support, row) == old_text for row in current)
     if any(old_text in row.chunk.body_text for row in current):
         return True
     ranged = sorted(
@@ -216,13 +224,15 @@ def _text_staleness(
         )
     best = max(
         same_section,
-        key=lambda row: SequenceMatcher(None, old_text, row.chunk.body_text).ratio(),
+        key=lambda row: SequenceMatcher(
+            None, old_text, _passage_text(support, row)
+        ).ratio(),
     )
     return DocumentSupportStaleness(
         status=SupportStaleness.PASSAGE_CHANGED,
         label=PASSAGE_CHANGED_LABEL,
         old_text=_snippet(old_text),
-        new_text=_snippet(best.chunk.body_text),
+        new_text=_snippet(_passage_text(support, best)),
     )
 
 

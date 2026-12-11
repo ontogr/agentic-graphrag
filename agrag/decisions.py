@@ -150,9 +150,26 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
 
 
 def decision_revision(lookup: DecisionLookup) -> str:
-    """Serialize a decision read so an approval can bind to its exact state."""
+    """Serialize a decision read so an approval can bind to its exact state.
+
+    Read-time support staleness is excluded because it is not stored. A
+    decision read with it and a decision read without it share one revision.
+    """
+    decision = lookup.decision
+    if decision is not None:
+        decision = decision.model_copy(
+            update={
+                "supports": [
+                    support.model_copy(update={"staleness": None})
+                    if isinstance(support, DocumentSupport)
+                    else support
+                    for support in decision.supports
+                ]
+            }
+        )
+    stored = DecisionLookup(found=lookup.found, decision=decision)
     return json.dumps(
-        lookup.model_dump(mode="json"),
+        stored.model_dump(mode="json"),
         sort_keys=True,
         separators=(",", ":"),
         default=str,

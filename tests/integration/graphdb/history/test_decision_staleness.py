@@ -14,12 +14,15 @@ from agrag.common.data_models.decision import (
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
 from agrag.common.data_models.task import EventKind
 from agrag.common.data_models.update_decision import UpdateDecision
-from agrag.decisions import DecisionTraces
+from agrag.decisions import DecisionTraces, decision_revision
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.history.tasks import ConversationHistory
 from tests.integration.retrieval.evidence._corpus import (
+    HEADED_BODY,
+    HEADED_HEADING,
     BagOfWordsEmbedder,
     make_document,
+    make_headed_document,
     make_sectioned_document,
 )
 
@@ -38,6 +41,8 @@ PIER_TEXT_REVISED = (
     "Inspectors walk the pier every autumn and record each cracked piling, "
     "each loose plank and each rusted cleat in the harbor ledger."
 )
+PIER_CHUNK_TEXT = f"{PIER_HEADING}\n\n{PIER_TEXT}"
+PIER_CHUNK_TEXT_REVISED = f"{PIER_HEADING}\n\n{PIER_TEXT_REVISED}"
 
 
 def _sectioned(key: str, pier_text: str):
@@ -139,8 +144,8 @@ async def test_edit_inside_cited_passage_reports_old_and_new_text(
     staleness = await _staleness(history, decision_id)
     assert staleness.status is SupportStaleness.PASSAGE_CHANGED
     assert staleness.label == "cited passage changed"
-    assert staleness.old_text == PIER_TEXT
-    assert staleness.new_text == PIER_TEXT_REVISED
+    assert staleness.old_text == PIER_CHUNK_TEXT
+    assert staleness.new_text == PIER_CHUNK_TEXT_REVISED
 
     flagged = await history.list_decisions_for_review(limit=5)
     listed = [item for item in flagged.decisions if item.id == decision_id]
@@ -178,7 +183,7 @@ async def test_changed_passage_reports_when_current_section_is_missing(
 
     staleness = await _staleness(history, decision_id)
     assert staleness.status is SupportStaleness.PASSAGE_CHANGED
-    assert staleness.old_text == PIER_TEXT
+    assert staleness.old_text == PIER_CHUNK_TEXT
     assert staleness.new_text is None
     assert staleness.label == (
         "cited passage changed; section not found in the current document"
@@ -230,3 +235,88 @@ async def test_header_only_change_reports_document_changed(
     assert staleness.status is SupportStaleness.DOCUMENT_CHANGED_PASSAGE_UNCHANGED
     assert staleness.old_text is None
     assert staleness.new_text is None
+
+
+async def test_rejection_accepts_the_preview_revision_of_a_current_support(
+    store, project, documents
+):
+    """A rejection accepts the revision read with current support staleness."""
+    key = documents.key("reject-current-support")
+    await documents.graph.add(documents=[_sectioned(key, PIER_TEXT)])
+    history, decision_id = await _record_citation(
+        store, project, key, "pier", "reject-current-support"
+    )
+    preview = await history.get_decision(decision_id)
+    if preview.decision is None:
+        pytest.fail("Expected the decision to be readable")
+    (support,) = preview.decision.supports
+    if not isinstance(support, DocumentSupport) or support.staleness is None:
+        pytest.fail("Expected staleness for the document support")
+    assert support.staleness.status is SupportStaleness.CURRENT
+
+    result = await history.reject_decision(
+        decision_id,
+        "no longer accepted",
+        expected_revision=decision_revision(preview),
+    )
+
+    assert result.recorded
+    assert result.error is None
+
+
+async def test_chunk_citation_with_inline_heading_reports_the_fetched_text(
+    store, project, documents
+):
+    """A headed chunk citation reports the text that fetch returned."""
+    key = documents.key("headed-citation")
+    await documents.graph.add(documents=[make_headed_document(key)])
+    history, decision_id = await _record_citation(
+        store, project, key, "lighthouse keeper fog", "headed-citation"
+    )
+    lookup = await history.get_decision(decision_id)
+    if lookup.decision is None:
+        pytest.fail("Expected the decision to be readable")
+    (support,) = lookup.decision.supports
+    if not isinstance(support, DocumentSupport):
+        pytest.fail("Expected a document support")
+    fetched = await fetch_evidence(
+        store, [support.evidence_id], scope=frozenset({key}), max_chars=8000
+    )
+    quote = fetched.outcomes[0].text
+    if quote is None:
+        pytest.fail("Expected the cited chunk to be readable")
+    assert quote.startswith(HEADED_HEADING)
+
+    revised_body = "The lighthouse keeper logged a fog warning at first light."
+    await documents.graph.add(
+        documents=[make_sectioned_document(key, [(HEADED_HEADING, [revised_body])])]
+    )
+
+    staleness = await _staleness(history, decision_id)
+
+    assert staleness.status is SupportStaleness.PASSAGE_CHANGED
+    assert staleness.old_text == quote
+    assert staleness.new_text is not None
+    assert staleness.new_text.startswith(HEADED_HEADING)
+
+
+async def test_chunk_citation_with_inline_heading_flags_a_heading_edit(
+    store, project, documents
+):
+    """A heading edit alone changes the text of a cited chunk."""
+    key = documents.key("headed-heading-edit")
+    await documents.graph.add(documents=[make_headed_document(key)])
+    history, decision_id = await _record_citation(
+        store, project, key, "lighthouse keeper fog", "headed-heading-edit"
+    )
+
+    revised_heading = "Harbor Notices"
+    await documents.graph.add(
+        documents=[make_sectioned_document(key, [(revised_heading, HEADED_BODY)])]
+    )
+
+    staleness = await _staleness(history, decision_id)
+
+    assert staleness.status is SupportStaleness.PASSAGE_CHANGED
+    assert staleness.old_text is not None
+    assert staleness.old_text.startswith(HEADED_HEADING)
