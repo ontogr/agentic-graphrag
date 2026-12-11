@@ -7,6 +7,7 @@ here are the values that the evidence operations exchange with callers.
 import html
 import re
 import unicodedata
+from datetime import date
 from enum import StrEnum
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -255,6 +256,7 @@ class EvidenceSearchHit(BaseModel):
             check_citations.
         document_key: The key of the document the passage belongs to.
         title: The title of that document.
+        published_at: The publication date of that document, when available.
         content_hash: The full sha256 content hash of the current version.
         location: The offsets or pages of the passage. The passage is a whole
             chunk, so the range can be wider than the text that matched.
@@ -274,6 +276,7 @@ class EvidenceSearchHit(BaseModel):
     evidence_id: str
     document_key: str
     title: str
+    published_at: date | None = None
     content_hash: str
     location: EvidenceLocation
     heading_path: list[str] = Field(default_factory=list)
@@ -383,6 +386,8 @@ class FetchOutcome(BaseModel):
         reference: The decoded reference, or None for a malformed id.
         document_key: The key of the document, when the document is readable.
         title: Stored document title, when readable.
+        published_at: Publication date, when available.
+        document_metadata: Stored document metadata.
         uri: Valid HTTP(S) source URL, when available.
         location: Passage location, including page provenance when available.
         heading_path: The headings above the passage, from the outermost to the
@@ -408,6 +413,8 @@ class FetchOutcome(BaseModel):
     reference: EvidenceReference | None = None
     document_key: str | None = None
     title: str | None = None
+    published_at: date | None = None
+    document_metadata: dict[str, str] = Field(default_factory=dict)
     uri: str | None = None
     location: EvidenceLocation | None = None
     heading_path: list[str] = Field(default_factory=list)

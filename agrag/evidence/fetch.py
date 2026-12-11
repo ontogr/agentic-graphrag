@@ -184,6 +184,8 @@ def _chunk_outcome(
         reference=reference,
         document_key=stored.document_key,
         title=stored.title,
+        published_at=stored.published_at,
+        document_metadata=stored.document_metadata or {},
         uri=stored.uri,
         location=chunk_location(stored.chunk),
         heading_path=list(stored.chunk.heading_path),
@@ -256,6 +258,8 @@ def _span_outcome(
         reference=reference,
         document_key=first.document_key,
         title=first.title,
+        published_at=first.published_at,
+        document_metadata=first.document_metadata or {},
         uri=first.uri,
         location=EvidenceLocation(
             char_start=covered_start, char_end=covered_start + len(text)

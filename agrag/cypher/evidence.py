@@ -50,6 +50,8 @@ def _candidate_tail() -> str:
         f"CASE WHEN document IS NULL THEN null ELSE node {_CHUNK_FIELDS} END "
         "AS chunk, score, "
         "document.document_key AS document_key, document.title AS title, "
+        "document.published_at AS published_at, "
+        "document.metadata_json AS document_metadata, "
         "document.current_content_hash AS current_content_hash "
         "ORDER BY score DESC, chunk_id"
     )
@@ -172,7 +174,8 @@ def evidence_chunks_query(*, by_chunk_id: bool) -> str:
         f"RETURN chunk {_CHUNK_FIELDS} AS chunk, part.version_id AS version_id, "
         "toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, document.title AS title, "
-        "document.uri AS uri, "
+        "document.uri AS uri, document.published_at AS published_at, "
+        "document.metadata_json AS document_metadata, "
         "document.current_content_hash AS current_content_hash, "
         "document.activation_sequence AS activation_sequence"
     )
@@ -193,6 +196,7 @@ def evidence_chunk_at_offset_query() -> str:
         f"RETURN chunk {_CHUNK_FIELDS} AS chunk, part.version_id AS version_id, "
         "toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, document.title AS title, "
+        "document.published_at AS published_at, "
         "document.current_content_hash AS current_content_hash, "
         "document.activation_sequence AS activation_sequence "
         "ORDER BY chunk.index LIMIT 1"

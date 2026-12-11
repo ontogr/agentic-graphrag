@@ -1,10 +1,12 @@
 """Helpers shared by search, fetch, navigation and citation checks."""
 
 import asyncio
+import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, TypeVar
 
 from agrag.common.data_models.chunk import Chunk
@@ -309,6 +311,8 @@ class StoredChunk:
     activation_sequence: int | None = None
     title: str | None = None
     uri: str | None = None
+    published_at: date | None = None
+    document_metadata: dict[str, str] | None = None
 
 
 def stored_chunk(row: Mapping[str, Any]) -> StoredChunk:
@@ -330,6 +334,14 @@ def stored_chunk(row: Mapping[str, Any]) -> StoredChunk:
         activation_sequence=row.get("activation_sequence"),
         title=row.get("title"),
         uri=row.get("uri"),
+        published_at=(
+            date.fromisoformat(row["published_at"])
+            if row.get("published_at")
+            else None
+        ),
+        document_metadata=json.loads(row["document_metadata"])
+        if row.get("document_metadata")
+        else {},
     )
 
 
