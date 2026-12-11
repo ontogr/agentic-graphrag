@@ -36,20 +36,44 @@ class ParsedCitations:
     malformed_tokens: tuple[str, ...]
 
 
+def mask_code_spans(text: str) -> str:
+    """Mask balanced backtick spans while keeping text offsets and line breaks."""
+    runs = list(re.finditer(r"`+", text))
+    next_run: dict[int, re.Match[str]] = {}
+    closing: dict[int, re.Match[str]] = {}
+    for match in reversed(runs):
+        length = len(match.group())
+        if length in next_run:
+            closing[match.start()] = next_run[length]
+        next_run[length] = match
+    parts: list[str] = []
+    cursor = 0
+    for match in runs:
+        if match.start() < cursor:
+            continue
+        end = closing.get(match.start())
+        if end is None:
+            continue
+        parts.append(text[cursor : match.start()])
+        parts.append(re.sub(r"[^\r\n]", " ", text[match.start() : end.end()]))
+        cursor = end.end()
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def parse_citations(text: str) -> ParsedCitations:
     """Extract canonical evidence ids and malformed citation-like tokens.
 
     IDs may appear alone or grouped in brackets with comma or semicolon
-    separators. Markdown links are ignored unless their label contains an
-    evidence-id-like token.
+    separators. Code spans and existing Markdown links are ignored.
     """
     ids: list[str] = []
     malformed: list[str] = []
-    for match in _BRACKET.finditer(text):
+    for match in _BRACKET.finditer(mask_code_spans(text)):
         body, close = match.groups()
         if not _CITATION_LIKE.search(body.strip()):
             continue
-        if text[match.end() :].startswith("(") and not re.search(r"ev\w*:", body, re.I):
+        if text.startswith("(", match.end()):
             continue
         invalid = close != "]"
         for raw_token in re.split(r"[,;]", body):
@@ -61,7 +85,7 @@ def parse_citations(text: str) -> ParsedCitations:
             else:
                 ids.append(token)
         if invalid:
-            malformed.append(match.group().rstrip())
+            malformed.append(text[match.start() : match.end()].rstrip())
     return ParsedCitations(
         ids=tuple(dict.fromkeys(ids)), malformed_tokens=tuple(malformed)
     )
@@ -83,41 +107,14 @@ def find_uncited_sentences(text: str, valid_evidence_ids: Iterable[str]) -> list
     valid_ids = set(valid_evidence_ids)
     sentences: list[str] = []
     sentence_start = 0
-    bracket_depth = 0
-    code_delimiter_length: int | None = None
-    index = 0
-
-    while index < len(text):
-        char = text[index]
-        if char == "`":
-            run_end = index + 1
-            while run_end < len(text) and text[run_end] == "`":
-                run_end += 1
-            run_length = run_end - index
-            if code_delimiter_length is None:
-                code_delimiter_length = run_length
-            elif run_length == code_delimiter_length:
-                code_delimiter_length = None
-            index = run_end
+    visible = mask_code_spans(text)
+    for match in re.finditer(r"\[[^\[\]\r\n]*\]|[.?!](?=\s)", visible):
+        if match.group().startswith("["):
             continue
-        if code_delimiter_length is None:
-            if char == "[":
-                bracket_depth += 1
-            elif char == "]" and bracket_depth:
-                bracket_depth -= 1
-            elif (
-                char in ".?!"
-                and not bracket_depth
-                and index + 1 < len(text)
-                and text[index + 1].isspace()
-            ):
-                sentence = text[sentence_start : index + 1].strip()
-                if sentence and not valid_ids.intersection(
-                    parse_citations(sentence).ids
-                ):
-                    sentences.append(sentence)
-                sentence_start = index + 1
-        index += 1
+        sentence = text[sentence_start : match.end()].strip()
+        if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
+            sentences.append(sentence)
+        sentence_start = match.end()
 
     sentence = text[sentence_start:].strip()
     if sentence and not valid_ids.intersection(parse_citations(sentence).ids):

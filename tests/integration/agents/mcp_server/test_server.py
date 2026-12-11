@@ -628,6 +628,8 @@ class TestOutputLimits:
                 await _structured(client, "check_citations", _citation_draft(ids))
             )
 
+        assert capped.answer_markdown is not None
+        assert "[2]" not in capped.answer_markdown
         assert capped.truncated == 1
         assert len(capped.summary.sources) == 1
         assert capped.checks == complete.checks
@@ -1045,7 +1047,7 @@ async def test_renders_checked_draft_with_source_references(
         "# Setup\n\n## Network\n\nEnable the connector.\n\n"
         "## Access\n\nRotate the password.\n"
     )
-    roots = {str(tmp_path): "https://example.org/docs"} if map_path else {}
+    roots = {str(tmp_path): "https://example.org/docs?plain=1"} if map_path else {}
 
     async with isolated_test_store() as (store, _):
         await store.connect()
@@ -1075,7 +1077,8 @@ async def test_renders_checked_draft_with_source_references(
             draft = (
                 f"Enable the connector [{ids[0]}]. Rotate the password [{ids[1]}]. "
                 f"Migration finishes on Friday [{ids[2]}]. "
-                "The downtime is unknown."
+                "The downtime is unknown [see notes. "
+                "The example uses `[ev1:example]`."
             )
             draft_arguments = {"question": question, "draft": draft}
             await _structured(client, "fetch_evidence", {"evidence_ids": ids[:2]})
@@ -1112,20 +1115,29 @@ async def test_renders_checked_draft_with_source_references(
         assert checked.problems == []
         assert checked.summary.answer_status == "partial"
         assert checked.summary.question == question
-        assert checked.summary.uncited_sentences == ["The downtime is unknown."]
+        assert checked.summary.uncited_sentences == [
+            "The downtime is unknown [see notes.",
+            "The example uses `[ev1:example]`.",
+        ]
         assert checked.answer_markdown is not None
         assert "### Sources" in checked.answer_markdown
-        assert (
-            "Setup manual › Setup › Network, lines 9-9, 2026-11-29"
-            in checked.answer_markdown
+        location = ", lines 9-9" if map_path else ""
+        assert f"Setup manual › Setup › Network{location}, 2026-11-29" in (
+            checked.answer_markdown
         )
         assert checked.answer_markdown.count("[1]") == 3
         assert "Migration finishes on Friday [2]." in checked.answer_markdown
         assert checked.summary.sources[1].link is None
         expected_link = (
-            "https://example.org/docs/setup.md#L9-L9" if map_path else f"{source}:9-9"
+            "https://example.org/docs/setup.md?plain=1#L9-L9"
+            if map_path
+            else f"{source}:9-9"
         )
         assert checked.summary.sources[0].link == expected_link
         markdown_reference = expected_link if map_path else "setup.md:9-9"
         assert markdown_reference in checked.answer_markdown
+        if map_path:
+            assert "[[1]](https://example.org/docs/setup.md?plain=1#L13-L13)" in (
+                checked.answer_markdown
+            )
         write_artifact("checked_answer", checked.model_dump(mode="json"))

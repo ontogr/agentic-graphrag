@@ -3,7 +3,7 @@
 import re
 from collections.abc import Sequence
 from pathlib import PurePath
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from agrag.common.data_models.evidence import (
     CitationSource,
@@ -14,7 +14,7 @@ from agrag.common.data_models.evidence import (
     _source_reference,
     _source_uri,
 )
-from agrag.evidence.citation import parse_citations
+from agrag.evidence.citation import mask_code_spans, parse_citations
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 
 
@@ -58,6 +58,7 @@ def render_citation_parts(
     fetched: Sequence[FetchOutcome],
     *,
     source_link_roots: dict[str, str] | None = None,
+    max_sources: int | None = None,
 ) -> tuple[str, list[CitationSource], list[FetchOutcome]]:
     """Number citations and collect sources before applying a response budget."""
     complete = {
@@ -77,15 +78,16 @@ def render_citation_parts(
     numbered: dict[tuple[str, str], CitationSource] = {}
 
     def replace(match: re.Match[str]) -> str:
-        if answer[match.end() :].startswith("("):
-            return match.group()
-        parsed = parse_citations(match.group())
+        original = answer[match.start() : match.end()]
+        if answer.startswith("(", match.end()):
+            return original
+        parsed = parse_citations(original)
         if (
             not parsed.ids
             or parsed.malformed_tokens
             or any(evidence_id not in resolved for evidence_id in parsed.ids)
         ):
-            return match.group()
+            return original
         markers: dict[int, str] = {}
         for evidence_id in parsed.ids:
             source = resolved[evidence_id]
@@ -96,15 +98,26 @@ def render_citation_parts(
                     len(numbered) + 1, source, source_link_roots or {}
                 )
             entry = numbered[key]
+            if max_sources is not None and entry.number > max_sources:
+                continue
             marker = f"[{entry.number}]"
-            if (destination := _source_uri(entry.link)) is not None:
+            link = entry.link
+            if source_link_roots and source.evidence_id != entry.evidence_id:
+                link = _citation_source(entry.number, source, source_link_roots).link
+            if (destination := _source_uri(link)) is not None:
                 destination = quote(destination, safe=":/?#@!$&*+,;=%~.-_")
                 marker = f"[{marker}]({destination})"
-            markers[entry.number] = marker
+            markers.setdefault(entry.number, marker)
         return " ".join(markers.values())
 
-    rendered = _INLINE.sub(replace, answer)
-    return rendered, list(numbered.values()), list(sources.values())
+    rendered_parts: list[str] = []
+    cursor = 0
+    for match in _INLINE.finditer(mask_code_spans(answer)):
+        rendered_parts.extend((answer[cursor : match.start()], replace(match)))
+        cursor = match.end()
+    rendered_parts.append(answer[cursor:])
+    rendered = "".join(rendered_parts)
+    return rendered, list(numbered.values())[:max_sources], list(sources.values())
 
 
 def append_sources(answer: str, sources: Sequence[CitationSource]) -> str:
@@ -113,7 +126,8 @@ def append_sources(answer: str, sources: Sequence[CitationSource]) -> str:
     for source in sources:
         label = " › ".join([source.title, *source.heading_path])
         location = source.location
-        if location is not None:
+        local_reference = source.link and _source_uri(source.link) is None
+        if location is not None and not local_reference:
             if location.line_start is not None and location.line_end is not None:
                 label += f", lines {location.line_start}-{location.line_end}"
             elif location.page_numbers:
@@ -123,7 +137,7 @@ def append_sources(answer: str, sources: Sequence[CitationSource]) -> str:
             label += f", {source.published_at.isoformat()}"
         if source.version_status is VersionStatus.EARLIER_INGEST:
             label += ", earlier ingest"
-        if source.link and _source_uri(source.link) is None:
+        if local_reference:
             label += f", {source.link}"
         entries.append(f"[{source.number}] {_source_reference(label, source.link)}")
     if entries:
@@ -155,14 +169,18 @@ def _citation_source(
                 continue
             if ".." in relative.parts:
                 continue
-            url = f"{prefix.rstrip('/')}/{quote(relative.as_posix(), safe='/')}"
+            base = urlsplit(prefix)
+            mapped_path = (
+                f"{base.path.rstrip('/')}/{quote(relative.as_posix(), safe='/')}"
+            )
+            fragment = base.fragment
             if (
                 location is not None
                 and location.line_start is not None
                 and location.line_end is not None
             ):
-                url += f"#L{location.line_start}-L{location.line_end}"
-            link = url
+                fragment = f"L{location.line_start}-L{location.line_end}"
+            link = base._replace(path=mapped_path, fragment=fragment).geturl()
             break
     return CitationSource(
         number=number,

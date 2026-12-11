@@ -556,11 +556,12 @@ def build_server(  # noqa: PLR0915
             uncited_sentences=uncited,
         )
         rendered, sources = None, []
+        fetched = list(state.fetched_evidence.values())
         if not problems:
             rendered, sources, _ = render_citation_parts(
                 draft,
                 valid,
-                list(state.fetched_evidence.values()),
+                fetched,
                 source_link_roots=settings.source_link_roots,
             )
 
@@ -575,7 +576,15 @@ def build_server(  # noqa: PLR0915
                 truncated=len(sources) - len(kept),
             )
 
-        kept, _ = _drop_to_budget(sources, build, settings.max_response_chars)
+        kept, dropped = _drop_to_budget(sources, build, settings.max_response_chars)
+        if dropped:
+            rendered, _, _ = render_citation_parts(
+                draft,
+                valid,
+                fetched,
+                source_link_roots=settings.source_link_roots,
+                max_sources=len(kept),
+            )
         return build(kept)
 
     return server

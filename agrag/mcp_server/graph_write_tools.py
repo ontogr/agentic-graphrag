@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
-from agrag.common.data_models.document import SourceFormat
+from agrag.common.data_models.document import Document, SourceFormat
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.mcp_job import McpJobReply
 from agrag.common.data_models.mcp_waiting_work import (
@@ -100,7 +100,14 @@ async def execute_graph_write(
         options = ReadOptions()
         normalized, normalization = normalize_inline_text(text, options)
         document = build_prose_document(
-            source=SourceRef(uri=document_key, extension=".txt"),
+            source=SourceRef(
+                uri=(
+                    document_key
+                    if isinstance(operation, McpFileSnapshot)
+                    else f"inline://{document_key}"
+                ),
+                extension=".txt",
+            ),
             text=normalized,
             encoding="utf-8",
             source_format=SourceFormat.TXT,
@@ -111,6 +118,7 @@ async def execute_graph_write(
         ).model_copy(
             update={
                 "normalization": normalization,
+                "id": Document.node_id_for(document_key=document_key),
                 "document_key": document_key,
             }
         )
