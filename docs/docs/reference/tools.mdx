@@ -226,7 +226,7 @@ Finds themes, which are clusters of related entities from the last community det
 | `limit` | integer | 5 | 1 to 10. MCP also caps it at `MCP_MAX_HITS`. Python any positive integer. |
 | `support_limit` | integer | 3 | 1 to 10. The most passages listed for each theme. Python any positive integer. |
 
-Python takes these as keyword arguments of `agrag_search_themes`, and raises `ValueError` when `limit` or `support_limit` is not positive. Returns a `ThemeResult` with `status`, `themes`, `truncated`, `index_state`, and `failures`. A theme has `theme_id`, `score`, `entities`, which holds up to five members with a `name` and a `type`, and `passages`.
+Python takes these as keyword arguments of `search_themes`, and raises `ValueError` when `limit` or `support_limit` is not positive. Returns a `ThemeResult` with `status`, `themes`, `truncated`, `index_state`, and `failures`. A theme has `theme_id`, `score`, `entities`, which holds up to five members with a `name` and a `type`, and `passages`.
 
 ### Citation check
 
