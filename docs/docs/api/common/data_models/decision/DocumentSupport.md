@@ -22,6 +22,9 @@ A stored document support, with the passage it names.
 - [**chunk_id**](#agrag-common-data_models-decision-DocumentSupport-chunk_id) (<code>UUID | None</code>) – The chunk id of a chunk reference, or None for a span.
 - [**recorded_activation_sequence**](#agrag-common-data_models-decision-DocumentSupport-recorded_activation_sequence) (<code>int | None</code>) – The document's activation sequence number
   when the decision was recorded.
+- [**staleness**](#agrag-common-data_models-decision-DocumentSupport-staleness) (<code>[DocumentSupportStaleness](DocumentSupportStaleness.md) | None</code>) – The staleness of the cited passage at read time. It is set
+  only on decisions returned by a read, never stored, and None for a
+  superseded support.
 
 ## `char_end` \{#agrag-common-data_models-decision-DocumentSupport-char_end}
 
@@ -117,4 +120,10 @@ reviewed_at: datetime | None = None
 
 ```python
 reviewed_by: str | None = None
+```
+
+## `staleness` \{#agrag-common-data_models-decision-DocumentSupport-staleness}
+
+```python
+staleness: DocumentSupportStaleness | None = None
 ```

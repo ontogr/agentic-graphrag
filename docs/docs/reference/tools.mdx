@@ -292,12 +292,12 @@ The task and decision tools act on the configured project, and the document scop
 | `agrag_list_events` | One bounded page of a task's events after a sequence number. | You need the order of messages, tool calls, and results. |
 | `agrag_fetch_event` | One event by task name and sequence number. | You need the full body of one event. |
 | `agrag_list_steps` | One bounded page of steps in a given state, with a cursor. | You need the completed, in-progress, or failed steps. |
-| `agrag_search_decisions` | Current decisions in the project that can serve as precedents, in `hits`. The agent version leaves out decisions that need review or have non-current supports. | A choice may already be covered by an earlier decision. |
+| `agrag_search_decisions` | Current decisions in the project that can serve as precedents, in `hits`. Each document support carries `staleness`. The agent version leaves out decisions that need review or have non-current supports. | A choice may already be covered by an earlier decision. |
 | `agrag_list_conflicts` | Active decisions of the same choice that reached different conclusions. MCP only. | You look for disagreement across tasks. |
-| `agrag_get_decision` | One decision with its typed supports. | You need one decision in full. |
+| `agrag_get_decision` | One decision with its typed supports and their `staleness`. | You need one decision in full. |
 | `agrag_list_support_history` | One page of a decision's original and refreshed supports. | You need to see why a decision was flagged. |
-| `agrag_list_decisions` | A task's decisions, including superseded history. | You review everything a task decided. |
-| `agrag_list_decisions_for_review` | Decisions flagged for review. The MCP tool can limit the list to one task. | A source changed and you need the decisions that depend on it. |
+| `agrag_list_decisions` | A task's decisions, including superseded history, with each document support's `staleness`. | You review everything a task decided. |
+| `agrag_list_decisions_for_review` | Decisions flagged for review, with each document support's `staleness`. The MCP tool can limit the list to one task. | A source changed and you need the decisions that depend on it. |
 
 ### Write tools
 

@@ -164,6 +164,16 @@ A stored support is one of three models. The `kind` field selects the model.
 | `reviewed_by` | `str \| None` | `None` | Who reviewed the support. |
 | `reviewed_at` | `datetime \| None` | `None` | When the support was reviewed. |
 | `review_explanation` | `str \| None` | `None` | The explanation given during review. |
+| `staleness` | `DocumentSupportStaleness \| None` | `None` | Computed by each decision read, never stored. Set on current supports only. |
+
+#### DocumentSupportStaleness
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `status` | `SupportStaleness` | none | The staleness status. |
+| `label` | `str \| None` | `None` | A short note for the status. |
+| `old_text` | `str \| None` | `None` | The cited passage as recorded, cut to 1,200 characters. `None` for a removed source or when the passage cannot be read. |
+| `new_text` | `str \| None` | `None` | The current passage with the same heading path that best matches `old_text`, cut to 1,200 characters. `None` when no such passage exists. |
 
 #### EventSupport
 
@@ -281,6 +291,10 @@ Each value is the string that is stored and returned.
 | `DecisionState` | `superseded` | A later revision of the same choice replaced the decision. |
 | `ReviewState` | `clear` | The supports still hold. |
 | `ReviewState` | `needs_review` | A support changed or was removed, or a decision it depends on is flagged. A flag does not mean the decision is false. |
+| `SupportStaleness` | `current` | The cited version is still the stored version. |
+| `SupportStaleness` | `document_changed_passage_unchanged` | The document changed or its header values changed, and the cited passage is still in it. |
+| `SupportStaleness` | `passage_changed` | The cited passage is no longer in the document. |
+| `SupportStaleness` | `source_removed` | The document was deleted or purged. No text is returned. |
 | `ReviewState` | `unknown` | The state could not be established, for example while review is incomplete. The decision is treated as needing review. |
 | `ReviewReason` | `source_changed` | A cited document version was replaced. Set by the document update path. |
 | `ReviewReason` | `source_removed` | A cited document was deleted or purged, a cited event was redacted, or a task with cited records was deleted. |

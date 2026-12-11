@@ -23,6 +23,7 @@ Models for decision records: choices, their evidence supports and reads.
 - [**DecisionSupportInput**](DecisionSupportInput.md) – An active decision that this decision depends on.
 - [**DocumentSupport**](DocumentSupport.md) – A stored document support, with the passage it names.
 - [**DocumentSupportInput**](DocumentSupportInput.md) – A passage the caller fetched, named by its evidence id.
+- [**DocumentSupportStaleness**](DocumentSupportStaleness.md) – The staleness of one document support, computed when a decision is read.
 - [**EventSupport**](EventSupport.md) – A stored event support.
 - [**EventSupportInput**](EventSupportInput.md) – An existing event of a task in the same project.
 - [**HeaderChange**](HeaderChange.md) – One source header value before and after a metadata-only re-ingest.
@@ -34,6 +35,7 @@ Models for decision records: choices, their evidence supports and reads.
 - [**SourceHeaderChanges**](SourceHeaderChanges.md) – The header values that changed in the last metadata-only re-ingest.
 - [**SupportHistoryPage**](SupportHistoryPage.md) – A bounded page of immutable support references and review transitions.
 - [**SupportKind**](SupportKind.md) – Kind of a support that a decision cites.
+- [**SupportStaleness**](SupportStaleness.md) – Whether a document support's cited passage still reads the same.
 
 **Attributes:**
 

@@ -1,16 +1,22 @@
 """Cypher builders for the decision reads exposed by ``DecisionTraces``."""
 
+from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.decision import (
     DECISION_LABEL,
     HAS_SUPPORT,
     MADE,
     SUPPORT_LABEL,
 )
+from agrag.common.data_models.document import DOCUMENT_LABEL
+from agrag.common.data_models.structure import HAS_PART
 from agrag.common.data_models.task import (
     HISTORY_RECORD_PROPERTY,
     PROJECT_LABEL,
     TASK_LABEL,
 )
+from agrag.cypher._pending_filter import pending_filter_clause
+from agrag.cypher.entities import NODE_IDENTITY_LABEL
+from agrag.cypher.evidence import CHUNK_FIELDS
 from agrag.cypher.scope import visible_task_clause
 
 
@@ -138,4 +144,62 @@ def conflict_decisions_query() -> str:
         "WITH d, t, p, collect(s) AS supports "
         "RETURN d AS decision, supports, t.name AS task_name, "
         "coalesce(p.review_incomplete, false) AS review_incomplete"
+    )
+
+
+def document_staleness_state_query() -> str:
+    """Build the read of the stored state of cited documents.
+
+    Expects ``$document_node_ids``. A document that has been deleted or purged
+    still has its node, so the caller also needs the committed open chunk count.
+    A document that is absent or pending returns no row.
+
+    Returns:
+        One row per visible document with ``document_node_id``,
+        ``current_content_hash``, ``activation_sequence``, ``header_changed_at``
+        and ``open_chunk_count``.
+    """
+    return (
+        "UNWIND $document_node_ids AS document_node_id "
+        f"MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} {{id: document_node_id}}) "
+        f"WHERE {pending_filter_clause('d')} "
+        f"OPTIONAL MATCH (d)-[open:{HAS_PART}]->"
+        f"(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
+        f"WHERE open.invalid_at IS NULL AND {pending_filter_clause('open')} "
+        f"AND {pending_filter_clause('chunk')} "
+        "RETURN d.id AS document_node_id, "
+        "d.current_content_hash AS current_content_hash, "
+        "d.activation_sequence AS activation_sequence, "
+        "d.header_changed_at AS header_changed_at, "
+        "count(chunk) AS open_chunk_count"
+    )
+
+
+def document_staleness_chunks_query() -> str:
+    """Build the read of the chunks that a staleness check compares.
+
+    Expects ``$documents``, a list of maps with ``document_node_id`` and
+    ``content_hash_prefixes``. For each document it returns the committed chunks
+    with an open ``HAS_PART`` edge, which are the current passages, and the
+    chunks of a cited version whose content hash starts with one of the prefixes.
+
+    Returns:
+        One row per chunk with ``document_node_id``, ``chunk``, ``version_id``,
+        ``closed_at`` (null while the edge is open), ``document_key`` and
+        ``current_content_hash``.
+    """
+    return (
+        "UNWIND $documents AS document "
+        f"MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: document.document_node_id})"
+        f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
+        f"WHERE {pending_filter_clause('d')} AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('chunk')} "
+        "AND (part.invalid_at IS NULL OR any(prefix IN document.content_hash_prefixes "
+        "WHERE chunk.content_hash STARTS WITH prefix)) "
+        "RETURN d.id AS document_node_id, "
+        f"chunk {CHUNK_FIELDS} AS chunk, part.version_id AS version_id, "
+        "toString(part.invalid_at) AS closed_at, "
+        "d.document_key AS document_key, "
+        "d.current_content_hash AS current_content_hash"
     )

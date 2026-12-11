@@ -6,7 +6,7 @@ from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-from agrag.cypher.evidence import _CHUNK_FIELDS
+from agrag.cypher.evidence import CHUNK_FIELDS
 
 
 def community_count_query() -> str:
@@ -138,7 +138,7 @@ def theme_passages_query() -> str:
         "collect(DISTINCT [entity.name, entity.merge_key]) AS members "
         "ORDER BY member_count DESC, position "
         "LIMIT $support_limit "
-        f"RETURN chunk {_CHUNK_FIELDS} AS chunk, "
+        f"RETURN chunk {CHUNK_FIELDS} AS chunk, "
         "version_id, closed_at, document_key, current_content_hash, "
         "member_count, members, position "
         "} "

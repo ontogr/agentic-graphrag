@@ -46,7 +46,7 @@ from agrag.evidence._shared import (
     run_with_timeout,
     stores_ready,
 )
-from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
+from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT, SNIPPET_CHARS
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
 from agrag.evidence.run_status import run_statuses
@@ -58,7 +58,6 @@ from agrag.vectordb.base import VectorStore
 _LOGGER = logging.getLogger(__name__)
 _LEG_FAILED_MESSAGE = "search leg failed"
 _RERANK_FAILED_MESSAGE = "rerank failed"
-_SNIPPET_CHARS = 1200
 _MAX_CANDIDATES = 1000
 _FULLTEXT_TYPE = "FULLTEXT"
 _VECTOR_TYPE = "VECTOR"
@@ -754,7 +753,7 @@ def _hit(entry: _Fused) -> EvidenceSearchHit:
         content_hash=chunk.content_hash,
         location=chunk_location(chunk),
         heading_path=list(chunk.heading_path),
-        snippet=chunk.text[:_SNIPPET_CHARS],
+        snippet=chunk.text[:SNIPPET_CHARS],
         score=entry.score,
         legs=entry.legs,
     )

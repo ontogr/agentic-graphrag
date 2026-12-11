@@ -11,6 +11,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import BaseModel, Field
+from pydantic_core import to_jsonable_python
 
 from agrag.common.data_models.decision import (
     ConflictList,
@@ -944,7 +945,15 @@ async def _bounded_decision_read(
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
-            response = bounded_value(settings.max_response_chars, value)
+            try:
+                response = bounded_value(settings.max_response_chars, value)
+            except ToolError:
+                # Passage texts are the bulk of a decision read. They are dropped
+                # before the read is refused, and the statuses and labels stay.
+                response = bounded_value(
+                    settings.max_response_chars,
+                    _without_passage_texts(to_jsonable_python(value, by_alias=True)),
+                )
             if not settings.read_only:
                 await attribute_decision_read(
                     history, task_name, delivered_decision_ids(value)
@@ -952,6 +961,19 @@ async def _bounded_decision_read(
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
     return response
+
+
+def _without_passage_texts(node: Any) -> Any:
+    """Clear the old and new passage texts of every staleness in a serialized read."""
+    if isinstance(node, list):
+        return [_without_passage_texts(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    cleared = {key: _without_passage_texts(value) for key, value in node.items()}
+    staleness = cleared.get("staleness")
+    if isinstance(staleness, dict):
+        cleared["staleness"] = {**staleness, "old_text": None, "new_text": None}
+    return cleared
 
 
 async def _bounded_attributed(

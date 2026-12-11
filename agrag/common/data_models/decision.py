@@ -132,6 +132,43 @@ class DecisionSupportInput(BaseModel):
 SupportInput = DocumentSupportInput | EventSupportInput | DecisionSupportInput
 
 
+class SupportStaleness(StrEnum):
+    """Whether a document support's cited passage still reads the same.
+
+    ``current`` means the cited version is still the stored version.
+    ``document_changed_passage_unchanged`` means the document changed, or its
+    header values changed, but the cited passage is still in the document.
+    ``passage_changed`` means the cited passage is no longer in the document.
+    ``source_removed`` means the document was deleted or purged.
+    """
+
+    CURRENT = "current"
+    DOCUMENT_CHANGED_PASSAGE_UNCHANGED = "document_changed_passage_unchanged"
+    PASSAGE_CHANGED = "passage_changed"
+    SOURCE_REMOVED = "source_removed"
+
+
+class DocumentSupportStaleness(BaseModel):
+    """The staleness of one document support, computed when a decision is read.
+
+    Attributes:
+        status: The staleness status.
+        label: A short note for the status, or None when the status needs none.
+        old_text: The cited passage as recorded, cut to the snippet length, or
+            None when it is not returned. It is never returned for a removed
+            source.
+        new_text: The current passage with the same heading path that best
+            matches ``old_text``, cut to the snippet length, or None when no
+            such passage exists.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    status: SupportStaleness
+    label: str | None = None
+    old_text: str | None = None
+    new_text: str | None = None
+
+
 class DocumentSupport(BaseModel):
     """A stored document support, with the passage it names.
 
@@ -147,6 +184,9 @@ class DocumentSupport(BaseModel):
         chunk_id: The chunk id of a chunk reference, or None for a span.
         recorded_activation_sequence: The document's activation sequence number
             when the decision was recorded.
+        staleness: The staleness of the cited passage at read time. It is set
+            only on decisions returned by a read, never stored, and None for a
+            superseded support.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -165,6 +205,7 @@ class DocumentSupport(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
     review_explanation: str | None = None
+    staleness: DocumentSupportStaleness | None = None
 
 
 class EventSupport(BaseModel):
