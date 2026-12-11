@@ -452,14 +452,16 @@ class _Run:
             parts = [TextPiece(text, 0, len(text), tokens)]
         else:
             parts = self._chunker.split(text, token_budget=size)
+        # The unit's lines describe its whole text, so only an unsplit unit keeps them.
+        whole = len(parts) == 1
         return [
             _Piece(
                 text=part.text,
                 start=None if base is None else base + part.start_index,
                 end=None if base is None else base + part.end_index,
                 pages=pages or [],
-                line_start=line_start,
-                line_end=line_end,
+                line_start=line_start if whole else None,
+                line_end=line_end if whole else None,
                 section=section,
                 position=position,
                 tokens=part.token_count,
@@ -581,13 +583,14 @@ class _Run:
         texts = table_texts(unit, self._chunker.size, self._chunker.count_tokens)
         table_id = self._unit_ids[section, unit_index]
         spans = _table_page_spans(unit, len(texts))
+        whole = len(texts) == 1
         for text in texts:
             self._emit(
                 text,
                 PageProvenance(
                     page_spans=spans,
-                    line_start=unit.line_start,
-                    line_end=unit.line_end,
+                    line_start=unit.line_start if whole else None,
+                    line_end=unit.line_end if whole else None,
                 ),
                 [section],
                 position,
