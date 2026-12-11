@@ -93,21 +93,21 @@ These `agrag` names changed with no alias. The [API reference](../api/index.md) 
 
 ## Update MCP clients
 
-These changes affect code or agents that call the MCP tools.
+Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_` prefix. For example, call `agrag_search_evidence` to find passages and `agrag_guide` to open a workflow guide.
 
 ### Use the renamed tools and arguments
 
 - `allow_match` is now `agrag_lift_keep_apart`.
-- `get_candidate_patch` is now `build_candidate_patch`.
 - The `agrag_get_schema` argument `format` is now `schema_format`, and its `agrag` value is now `canonical`.
 - The `explanation` argument of the decision tools is now `reason`.
-- `list_candidates` takes `query`, `limit` and `offset`. `list_decisions_for_review` takes `offset` and returns `next_offset`.
+- `agrag_list_decisions_for_review` takes `offset` and returns `next_offset`.
+- `agrag_check_citations` takes the original `question` and the full `draft`. It returns a rendered answer with numbered sources when the citations are valid.
 
 The [tools reference](../reference/tools.mdx) lists every tool and argument.
 
 ### Expect the default schema on the first add
 
-`add_document` and `add_file` no longer refuse a graph with no stored schema. The first add publishes the `default` schema, then writes the document. The job result names the schema it used in `schema` and `version`.
+`agrag_add_document` and `agrag_add_file` no longer refuse a graph with no stored schema. The first add publishes the `default` schema, then writes the document. The job result names the schema it used in `schema` and `version`.
 
 To use another schema, call `agrag_apply_schema_additions` and run `agrag_get_job` until the job reports `done`. Then make the first add. An add that runs before the schema job publishes `default`, and a later schema call that removes or tightens default types fails. `agrag_update_document`, the destructive tools and the client work tools still refuse a graph with no schema.
 
@@ -117,7 +117,7 @@ While the owner prepares the embedding model, `agrag_apply_schema_additions`, `a
 
 ### Start 0.0.9 jobs again
 
-Jobs saved by 0.0.9 do not record their document keys. `get_job` returns an error for a job ID that 0.0.9 returned. Check the document with `list_documents`, and run the write again if it did not finish.
+Jobs saved by 0.0.9 do not record their document keys. `agrag_get_job` returns an error for a job ID that 0.0.9 returned. Check the document with `agrag_list_documents`, and run the write again if it did not finish.
 
 ### Send `wait_seconds` from 0 to 20
 
@@ -130,6 +130,6 @@ A document lease now records the process ID and host of its holder. When that pr
 ## Check the upgrade
 
 1. Start the MCP server with the store and extraction settings you chose.
-2. Add one of your documents with `add_document` or `add_file`, and run `get_job` until the job reports `done`.
+2. Add one of your documents with `agrag_add_document` or `agrag_add_file`, and run `agrag_get_job` until the job reports `done`.
 3. Call `agrag_list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
-4. Call `search_evidence` with a term from the document. The results cite passages from it.
+4. Call `agrag_search_evidence` with a term from the document. The results cite passages from it.
