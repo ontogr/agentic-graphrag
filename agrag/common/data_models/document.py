@@ -1,5 +1,6 @@
 """The Document model: one unit of source text, before chunking."""
 
+import json
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from uuid import NAMESPACE_OID, UUID, uuid5
@@ -433,6 +434,7 @@ class Document(DataPoint):
             "uri": self.uri,
             "current_content_hash": self.content_hash,
             "title": self.title,
+            "metadata": json.dumps(self.metadata),
             "updated_at": datetime.now(UTC).isoformat(),
             "published_at": (
                 self.published_at.isoformat() if self.published_at else None

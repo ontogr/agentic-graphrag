@@ -1,9 +1,11 @@
+"""Read YAML front matter from Markdown sources."""
+
 from __future__ import annotations
 
 import yaml
 
 
-def split_front_matter(raw: bytes) -> tuple[bytes, dict[str, object]]:
+def split_front_matter(raw: bytes) -> tuple[bytes, dict[object, object]]:
     """Remove a valid YAML front matter block from Markdown bytes."""
     lines = raw.splitlines(keepends=True)
     if not lines or lines[0] not in (b"---\n", b"---\r\n", b"---"):

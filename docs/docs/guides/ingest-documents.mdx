@@ -13,7 +13,7 @@ For how the pipeline works, see [Ingestion pipeline](../concepts/ingestion.mdx).
 
 This guide assumes that you finished the [Quickstart](../get-started/quickstart.mdx). The examples use Neo4j, so you also need a Neo4j database, its `NEO4J_*` variables in a `.env` file, and the `neo4j` and `extract` extras. [Set up a Neo4j graph store](./configure-storage-backends.mdx#set-up-a-neo4j-graph-store) shows how. Each example is complete. It opens its own graph and closes it at the end.
 
-Markdown, HTML, AsciiDoc, Word, PowerPoint, and Excel files need no extra. For PDF and image support, install the docling extra:
+Markdown, MDX, HTML, AsciiDoc, Word, PowerPoint, and Excel files need no extra. For PDF and image support, install the docling extra:
 
 ```bash
 uv pip install "agentic-graphrag[docling]"
@@ -399,7 +399,21 @@ Loaders are chosen by file extension. See [Loading documents](../concepts/loadin
 
 CSV, TSV, JSON Lines, and JSON record loaders accept `published_at_column` and `content_date_column` in `ReadOptions`. Set each option to the column that holds the date the source was published or the date the content describes. Values must use an ISO date such as `2024-05-01` or an ISO date-time. Blank, null, or missing values produce `None`. A malformed value raises `MalformedRecordError` with the column name and source.
 
-For other sources, set `published_at` and `content_date` to `datetime.date` values on a `Document` that you pass to `Graph.add(documents=...)`. The graph stores each date as an ISO string, such as `2024-05-01`. `Graph.update` applies date-only changes without re-extracting the document.
+For sources without a date field, set `published_at` and `content_date` to `datetime.date` values on a `Document` that you pass to `Graph.add(documents=...)`. The graph stores each date as an ISO string, such as `2024-05-01`. `Graph.update` applies date-only changes without re-extracting the document.
+
+### Markdown and MDX front matter
+
+A YAML mapping enclosed by `---` on the first line and `---` or `...` at the end becomes document metadata. The loader removes the mapping from the document body. It leaves an invalid YAML block or a block that contains a list in the body.
+
+| Front matter key | Document field |
+| --- | --- |
+| `title` | A string overrides the title inferred from the first heading. |
+| `date` | An ISO date or datetime sets `published_at` to its calendar date. An invalid date stays in metadata as text. |
+| Scalar values | The loader keeps strings, numbers, booleans and dates in `metadata` as strings. It skips lists and mappings. |
+
+Ingest the file again after editing its front matter to update the stored metadata. An edit to the header alone keeps the existing chunks and activation history.
+
+The loader reads MDX as Markdown. Outside fenced code blocks, it removes import and export lines and component tags whose names start with a capital letter. It keeps the content between paired tags and passes lowercase HTML such as `<details>` and `<summary>` to the Markdown parser.
 
 ## Next steps
 

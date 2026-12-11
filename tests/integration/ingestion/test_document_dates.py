@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import unicodedata
 from collections.abc import Iterator, Sequence
 from datetime import date
@@ -377,4 +378,85 @@ class TestDocumentDates:
                 "DETACH DELETE d, c",
                 {"key": key},
             )
+            await store.close()
+
+    async def test_markdown_front_matter_updates_without_a_new_activation(
+        self, tmp_path: Path
+    ) -> None:
+        """Store Markdown headers and keep current chunks on a header-only edit."""
+        markdown = tmp_path / "notes.md"
+        markdown.write_text(
+            "---\nstatus: draft\ndate: 2026-11-29\ntitle: Release notes\n"
+            "tags: [updates]\n---\n# Changes\n\nThe release adds a search filter.\n"
+        )
+        (tmp_path / "guide.mdx").write_text(
+            "---\ntitle: Setup guide\ndate: 2026-12-01\n...\n"
+            "import Diagram from './Diagram'\n\n# Setup\n\n"
+            '<Diagram\n  name="diagram-only-marker" />\n\n'
+            "<details><summary>Setup requirements</summary>\n\n"
+            "Keep a copy of the config.\n\n</details>\n\n"
+            "```python\nimport x\n```\n"
+        )
+        (tmp_path / "plain.md").write_text("# Plain notes\n\nOrdinary Markdown.\n")
+
+        store = build_test_store()
+        await store.connect()
+        embedder, extractor = _FixedEmbedder(), _NoopExtractor()
+        graph = await _open_graph(store, embedder, extractor)
+        query = (
+            "MATCH (d:Document)-[:HAS_PART]->(c:Chunk) "
+            "RETURN d.title AS title, d.published_at AS published_at, "
+            "d.metadata AS metadata, d.activation_sequence AS activation_sequence, "
+            "c.id AS id, c.text AS text, c.heading_path AS heading_path ORDER BY c.id"
+        )
+        try:
+            await graph.add(sources=tmp_path)
+            before = await store.execute_read(query, {})
+            assert {row["title"] for row in before} == {
+                "Release notes",
+                "Setup guide",
+                "Plain notes",
+            }
+            for row in before:
+                assert "status:" not in row["text"]
+                assert "---" not in row["text"]
+            notes = [row for row in before if row["title"] == "Release notes"]
+            assert all(row["heading_path"] == ["Changes"] for row in notes)
+            assert all(row["published_at"] == "2026-11-29" for row in notes)
+            assert all(
+                json.loads(row["metadata"])
+                == {"title": "Release notes", "date": "2026-11-29", "status": "draft"}
+                for row in notes
+            )
+            guide = [row for row in before if row["title"] == "Setup guide"]
+            assert all(row["published_at"] == "2026-12-01" for row in guide)
+            assert all(
+                json.loads(row["metadata"])
+                == {"title": "Setup guide", "date": "2026-12-01"}
+                for row in guide
+            )
+            guide_text = "\n".join(row["text"] for row in guide)
+            assert "import Diagram" not in guide_text
+            assert "diagram-only-marker" not in guide_text
+            assert "Setup requirements" in guide_text
+            assert "Keep a copy of the config." in guide_text
+            assert "import x" in guide_text
+
+            initial_calls, initial_embeds = extractor.calls, len(embedder.texts)
+            markdown.write_text(markdown.read_text().replace("draft", "published"))
+            await graph.add(sources=tmp_path)
+            after = await store.execute_read(query, {})
+            assert [row["id"] for row in after] == [row["id"] for row in before]
+            assert [row["activation_sequence"] for row in after] == [
+                row["activation_sequence"] for row in before
+            ]
+            published = [row for row in after if row["title"] == "Release notes"]
+            assert all(
+                json.loads(row["metadata"])["status"] == "published"
+                for row in published
+            )
+            assert extractor.calls == initial_calls
+            assert len(embedder.texts) == initial_embeds
+            write_artifact("markdown_front_matter", {"before": before, "after": after})
+        finally:
             await store.close()

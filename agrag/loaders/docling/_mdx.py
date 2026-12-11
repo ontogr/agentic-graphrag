@@ -1,3 +1,5 @@
+"""Preprocess MDX content for the Markdown parser."""
+
 from __future__ import annotations
 
 import re
@@ -39,7 +41,7 @@ def preprocess_mdx(raw: bytes) -> bytes:
                 else:
                     opened.append((tag, match.start(), match.end()))
 
-            for start, end in reversed(removals):
+            for start, end in sorted(removals, reverse=True):
                 preserved = "\n" * text[start:end].count("\n")
                 text = text[:start] + preserved + text[end:]
             output.append(text)

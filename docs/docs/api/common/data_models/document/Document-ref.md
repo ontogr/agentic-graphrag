@@ -27,6 +27,7 @@ system computes it, and an explicit `id` must equal that value.
   chunks come from `sections`. The loaders leave it empty when
   `store_text` is off.
 - [**title**](#agrag-common-data_models-document-Document-title) (<code>str</code>) – The document title.
+- [**metadata**](#agrag-common-data_models-document-Document-metadata) (<code>dict\[str, str\]</code>) – String metadata attached to the source document.
 - [**published_at**](#agrag-common-data_models-document-Document-published_at) (<code>date | None</code>) – The date the source says it was published, or `None`.
 - [**content_date**](#agrag-common-data_models-document-Document-content_date) (<code>date | None</code>) – The date the content describes, or `None`.
 - [**uri**](#agrag-common-data_models-document-Document-uri) (<code>str</code>) – The location of the source. It is not part of the node id, which
@@ -149,7 +150,7 @@ loader_version: str | None = None
 ## `metadata` \{#agrag-common-data_models-document-Document-metadata}
 
 ```python
-metadata: dict[str, Any] = Field(default_factory=dict)
+metadata: dict[str, str] = Field(default_factory=dict)
 ```
 
 ## `node_id_for` \{#agrag-common-data_models-document-Document-node_id_for}

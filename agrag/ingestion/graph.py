@@ -1071,8 +1071,8 @@ class Graph:
         Looks up the persisted ``Document`` node by ``document_key``. The update
         is a no-op, returning before any chunking, extraction, or writes, only
         when the document has an open chunk and the content hash, the chunker
-        fingerprint, the schema fingerprint, the extraction fingerprint and dates
-        all equal the stored ones, and ``force`` is false.
+        fingerprint, the schema fingerprint, the extraction fingerprint, the title,
+        the metadata and the dates all equal the stored ones, and ``force`` is false.
         If only the extraction fingerprint differs (a
         description, a threshold, or the model name), the document is extracted
         again in place. Its chunks stay and are not embedded again. The old
@@ -1086,8 +1086,8 @@ class Graph:
         before the fingerprints were recorded are extracted in place when their
         content, chunker, and schema match. A document closed by
         ``delete_document`` has no open chunk, so the same text is added again.
-        If only ``published_at`` or ``content_date`` differs, the two dates are
-        written and nothing is extracted.
+        Title, date and metadata changes alone update the existing document.
+        They keep its chunks and activation history.
 
         The new version ingests under a Cutover Job holding this document's
         lease. The commit flips the job, closes the document's open

@@ -38,8 +38,8 @@ def find_document_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$document_key``. Returns the node's
-        ``id``, ``current_content_hash``, ``metadata``, ``published_at`` and
-        ``content_date``.
+        ``id``, ``current_content_hash``, ``title``, ``metadata``,
+        ``published_at`` and ``content_date``.
         Skips a node an in-flight job
         wrote, so an uncommitted hash never counts as the current one.
     """
@@ -47,7 +47,7 @@ def find_document_query() -> str:
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{document_key: $document_key}}) "
         f"WHERE {pending_filter_clause('n')} "
         "RETURN n.id AS id, n.current_content_hash AS current_content_hash, "
-        "n.metadata AS metadata, n.published_at AS published_at, "
+        "n.title AS title, n.metadata AS metadata, n.published_at AS published_at, "
         "n.content_date AS content_date"
     )
 
@@ -63,11 +63,11 @@ def lock_current_document_query() -> str:
     )
 
 
-def update_document_dates_query() -> str:
-    """Build Cypher to replace only the two stored document date properties."""
+def update_document_metadata_query() -> str:
+    """Build Cypher to replace the stored title, metadata and dates."""
     return (
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{id: $document_node_id}}) "
-        "SET n.metadata = $metadata, n.published_at = $published_at, "
+        "SET n.title = $title, n.metadata = $metadata, n.published_at = $published_at, "
         "n.content_date = $content_date "
         "RETURN n.id AS id"
     )

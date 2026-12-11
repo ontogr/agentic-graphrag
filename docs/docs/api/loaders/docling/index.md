@@ -16,5 +16,5 @@ record formats.
 
 **Classes:**
 
-- [**DoclingLoader**](loader/DoclingLoader.md) – Reads Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
+- [**DoclingLoader**](loader/DoclingLoader.md) – Reads Markdown, MDX, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
 - [**DoclingPdfLoader**](loader/DoclingPdfLoader.md) – Reads PDF and image files with docling.
