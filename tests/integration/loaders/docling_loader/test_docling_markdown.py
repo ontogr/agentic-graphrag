@@ -74,3 +74,23 @@ def test_mdx_lines_point_at_the_original_file_past_front_matter_and_imports() ->
     second = units["Read the second paragraph."]
     assert (first.line_start, first.line_end) == (8, 8)
     assert (second.line_start, second.line_end) == (11, 11)
+
+
+def test_unit_lines_keep_a_linked_sentence_apart_from_a_later_plain_copy() -> None:
+    """Match a sentence with a link to its own line, not to a later plain copy."""
+    document = _load(
+        "release.html",
+        ".html",
+        b"<html><body>\n"
+        b'<p>See the <span class="note">release guide</span> before shipping.</p>\n'
+        b"<p>Filler text sits here.</p>\n"
+        b"<p>See the release guide before shipping.</p>\n"
+        b"</body></html>\n",
+    )
+
+    lines = [
+        (unit.text, unit.line_start, unit.line_end)
+        for section in document.sections
+        for unit in section.units
+    ]
+    assert [(start, end) for _, start, end in lines] == [(2, 2), (3, 3), (4, 4)], lines

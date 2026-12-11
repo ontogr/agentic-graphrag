@@ -55,6 +55,10 @@ def _match_span(
     starts = positions_by_token.get(unit_tokens[0], [])
     best: tuple[int, int] | None = None
     for start in starts[bisect_left(starts, cursor) :]:
+        # Only a start inside the first match can be a tighter reading of it. A
+        # later one is another copy of the same words.
+        if best is not None and start > best[1]:
+            break
         end = _chain_end(unit_tokens, positions_by_token, start)
         if end is None:
             continue
