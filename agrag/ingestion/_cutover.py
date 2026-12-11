@@ -75,7 +75,10 @@ from agrag.graphdb.errors import (
 )
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import replay_deferred
-from agrag.ingestion._derived_facts import recompute_derived_facts
+from agrag.ingestion._derived_facts import (
+    recompute_derived_facts,
+    validate_derived_facts_settings,
+)
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
     close_open_has_part_edges,
@@ -1136,6 +1139,7 @@ async def run_cutover_job(
         StaleSchemaError: The stored schema changed before the job committed.
     """
     resolved_tracer = get_tracer(tracer)
+    await validate_derived_facts_settings(graph_store, settings.derived_facts)
     with resolved_tracer.start_as_current_span(
         "agrag.ingestion.cutover_job",
         attributes={"agrag.verb": verb, "agrag.document_key": document_key},
@@ -1209,7 +1213,7 @@ async def run_cutover_job(
             await asyncio.gather(leased, renewal, return_exceptions=True)
 
 
-async def _run_leased(
+async def _run_leased(  # noqa: PLR0915
     *,
     job_id: UUID,
     token: UUID,
@@ -1294,12 +1298,6 @@ async def _run_leased(
         if applied is None:
             raise
         parts_closed = applied
-    if change is not None or in_place is not None:
-        await recompute_derived_facts(
-            graph_store,
-            derived_facts,
-            activation_id=activation_id_for_job(job_id) if change is not None else None,
-        )
     if isinstance(pending_result, AddResult):
         row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
         pending_result.refused_matches += int(row.get("refused_matches") or 0)
@@ -1322,6 +1320,25 @@ async def _run_leased(
         stop_renewal.set()
         await renewal_stopped.wait()
         return pending_result, cleanup_result, parts_closed
+    if change is not None or in_place is not None:
+        try:
+            await recompute_derived_facts(
+                graph_store,
+                derived_facts,
+                activation_id=(
+                    activation_id_for_job(job_id) if change is not None else None
+                ),
+            )
+        except Exception:
+            stop_renewal.set()
+            await renewal_stopped.wait()
+            _ABANDONED_LEASE_TOKENS.setdefault(graph_store, set()).add(str(token))
+            logger.exception(
+                "Derived facts rebuild failed after Cutover Job %s committed; "
+                "the ingestion succeeded and recovery will retry the rebuild.",
+                job_id,
+            )
+            return pending_result, cleanup_result, parts_closed
     stop_renewal.set()
     await renewal_stopped.wait()
     finished = await graph_store.execute_write(

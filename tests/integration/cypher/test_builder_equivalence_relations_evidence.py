@@ -537,6 +537,9 @@ class TestRelationsEvidenceEquivalence:
             "all_documents": False,
             "support_limit": 5,
             "row_limit": 100,
+            "total_limit": 100,
+            "include_derived": False,
+            "derived_only": False,
         }
         old_rows = await self.store.execute_read(_OLD_EXPLORE_EDGES_QUERY, params)
         new_rows = await self.store.execute_read(
@@ -547,13 +550,24 @@ class TestRelationsEvidenceEquivalence:
         for row in new_rows:
             assert row["source_merge_key"] == row["source_id"]
             assert row["target_merge_key"] == row["target_id"]
+            assert row["derived"] is False
+            assert row["rule_id"] is None
+            assert row["premises"] == []
             assert row["entity"] == {
                 "id": row["entity_id"],
                 "name": row["name"],
                 "merge_key": row["entity_id"],
                 "embedding": None,
             }
-        added_columns = {"source_merge_key", "target_merge_key", "entity"}
+        added_columns = {
+            "source_merge_key",
+            "target_merge_key",
+            "entity",
+            "origin_id",
+            "derived",
+            "rule_id",
+            "premises",
+        }
         assert _rows_key(
             [
                 {key: value for key, value in row.items() if key not in added_columns}

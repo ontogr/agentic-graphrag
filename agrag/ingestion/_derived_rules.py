@@ -149,7 +149,7 @@ def _derive_supersession(
     return added, cycles
 
 
-def _cycle_members(edges: list[RelationPremise]) -> set[str]:
+def _cycle_members(edges: list[RelationPremise]) -> set[str]:  # noqa: PLR0912, PLR0915
     """Return entities that belong to a directed cycle."""
     adjacency: dict[str, list[str]] = defaultdict(list)
     for edge in edges:
@@ -160,42 +160,56 @@ def _cycle_members(edges: list[RelationPremise]) -> set[str]:
     index = 0
     indices: dict[str, int] = {}
     lowlinks: dict[str, int] = {}
-    stack: list[str] = []
+    component_stack: list[str] = []
     on_stack: set[str] = set()
     cycles: set[str] = set()
 
-    def visit(entity: str) -> None:
-        nonlocal index
-        indices[entity] = index
-        lowlinks[entity] = index
-        index += 1
-        stack.append(entity)
-        on_stack.add(entity)
-
-        for target in adjacency.get(entity, []):
-            if target not in indices:
-                visit(target)
-                lowlinks[entity] = min(lowlinks[entity], lowlinks[target])
-            elif target in on_stack:
-                lowlinks[entity] = min(lowlinks[entity], indices[target])
-
-        if lowlinks[entity] != indices[entity]:
-            return
-        component: list[str] = []
-        while True:
-            member = stack.pop()
-            on_stack.remove(member)
-            component.append(member)
-            if member == entity:
-                break
-        if len(component) > 1 or entity in adjacency.get(entity, []):
-            cycles.update(component)
-
     entities = set(adjacency)
     entities.update(target for targets in adjacency.values() for target in targets)
-    for entity in sorted(entities):
-        if entity not in indices:
-            visit(entity)
+    for root in sorted(entities):
+        if root in indices:
+            continue
+
+        indices[root] = index
+        lowlinks[root] = index
+        index += 1
+        component_stack.append(root)
+        on_stack.add(root)
+        traversal_stack = [(root, 0)]
+
+        while traversal_stack:
+            entity, next_target_index = traversal_stack[-1]
+            targets = adjacency.get(entity, [])
+            if next_target_index < len(targets):
+                target = targets[next_target_index]
+                traversal_stack[-1] = (entity, next_target_index + 1)
+                if target not in indices:
+                    indices[target] = index
+                    lowlinks[target] = index
+                    index += 1
+                    component_stack.append(target)
+                    on_stack.add(target)
+                    traversal_stack.append((target, 0))
+                elif target in on_stack:
+                    lowlinks[entity] = min(lowlinks[entity], indices[target])
+                continue
+
+            traversal_stack.pop()
+            if traversal_stack:
+                parent = traversal_stack[-1][0]
+                lowlinks[parent] = min(lowlinks[parent], lowlinks[entity])
+
+            if lowlinks[entity] != indices[entity]:
+                continue
+            component: list[str] = []
+            while True:
+                member = component_stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == entity:
+                    break
+            if len(component) > 1 or entity in adjacency.get(entity, []):
+                cycles.update(component)
     return cycles
 
 

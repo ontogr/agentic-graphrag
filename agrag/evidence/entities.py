@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.derived_facts import RelationPremise
 from agrag.common.data_models.entity import leaf_label_of_merge_key
@@ -102,8 +104,10 @@ _INTERNAL_PROPERTIES = frozenset(
         "embedding",
     }
 )
-_EDGE_SUPPORT_LIMIT = 3
 _EXPLORE_ROW_LIMIT = 1000
+_DERIVED_EDGE_LIMIT = 20
+_EDGE_SUPPORT_LIMIT = 3
+_PREMISES = TypeAdapter(list[RelationPremise])
 
 
 @dataclass(frozen=True)
@@ -166,16 +170,12 @@ def _search_labels(schema: GraphSchema, labels: Sequence[str] | None) -> list[st
     return sorted(set(labels))
 
 
-def _relation_types(
-    schema: GraphSchema,
-    relation_types: Sequence[str] | None,
-) -> list[str]:
+def _relation_types(schema: GraphSchema, requested: Sequence[str] | None) -> list[str]:
     """Return the declared relation types to follow, or raise for an unknown one.
 
     Args:
         schema: The schema stored in the graph.
-        relation_types: Caller-supplied types, or None or empty for every
-            declared type.
+        requested: Caller-supplied types, or None or empty for every declared type.
 
     Returns:
         The types in sorted order, without repeats.
@@ -186,12 +186,12 @@ def _relation_types(
     valid = [relation.label for relation in schema.relations]
     if "SUPERSEDED_BY" not in valid:
         valid.append("SUPERSEDED_BY")
-    if not relation_types:
+    if not requested:
         return sorted(valid)
-    for relation_type in relation_types:
+    for relation_type in requested:
         if relation_type not in valid:
             raise UnknownSchemaNameError("relation type", relation_type, valid)
-    return sorted(set(relation_types))
+    return sorted(set(requested))
 
 
 async def entity_search(  # noqa: PLR0911, PLR0912
@@ -340,10 +340,15 @@ async def entity_search(  # noqa: PLR0911, PLR0912
         rrf_k=retrieval.rrf_k,
     )
     truncated = any(ranked.hit_search_limit for ranked in outcome.rankings.values())
+    derived_truncated = False
     derived_by_entity: dict[str, list[ExplorationEdge]] = {}
+    derived_relationships_failed = False
     if include_derived and hits:
         try:
-            derived_by_entity = await _load_derived_relationships(
+            (
+                derived_by_entity,
+                was_derived_truncated,
+            ) = await _load_derived_relationships(
                 store,
                 hits,
                 schema=schema,
@@ -352,8 +357,10 @@ async def entity_search(  # noqa: PLR0911, PLR0912
                 support_limit=support_limit,
                 timeout=timeout,
             )
+            derived_truncated = was_derived_truncated
         except Exception:
             _LOGGER.exception("Derived entity relations read failed")
+            derived_relationships_failed = True
         hits = [
             hit.model_copy(
                 update={
@@ -362,15 +369,17 @@ async def entity_search(  # noqa: PLR0911, PLR0912
             )
             for hit in hits
         ]
+    status = _result_status(outcome.leg_failures, len(legs), guard_failure, bool(hits))
+    if derived_relationships_failed and status is EvidenceSearchStatus.OK:
+        status = EvidenceSearchStatus.PARTIAL
     return EntityResult(
-        status=_result_status(
-            outcome.leg_failures, len(legs), guard_failure, bool(hits)
-        ),
+        status=status,
         hits=hits,
-        truncated=truncated and len(hits) < limit,
+        truncated=(truncated and len(hits) < limit) or derived_truncated,
         index_state=index_state,
         failures=([guard_failure] if guard_failure else []) + outcome.leg_failures,
         unmatched_scope=unmatched,
+        derived_relationships_failed=derived_relationships_failed,
     )
 
 
@@ -1015,34 +1024,43 @@ async def _load_derived_relationships(
     relation_types: Sequence[str],
     support_limit: int,
     timeout: float | None,
-) -> dict[str, list[ExplorationEdge]]:
-    """Read bounded derived relations adjacent to a batch of entity hits."""
+) -> tuple[dict[str, list[ExplorationEdge]], bool]:
+    """Read bounded derived relations adjacent to entity hits."""
+    if not hits:
+        return {}, False
+    scope_ids = sorted(resolved.node_ids)
     node_ids = [hit.entity_id for hit in hits]
-    if not node_ids:
-        return {}
+    per_origin_limit = max(1, _EXPLORE_ROW_LIMIT // len(node_ids))
+    row_limit = per_origin_limit + 1
     rows = await store.execute_read(
         explore_edges_query(),
         {
             "node_ids": node_ids,
             "relation_types": list(relation_types),
-            "scope_ids": sorted(resolved.node_ids),
+            "scope_ids": scope_ids,
             "all_documents": resolved.all_documents,
-            "support_limit": _EDGE_SUPPORT_LIMIT,
-            "row_limit": min(_EXPLORE_ROW_LIMIT + 1, len(node_ids) * support_limit + 1),
+            "support_limit": support_limit,
+            "row_limit": row_limit,
+            "total_limit": len(node_ids) * row_limit,
             "include_derived": True,
             "derived_only": True,
         },
         timeout=timeout,
     )
+    candidate_counts: dict[str, int] = defaultdict(int)
+    for row in rows:
+        candidate_counts[str(row["origin_id"])] += 1
+    truncated = any(count > per_origin_limit for count in candidate_counts.values())
+    rows = await _derived_evidence(
+        store,
+        rows,
+        scope_ids=scope_ids,
+        all_documents=resolved.all_documents,
+        support_limit=support_limit,
+        timeout=timeout,
+    )
     grouped: dict[str, list[ExplorationEdge]] = defaultdict(list)
-    for raw_row in rows:
-        row = await _derived_evidence(
-            store,
-            raw_row,
-            scope_ids=sorted(resolved.node_ids),
-            all_documents=resolved.all_documents,
-            timeout=timeout,
-        )
+    for row in rows:
         kind = _edge_kind(row)
         source_type = schema.visible_type(
             leaf_label_of_merge_key(str(row["source_merge_key"]))
@@ -1053,9 +1071,11 @@ async def _load_derived_relationships(
         if kind is None or source_type is None or target_type is None:
             continue
         origin_id = str(row["origin_id"])
-        if len(grouped[origin_id]) < support_limit:
+        if len(grouped[origin_id]) < _DERIVED_EDGE_LIMIT:
             grouped[origin_id].append(_edge(row, kind))
-    return dict(grouped)
+        else:
+            truncated = True
+    return dict(grouped), truncated
 
 
 def _combine(
@@ -1137,6 +1157,8 @@ async def _walk(
     edges: list[ExplorationEdge] = []
     bounds: set[ExplorationBound] = set()
     for level in range(1, depth + 2):
+        per_origin_limit = max(1, _EXPLORE_ROW_LIMIT // len(frontier))
+        row_limit = per_origin_limit + 1
         rows = await store.execute_read(
             explore_edges_query(),
             {
@@ -1145,24 +1167,28 @@ async def _walk(
                 "scope_ids": scope_ids,
                 "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
-                "row_limit": _EXPLORE_ROW_LIMIT + 1,
+                "row_limit": row_limit,
+                "total_limit": len(frontier) * row_limit,
                 "include_derived": include_derived,
                 "derived_only": False,
             },
             timeout=timeout,
         )
-        if len(rows) > _EXPLORE_ROW_LIMIT:
+        candidate_counts: dict[str, int] = defaultdict(int)
+        for row in rows:
+            candidate_counts[str(row["origin_id"])] += 1
+        if any(count > per_origin_limit for count in candidate_counts.values()):
             bounds.add(ExplorationBound.CANDIDATES)
-            rows = rows[:_EXPLORE_ROW_LIMIT]
         next_frontier: list[str] = []
-        for raw_row in rows:
-            row = await _derived_evidence(
-                store,
-                raw_row,
-                scope_ids=scope_ids,
-                all_documents=all_documents,
-                timeout=timeout,
-            )
+        rows = await _derived_evidence(
+            store,
+            rows,
+            scope_ids=scope_ids,
+            all_documents=all_documents,
+            support_limit=_EDGE_SUPPORT_LIMIT,
+            timeout=timeout,
+        )
+        for row in rows:
             relation_id = str(row["relation_id"])
             kind = _edge_kind(row)
             if relation_id in seen_relations or kind is None:
@@ -1219,52 +1245,77 @@ async def _walk(
 
 async def _derived_evidence(
     store: GraphStore,
-    raw_row: Mapping[str, Any],
+    raw_rows: Sequence[Mapping[str, Any]],
     *,
     scope_ids: Sequence[str],
     all_documents: bool,
+    support_limit: int,
     timeout: float | None,
-) -> dict[str, Any]:
-    """Load scoped source evidence for a derived relation row."""
-    row = dict(raw_row)
-    if not row.get("derived"):
-        return row
-    premises = row.get("premises", "[]")
-    row["premises"] = json.loads(premises) if isinstance(premises, str) else premises
-    row["source_count"] = len(row["premises"])
+) -> list[dict[str, Any]]:
+    """Load scoped source evidence for a page of derived relation rows."""
+    rows = [dict(raw_row) for raw_row in raw_rows]
+    premise_by_key: dict[tuple[str, str, str], RelationPremise] = {}
+    for row in rows:
+        if not row.get("derived"):
+            continue
+        raw_premises = row.get("premises", [])
+        if isinstance(raw_premises, str):
+            raw_premises = json.loads(raw_premises)
+        premises = _PREMISES.validate_python(raw_premises)
+        row["premises"] = premises
+        row["source_count"] = len(premises)
+        for premise in premises:
+            key = (premise.source_id, premise.relation_type, premise.target_id)
+            premise_by_key.setdefault(key, premise)
+    if not premise_by_key:
+        return rows
+
     evidence_rows = await store.execute_read(
         derived_premise_evidence_query(),
         {
-            "premises": row["premises"],
+            "premises": [premise.model_dump() for premise in premise_by_key.values()],
             "scope_ids": list(scope_ids),
             "all_documents": all_documents,
-            "support_limit": _EDGE_SUPPORT_LIMIT,
+            "support_limit": max(1, support_limit),
         },
         timeout=timeout,
     )
-    proof = evidence_rows[0]["proof"] if evidence_rows else []
-    if len(proof) != len(row["premises"]) or any(
-        not premise_proof["supports"] for premise_proof in proof
-    ):
-        row["source_count"] = 0
-        row["supports"] = []
-    else:
-        row["supports"] = [premise_proof["supports"][0] for premise_proof in proof][
-            :_EDGE_SUPPORT_LIMIT
+    supports_by_premise = {
+        (
+            str(result["premise"]["source_id"]),
+            str(result["premise"]["relation_type"]),
+            str(result["premise"]["target_id"]),
+        ): [support for support in result["supports"] if support is not None]
+        for result in evidence_rows
+    }
+    for row in rows:
+        if not row.get("derived"):
+            continue
+        premises = row["premises"]
+        proof = [
+            supports_by_premise.get(
+                (premise.source_id, premise.relation_type, premise.target_id), []
+            )
+            for premise in premises
         ]
-        support_index = 1
-        while len(row["supports"]) < _EDGE_SUPPORT_LIMIT:
-            additional = [
-                premise_proof["supports"][support_index]
-                for premise_proof in proof
-                if len(premise_proof["supports"]) > support_index
+        if any(not premise_supports for premise_supports in proof):
+            row["source_count"] = 0
+            row["supports"] = []
+            continue
+        row["supports"] = [premise_supports[0] for premise_supports in proof]
+        extra_count = 0
+        for support_index in range(1, max(1, support_limit)):
+            extra = [
+                premise_supports[support_index]
+                for premise_supports in proof
+                if len(premise_supports) > support_index
             ]
-            if not additional:
+            extra = extra[: max(0, support_limit - extra_count)]
+            row["supports"].extend(extra)
+            extra_count += len(extra)
+            if extra_count >= support_limit:
                 break
-            remaining = _EDGE_SUPPORT_LIMIT - len(row["supports"])
-            row["supports"].extend(additional[:remaining])
-            support_index += 1
-    return row
+    return rows
 
 
 def _ordered(bounds: set[ExplorationBound]) -> list[ExplorationBound]:
@@ -1302,8 +1353,5 @@ def _edge(row: Mapping[str, Any], kind: EdgeKind) -> ExplorationEdge:
         evidence=evidence if kind is EdgeKind.ASSERTION else [],
         derived=bool(row.get("derived", False)),
         rule_id=str(row["rule_id"]) if row.get("rule_id") is not None else None,
-        premises=[
-            RelationPremise.model_validate(premise)
-            for premise in row.get("premises", [])
-        ],
+        premises=list(row.get("premises", [])),
     )

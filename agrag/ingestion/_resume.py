@@ -58,6 +58,7 @@ async def resume_incomplete_jobs(
     lease_ttl_seconds: int | None = None,
     tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
+    after_cleanup: Callable[[str], Awaitable[None]] | None = None,
 ) -> list[str]:
     """Recover every incomplete Cutover Job found in the graph.
 
@@ -73,6 +74,8 @@ async def resume_incomplete_jobs(
             ``CutoverJobSettings`` when the function runs.
         tracer: Opens this pass's span.
         vector_sync: Removes rolled-back vectors and retries committed work.
+        after_cleanup: Completes graph-level work before a recovered job is
+            marked done. A failure leaves the job in cleaning for a later open.
 
     Returns:
         The recovered job ids, in the order handled. Each was either
@@ -118,6 +121,7 @@ async def resume_incomplete_jobs(
                     roll_forward=roll_forward,
                     lease_ttl_seconds=lease_ttl_seconds,
                     vector_sync=vector_sync,
+                    after_cleanup=after_cleanup,
                 ):
                     handled.append(job_id)
                 continue
@@ -135,6 +139,7 @@ async def resume_incomplete_jobs(
                 roll_forward=roll_forward,
                 lease_token=str(row["lease_token"]),
                 lease_ttl_seconds=lease_ttl_seconds,
+                after_cleanup=after_cleanup,
             ):
                 handled.append(job_id)
         span.set_attribute("agrag.jobs_handled", len(handled))
@@ -151,6 +156,7 @@ async def _recover_unfinished(
     | None,
     lease_ttl_seconds: int,
     vector_sync: VectorSync | None,
+    after_cleanup: Callable[[str], Awaitable[None]] | None,
 ) -> bool:
     """Recover one pending or rolling-back job: roll it back, or finish its commit.
 
@@ -176,6 +182,7 @@ async def _recover_unfinished(
             commit_plan=row.get("commit_plan"),
             docs_applied=bool(row.get("commit_docs_applied")),
             replayed=int(row.get("commit_replayed") or 0),
+            after_cleanup=after_cleanup,
         )
     return await _roll_back(
         graph_store,
@@ -288,6 +295,7 @@ async def _finish_commit(
     commit_plan: str | None,
     docs_applied: bool,
     replayed: int,
+    after_cleanup: Callable[[str], Awaitable[None]] | None,
 ) -> bool:
     """Finish the commit of a job whose worker died part way through it.
 
@@ -373,6 +381,7 @@ async def _finish_commit(
         created_entity_ids=created_entity_ids,
         vector_work=vector_work,
         roll_forward=roll_forward,
+        after_cleanup=after_cleanup,
         token=token,
         lease_ttl_seconds=lease_ttl_seconds,
     )
@@ -392,6 +401,7 @@ async def _roll_forward(
     | None,
     lease_token: str,
     lease_ttl_seconds: int,
+    after_cleanup: Callable[[str], Awaitable[None]] | None,
 ) -> bool:
     """Finish one committed-or-cleaning job's remaining cleanup work.
 
@@ -434,6 +444,7 @@ async def _roll_forward(
         created_entity_ids=created_entity_ids,
         vector_work=vector_work,
         roll_forward=roll_forward,
+        after_cleanup=after_cleanup,
         token=token,
         lease_ttl_seconds=lease_ttl_seconds,
     )
@@ -453,6 +464,7 @@ async def _cleanup_with_renewal(
     | None,
     token: str,
     lease_ttl_seconds: int,
+    after_cleanup: Callable[[str], Awaitable[None]] | None,
 ) -> bool:
     """Run a claimed job's cleanup while a task keeps its lease renewed.
 
@@ -487,6 +499,7 @@ async def _cleanup_with_renewal(
             lease_token=token,
             stop_renewal=stop_renewal,
             renewal_stopped=renewal_stopped,
+            after_cleanup=after_cleanup,
         )
     )
     try:
@@ -523,6 +536,7 @@ async def _finish_roll_forward(
     lease_token: str,
     stop_renewal: asyncio.Event,
     renewal_stopped: asyncio.Event,
+    after_cleanup: Callable[[str], Awaitable[None]] | None,
 ) -> bool:
     """Complete cleanup and mark one recovery claim done."""
     has_work = bool(
@@ -547,6 +561,12 @@ async def _finish_roll_forward(
             return False
         # A recorded failure keeps the job in cleaning so a later open retries it.
         if failures:
+            return False
+    if after_cleanup is not None:
+        try:
+            await after_cleanup(job_id)
+        except Exception as exc:  # noqa: BLE001
+            record_swallowed_exception(exc)
             return False
     stop_renewal.set()
     await renewal_stopped.wait()

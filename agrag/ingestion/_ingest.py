@@ -62,6 +62,7 @@ from agrag.ingestion._cutover import (
     InPlaceRefresh,
     run_cutover_job,
 )
+from agrag.ingestion._derived_facts import validate_derived_facts_settings
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
     find_document,
@@ -1374,6 +1375,10 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     partials.append(updated.add_result)
                     routed_chunking.append(updated.add_result.chunking)
                     escalation_reports.append(updated.add_result.escalation)
+            if new_documents:
+                await validate_derived_facts_settings(
+                    graph_store, cutover_settings.derived_facts
+                )
             # Stamp before chunking: the schema fingerprint is part of the version id.
             stamped_documents = [run.stamp(document) for document in new_documents]
             chunk_batch = await asyncio.to_thread(
@@ -1635,6 +1640,9 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 new_content_hash=document.content_hash,
                 decision=decision,
             )
+        await validate_derived_facts_settings(
+            graph_store, cutover_settings.derived_facts
+        )
         in_place = decision is UpdateDecision.IN_PLACE
 
         candidates: list[UUID] = []

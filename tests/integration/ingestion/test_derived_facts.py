@@ -5,12 +5,19 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
+from agrag.common.data_models.update_decision import UpdateDecision
+from agrag.cypher.derived_facts import (
+    derived_facts_activation_query,
+    replace_derived_facts_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, explore_relationships
 from agrag.ingestion.extract import Extractor
@@ -81,7 +88,7 @@ class TestDerivedFacts:
                 RelationType(
                     label="PART_OF",
                     description="Part of another entity",
-                    patterns=[(a_label, label), (label, c_label)],
+                    patterns=[(a_label, label), (label, c_label), (c_label, label)],
                 ),
                 RelationType(
                     label="SUPERSEDES",
@@ -105,7 +112,7 @@ class TestDerivedFacts:
         graph: Graph | None = None
         keys = [
             f"derived://{uuid4().hex}/{name}"
-            for name in ("ab", "bc", "xy", "yz", "mn", "nm")
+            for name in ("ab", "bc", "xy", "yz", "mn", "nm", "cd", "de")
         ]
         source_rows = [
             (
@@ -144,6 +151,18 @@ class TestDerivedFacts:
                 "SUPERSEDES",
                 "M",
             ),
+            (
+                "C PART_OF D was recorded in this test source document.",
+                "C",
+                "PART_OF",
+                "D",
+            ),
+            (
+                "D PART_OF E was recorded in this test source document.",
+                "D",
+                "PART_OF",
+                "E",
+            ),
         ]
         try:
             graph = await Graph.open(
@@ -170,8 +189,12 @@ class TestDerivedFacts:
             for _key, (text, source, relation, target) in zip(
                 keys, source_rows, strict=True
             ):
-                source_label = {"A": a_label, "C": c_label}.get(source, label)
-                target_label = {"A": a_label, "C": c_label}.get(target, label)
+                source_label = {"A": a_label, "C": c_label, "E": c_label}.get(
+                    source, label
+                )
+                target_label = {"A": a_label, "C": c_label, "E": c_label}.get(
+                    target, label
+                )
                 item = next(
                     item for item in pending.items if text in str(item.input["text"])
                 )
@@ -197,7 +220,7 @@ class TestDerivedFacts:
             outcome = await graph.submit_work_results(
                 PendingWorkKind.EXTRACTION, results
             )
-            assert outcome.accepted == 6
+            assert outcome.accepted == len(source_rows)
 
             entities = await store.execute_read(
                 "MATCH (entity) WHERE entity.name IN $names "
@@ -205,7 +228,7 @@ class TestDerivedFacts:
                 "WHERE entity_label IN $entity_labels) "
                 "RETURN entity.name AS name, entity.id AS id",
                 {
-                    "names": ["A", "B", "C", "X", "Y", "Z", "M", "N"],
+                    "names": ["A", "B", "C", "D", "E", "X", "Y", "Z", "M", "N"],
                     "entity_labels": [label, a_label, c_label],
                 },
             )
@@ -237,6 +260,20 @@ class TestDerivedFacts:
             assert {passage.document_key for passage in derived.evidence} == {
                 keys[0],
                 keys[1],
+            }
+
+            long_proof = next(
+                edge
+                for edge in exploration.edges
+                if edge.source_id == entity_ids["A"]
+                and edge.target_id == entity_ids["E"]
+            )
+            assert len(long_proof.premises) == 4
+            assert {passage.document_key for passage in long_proof.evidence} == {
+                keys[0],
+                keys[1],
+                keys[6],
+                keys[7],
             }
 
             supersession = await explore_relationships(
@@ -320,42 +357,84 @@ class TestDerivedFacts:
             )
             assert supersession_count.cycles_skipped == 2
 
-            cycle_edges = await store.execute_read(
-                "MATCH (source)-[relation:SUPERSEDED_BY {derived: true}]->(target) "
-                "WHERE source.name IN $names OR target.name IN $names "
-                "RETURN count(relation) AS count",
-                {"names": ["M", "N"]},
-            )
-            assert cycle_edges[0]["count"] == 0
+            for name in ("M", "N"):
+                cycle = await explore_relationships(
+                    store,
+                    entity_ids[name],
+                    scope=scope,
+                    relation_types=["SUPERSEDED_BY"],
+                )
+                assert cycle.edges == []
 
-            first_edge_count = await store.execute_read(
-                "MATCH ()-[relation {derived: true}]->() "
-                "RETURN count(relation) AS count"
-            )
             repeated_counts = await graph.recompute_derived_facts()
-            repeated_edge_count = await store.execute_read(
-                "MATCH ()-[relation {derived: true}]->() "
-                "RETURN count(relation) AS count"
+            repeated_exploration = await explore_relationships(
+                store,
+                entity_ids["X"],
+                scope=scope,
+                relation_types=["SUPERSEDED_BY"],
+                depth=2,
             )
             assert repeated_counts == rule_counts
-            assert repeated_edge_count == first_edge_count
+            assert repeated_exploration.edges == supersession.edges
+
+            activation = await store.execute_read(
+                derived_facts_activation_query(), {"activation_id": None}
+            )
+            rejected_rebuild = await store.execute_write(
+                replace_derived_facts_query([]),
+                {
+                    "premise_relation_types": ["PART_OF"],
+                    "expected_premises": [],
+                    "activation_id": activation[0]["id"],
+                    "counts": "[]",
+                },
+            )
+            assert rejected_rebuild == []
+            after_stale_rebuild = await explore_relationships(
+                store, entity_ids["X"], scope=scope, relation_types=["SUPERSEDED_BY"]
+            )
+            assert after_stale_rebuild.edges == supersession.edges
+
+            valid_rules = rules_path.read_text(encoding="utf-8")
+            rules_path.write_text(
+                valid_rules.replace("relation: SUPERSEDES", "relation: TYPO"),
+                encoding="utf-8",
+            )
+            with pytest.raises(ValueError, match="TYPO"):
+                await graph.recompute_derived_facts()
+            with pytest.raises(ValueError, match="TYPO"):
+                await graph.update(keys[3], text="Y SUPERSEDES Z removed")
+            header_edit = _document(keys[0], source_rows[0][0]).model_copy(
+                update={"metadata": {"status": "published"}}
+            )
+            header_update = await graph.update(keys[0], document=header_edit)
+            assert header_update.decision is UpdateDecision.METADATA_ONLY
+            after_invalid_edit = await explore_relationships(
+                store, entity_ids["X"], scope=scope, relation_types=["SUPERSEDED_BY"]
+            )
+            assert after_invalid_edit.edges == supersession.edges
+            rules_path.write_text(valid_rules, encoding="utf-8")
 
             await graph.update(keys[3], text="Y SUPERSEDES Z removed")
-            # The changed source no longer yields a Y -> Z relation.
-            rows = await store.execute_read(
-                "MATCH (y)-[r:SUPERSEDED_BY {derived: true}]->(z) "
-                "WHERE y.name = 'Z' AND z.name = 'X' RETURN count(r) AS count"
+            remaining = await explore_relationships(
+                store,
+                entity_ids["X"],
+                scope=scope,
+                relation_types=["SUPERSEDED_BY"],
+                depth=2,
             )
-            assert rows[0]["count"] == 0
+            assert [(edge.source_id, edge.target_id) for edge in remaining.edges] == [
+                (entity_ids["Y"], entity_ids["X"])
+            ]
             artifact = {
                 "transitive_proof_length": len(derived.premises),
                 "derived_hidden_when_excluded": not any(
                     edge.derived and edge.target_id == entity_ids["C"]
                     for edge in hidden.edges
                 ),
-                "removed_supersession_count": rows[0]["count"],
+                "remaining_supersession_count": len(remaining.edges),
                 "cycle_entities_skipped": supersession_count.cycles_skipped,
-                "derived_edges_after_repeat": repeated_edge_count[0]["count"],
+                "supersession_edges_after_repeat": len(repeated_exploration.edges),
             }
             assert write_artifact("derived_facts", artifact) == artifact
         finally:

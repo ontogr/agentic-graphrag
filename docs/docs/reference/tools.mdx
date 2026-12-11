@@ -203,7 +203,7 @@ Finds entities by name or meaning, each with up to three mentioning passages. [E
 | `limit` | integer | 10 | 1 to 50. MCP also caps it at `MCP_MAX_HITS`. |
 | `include_derived` | boolean | true | Include derived relationships adjacent to each hit. |
 
-Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `properties`, `kind`, `score`, `legs`, `support`, and `derived_relationships`.
+Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `properties`, `kind`, `score`, `legs`, `support`, and `derived_relationships`. The result sets `derived_relationships_failed` if it could not read the derived relationships.
 
 ### Relationship exploration
 

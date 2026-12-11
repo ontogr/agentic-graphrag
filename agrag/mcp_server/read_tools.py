@@ -206,8 +206,9 @@ def register_evidence_read_tools(
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        include_derived: bool = True,
         attribute_to_task: str | None = None,
+        *,
+        include_derived: bool = True,
     ) -> Annotated[CallToolResult, EntityResult]:
         """Find entities using only the configured document scope."""
         state = sessions.state(ctx)
@@ -246,8 +247,9 @@ def register_evidence_read_tools(
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
-        include_derived: bool = True,
         attribute_to_task: str | None = None,
+        *,
+        include_derived: bool = True,
     ) -> Annotated[CallToolResult, ExplorationResult]:
         """Explore relations without allowing the caller to widen source scope."""
         state = sessions.state(ctx)

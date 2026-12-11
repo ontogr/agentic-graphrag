@@ -470,7 +470,7 @@ def fetch_all_relations_query_cursor(
     with the page number. Orders by ``(a.id, b.id, type(r), r.id)`` and
     pages by the last seen tuple; the first page uses ``last_a=""``,
     ``last_b=""``, ``last_type=""`` and ``last_rel_id=""``. It excludes
-    every edge an in-flight Cutover Job wrote. Optional schema filters limit
+    derived edges and every edge an in-flight Cutover Job wrote. Schema filters limit
     both endpoints to declared entity labels and relationships to declared
     types. With no filters, the query skips mention, membership, structure
     and history edge types, and excludes Chunk and Community
@@ -511,6 +511,7 @@ def fetch_all_relations_query_cursor(
         f"AND NOT a:Chunk AND NOT b:Chunk "
         f"AND NOT a:Community AND NOT b:Community "
         f"AND NOT type(r) IN {_NON_ENTITY_RELATIONS} "
+        "AND NOT coalesce(r.derived, false) "
         f"AND {pending_filter_clause('r')} "
         f"RETURN a.id AS source_id, b.id AS target_id, "
         f"r.source_chunk_ids AS source_chunk_ids, "

@@ -87,7 +87,9 @@ from agrag.ingestion._cutover import (
     activation_id_for_job,
     run_cutover_job,
 )
-from agrag.ingestion._derived_facts import recompute_derived_facts
+from agrag.ingestion._derived_facts import (
+    recompute_derived_facts,
+)
 from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
 from agrag.ingestion._document_runs import (
     read_run,
@@ -871,6 +873,7 @@ class Graph:
                     max_llm_pairs=max_llm_pairs,
                     llm_concurrency=llm_concurrency,
                 )
+
                 # Crash recovery, last: every index and collection the
                 # recovery paths rely on now exists. A pending job (its worker
                 # died pre-commit) rolls back; a committed or cleaning job
@@ -880,20 +883,22 @@ class Graph:
                 # leftover job could not be finished, and the pending filters
                 # keep any tagged writes invisible to retrieval until a later
                 # open succeeds.
+                async def rebuild_derived_facts(job_id: str) -> None:
+                    await recompute_derived_facts(
+                        graph_store,
+                        graph._cutover_settings.derived_facts,
+                        activation_id=activation_id_for_job(job_id),
+                    )
+
                 with contextlib.suppress(Exception):
-                    recovered_jobs = await resume_incomplete_jobs(
+                    await resume_incomplete_jobs(
                         graph_store,
                         vector_sync=graph._vector_sync,
                         roll_forward=graph._cleanup(),
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
+                        after_cleanup=rebuild_derived_facts,
                     )
-                    for job_id in recovered_jobs:
-                        await recompute_derived_facts(
-                            graph_store,
-                            graph._cutover_settings.derived_facts,
-                            activation_id=activation_id_for_job(job_id),
-                        )
                 await graph.resume_document_runs()
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:

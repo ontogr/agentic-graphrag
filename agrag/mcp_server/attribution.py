@@ -42,6 +42,12 @@ def delivered_document_keys(result: object) -> list[str]:
         keys.update(
             passage.document_key for hit in result.hits for passage in hit.support
         )
+        keys.update(
+            passage.document_key
+            for hit in result.hits
+            for edge in hit.derived_relationships
+            for passage in edge.evidence
+        )
     elif isinstance(result, ExplorationResult):
         keys.update(
             passage.document_key for edge in result.edges for passage in edge.evidence

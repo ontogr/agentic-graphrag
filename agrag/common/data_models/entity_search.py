@@ -6,8 +6,6 @@ which is a connection that no passage states. The models here are the values
 that these calls exchange with callers.
 """
 
-from __future__ import annotations
-
 from enum import StrEnum
 from typing import Any
 
@@ -90,10 +88,12 @@ class EntityResult(BaseModel):
         status: The overall outcome. A failed leg never shows as NO_MATCH.
         hits: The entities, best first.
         truncated: True when a search leg reached its candidate ceiling and
-            fewer than ``limit`` entities were returned.
+            returned fewer than ``limit`` entities, or derived relationships
+            reached their candidate or result limit.
         index_state: Whether the needed indexes were ready. None when no index
             was checked.
         failures: The legs that failed. Empty when every leg ran.
+        derived_relationships_failed: Whether the derived relationship read failed.
         unmatched_scope: Scope keys and prefixes that matched no stored
             document.
     """
@@ -103,6 +103,7 @@ class EntityResult(BaseModel):
     truncated: bool = False
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
+    derived_relationships_failed: bool = False
     unmatched_scope: list[str] = Field(default_factory=list)
 
 

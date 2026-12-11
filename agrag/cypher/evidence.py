@@ -432,7 +432,8 @@ def explore_edges_query() -> str:
 
     Returns:
         Parameterized Cypher expecting $node_ids, $relation_types (a non-empty
-        list of declared types), $scope_ids, $support_limit and $row_limit. Each
+        list of declared types), $scope_ids, $support_limit, $row_limit and
+        $total_limit. Each
         row holds ``relation_id``, ``relation_type``, ``source_id`` and
         ``target_id``, the merge keys of both ends, ``entity_id``,
         ``name`` and the ``entity`` map of the other entity, the count of
@@ -444,6 +445,7 @@ def explore_edges_query() -> str:
         "UNWIND $node_ids AS node_id "
         f"MATCH (node:{NODE_IDENTITY_LABEL} {{id: node_id}}) "
         f"WHERE {pending_filter_clause('node')} "
+        "CALL { WITH node "
         f"MATCH (node)-[relation]-(other:{NODE_IDENTITY_LABEL}) "
         f"WHERE {pending_filter_clause('relation')} "
         f"AND {pending_filter_clause('other')} "
@@ -463,8 +465,11 @@ def explore_edges_query() -> str:
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
         "WITH relation, other, node, n WHERE n > 0 "
         "WITH DISTINCT relation, other, node AS origin, "
-        "startNode(relation) AS source, "
-        "endNode(relation) AS target ORDER BY relation.id LIMIT $row_limit "
+        "startNode(relation) AS source, endNode(relation) AS target "
+        "ORDER BY relation.id LIMIT $row_limit "
+        "RETURN relation, other, origin, source, target } "
+        "WITH relation, other, origin, source, target "
+        "ORDER BY relation.id LIMIT $total_limit "
         "CALL { "
         "WITH relation "
         "OPTIONAL MATCH (support_document:"
@@ -500,7 +505,7 @@ def explore_edges_query() -> str:
 
 
 def derived_premise_evidence_query() -> str:
-    """Build a scoped evidence read for the source relations of a derived edge.
+    """Build a scoped evidence read for a batch of source relations.
 
     Returns:
         Parameterized Cypher expecting premise maps in ``$premises``,
@@ -509,7 +514,7 @@ def derived_premise_evidence_query() -> str:
     """
     return (
         "UNWIND $premises AS premise "
-        f"MATCH (source:{NODE_IDENTITY_LABEL})-[source_relation]->"
+        f"OPTIONAL MATCH (source:{NODE_IDENTITY_LABEL})-[source_relation]->"
         f"(target:{NODE_IDENTITY_LABEL}) "
         "WHERE source.id = premise.source_id AND target.id = premise.target_id "
         "AND type(source_relation) = premise.relation_type "
@@ -523,6 +528,7 @@ def derived_premise_evidence_query() -> str:
         "WHERE support_chunk.id IN coalesce(source_relation.source_chunk_ids, []) "
         "AND support_part.invalid_at IS NULL "
         "AND ($all_documents OR support_document.id IN $scope_ids) "
+        "AND support_chunk.content_hash = support_document.current_content_hash "
         f"AND {pending_filter_clause('support_document')} "
         f"AND {pending_filter_clause('support_part')} "
         f"AND {pending_filter_clause('support_chunk')} "
@@ -535,5 +541,5 @@ def derived_premise_evidence_query() -> str:
         "document_key: support_document.document_key, "
         "current_content_hash: support_document.current_content_hash} END) "
         "[..$support_limit] AS supports "
-        "RETURN collect({premise: premise, supports: supports}) AS proof"
+        "RETURN premise, supports"
     )
