@@ -7,7 +7,8 @@ from agrag.chunking import Chunker
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.evidence import EvidenceSearchMode, VersionStatus
-from agrag.evidence import fetch_evidence, search_evidence
+from agrag.common.data_models.navigation import NavigationRelation
+from agrag.evidence import fetch_evidence, navigate_document_tree, search_evidence
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
@@ -93,6 +94,7 @@ async def test_search_and_fetch_report_source_details(tmp_path: Path) -> None:
             "status": "published",
         }
         assert results[2].document_metadata == {}
+
         markdown.write_text(
             markdown.read_text().replace("adds filters", "adds sorting")
         )
@@ -107,3 +109,48 @@ async def test_search_and_fetch_report_source_details(tmp_path: Path) -> None:
                 "earlier": earlier.model_dump(mode="json"),
             },
         )
+
+
+async def test_rechunking_marks_the_closed_passage_as_an_earlier_ingest(
+    tmp_path: Path,
+) -> None:
+    """Fetch and navigation identify closed chunks even when body text is unchanged."""
+    source = tmp_path / "guide.md"
+    source.write_text("# Setup\n\nInstall the connector.\n")
+    scope = frozenset({"*"})
+
+    async with isolated_test_store() as (store, _):
+        await store.connect()
+        embedder = BagOfWordsEmbedder()
+        extraction = ExtractionSettings(mode="gliner")
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=embedder,
+            extractor=NoEntityExtractor(),
+            extraction_settings=extraction,
+            chunker=Chunker(size=32),
+        )
+        await graph.add(sources=source)
+        found = await search_evidence(
+            store, embedder, "connector", mode=EvidenceSearchMode.LEXICAL, scope=scope
+        )
+        [hit] = found.hits
+        rechunked = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=embedder,
+            extractor=NoEntityExtractor(),
+            extraction_settings=extraction,
+            chunker=Chunker(size=64),
+        )
+        await rechunked.add(sources=source)
+        [outcome] = (
+            await fetch_evidence(store, [hit.evidence_id], scope=scope)
+        ).outcomes
+        assert outcome.text == hit.snippet
+        assert outcome.version_status is VersionStatus.EARLIER_INGEST
+        navigation = await navigate_document_tree(
+            store, hit.evidence_id, NavigationRelation.PARENT, scope=scope
+        )
+        assert navigation.version_status is VersionStatus.EARLIER_INGEST

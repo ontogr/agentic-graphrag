@@ -51,10 +51,10 @@ async def fetch_evidence(
     ``unavailable``. A missing id and an id outside the scope give the same
     outcome. A chunk reference returns the stored text of that chunk.
 
-    The status of a version is ``current`` when the id's content hash matches the
-    document's current content hash. Older content remains fetchable as
-    ``superseded`` while the source is live and retained. Soft deletion hides
-    all text for the source; purge removes it.
+    Chunks with open version edges and the current content hash report
+    ``latest_ingest``. Chunks from closed versions remain fetchable as
+    ``earlier_ingest`` while the source is live. Publication date and metadata
+    describe the currently stored document record. Soft deletion hides its text.
 
     Args:
         store: The graph store to read.
@@ -155,7 +155,7 @@ def _unavailable(evidence_id: str) -> FetchOutcome:
 
 def _version_status(stored: StoredChunk, content_hash: str) -> VersionStatus:
     """Return whether a version's full content hash is the document's current one."""
-    if stored.current_content_hash == content_hash:
+    if stored.closed_at is None and stored.current_content_hash == content_hash:
         return VersionStatus.LATEST_INGEST
     return VersionStatus.EARLIER_INGEST
 

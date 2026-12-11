@@ -13,7 +13,6 @@ from typing import Any
 from uuid import UUID
 
 from agrag.common.data_models.evidence import (
-    CONTENT_HASH_PREFIX_LENGTH,
     EvidenceKind,
     EvidenceReference,
     VersionStatus,
@@ -252,9 +251,8 @@ def _anchor(
 def _version_status(anchor: StoredChunk) -> VersionStatus:
     """Return whether the version of the starting chunk is the current one."""
     if (
-        anchor.current_content_hash is not None
-        and anchor.current_content_hash[:CONTENT_HASH_PREFIX_LENGTH]
-        == anchor.chunk.content_hash[:CONTENT_HASH_PREFIX_LENGTH]
+        anchor.closed_at is None
+        and anchor.current_content_hash == anchor.chunk.content_hash
     ):
         return VersionStatus.LATEST_INGEST
     return VersionStatus.EARLIER_INGEST

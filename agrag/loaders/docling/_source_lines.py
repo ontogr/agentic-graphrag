@@ -3,6 +3,7 @@
 import logging
 import re
 from bisect import bisect_left
+from collections import defaultdict
 
 from agrag.common.data_models.document import DocumentSection, Unit
 
@@ -34,6 +35,10 @@ def assign_source_lines(
     """
     text = source.decode("utf-8", errors="replace")
     source_tokens = _tokens(text)
+    positions_by_token: dict[str, list[int]] = defaultdict(list)
+    for index, (token, _) in enumerate(source_tokens):
+        positions_by_token[token].append(index)
+
     cursor = 0
     total = 0
     unmatched = 0
@@ -47,24 +52,24 @@ def assign_source_lines(
                 continue
 
             match_start = None
-            match_end = None
-            candidate = 0
-            for index in range(cursor, len(source_tokens)):
-                if source_tokens[index][0] == unit_tokens[candidate]:
-                    if match_start is None:
-                        match_start = index
-                    candidate += 1
-                    if candidate == len(unit_tokens):
-                        match_end = index
-                        break
-
-            if match_start is None or match_end is None:
-                unmatched += 1
-                continue
-
-            unit.line_start = source_tokens[match_start][1] + header_line_offset
-            unit.line_end = source_tokens[match_end][1] + header_line_offset
-            cursor = match_end + 1
+            next_position = cursor
+            for token in unit_tokens:
+                positions = positions_by_token.get(token, [])
+                candidate = bisect_left(positions, next_position)
+                if candidate == len(positions):
+                    unmatched += 1
+                    break
+                position = positions[candidate]
+                if match_start is None:
+                    match_start = position
+                next_position = position + 1
+            else:
+                if match_start is not None:
+                    unit.line_start = source_tokens[match_start][1] + header_line_offset
+                    unit.line_end = (
+                        source_tokens[next_position - 1][1] + header_line_offset
+                    )
+                    cursor = next_position
 
     logging.getLogger(__name__).debug(
         "Unmatched source lines for %d/%d units in %s",
