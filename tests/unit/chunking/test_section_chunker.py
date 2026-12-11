@@ -736,6 +736,21 @@ class TestLineRanges:
             assert chunk.provenance.line_start is None
             assert chunk.provenance.line_end is None
 
+    def test_pieces_of_a_split_single_line_unit_keep_that_line(self) -> None:
+        """Pieces of a unit on one source line all claim that line."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH, text=_words(60, "w"), line_start=7, line_end=7
+        )
+        section = DocumentSection(heading="", depth=0, units=[unit])
+
+        chunks = (
+            _chunker(size=20, min_size=5).chunk(sectioned_document([section])).chunks
+        )
+
+        assert len(chunks) > 1
+        for chunk in chunks:
+            assert (chunk.provenance.line_start, chunk.provenance.line_end) == (7, 7)
+
     def test_split_table_groups_claim_no_line_range(self) -> None:
         """Row groups of a table split by size do not claim the table's range."""
         rows = [["k", "v"], *[[f"row{i}", "x"] for i in range(30)]]

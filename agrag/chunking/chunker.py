@@ -452,16 +452,17 @@ class _Run:
             parts = [TextPiece(text, 0, len(text), tokens)]
         else:
             parts = self._chunker.split(text, token_budget=size)
-        # The unit's lines describe its whole text, so only an unsplit unit keeps them.
-        whole = len(parts) == 1
+        # A split piece keeps the unit's lines only when the unit sits on one source
+        # line. The lines of a multi-line unit do not map to its text one to one.
+        keeps_lines = len(parts) == 1 or line_start == line_end
         return [
             _Piece(
                 text=part.text,
                 start=None if base is None else base + part.start_index,
                 end=None if base is None else base + part.end_index,
                 pages=pages or [],
-                line_start=line_start if whole else None,
-                line_end=line_end if whole else None,
+                line_start=line_start if keeps_lines else None,
+                line_end=line_end if keeps_lines else None,
                 section=section,
                 position=position,
                 tokens=part.token_count,
