@@ -243,6 +243,7 @@ class Document(DataPoint):
             chunks come from ``sections``. The loaders leave it empty when
             ``store_text`` is off.
         title: The document title.
+        metadata: String metadata attached to the source document.
         published_at: The date the source says it was published, or ``None``.
         content_date: The date the content describes, or ``None``.
         uri: The location of the source. It is not part of the node id, which
@@ -289,6 +290,7 @@ class Document(DataPoint):
     id: UUID = Field(default_factory=lambda: _UNRESOLVED_DOCUMENT_ID)
     text: str
     title: str
+    metadata: dict[str, str] = Field(default_factory=dict)
     published_at: date | None = None
     content_date: date | None = None
 
