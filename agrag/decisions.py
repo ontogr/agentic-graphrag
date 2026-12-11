@@ -37,6 +37,7 @@ from agrag.common.data_models.decision import (
     RejectDecisionResult,
     ReviewReason,
     ReviewState,
+    SourceHeaderChanges,
     Support,
     SupportHistoryPage,
     SupportInput,
@@ -136,6 +137,14 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
         raw["review_state"] = ReviewState.UNKNOWN.value
     raw["task_name"] = row["task_name"]
     raw["supports"] = [dict(support) for support in row["supports"] if support]
+    stored_header_changes = raw.pop("review_header_changes", None)
+    if (
+        stored_header_changes
+        and raw.get("review_reason") == ReviewReason.SOURCE_METADATA_CHANGED
+    ):
+        raw["source_header_changes"] = SourceHeaderChanges.model_validate_json(
+            stored_header_changes
+        )
     return Decision.model_validate(raw)
 
 

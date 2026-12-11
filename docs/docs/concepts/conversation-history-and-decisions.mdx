@@ -69,7 +69,7 @@ A decision can have up to 20 supports. A write that has no supports is refused w
 
 ## Review after a source change
 
-A decision with a document support depends on one version of that document. When the document gets a new version, the recorded version no longer matches the current text. The store then flags the decision with `needs_review` and the reason `source_changed`. If the document is removed, the reason is `source_removed`. A decision that depends on a flagged decision is flagged with `dependency_review`.
+A decision with a document support depends on one version of that document. When the document gets a new version, the recorded version no longer matches the current text. The store then flags the decision with `needs_review` and the reason `source_changed`. If the document is removed, the reason is `source_removed`. If the document is ingested again with only its header values changed, such as Markdown front matter, the reason is `source_metadata_changed`. The passages stay as they were, and the decision's `source_header_changes` lists each header value that changed, with its old and new value. A later change to the body text replaces that reason with `source_changed`. A decision that depends on a flagged decision is flagged with `dependency_review`.
 
 Review spreads in batches. `continue_decision_review` moves queued decisions one dependency step at a time, so an interrupted review can continue later. While the review is incomplete, a decision that is otherwise clear reads as `unknown`.
 

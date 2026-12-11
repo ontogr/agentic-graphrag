@@ -134,6 +134,7 @@ Every history write returns one of these models. Each one has `recorded: bool` a
 | `state` | `DecisionState` | none | The lifecycle state. |
 | `review_state` | `ReviewState` | none | Whether the supports still hold. |
 | `review_reason` | `ReviewReason \| None` | `None` | Why the decision needs review. |
+| `source_header_changes` | `SourceHeaderChanges \| None` | `None` | The header values that changed in the cited document. Set only when `review_reason` is `source_metadata_changed`. |
 | `rejection_reason` | `str \| None` | `None` | The reason given when the decision was rejected. |
 | `rejected_by` | `str \| None` | `None` | Who rejected the decision. |
 | `rejected_at` | `datetime \| None` | `None` | When the decision was rejected. |
@@ -283,6 +284,7 @@ Each value is the string that is stored and returned.
 | `ReviewState` | `unknown` | The state could not be established, for example while review is incomplete. The decision is treated as needing review. |
 | `ReviewReason` | `source_changed` | A cited document version was replaced. Set by the document update path. |
 | `ReviewReason` | `source_removed` | A cited document was deleted or purged, a cited event was redacted, or a task with cited records was deleted. |
+| `ReviewReason` | `source_metadata_changed` | A cited document was ingested again with only its header values changed, such as Markdown front matter. The chunks are kept. Set by the document update path, which also stores `source_header_changes`. |
 | `ReviewReason` | `source_changed_during_recording` | A cited document changed while the decision was recorded. The result carries a warning. |
 | `ReviewReason` | `consulted_source_changed` | A document the decision read without citing was replaced or removed, or it was already stale when the decision was recorded. Set by the document update path and by `record_decision`. |
 | `ReviewReason` | `dependency_review` | A decision the record depends on was flagged. Set by review propagation, which `continue_decision_review` runs. |

@@ -411,7 +411,7 @@ A YAML mapping enclosed by `---` on the first line and `---` or `...` at the end
 | `date` | An ISO date or datetime sets `published_at` to its calendar date. An invalid date stays in metadata as text. |
 | Scalar values | The loader keeps strings, numbers, booleans and dates in `metadata` as strings. It skips lists and mappings. |
 
-Ingest the file again after editing its front matter to update the stored metadata. An edit to the header alone keeps the existing chunks and activation history.
+Ingest the file again after editing its front matter to update the stored metadata. An edit to the header alone keeps the existing chunks and activation history. A decision that cites the file is flagged for review with the reason `source_metadata_changed`, and its `source_header_changes` shows each header value that changed, with the old and new value. The review step decides whether the change matters. See [conversation history and decisions](../concepts/conversation-history-and-decisions.mdx).
 
 The loader reads MDX as Markdown. Outside fenced code blocks, it removes import and export lines and component tags whose names start with a capital letter. It keeps the content between paired tags and passes lowercase HTML such as `<details>` and `<summary>` to the Markdown parser.
 

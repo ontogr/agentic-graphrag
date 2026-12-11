@@ -23,6 +23,7 @@ from agrag.chunking import Chunker
 from agrag.chunking.chunker import ChunkedDocument, ChunkPlacement
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import ChunkLlmWork
+from agrag.common.data_models.decision import SourceHeaderChanges
 from agrag.common.data_models.document import (
     Document,
     SourceFormat,
@@ -49,6 +50,7 @@ from agrag.cypher.documents import (
     document_cited_relation_ids_query,
     document_content_ids_query,
     document_mentioned_entities_query,
+    flag_decisions_for_header_change_query,
     update_document_metadata_query,
 )
 from agrag.cypher.relations import entities_in_documents_query
@@ -1555,6 +1557,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 }
             )
         document = run.stamp(document)
+        # Inline text has a placeholder title, so only a file's title is compared.
+        header_title = None if document.loader_name == "inline" else document.title
 
         found = await find_document(graph_store, document_key=document_key)
         decision = (
@@ -1566,6 +1570,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 chunker_hash=chunker.fingerprint,
                 run=run,
                 force=force,
+                title=header_title,
                 metadata=document.metadata,
                 published_at=document.published_at,
                 content_date=document.content_date,
@@ -1580,6 +1585,15 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 decision=decision,
             )
         if found is not None and decision is UpdateDecision.METADATA_ONLY:
+            review_header_changes = SourceHeaderChanges(
+                document_key=document_key,
+                changes=found.header_changes(
+                    title=header_title,
+                    metadata=document.metadata,
+                    published_at=document.published_at,
+                    content_date=document.content_date,
+                ),
+            ).model_dump_json()
 
             async def write_metadata(transaction: GraphStoreTransaction) -> None:
                 await transaction.execute_write(
@@ -1599,6 +1613,13 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                             else None
                         ),
                         "updated_at": datetime.now(UTC).isoformat(),
+                    },
+                )
+                await transaction.execute_write(
+                    flag_decisions_for_header_change_query(),
+                    {
+                        "document_node_id": str(found.document_node_id),
+                        "review_header_changes": review_header_changes,
                     },
                 )
 

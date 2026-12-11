@@ -25,11 +25,13 @@ Models for decision records: choices, their evidence supports and reads.
 - [**DocumentSupportInput**](DocumentSupportInput.md) – A passage the caller fetched, named by its evidence id.
 - [**EventSupport**](EventSupport.md) – A stored event support.
 - [**EventSupportInput**](EventSupportInput.md) – An existing event of a task in the same project.
+- [**HeaderChange**](HeaderChange.md) – One source header value before and after a metadata-only re-ingest.
 - [**ReaffirmDecisionResult**](ReaffirmDecisionResult.md) – The outcome of reaffirming a flagged decision.
 - [**RecordDecisionResult**](RecordDecisionResult.md) – The outcome of recording a decision.
 - [**RejectDecisionResult**](RejectDecisionResult.md) – The outcome of rejecting a decision.
 - [**ReviewReason**](ReviewReason.md) – Why a decision needs review.
 - [**ReviewState**](ReviewState.md) – Whether a decision's supports still hold.
+- [**SourceHeaderChanges**](SourceHeaderChanges.md) – The header values that changed in the last metadata-only re-ingest.
 - [**SupportHistoryPage**](SupportHistoryPage.md) – A bounded page of immutable support references and review transitions.
 - [**SupportKind**](SupportKind.md) – Kind of a support that a decision cites.
 

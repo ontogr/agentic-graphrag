@@ -46,14 +46,44 @@ class ReviewReason(StrEnum):
     """Why a decision needs review.
 
     ``consulted_source_changed`` means a document the decision read while
-    deciding, but did not cite, changed or was removed.
+    deciding, but did not cite, changed or was removed. ``source_metadata_changed``
+    means a cited document was re-ingested with only its header values changed,
+    such as YAML front matter.
     """
 
     SOURCE_CHANGED_DURING_RECORDING = "source_changed_during_recording"
     SOURCE_CHANGED = "source_changed"
     SOURCE_REMOVED = "source_removed"
+    SOURCE_METADATA_CHANGED = "source_metadata_changed"
     CONSULTED_SOURCE_CHANGED = "consulted_source_changed"
     DEPENDENCY_REVIEW = "dependency_review"
+
+
+class HeaderChange(BaseModel):
+    """One source header value before and after a metadata-only re-ingest.
+
+    Attributes:
+        old: The stored value, or None when the header was absent.
+        new: The incoming value, or None when the header was removed.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    old: str | None
+    new: str | None
+
+
+class SourceHeaderChanges(BaseModel):
+    """The header values that changed in the last metadata-only re-ingest.
+
+    Attributes:
+        document_key: The stable key of the re-ingested document.
+        changes: The changed header keys, which are ``title``, ``published_at``,
+            ``content_date`` and the metadata keys, mapped to their values.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    document_key: str
+    changes: dict[str, HeaderChange]
 
 
 class SupportKind(StrEnum):
@@ -198,6 +228,8 @@ class Decision(BaseModel):
         state: Lifecycle state.
         review_state: Whether the supports still hold.
         review_reason: Why the decision needs review, or None.
+        source_header_changes: The header values that changed in the cited
+            document, when the review reason is ``source_metadata_changed``.
         rejection_reason: The reason given when the decision was rejected.
         rejected_by: Who rejected the decision.
         rejected_at: When the decision was rejected, or None for older decisions.
@@ -219,6 +251,7 @@ class Decision(BaseModel):
     state: DecisionState
     review_state: ReviewState
     review_reason: ReviewReason | None = None
+    source_header_changes: SourceHeaderChanges | None = None
     rejection_reason: str | None = None
     rejected_by: str | None = None
     rejected_at: datetime | None = None
