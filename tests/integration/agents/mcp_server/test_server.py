@@ -561,6 +561,60 @@ class TestEquivalenceWithDirectCalls:
         verdicts = CheckedAnswer.model_validate(structured).checks
         assert verdicts[0].verdict is CitationVerdict.NOT_FETCHED
 
+    async def test_citation_like_text_in_code_and_link_labels_is_not_a_citation(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Code spans and link labels with evidence-like text are plain text."""
+        env = evidence_env
+        gold = _gold_span_id(env)
+        draft = (
+            f"The gold passage says so [{gold}]. "
+            "Code `[ev1:bad]` is literal. "
+            "Label [ev1:bad](https://example.org) is text. "
+            "A lone tick ` splits this. "
+            "Open [bracket splits too."
+        )
+        async with Client(_server(env.store, env)) as client:
+            await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
+            checked = CheckedAnswer.model_validate(
+                await _structured(
+                    client,
+                    "check_citations",
+                    {"question": "What does the gold passage say?", "draft": draft},
+                )
+            )
+
+        assert checked.problems == []
+        assert checked.summary.answer_status == "partial"
+        assert checked.summary.uncited_sentences == [
+            "Code `[ev1:bad]` is literal.",
+            "Label [ev1:bad](https://example.org) is text.",
+            "A lone tick ` splits this.",
+            "Open [bracket splits too.",
+        ]
+        assert checked.answer_markdown is not None
+        assert "Code `[ev1:bad]` is literal." in checked.answer_markdown
+
+    async def test_truncated_evidence_id_gets_the_malformed_repair_step(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A bare evidence id in brackets is reported like other malformed ids."""
+        env = evidence_env
+        async with Client(_server(env.store, env)) as client:
+            checked = CheckedAnswer.model_validate(
+                await _structured(
+                    client,
+                    "check_citations",
+                    {"question": "What does the source say?", "draft": "Claim [ev1]."},
+                )
+            )
+
+        [problem] = checked.problems
+        assert checked.answer_markdown is None
+        assert problem.evidence_id == "[ev1]"
+        assert problem.verdict is CitationVerdict.MALFORMED
+        assert problem.next_step == "Copy the id exactly from a search or fetch result."
+
 
 class TestSharedEvidenceTools:
     """Entity and navigation tools keep all reads inside configured scope."""

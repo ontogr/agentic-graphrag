@@ -25,7 +25,7 @@ from agrag.graphdb.base import GraphStore
 
 _LOGGER = logging.getLogger(__name__)
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
-_CITATION_LIKE = re.compile(r"ev\w*:|\bE\d+\b|^\d+$", re.I)
+_CITATION_LIKE = re.compile(r"ev\w*:|\bev\d+\b|\bE\d+\b|^\d+$", re.I)
 
 
 @dataclass(frozen=True)
