@@ -18,7 +18,7 @@ from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
 
 from agrag.common.data_models.evidence import (
-    CitationResult,
+    CheckedAnswer,
     CitationVerdict,
     EvidenceSearchResult,
     FetchResult,
@@ -149,7 +149,11 @@ class TestStdioSession:
             )
             outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
             checked = await client.call_tool(
-                "check_citations", {"evidence_ids": [hits[0].evidence_id]}
+                "check_citations",
+                {
+                    "question": "What did the document say?",
+                    "draft": f"Answer [{hits[0].evidence_id}].",
+                },
             )
 
         assert sorted(tool.name for tool in listing.tools) == [
@@ -208,7 +212,7 @@ class TestStdioSession:
         assert outcome.status is FetchStatus.OK
         assert outcome.text is not None
         assert outcome.text in KEEP_TEXT
-        verdicts = CitationResult.model_validate(checked.structured_content).checks
+        verdicts = CheckedAnswer.model_validate(checked.structured_content).checks
         assert verdicts[0].verdict is CitationVerdict.VALID
 
         lines = stdout_log.read_bytes().splitlines()

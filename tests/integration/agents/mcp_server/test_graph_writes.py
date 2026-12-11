@@ -375,6 +375,64 @@ class TestMcpGraphWrites:
         assert stored.structured_content["schema"]["name"] == default_name
         assert found.structured_content["hits"]
 
+    async def test_readding_a_document_key_replaces_its_text(
+        self, empty_store: GraphStore
+    ) -> None:
+        """Adding an existing document key again replaces its stored text."""
+        key = "notes/harbor.txt"
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(
+                client,
+                "add_document",
+                {"document_key": key, "text": "The lighthouse logged ferry signals."},
+            )
+            readded = await run_job(
+                client,
+                "add_document",
+                {"document_key": key, "text": "The harbor closed for repairs."},
+            )
+            old = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            new = await client.call_tool(
+                "search_evidence", {"query": "repairs", "mode": "lexical"}
+            )
+
+        assert readded["state"] == "done"
+        assert old.structured_content["hits"] == []
+        assert len(new.structured_content["hits"]) == 1
+
+    async def test_inline_note_under_a_path_key_is_not_linked_as_a_local_file(
+        self, empty_store: GraphStore
+    ) -> None:
+        """A cited inline note keeps its path-shaped key out of links and paths."""
+        key = "notes/harbor.txt"
+        async with Client(graph_server(empty_store)) as client:
+            await run_job(
+                client,
+                "add_document",
+                {"document_key": key, "text": "The lighthouse logged ferry signals."},
+            )
+            found = await client.call_tool(
+                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            )
+            [hit] = found.structured_content["hits"]
+            await client.call_tool(
+                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+            )
+            draft = f"The lighthouse logged ferry signals [{hit['evidence_id']}]."
+            checked = await client.call_tool(
+                "check_citations",
+                {"question": "What did the lighthouse log?", "draft": draft},
+            )
+
+        assert checked.is_error is False, text_of(checked)
+        answer = checked.structured_content["answer_markdown"]
+        [source] = checked.structured_content["summary"]["sources"]
+        assert "inline://" not in answer
+        assert source["link"] is None
+        assert "### Sources" in answer
+
     async def test_search_evidence_returns_1200_characters_of_a_long_chunk(
         self, empty_store: GraphStore
     ) -> None:
@@ -399,6 +457,7 @@ class TestMcpGraphWrites:
         assert fetched.is_error is False, text_of(fetched)
         [passage] = fetched.structured_content["outcomes"]
         assert passage["text"] == text
+        assert passage["source_path"] is None
         assert hit["snippet"] == text[:1200]
 
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(

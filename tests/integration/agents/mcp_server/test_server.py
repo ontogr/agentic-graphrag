@@ -16,9 +16,11 @@ from typing import Any
 import pytest
 from mcp import Client
 
+from agrag.chunking import Chunker
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
+from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
-    CitationResult,
+    CheckedAnswer,
     CitationVerdict,
     EvidenceSearchHit,
     EvidenceSearchLeg,
@@ -36,9 +38,13 @@ from agrag.embedding.base import Embedder
 from agrag.evidence import check_citations, fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
+from tests.integration._backend import isolated_test_store
 from tests.integration._schema_fixtures import publish_fixture_schema
+from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT,
@@ -46,6 +52,7 @@ from tests.integration.retrieval.evidence._corpus import (
     VECTOR_DIMENSIONS,
     VIBER_TEXT,
     BagOfWordsEmbedder,
+    NoEntityExtractor,
     locate,
     make_document,
     make_table_document,
@@ -199,6 +206,14 @@ async def _structured(client: Client, name: str, arguments: dict[str, Any]) -> A
     result = await client.call_tool(name, arguments)
     assert not result.is_error, result.content
     return result.structured_content
+
+
+def _citation_draft(ids: list[str]) -> dict[str, str]:
+    """Wrap evidence ids in a draft sentence for the citation tool."""
+    return {
+        "question": "What does the source say?",
+        "draft": f"Claim [{', '.join(ids)}].",
+    }
 
 
 async def _counts(env: EvidenceEnv) -> tuple[int, int, int]:
@@ -393,8 +408,7 @@ class TestEquivalenceWithDirectCalls:
             )
             assert local["uri"] is None
             assert local["citation_markdown"] == "Harbor log"
-            assert "/reports/harbor.txt" not in _text(response)
-            assert "/reports/harbor.txt" not in response.model_dump_json()
+            assert local["source_path"] == "/reports/harbor.txt"
             assert remote["citation_markdown"] in _text(response)
             assert remote["evidence_id"] == ids[0]
             (tmp_path / "source-citations.json").write_text(
@@ -406,9 +420,7 @@ class TestEquivalenceWithDirectCalls:
             capped = await _structured(client, "fetch_evidence", {"evidence_ids": ids})
             assert capped["truncated"] is True
             assert len(capped["outcomes"]) == 1
-            checked = await _structured(
-                client, "check_citations", {"evidence_ids": ids}
-            )
+            checked = await _structured(client, "check_citations", _citation_draft(ids))
             assert [item["verdict"] for item in checked["checks"]] == [
                 "valid",
                 "not_fetched",
@@ -518,11 +530,11 @@ class TestEquivalenceWithDirectCalls:
         async with Client(_server(env.store, env)) as client:
             await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
             structured = await _structured(
-                client, "check_citations", {"evidence_ids": cited}
+                client, "check_citations", _citation_draft(cited)
             )
 
         direct = await check_citations(env.store, cited, [gold], scope=scope)
-        verdicts = CitationResult.model_validate(structured).checks
+        verdicts = CheckedAnswer.model_validate(structured).checks
         assert verdicts == direct.checks
         assert [check.verdict for check in verdicts] == [
             CitationVerdict.VALID,
@@ -543,11 +555,65 @@ class TestEquivalenceWithDirectCalls:
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
-                client, "check_citations", {"evidence_ids": [gold]}
+                client, "check_citations", _citation_draft([gold])
             )
 
-        verdicts = CitationResult.model_validate(structured).checks
+        verdicts = CheckedAnswer.model_validate(structured).checks
         assert verdicts[0].verdict is CitationVerdict.NOT_FETCHED
+
+    async def test_citation_like_text_in_code_and_link_labels_is_not_a_citation(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Code spans and link labels with evidence-like text are plain text."""
+        env = evidence_env
+        gold = _gold_span_id(env)
+        draft = (
+            f"The gold passage says so [{gold}]. "
+            "Code `[ev1:bad]` is literal. "
+            "Label [ev1:bad](https://example.org) is text. "
+            "A lone tick ` splits this. "
+            "Open [bracket splits too."
+        )
+        async with Client(_server(env.store, env)) as client:
+            await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
+            checked = CheckedAnswer.model_validate(
+                await _structured(
+                    client,
+                    "check_citations",
+                    {"question": "What does the gold passage say?", "draft": draft},
+                )
+            )
+
+        assert checked.problems == []
+        assert checked.summary.answer_status == "partial"
+        assert checked.summary.uncited_sentences == [
+            "Code `[ev1:bad]` is literal.",
+            "Label [ev1:bad](https://example.org) is text.",
+            "A lone tick ` splits this.",
+            "Open [bracket splits too.",
+        ]
+        assert checked.answer_markdown is not None
+        assert "Code `[ev1:bad]` is literal." in checked.answer_markdown
+
+    async def test_truncated_evidence_id_gets_the_malformed_repair_step(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A bare evidence id in brackets is reported like other malformed ids."""
+        env = evidence_env
+        async with Client(_server(env.store, env)) as client:
+            checked = CheckedAnswer.model_validate(
+                await _structured(
+                    client,
+                    "check_citations",
+                    {"question": "What does the source say?", "draft": "Claim [ev1]."},
+                )
+            )
+
+        [problem] = checked.problems
+        assert checked.answer_markdown is None
+        assert problem.evidence_id == "[ev1]"
+        assert problem.verdict is CitationVerdict.MALFORMED
+        assert problem.next_step == "Copy the id exactly from a search or fetch result."
 
 
 class TestSharedEvidenceTools:
@@ -589,6 +655,39 @@ class TestSharedEvidenceTools:
 
 class TestOutputLimits:
     """Server caps apply whatever the caller asks for, and results say so."""
+
+    async def test_citation_sources_fit_the_response_budget(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Drop trailing sources and report the count when the budget is tight."""
+        env = evidence_env
+        ids = [_gold_span_id(env), span_evidence_id(env.harbor, HARBOR_TEXT, 0, 10)]
+        async with Client(_server(env.store, env)) as client:
+            for evidence_id in ids:
+                await _structured(
+                    client, "fetch_evidence", {"evidence_ids": [evidence_id]}
+                )
+            complete = CheckedAnswer.model_validate(
+                await _structured(client, "check_citations", _citation_draft(ids))
+            )
+        assert len(complete.summary.sources) == 2
+
+        budget = 2 * len(complete.model_dump_json()) - 1
+        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
+            for evidence_id in ids:
+                await _structured(
+                    client, "fetch_evidence", {"evidence_ids": [evidence_id]}
+                )
+            capped = CheckedAnswer.model_validate(
+                await _structured(client, "check_citations", _citation_draft(ids))
+            )
+
+        assert capped.answer_markdown is not None
+        assert "[2]" not in capped.answer_markdown
+        assert capped.truncated == 1
+        assert len(capped.summary.sources) == 1
+        assert capped.checks == complete.checks
+        assert 2 * len(capped.model_dump_json()) <= budget
 
     async def test_default_search_snippet_contains_a_complete_short_chunk(
         self, evidence_env: EvidenceEnv
@@ -877,23 +976,6 @@ class TestEmbeddingModelMismatch:
         assert result.hits
         assert all(EvidenceSearchLeg.SEMANTIC in hit.legs for hit in result.hits)
 
-    async def test_citation_checks_fit_the_response_budget(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Drop trailing citation checks and mark them when the budget is tight."""
-        env = evidence_env
-        cited_ids = ["x" * 200, "y" * 200]
-        async with Client(
-            _server(env.store, env, max_response_chars=300, max_fetch_ids=2)
-        ) as client:
-            structured = await _structured(
-                client, "check_citations", {"evidence_ids": cited_ids}
-            )
-
-        result = CitationResult.model_validate(structured)
-        assert result.truncated is True
-        assert 2 * len(result.model_dump_json()) <= 300
-
     async def test_too_small_response_budget_returns_a_tool_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -1006,3 +1088,110 @@ class TestScopeDiagnostics:
 
 
 __all__ = ["EvidenceSearchHit"]
+
+
+@pytest.mark.parametrize("map_path", [False, True])
+async def test_renders_checked_draft_with_source_references(
+    tmp_path: Path, map_path: bool
+) -> None:
+    """Render local and inline citations and report claims without a source."""
+    source = tmp_path / "setup.md"
+    source.write_text(
+        "---\ntitle: Setup manual\ndate: 2026-11-29\n---\n"
+        "# Setup\n\n## Network\n\nEnable the connector.\n\n"
+        "## Access\n\nRotate the password.\n"
+    )
+    roots = {str(tmp_path): "https://example.org/docs?plain=1"} if map_path else {}
+
+    async with isolated_test_store() as (store, _):
+        await store.connect()
+        embedder = BagOfWordsEmbedder()
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=embedder,
+            extractor=NoEntityExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(min_size=0),
+        )
+        await graph.add(sources=source)
+        await graph.add(text="Migration finishes on Friday.")
+        settings = McpServerSettings(source_link_roots=roots, _env_file=None)
+        async with Client(build_server(store, embedder, settings)) as client:
+            ids = []
+            for query in ("connector", "rotate", "Friday"):
+                found = EvidenceSearchResult.model_validate(
+                    await _structured(
+                        client, "search_evidence", {"query": query, "mode": "lexical"}
+                    )
+                )
+                ids.append(found.hits[0].evidence_id)
+            assert len(set(ids)) == 3
+            question = "How do I set up and migrate?"
+            draft = (
+                f"Enable the connector [{ids[0]}]. Rotate the password [{ids[1]}]. "
+                f"Migration finishes on Friday [{ids[2]}]. "
+                "The downtime is unknown [see notes. "
+                "The example uses `[ev1:example]`."
+            )
+            draft_arguments = {"question": question, "draft": draft}
+            await _structured(client, "fetch_evidence", {"evidence_ids": ids[:2]})
+            rejected = CheckedAnswer.model_validate(
+                await _structured(client, "check_citations", draft_arguments)
+            )
+            assert rejected.answer_markdown is None
+            assert [
+                problem.model_dump(mode="json") for problem in rejected.problems
+            ] == [
+                {
+                    "evidence_id": ids[2],
+                    "verdict": "not_fetched",
+                    "next_step": "Fetch it with fetch_evidence, then check again.",
+                }
+            ]
+
+            await _structured(client, "fetch_evidence", {"evidence_ids": ids[2:]})
+            checked = CheckedAnswer.model_validate(
+                await _structured(client, "check_citations", draft_arguments)
+            )
+            malformed = CheckedAnswer.model_validate(
+                await _structured(
+                    client,
+                    "check_citations",
+                    {"question": question, "draft": "Claim [ev1:bad]."},
+                )
+            )
+            assert malformed.answer_markdown is None
+            assert malformed.summary.answer_status == "not_found"
+            assert malformed.problems[0].evidence_id == "[ev1:bad]"
+            assert malformed.problems[0].verdict is CitationVerdict.MALFORMED
+
+        assert checked.problems == []
+        assert checked.summary.answer_status == "partial"
+        assert checked.summary.question == question
+        assert checked.summary.uncited_sentences == [
+            "The downtime is unknown [see notes.",
+            "The example uses `[ev1:example]`.",
+        ]
+        assert checked.answer_markdown is not None
+        assert "### Sources" in checked.answer_markdown
+        location = ", lines 9-9" if map_path else ""
+        assert f"Setup manual › Setup › Network{location}, 2026-11-29" in (
+            checked.answer_markdown
+        )
+        assert checked.answer_markdown.count("[1]") == 3
+        assert "Migration finishes on Friday [2]." in checked.answer_markdown
+        assert checked.summary.sources[1].link is None
+        expected_link = (
+            "https://example.org/docs/setup.md?plain=1#L9-L9"
+            if map_path
+            else f"{source}:9-9"
+        )
+        assert checked.summary.sources[0].link == expected_link
+        markdown_reference = expected_link if map_path else "setup.md:9-9"
+        assert markdown_reference in checked.answer_markdown
+        if map_path:
+            assert "[[1]](https://example.org/docs/setup.md?plain=1#L13-L13)" in (
+                checked.answer_markdown
+            )
+        write_artifact("checked_answer", checked.model_dump(mode="json"))

@@ -20,7 +20,11 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
 
 from agrag.common.data_models.evidence import (
-    CitationResult,
+    CheckedAnswer,
+    CitationProblem,
+    CitationSource,
+    CitationSummary,
+    CitationVerdict,
     EvidenceSearchHit,
     EvidenceSearchMode,
     EvidenceSearchReply,
@@ -37,8 +41,8 @@ from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations as verify_citations
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.evidence._shared import resolve_document_scope
+from agrag.evidence.citation import find_uncited_sentences, parse_citations
 from agrag.evidence.contract import (
-    CHECK_CITATIONS,
     DEFAULT_SEARCH_LIMIT,
     FETCH_EVIDENCE,
     SEARCH_EVIDENCE,
@@ -47,6 +51,7 @@ from agrag.evidence.contract import (
     Query,
     SearchLimit,
 )
+from agrag.evidence.render import append_sources, render_citation_parts
 from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreBusyError
@@ -54,6 +59,7 @@ from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
 from agrag.mcp_server.client_work_tools import register_client_work_tools
+from agrag.mcp_server.descriptions import CHECK_CITATIONS
 from agrag.mcp_server.graph_destructive_tools import register_graph_destructive_tools
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import register_graph_write_tools
@@ -83,6 +89,12 @@ _READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+_CITATION_NEXT_STEPS = {
+    CitationVerdict.NOT_FETCHED: "Fetch it with fetch_evidence, then check again.",
+    CitationVerdict.MALFORMED: "Copy the id exactly from a search or fetch result.",
+    CitationVerdict.UNAVAILABLE: "Remove the claim or cite another passage.",
+    CitationVerdict.FAILED: "Retry.",
+}
 
 
 @dataclass
@@ -484,37 +496,96 @@ def build_server(  # noqa: PLR0915
     )
     async def check_citations(
         ctx: Context[Any, Any],
-        evidence_ids: EvidenceIds,
-    ) -> CitationResult:
-        """Return one verdict for each cited evidence id, in the order given.
+        question: str,
+        draft: str,
+    ) -> CheckedAnswer:
+        """Check the draft's citations and render the answer with its sources.
 
         Args:
-            ctx: The request context. Its lifespan state holds the fetched ids.
-            evidence_ids: The ids that an answer cites.
+            ctx: The request context. Its session state holds the fetched evidence.
+            question: The user's original question, copied verbatim.
+            draft: The full answer with bracketed evidence ids after sourced claims.
 
         Returns:
-            One verdict for each cited id. The result is not cut to the size
-            limit, because the id count limit bounds it.
+            The rendered answer and its summary, or citation problems to resolve.
 
         Raises:
-            ToolError: More ids were passed than the configured maximum.
+            ToolError: The draft cites too many ids or the answer exceeds the limit.
         """
         state = sessions.state(ctx)
         settings = state.settings
-        _check_id_count(evidence_ids, settings.max_fetch_ids)
+        parsed = parse_citations(draft)
+        _check_id_count([*parsed.ids, *parsed.malformed_tokens], settings.max_fetch_ids)
         result = await verify_citations(
             store,
-            evidence_ids,
+            parsed.ids,
             state.fetched_ids,
             scope=settings.scope,
             timeout=settings.request_deadline_seconds,
         )
-        kept, dropped = _drop_to_budget(
-            result.checks,
-            lambda items: CitationResult(checks=items, truncated=True),
-            settings.max_response_chars,
+        valid = [
+            check.evidence_id
+            for check in result.checks
+            if check.verdict is CitationVerdict.VALID
+        ]
+        problems = [
+            CitationProblem(
+                evidence_id=check.evidence_id,
+                verdict=check.verdict,
+                next_step=_CITATION_NEXT_STEPS[check.verdict],
+            )
+            for check in result.checks
+            if check.verdict is not CitationVerdict.VALID
+        ]
+        problems.extend(
+            CitationProblem(
+                evidence_id=token,
+                verdict=CitationVerdict.MALFORMED,
+                next_step=_CITATION_NEXT_STEPS[CitationVerdict.MALFORMED],
+            )
+            for token in parsed.malformed_tokens
         )
-        return CitationResult(checks=kept, truncated=dropped)
+        uncited = find_uncited_sentences(draft, valid)
+        summary = CitationSummary(
+            question=question,
+            answer_status="not_found"
+            if not valid
+            else "partial"
+            if uncited
+            else "answered",
+            uncited_sentences=uncited,
+        )
+        rendered, sources = None, []
+        fetched = list(state.fetched_evidence.values())
+        if not problems:
+            rendered, sources, _ = render_citation_parts(
+                draft,
+                valid,
+                fetched,
+                source_link_roots=settings.source_link_roots,
+            )
+
+        def build(kept: list[CitationSource]) -> CheckedAnswer:
+            return CheckedAnswer(
+                answer_markdown=append_sources(rendered, kept)
+                if rendered is not None
+                else None,
+                summary=summary.model_copy(update={"sources": kept}),
+                checks=result.checks,
+                problems=problems,
+                truncated=len(sources) - len(kept),
+            )
+
+        kept, dropped = _drop_to_budget(sources, build, settings.max_response_chars)
+        if dropped:
+            rendered, _, _ = render_citation_parts(
+                draft,
+                valid,
+                fetched,
+                source_link_roots=settings.source_link_roots,
+                max_sources=len(kept),
+            )
+        return build(kept)
 
     return server
 

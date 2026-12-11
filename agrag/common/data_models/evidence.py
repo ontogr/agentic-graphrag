@@ -9,6 +9,7 @@ import re
 import unicodedata
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -395,6 +396,7 @@ class FetchOutcome(BaseModel):
         document_metadata: Scalar metadata of the current document record. Empty
             for an earlier ingest.
         uri: Valid HTTP(S) source URL, when available.
+        source_path: Local file path, when available.
         location: Passage location, including page provenance when available.
         heading_path: The headings above the passage, from the outermost to the
             innermost. For a span, the headings of the chunk where the range
@@ -422,6 +424,7 @@ class FetchOutcome(BaseModel):
     published_at: date | None = None
     document_metadata: dict[str, str] = Field(default_factory=dict)
     uri: str | None = None
+    source_path: str | None = None
     location: EvidenceLocation | None = None
     heading_path: list[str] = Field(default_factory=list)
     content_hash: str | None = None
@@ -507,3 +510,76 @@ class CitationResult(BaseModel):
 
     checks: list[CitationCheck] = Field(default_factory=list)
     truncated: bool = False
+
+
+class CitationSource(BaseModel):
+    """One numbered source shared by passages of the same document version.
+
+    Attributes:
+        number: The marker number in the answer.
+        evidence_id: The fetched evidence that supplies the source details.
+        title: The document title, when known.
+        heading_path: The headings above the first cited passage.
+        published_at: Publication date, when known.
+        location: Source lines or pages, when known.
+        link: A source URL or a plain local file reference.
+        version_status: Whether the source belongs to the latest ingest.
+    """
+
+    number: int
+    evidence_id: str
+    title: str
+    heading_path: list[str]
+    published_at: date | None = None
+    location: EvidenceLocation | None = None
+    link: str | None = None
+    version_status: VersionStatus | None = None
+
+
+class CitationProblem(BaseModel):
+    """A rejected citation and the action a caller can take to fix it.
+
+    Attributes:
+        evidence_id: The rejected id or malformed bracket token.
+        verdict: Why the citation was rejected.
+        next_step: How to repair or retry the citation.
+    """
+
+    evidence_id: str
+    verdict: CitationVerdict
+    next_step: str
+
+
+class CitationSummary(BaseModel):
+    """The answer status, uncited sentences and numbered source details.
+
+    Attributes:
+        question: The caller's question, copied verbatim.
+        answer_status: Whether all, some or none of the draft has citations.
+        uncited_sentences: Draft sentences without a valid citation.
+        sources: Source details in the order first cited in the answer.
+    """
+
+    question: str
+    answer_status: Literal["answered", "partial", "not_found"]
+    uncited_sentences: list[str]
+    sources: list[CitationSource] = Field(default_factory=list)
+
+
+class CheckedAnswer(BaseModel):
+    """The rendered answer, citation checks and machine-readable summary.
+
+    Attributes:
+        answer_markdown: Answer with numbered citations and a source list.
+            None when any citation has a problem.
+        summary: Question, answer status, uncited sentences and source details.
+        checks: Verdicts for the distinct evidence ids in the draft.
+        problems: Rejected ids and malformed bracket tokens with repair steps.
+        truncated: The number of sources dropped to meet the response limit.
+    """
+
+    answer_markdown: str | None = None
+    summary: CitationSummary
+    checks: list[CitationCheck]
+    problems: list[CitationProblem]
+    truncated: int = 0

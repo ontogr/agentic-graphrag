@@ -8,6 +8,7 @@ import pytest
 
 from agrag.common.data_models.evidence import FetchOutcome, FetchStatus
 from agrag.evidence import render_citations
+from agrag.evidence.render import render_citation_parts
 from tests.integration.retrieval.evidence._corpus import span_evidence_id
 
 
@@ -18,6 +19,30 @@ _NARROW = span_evidence_id("report", _TEXT, 4, 8)
 
 class TestReadableCitations:
     """Only complete, validated evidence becomes a readable source reference."""
+
+    def test_grouped_sources_exposes_numbered_metadata(self) -> None:
+        """Structured sources follow first use and retain evidence provenance."""
+        fetched = FetchOutcome(
+            evidence_id=_ID,
+            status=FetchStatus.OK,
+            title="Maintenance report",
+            uri="https://example.org/report",
+        )
+
+        _, sources, _ = render_citation_parts(f"Claim [{_ID}].", [_ID], [fetched])
+
+        assert [source.model_dump() for source in sources] == [
+            {
+                "number": 1,
+                "evidence_id": _ID,
+                "title": "Maintenance report",
+                "heading_path": [],
+                "published_at": None,
+                "location": None,
+                "link": "https://example.org/report",
+                "version_status": None,
+            }
+        ]
 
     def test_grouped_and_narrower_citations_keep_the_fetched_parent(self) -> None:
         """Repeated and narrower citations share a source number and real fetch."""

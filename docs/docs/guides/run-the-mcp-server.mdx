@@ -124,11 +124,11 @@ These tools work with only a document scope. Each tool reads the documents you l
 | `navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | A hit is cut off, or you need the section or the table rows around it. |
 | `entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
 | `explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
-| `check_citations` | Checks cited ids against the ids this session fetched. | Your answer cites evidence and you want to confirm each citation before you return it. |
+| `check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
 
-A typical session starts with `search_evidence`, fetches the best hits with `fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `entity_search` and `explore_relationships`, then fetch the passages on the edges you use. Run `check_citations` on the ids you cite, and build the numbered references from the `citation_markdown` of each fetch.
+A typical session starts with `search_evidence`, fetches the best hits with `fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `entity_search` and `explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `check_citations`. Use its rendered answer and check the summary for uncited sentences.
 
-`fetch_evidence` also returns a `citation_markdown` field for complete fetches. Use it to build a numbered claim reference and a Sources list in your client's answer. The server keeps the fetched ids in memory for the session, and `check_citations` compares against them. `check_citations` confirms that a cited id was fetched in this session. [Evidence ids and citations](../concepts/evidence-and-citations.mdx) explains what a valid citation does and does not show. A search with no hits does not prove that the documents lack the answer, and the server says so in the instructions it gives your client.
+If `check_citations` reports a problem, follow the returned next step and check the revised draft. The server validates citations against complete fetches from the current session. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the response and how to map local sources to web links.
 
 The [tools reference](../reference/tools.mdx#evidence-tools) lists the parameters, defaults, and caps of each evidence tool.
 
@@ -196,7 +196,7 @@ The server caps what it returns. A result states when it left items out.
 
 Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
 
-A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetch_evidence`, and `check_citations`, which drop trailing items and set `truncated`. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
+A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetch_evidence`, and `check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 

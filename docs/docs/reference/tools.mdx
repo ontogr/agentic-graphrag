@@ -86,7 +86,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | --- | --- | --- | --- |
 | `search_evidence` | Evidence | Yes | Passage search. |
 | `fetch_evidence` | Evidence | Yes | Takes `max_chars`. |
-| `check_citations` | Evidence | Yes | Compares against the ids this server session fetched. |
+| `check_citations` | Evidence | Yes | Checks citations in the whole draft and returns the rendered answer, sources and summary. |
 | `entity_search` | Evidence | Yes | |
 | `explore_relationships` | Evidence | Yes | |
 | `navigate_document_tree` | Evidence | Yes | |
@@ -234,9 +234,10 @@ Checks that cited evidence ids trace to text fetched in scope. [Check citations]
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `evidence_ids` | list of strings | required | The MCP server accepts at most `MCP_MAX_FETCH_IDS` ids. |
+| `question` | string | required | The user's original question. |
+| `draft` | string | required | The full draft with bracketed evidence ids. The server accepts at most `MCP_MAX_FETCH_IDS` citations. |
 
-Python takes the cited ids, the fetched ids, and the scope. It returns one verdict for each cited id. On MCP the check compares against the ids this server session fetched.
+The MCP reply contains the rendered answer, summary, verdicts and repair steps. Python takes the cited ids, fetched ids and scope. The built-in agent takes the cited ids.
 
 ### Source status
 

@@ -25,7 +25,7 @@ from agrag.graphdb.base import GraphStore
 
 _LOGGER = logging.getLogger(__name__)
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
-_CITATION_LIKE = re.compile(r"ev\w*:|\bE\d+\b|^\d+$", re.I)
+_CITATION_LIKE = re.compile(r"ev\w*:|\bev\d+\b|\bE\d+\b|^\d+$", re.I)
 
 
 @dataclass(frozen=True)
@@ -36,20 +36,44 @@ class ParsedCitations:
     malformed_tokens: tuple[str, ...]
 
 
+def mask_code_spans(text: str) -> str:
+    """Mask balanced backtick spans while keeping text offsets and line breaks."""
+    runs = list(re.finditer(r"`+", text))
+    next_run: dict[int, re.Match[str]] = {}
+    closing: dict[int, re.Match[str]] = {}
+    for match in reversed(runs):
+        length = len(match.group())
+        if length in next_run:
+            closing[match.start()] = next_run[length]
+        next_run[length] = match
+    parts: list[str] = []
+    cursor = 0
+    for match in runs:
+        if match.start() < cursor:
+            continue
+        end = closing.get(match.start())
+        if end is None:
+            continue
+        parts.append(text[cursor : match.start()])
+        parts.append(re.sub(r"[^\r\n]", " ", text[match.start() : end.end()]))
+        cursor = end.end()
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def parse_citations(text: str) -> ParsedCitations:
     """Extract canonical evidence ids and malformed citation-like tokens.
 
     IDs may appear alone or grouped in brackets with comma or semicolon
-    separators. Markdown links are ignored unless their label contains an
-    evidence-id-like token.
+    separators. Code spans and existing Markdown links are ignored.
     """
     ids: list[str] = []
     malformed: list[str] = []
-    for match in _BRACKET.finditer(text):
+    for match in _BRACKET.finditer(mask_code_spans(text)):
         body, close = match.groups()
         if not _CITATION_LIKE.search(body.strip()):
             continue
-        if text[match.end() :].startswith("(") and not re.search(r"ev\w*:", body, re.I):
+        if text.startswith("(", match.end()):
             continue
         invalid = close != "]"
         for raw_token in re.split(r"[,;]", body):
@@ -61,10 +85,41 @@ def parse_citations(text: str) -> ParsedCitations:
             else:
                 ids.append(token)
         if invalid:
-            malformed.append(match.group().rstrip())
+            malformed.append(text[match.start() : match.end()].rstrip())
     return ParsedCitations(
         ids=tuple(dict.fromkeys(ids)), malformed_tokens=tuple(malformed)
     )
+
+
+def find_uncited_sentences(text: str, valid_evidence_ids: Iterable[str]) -> list[str]:
+    """Return sentences without a citation to valid evidence.
+
+    Sentence boundaries are periods, question marks, or exclamation marks
+    followed by whitespace outside bracket groups and Markdown code spans.
+
+    Args:
+        text: Draft text to inspect.
+        valid_evidence_ids: Evidence ids that count as valid citations.
+
+    Returns:
+        Trimmed, non-empty sentences whose parsed citation ids are not valid.
+    """
+    valid_ids = set(valid_evidence_ids)
+    sentences: list[str] = []
+    sentence_start = 0
+    visible = mask_code_spans(text)
+    for match in re.finditer(r"\[[^\[\]\r\n]*\]|[.?!](?=\s)", visible):
+        if match.group().startswith("["):
+            continue
+        sentence = text[sentence_start : match.end()].strip()
+        if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
+            sentences.append(sentence)
+        sentence_start = match.end()
+
+    sentence = text[sentence_start:].strip()
+    if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
+        sentences.append(sentence)
+    return sentences
 
 
 async def check_citations(

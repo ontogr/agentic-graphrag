@@ -30,6 +30,8 @@ class McpServerSettings(BaseSettings):
             for every document. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
         ingest_roots: Comma-separated directories outside the working directory
             that file tools may read. Env: ``MCP_INGEST_ROOTS``.
+        source_link_roots: Local directory prefixes mapped to HTTP(S) URL prefixes.
+            Env: ``MCP_SOURCE_LINK_ROOTS`` as a JSON object.
         max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
         max_snippet_chars: A second cap that can only shorten the search preview
             of up to 1,200 characters. Env: ``MCP_MAX_SNIPPET_CHARS``.
@@ -67,6 +69,7 @@ class McpServerSettings(BaseSettings):
     vector_store: Literal["qdrant", "milvus", "weaviate"] | None = None
     scope_document_keys: str = "*"
     ingest_roots: str = ""
+    source_link_roots: dict[str, str] = Field(default_factory=dict)
     max_hits: int = Field(default=10, ge=1)
     max_snippet_chars: int = Field(default=1200, ge=1)
     max_fetch_chars: int = Field(default=4000, ge=1)
