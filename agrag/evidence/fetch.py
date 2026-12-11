@@ -221,6 +221,7 @@ def _span_outcome(
     covered_start: int | None = None
     covered_locations: list[EvidenceLocation] = []
     covered_heading: list[str] = []
+    lines_exact = True
     cursor = start
     for row in sorted(chunk_set, key=lambda row: _source_bounds(row.chunk)[0]):
         if cursor >= end:
@@ -238,6 +239,7 @@ def _span_outcome(
             break
         covered_locations.append(chunk_location(row.chunk))
         stop = min(end, chunk_end)
+        lines_exact = lines_exact and cursor == chunk_start and stop == chunk_end
         body = row.chunk.body_text
         parts.append(body[cursor - chunk_start : stop - chunk_start])
         cursor = stop
@@ -246,6 +248,17 @@ def _span_outcome(
         return _unavailable(evidence_id)
     text, cut = _limited("".join(parts), max_chars)
     partial = (covered_start, cursor) != (start, end)
+    # Lines are reported only when the returned text holds every covered chunk
+    # in full, so the range never names lines that the quote does not contain.
+    known_starts = [
+        loc.line_start for loc in covered_locations if loc.line_start is not None
+    ]
+    known_ends = [loc.line_end for loc in covered_locations if loc.line_end is not None]
+    lines_known = (
+        lines_exact
+        and not cut
+        and len(known_starts) == len(known_ends) == len(covered_locations)
+    )
     first = chunk_set[0]
     if cut:
         status = FetchStatus.TRUNCATED
@@ -266,18 +279,8 @@ def _span_outcome(
         location=EvidenceLocation(
             char_start=covered_start,
             char_end=covered_start + len(text),
-            line_start=min(
-                (
-                    loc.line_start
-                    for loc in covered_locations
-                    if loc.line_start is not None
-                ),
-                default=None,
-            ),
-            line_end=max(
-                (loc.line_end for loc in covered_locations if loc.line_end is not None),
-                default=None,
-            ),
+            line_start=min(known_starts) if lines_known else None,
+            line_end=max(known_ends) if lines_known else None,
         ),
         heading_path=covered_heading,
         content_hash=first.chunk.content_hash,
