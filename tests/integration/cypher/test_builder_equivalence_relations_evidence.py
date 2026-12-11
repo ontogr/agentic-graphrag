@@ -159,7 +159,9 @@ _OLD_CHUNKS_BY_ID_QUERY = (
     ".section_ids, "
     ".created_at} AS chunk, part.version_id AS version_id, toString(part.invalid_at) "
     "AS closed_at, document.document_key AS document_key, document.title AS title, "
-    "document.uri AS uri, document.current_content_hash AS current_content_hash, "
+    "document.uri AS uri, document.published_at AS published_at, "
+    "document.metadata AS document_metadata, "
+    "document.current_content_hash AS current_content_hash, "
     "document.activation_sequence AS activation_sequence"
 )
 
@@ -175,8 +177,10 @@ _OLD_CHUNKS_BY_PREFIX_QUERY = (
     ".extraction_fingerprint, "
     ".section_ids, .created_at} AS chunk, part.version_id AS version_id, "
     "toString(part.invalid_at) AS closed_at, document.document_key AS document_key, "
-    "document.title AS title, document.uri AS uri, document.current_content_hash AS "
-    "current_content_hash, document.activation_sequence AS activation_sequence"
+    "document.title AS title, document.uri AS uri, "
+    "document.published_at AS published_at, document.metadata AS document_metadata, "
+    "document.current_content_hash AS current_content_hash, "
+    "document.activation_sequence AS activation_sequence"
 )
 
 _OLD_CHUNK_AT_OFFSET_QUERY = (
@@ -394,6 +398,8 @@ class TestRelationsEvidenceEquivalence:
                 "document_key": name,
                 "title": name,
                 "uri": f"memory://{name}",
+                "published_at": "2026-11-29",
+                "metadata": '{"status": "published"}',
                 "current_content_hash": f"hash-{name}",
                 "activation_sequence": 1,
             }
