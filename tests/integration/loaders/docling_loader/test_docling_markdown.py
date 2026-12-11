@@ -25,3 +25,14 @@ def test_front_matter_with_an_impossible_date_stays_in_the_body() -> None:
     assert "2024-02-30" in document.text
     assert "Body text stays." in document.text
 
+
+def test_mdx_inline_and_indented_code_keeps_component_like_text() -> None:
+    """Keep JSX-like tags inside code spans and indented code blocks."""
+    document = _load(
+        "guide.mdx",
+        ".mdx",
+        b"Use `<Note/>` here.\n\n    <Note/>\n\nReal <Note/> here.\n",
+    )
+
+    assert "`<Note/>`" in document.text
+    assert document.text.count("<Note/>") == 2
