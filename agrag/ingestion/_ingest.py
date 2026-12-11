@@ -12,6 +12,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import TypeVar
 from uuid import UUID
@@ -1597,6 +1598,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                             if document.content_date is not None
                             else None
                         ),
+                        "updated_at": datetime.now(UTC).isoformat(),
                     },
                 )
 

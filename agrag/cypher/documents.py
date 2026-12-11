@@ -68,7 +68,7 @@ def update_document_metadata_query() -> str:
     return (
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{id: $document_node_id}}) "
         "SET n.title = $title, n.metadata = $metadata, n.published_at = $published_at, "
-        "n.content_date = $content_date "
+        "n.content_date = $content_date, n.updated_at = $updated_at "
         "RETURN n.id AS id"
     )
 
