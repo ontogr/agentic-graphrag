@@ -817,7 +817,7 @@ class TestStoreFailures:
         assert result.is_error is True
         assert (
             _text(result)
-            == f"Error executing tool search_evidence: {_STORE_UNAVAILABLE}"
+            == f"Error executing tool agrag_search_evidence: {_STORE_UNAVAILABLE}"
         )
         assert "leaked" not in str(result.structured_content)
 
@@ -911,7 +911,7 @@ class TestEmbeddingModelMismatch:
 
         assert result.is_error is True
         assert _text(result) == (
-            f"Error executing tool search_evidence: {_EMBEDDING_MISMATCH}"
+            f"Error executing tool agrag_search_evidence: {_EMBEDDING_MISMATCH}"
         )
 
     async def test_hybrid_search_returns_lexical_hits_and_reports_the_leg(
