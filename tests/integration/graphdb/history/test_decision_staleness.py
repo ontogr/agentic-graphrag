@@ -149,6 +149,40 @@ async def test_edit_inside_cited_passage_reports_old_and_new_text(
     if not isinstance(support, DocumentSupport):
         pytest.fail("Expected a document support in the review list")
     assert support.staleness == staleness
+    search_hits = await history.search_decisions(
+        '"cited passage"', task_name="inside-edit"
+    )
+    lookup = await history.list_decisions("inside-edit")
+    assert lookup.page is not None
+    (hit,) = search_hits
+    (decision,) = lookup.page.decisions
+    assert hit.decision.id == decision.id == decision_id
+    assert hit.decision.supports == decision.supports == listed[0].supports
+
+
+async def test_changed_passage_reports_when_current_section_is_missing(
+    store, project, documents
+):
+    """A missing section leaves the new passage empty and includes a label."""
+    key = documents.key("sectioned-missing-heading")
+    await documents.graph.add(documents=[_sectioned(key, PIER_TEXT)])
+    history, decision_id = await _record_citation(
+        store, project, key, "pier", "missing-heading"
+    )
+
+    changed_document = make_sectioned_document(
+        key,
+        [(SCHEDULE_HEADING, [SCHEDULE_TEXT]), ("Autumn work", [PIER_TEXT_REVISED])],
+    )
+    await documents.graph.add(documents=[changed_document])
+
+    staleness = await _staleness(history, decision_id)
+    assert staleness.status is SupportStaleness.PASSAGE_CHANGED
+    assert staleness.old_text == PIER_TEXT
+    assert staleness.new_text is None
+    assert staleness.label == (
+        "cited passage changed; section not found in the current document"
+    )
 
 
 @pytest.mark.parametrize("removal", ["delete_document", "purge_document"])
