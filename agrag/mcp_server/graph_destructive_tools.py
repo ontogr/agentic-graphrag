@@ -56,7 +56,9 @@ _DESTRUCTIVE = ToolAnnotations(
     open_world_hint=False,
 )
 _STALE = "the state changed after the preview; preview the change again"
-_NO_SCHEMA = "the graph has no schema to replace; call apply_schema_additions first"
+_NO_SCHEMA = (
+    "the graph has no schema to replace; call agrag_apply_schema_additions first"
+)
 
 Preview = Callable[[], Awaitable[tuple[str, str]]]
 

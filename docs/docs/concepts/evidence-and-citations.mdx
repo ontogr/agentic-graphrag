@@ -43,7 +43,7 @@ A missing id gets the same answer as an unreadable id. A different answer for ea
 |---|---|---|
 | Python | The list you pass in. | When you call it. |
 | Built-in agent | The ids the agent fetched in this run, from complete fetches only. | As the `check_citations` tool, and again after the answer. If some ids are invalid and the tool budget has room, one repair pass runs. |
-| MCP | The ids this server session fetched since it started. | When the client calls the `check_citations` tool. |
+| MCP | The ids this server session fetched since it started. | When the client calls the `agrag_check_citations` tool. |
 
 A `valid` verdict is weaker than "supports the claim". The check only compares ids, and it catches invented, unread, and out-of-scope citations. Whether a passage supports a sentence is a separate question.
 

@@ -43,7 +43,9 @@ def text_of(result: CallToolResult) -> str:
 async def finish_job(client: Client, job_id: str) -> dict[str, Any]:
     """Wait for a job to reach a terminal state and return it."""
     while True:
-        job = await client.call_tool("get_job", {"job_id": job_id, "wait_seconds": 20})
+        job = await client.call_tool(
+            "agrag_get_job", {"job_id": job_id, "wait_seconds": 20}
+        )
         assert job.is_error is False, text_of(job)
         if job.structured_content["state"] in TERMINAL_STATES:
             return job.structured_content

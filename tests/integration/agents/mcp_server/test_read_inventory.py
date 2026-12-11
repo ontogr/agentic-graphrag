@@ -97,8 +97,8 @@ class TestReadInventory:
 
         by_name = {tool.name: tool for tool in listing.tools}
         for name in (
-            "list_matches",
-            "preview_communities",
+            "agrag_list_matches",
+            "agrag_preview_communities",
         ):
             assert name in by_name
             annotations = by_name[name].annotations
@@ -106,7 +106,7 @@ class TestReadInventory:
                 pytest.fail(f"{name} must expose its tool annotations")
             assert annotations.read_only_hint is True
             assert by_name[name].output_schema is not None
-        assert "schema_format" in by_name["get_schema"].input_schema["properties"]
+        assert "schema_format" in by_name["agrag_get_schema"].input_schema["properties"]
 
     async def test_get_schema_exports_the_requested_format(
         self, evidence_env: EvidenceEnv
@@ -121,14 +121,16 @@ class TestReadInventory:
         await publish_fixture_schema(evidence_env.store, schema)
 
         async with Client(self._server(evidence_env)) as client:
-            canonical = await _structured(client, "get_schema", {})
+            canonical = await _structured(client, "agrag_get_schema", {})
             json_schema = await _structured(
-                client, "get_schema", {"schema_format": "json_schema"}
+                client, "agrag_get_schema", {"schema_format": "json_schema"}
             )
             jsonld = await _structured(
-                client, "get_schema", {"schema_format": "jsonld"}
+                client, "agrag_get_schema", {"schema_format": "jsonld"}
             )
-            shacl = await _structured(client, "get_schema", {"schema_format": "shacl"})
+            shacl = await _structured(
+                client, "agrag_get_schema", {"schema_format": "shacl"}
+            )
 
         assert canonical["schema_format"] == "canonical"
         assert [item["label"] for item in canonical["schema"]["entities"]] == [
@@ -147,10 +149,10 @@ class TestReadInventory:
         """Read the status of an in-scope key and refuse an out-of-scope one."""
         async with Client(self._server(evidence_env)) as client:
             status = await _structured(
-                client, "list_documents", {"document_key": evidence_env.keep}
+                client, "agrag_list_documents", {"document_key": evidence_env.keep}
             )
             refused = await client.call_tool(
-                "list_documents", {"document_key": evidence_env.viber}
+                "agrag_list_documents", {"document_key": evidence_env.viber}
             )
 
         assert status["document_key"] == evidence_env.keep
@@ -163,10 +165,10 @@ class TestReadInventory:
     ) -> None:
         """List each kind with a bounded typed result and no scope argument."""
         async with Client(self._server(evidence_env)) as client:
-            active = await _structured(client, "list_matches", {})
-            blocks = await _structured(client, "list_matches", {"kind": "blocks"})
+            active = await _structured(client, "agrag_list_matches", {})
+            blocks = await _structured(client, "agrag_list_matches", {"kind": "blocks"})
             refused = await client.call_tool(
-                "list_matches", {"kind": "blocks", "entity_id": str(uuid4())}
+                "agrag_list_matches", {"kind": "blocks", "entity_id": str(uuid4())}
             )
 
         assert active == {"kind": "active", "matches": [], "next_after_key": None}
@@ -197,9 +199,9 @@ class TestReadInventory:
         )
         try:
             async with Client(self._server(evidence_env)) as client:
-                matches = await _structured(client, "list_matches", {"limit": 2})
+                matches = await _structured(client, "agrag_list_matches", {"limit": 2})
                 blocks = await _structured(
-                    client, "list_matches", {"kind": "blocks", "limit": 2}
+                    client, "agrag_list_matches", {"kind": "blocks", "limit": 2}
                 )
         finally:
             await store.execute_write(
@@ -238,7 +240,7 @@ class TestReadInventory:
             async with Client(self._server(evidence_env)) as client:
                 arguments: dict[str, Any] = {"limit": 2}
                 for _ in range(len(match_ids)):
-                    page = await _structured(client, "list_matches", arguments)
+                    page = await _structured(client, "agrag_list_matches", arguments)
                     seen.extend(row["match_id"] for row in page["matches"])
                     if page["next_after_key"] is None:
                         break
@@ -264,7 +266,7 @@ class TestReadInventory:
         await publish_fixture_schema(evidence_env.store, schema)
 
         async with Client(self._server(evidence_env)) as client:
-            report = await _structured(client, "preview_communities", {})
+            report = await _structured(client, "agrag_preview_communities", {})
 
         assert report["applied"] is False
         assert report["communities"] == []

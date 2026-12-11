@@ -89,7 +89,7 @@ To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag`
 
 1. Your agent adds a file. The server stores it as a graph in your project's `.agrag` folder, which holds an embedded [Relate](https://github.com/relatedb/relate) database.
 2. Your agent reads each new chunk and returns its entities and relations. The server checks each result against your schema before it saves it.
-3. Your agent searches the graph, reads the passages behind the results, and cites them. `agrag_check_citations` confirms that the agent fetched each passage it cites.
+3. Your agent searches the graph, reads the passages behind the results, and cites them. `agrag_check_citations` checks the draft against fetched passages and returns the answer with numbered sources.
 
 ### Use it from Python
 
@@ -353,7 +353,7 @@ The same records are available from Python without the built-in agent. The [deci
 | --- | --- |
 | `agrag_search_evidence`, `agrag_fetch_evidence`, `agrag_navigate_document_tree` | Find passages, return their stored text, and move to the text around them. |
 | `agrag_entity_search`, `agrag_explore_relationships`, `agrag_search_themes` | Find entities, follow their relations, and match broad questions to community themes. |
-| `agrag_check_citations` | Compares the cited passages with the passages the agent fetched. |
+| `agrag_check_citations` | Checks citations in a draft and renders the answer with numbered sources. |
 | `agrag_add_file`, `agrag_add_document`, `agrag_update_document`, `agrag_get_job` | Add or change documents. Each write runs as a job that `agrag_get_job` follows. |
 | `agrag_list_pending_work`, `agrag_submit_work_results` | Hand extraction and other model work to your agent, then check and save its results. |
 | `agrag_create_task`, `agrag_record_event`, `agrag_record_decision`, `agrag_search_decisions` | Record conversation history and decisions, and search earlier decisions. |

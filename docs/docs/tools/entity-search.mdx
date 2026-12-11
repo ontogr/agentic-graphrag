@@ -11,7 +11,7 @@ Entity search finds the things your schema names, such as people, organizations,
 |---|---|
 | Python function | `entity_search` |
 | Built-in agent tool | `entity_search` |
-| MCP tool | `entity_search` |
+| MCP tool | `agrag_entity_search` |
 | Required inputs | `query`. Python also needs `store`, `embedder`, `scope`, and `limit`. |
 | Optional inputs | `labels`, `mode` (default `hybrid`), `limit`, and in Python `support_limit` (default 3) |
 | Returns | An `EntityResult` with ranked `hits`. Each hit is an entity with its `support` passages. |
@@ -80,7 +80,7 @@ The agent calls `entity_search` on its own when a question names a thing. You se
 
 ### On the MCP server
 
-An MCP client calls `entity_search` with the query and optional labels, mode, and limit.
+An MCP client calls `agrag_entity_search` with the query and optional labels, mode, and limit.
 
 ```json
 {"query": "Maria Chen", "labels": ["Person"], "limit": 3}

@@ -11,7 +11,7 @@ Explore relationships follows the stored relations around one entity and marks e
 |---|---|
 | Python function | `explore_relationships` |
 | Built-in agent tool | `explore_relationships` |
-| MCP tool | `explore_relationships` |
+| MCP tool | `agrag_explore_relationships` |
 | Required inputs | `entity_id`. Python also needs `store` and `scope`. |
 | Optional inputs | `depth` (default 1), `relation_types`, `max_nodes` (default 25), `max_edges` (default 50). An unknown or graph-owned `relation_types` value returns an error that lists the declared types. |
 | Returns | An `ExplorationResult` with `nodes` and `edges` |
@@ -92,7 +92,7 @@ The agent calls `explore_relationships` on its own after `entity_search` returns
 
 ### On the MCP server
 
-An MCP client calls `explore_relationships` with an `entity_id` from an `entity_search` hit.
+An MCP client calls `agrag_explore_relationships` with an `entity_id` from an `agrag_entity_search` hit.
 
 ```json
 {"entity_id": "a0083936-0bf3-5836-9ebf-95cf350434ec", "depth": 1, "relation_types": ["CREATED"]}

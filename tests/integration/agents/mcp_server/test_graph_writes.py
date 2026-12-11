@@ -71,16 +71,18 @@ class TestMcpGraphWrites:
         )
         async with Client(server) as client:
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema["state"] == "done"
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "notes/short.txt", "text": "Ada met Bob in Paris."},
             )
             assert added["state"] == "done"
-            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            result = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
             assert result.is_error is False
             [item] = result.structured_content["items"]
             assert "Ada met Bob in Paris." in item["input"]["text"]
@@ -94,19 +96,19 @@ class TestMcpGraphWrites:
         monkeypatch.setenv("LLM_MODEL_NAME", "unused-model")
         key = "notes/ada.txt"
         async with Client(graph_server(empty_store)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": key, "text": "Ada met Bob in Paris."},
             )
             pending = await client.call_tool(
-                "list_pending_work", {"kind": "extraction"}
+                "agrag_list_pending_work", {"kind": "extraction"}
             )
             [item] = pending.structured_content["items"]
             submitted = await run_job(
                 client,
-                "submit_work_results",
+                "agrag_submit_work_results",
                 {
                     "kind": "extraction",
                     "results": [
@@ -120,9 +122,11 @@ class TestMcpGraphWrites:
                     ],
                 },
             )
-            listed = await client.call_tool("list_documents", {"document_key": key})
+            listed = await client.call_tool(
+                "agrag_list_documents", {"document_key": key}
+            )
             found = await client.call_tool(
-                "search_evidence", {"query": "Ada", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "Ada", "mode": "lexical"}
             )
 
         [run] = added["runs"]
@@ -143,11 +147,11 @@ class TestMcpGraphWrites:
         """get_job clamps an oversized or negative wait instead of refusing it."""
         async with Client(graph_server(empty_store)) as client:
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             for wait in (1000, -5):
                 job = await client.call_tool(
-                    "get_job",
+                    "agrag_get_job",
                     {"job_id": schema["job_id"], "wait_seconds": wait},
                 )
                 assert job.is_error is False
@@ -164,13 +168,15 @@ class TestMcpGraphWrites:
             "notes/paris.txt": "Paris is a city.",
         }
         async with Client(graph_server(empty_store)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             for key, text in texts.items():
                 added = await run_job(
-                    client, "add_document", {"document_key": key, "text": text}
+                    client, "agrag_add_document", {"document_key": key, "text": text}
                 )
                 assert added["state"] == "done"
-            listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            listed = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
             items = listed.structured_content["items"]
 
             def extraction_result(text: str, output: dict[str, Any]) -> dict[str, Any]:
@@ -183,7 +189,7 @@ class TestMcpGraphWrites:
 
             submitted = await run_job(
                 client,
-                "submit_work_results",
+                "agrag_submit_work_results",
                 {
                     "kind": "extraction",
                     "results": [
@@ -218,14 +224,14 @@ class TestMcpGraphWrites:
                 },
             )
             remaining = await client.call_tool(
-                "list_pending_work", {"kind": "extraction"}
+                "agrag_list_pending_work", {"kind": "extraction"}
             )
             hits = {
                 name: {
                     hit["name"]
                     for hit in (
                         await client.call_tool(
-                            "entity_search", {"query": name, "mode": "lexical"}
+                            "agrag_entity_search", {"query": name, "mode": "lexical"}
                         )
                     ).structured_content["hits"]
                 }
@@ -275,21 +281,23 @@ class TestMcpGraphWrites:
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
         texts = ["Ada met Bob in Paris.", "Bob works in Paris."]
         async with Client(graph_server(empty_store)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             for index, text in enumerate(texts):
                 added = await run_job(
                     client,
-                    "add_document",
+                    "agrag_add_document",
                     {"document_key": f"notes/{index}.txt", "text": text},
                 )
                 assert added["state"] == "done"
-            listed = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            listed = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
             items = listed.structured_content["items"]
             ada, bob = _item_for(items, texts[0]), _item_for(items, texts[1])
 
             submitted = await run_job(
                 client,
-                "submit_work_results",
+                "agrag_submit_work_results",
                 {
                     "kind": "extraction",
                     "results": [
@@ -310,7 +318,7 @@ class TestMcpGraphWrites:
                 },
             )
             remaining = await client.call_tool(
-                "list_pending_work", {"kind": "extraction"}
+                "agrag_list_pending_work", {"kind": "extraction"}
             )
 
         assert submitted["state"] == "done"
@@ -335,19 +343,21 @@ class TestMcpGraphWrites:
             graph_server(empty_store, extractor=NoEntityExtractor())
         ) as client:
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema["state"] == "done"
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {
                     "document_key": "notes/local.txt",
                     "text": "One two three four five six seven eight nine.",
                 },
             )
             assert added["state"] == "done"
-            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            result = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
             assert result.is_error is False
             assert len(result.structured_content["items"]) == pending
 
@@ -359,15 +369,15 @@ class TestMcpGraphWrites:
         async with Client(graph_server(empty_store)) as client:
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {
                     "document_key": "notes/harbor.txt",
                     "text": "The lighthouse logged ferry signals.",
                 },
             )
-            stored = await client.call_tool("get_schema", {})
+            stored = await client.call_tool("agrag_get_schema", {})
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
         assert added["state"] == "done"
@@ -442,16 +452,16 @@ class TestMcpGraphWrites:
 
         async with Client(graph_server(empty_store)) as client:
             added = await run_job(
-                client, "add_document", {"document_key": key, "text": text}
+                client, "agrag_add_document", {"document_key": key, "text": text}
             )
             assert added["state"] == "done"
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             assert found.is_error is False, text_of(found)
             [hit] = found.structured_content["hits"]
             fetched = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
             )
 
         assert fetched.is_error is False, text_of(fetched)
@@ -467,9 +477,11 @@ class TestMcpGraphWrites:
         default_name = load_schema("default").name
         async with Client(graph_server(empty_store)) as client:
             setup, added = await asyncio.gather(
-                client.call_tool("apply_schema_additions", {"schema": _INLINE_SCHEMA}),
                 client.call_tool(
-                    "add_document",
+                    "agrag_apply_schema_additions", {"schema": _INLINE_SCHEMA}
+                ),
+                client.call_tool(
+                    "agrag_add_document",
                     {
                         "document_key": "notes/harbor.txt",
                         "text": "The lighthouse logged ferry signals.",
@@ -486,7 +498,7 @@ class TestMcpGraphWrites:
                 if added.is_error
                 else await finish_job(client, added.structured_content["job_id"])
             )
-            stored = await client.call_tool("get_schema", {})
+            stored = await client.call_tool("agrag_get_schema", {})
 
         stored_name = stored.structured_content["schema"]["name"]
         assert stored_name in {_INLINE_SCHEMA["name"], default_name}
@@ -503,36 +515,36 @@ class TestMcpGraphWrites:
         key = "notes/harbor.txt"
         async with Client(graph_server(empty_store)) as client:
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema["state"] == "done"
 
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": key, "text": "The lighthouse logged ferry signals."},
             )
             assert added["state"] == "done"
-            listed = await client.call_tool("list_documents", {})
+            listed = await client.call_tool("agrag_list_documents", {})
             assert [
                 row["document_key"] for row in listed.structured_content["documents"]
             ] == [key]
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             assert found.structured_content["hits"]
 
             updated = await run_job(
                 client,
-                "update_document",
+                "agrag_update_document",
                 {"document_key": key, "text": "The harbor log lists tide tables."},
             )
             assert updated["state"] == "done"
             stale = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             fresh = await client.call_tool(
-                "search_evidence", {"query": "tide", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "tide", "mode": "lexical"}
             )
 
         assert stale.structured_content["hits"] == []
@@ -554,15 +566,15 @@ class TestMcpGraphWrites:
     ) -> None:
         """A narrow server refuses a write before a job starts and stores nothing."""
         async with Client(graph_server(empty_store)) as writer:
-            await run_job(writer, "apply_schema_additions", {"schema": "default"})
+            await run_job(writer, "agrag_apply_schema_additions", {"schema": "default"})
 
         async with Client(graph_server(empty_store, **narrow_settings)) as client:
             result = await client.call_tool(
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "notes/harbor.txt", "text": "Harbor log."},
             )
         async with Client(graph_server(empty_store)) as writer:
-            listed = await writer.call_tool("list_documents", {})
+            listed = await writer.call_tool("agrag_list_documents", {})
 
         assert result.is_error is True
         assert reason in text_of(result)
@@ -574,7 +586,7 @@ class TestMcpGraphWrites:
         """A schema argument cannot pull in a schema from outside the call."""
         async with Client(graph_server(empty_store)) as client:
             result = await client.call_tool(
-                "apply_schema_additions",
+                "agrag_apply_schema_additions",
                 {"schema": {"entities": [], "relations": [], "extends": "base.json"}},
             )
 
@@ -588,7 +600,7 @@ class TestMcpGraphWrites:
         narrow = graph_server(empty_store, scope_document_keys="reports/")
         async with Client(narrow) as client:
             result = await client.call_tool(
-                "apply_schema_additions", {"schema": "default"}
+                "agrag_apply_schema_additions", {"schema": "default"}
             )
 
         assert result.is_error is True

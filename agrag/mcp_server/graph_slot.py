@@ -21,7 +21,9 @@ from agrag.schema.stored import (
 from agrag.vectordb.base import VectorStore
 
 
-NO_SCHEMA_MESSAGE = "the graph has no schema yet; call apply_schema_additions first"
+NO_SCHEMA_MESSAGE = (
+    "the graph has no schema yet; call agrag_apply_schema_additions first"
+)
 _ResultT = TypeVar("_ResultT")
 
 

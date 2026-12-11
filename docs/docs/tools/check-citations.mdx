@@ -11,8 +11,8 @@ Check citations returns one verdict for each cited evidence id. A `valid` verdic
 |---|---|
 | Python function | `check_citations` |
 | Built-in agent tool | `check_citations` |
-| MCP tool | `check_citations` |
-| Required inputs | MCP takes `question` and `draft`. The built-in agent takes `evidence_ids`. Python also takes the fetched ids and `scope`. |
+| MCP tool | `agrag_check_citations` |
+| Required inputs | The MCP tool takes `question` and `draft`. The built-in agent takes `evidence_ids`. Python also takes the fetched ids and `scope`. |
 | Optional inputs | None |
 | Returns | MCP returns a `CheckedAnswer`. Python and the built-in agent return verdicts for cited ids. |
 | Needs | The ids that were fetched. The agent and the MCP server keep them for you. |
@@ -119,7 +119,7 @@ The agent has a `check_citations` tool, and the run checks the answer again afte
 
 ### On the MCP server
 
-Call `check_citations` with `question` set to the user's original question and `draft` set to the complete answer. Include evidence ids in square brackets before the punctuation at the end of each sourced sentence. Use `answer_markdown` for the final answer, and inspect `summary` for the status and source data.
+Call `agrag_check_citations` with `question` set to the user's original question and `draft` set to the complete answer. Include evidence ids in square brackets before the punctuation at the end of each sourced sentence. Use `answer_markdown` for the final answer, and inspect `summary` for the status and source data.
 
 | Reply field | Meaning |
 | --- | --- |

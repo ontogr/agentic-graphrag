@@ -18,7 +18,7 @@ An upgrade from agentic-graphrag 0.0.9 changes the install extras, several setti
 | `RETRIEVAL_RERANK_ENABLED` | `true` | `false` |
 | `RETRIEVAL_CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2`, run by sentence-transformers | `awinml/ettin-reranker-17m-v1-ONNX`, run by FastEmbed |
 | MCP job states | `pending`, `running`, `cancelled`, `done`, `failed`, `interrupted` | Adds `waiting` |
-| `get_job` `wait_seconds` | Values outside 0 to 20 are rejected | Values are clamped to 0 to 20 |
+| `agrag_get_job` `wait_seconds` | Values outside 0 to 20 are rejected | Values are clamped to 0 to 20 |
 | First add on a graph with no schema | Refused | Publishes the `default` schema |
 
 ## Remove the `mcp` and `llm` extras
@@ -73,7 +73,7 @@ Pick one of these:
 - To keep local extraction with no model calls, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
 - To keep GLiNER and add a model, set `EXTRACTION_MODE=hybrid` and configure the LLM variables.
 
-The MCP server in 0.0.9 always ran the local GLiNER model. It now reads `EXTRACTION_MODE`. On a Relate graph, `[extraction] mode` in `.agrag/config.toml` sets it too. With the default `llm` mode, the server makes no model call. It queues the extraction work for the connected agent, which reads it with `list_pending_work` and returns results with `submit_work_results`. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow. To keep the 0.0.9 behavior, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
+The MCP server in 0.0.9 always ran the local GLiNER model. It now reads `EXTRACTION_MODE`. On a Relate graph, `[extraction] mode` in `.agrag/config.toml` sets it too. With the default `llm` mode, the server makes no model call. It queues the extraction work for the connected agent, which reads it with `agrag_list_pending_work` and returns results with `agrag_submit_work_results`. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow. To keep the 0.0.9 behavior, set `EXTRACTION_MODE=gliner` and install the `extract` extra.
 
 ## Turn reranking back on
 
@@ -97,9 +97,9 @@ These changes affect code or agents that call the MCP tools.
 
 ### Use the renamed tools and arguments
 
-- `allow_match` is now `lift_keep_apart`.
+- `allow_match` is now `agrag_lift_keep_apart`.
 - `get_candidate_patch` is now `build_candidate_patch`.
-- The `get_schema` argument `format` is now `schema_format`, and its `agrag` value is now `canonical`.
+- The `agrag_get_schema` argument `format` is now `schema_format`, and its `agrag` value is now `canonical`.
 - The `explanation` argument of the decision tools is now `reason`.
 - `list_candidates` takes `query`, `limit` and `offset`. `list_decisions_for_review` takes `offset` and returns `next_offset`.
 
@@ -109,11 +109,11 @@ The [tools reference](../reference/tools.mdx) lists every tool and argument.
 
 `add_document` and `add_file` no longer refuse a graph with no stored schema. The first add publishes the `default` schema, then writes the document. The job result names the schema it used in `schema` and `version`.
 
-To use another schema, call `apply_schema_additions` and run `get_job` until the job reports `done`. Then make the first add. An add that runs before the schema job publishes `default`, and a later schema call that removes or tightens default types fails. `update_document`, the destructive tools and the client work tools still refuse a graph with no schema.
+To use another schema, call `agrag_apply_schema_additions` and run `agrag_get_job` until the job reports `done`. Then make the first add. An add that runs before the schema job publishes `default`, and a later schema call that removes or tightens default types fails. `agrag_update_document`, the destructive tools and the client work tools still refuse a graph with no schema.
 
 ### Handle the `waiting` job state
 
-While the owner prepares the embedding model, `apply_schema_additions`, `add_file` and `add_document` return a job in the new `waiting` state. The job moves to `pending` when the model is ready, to `cancelled` after `cancel_job`, or to `failed` if preparation fails. A client that matches job states needs a case for `waiting`. [Run the MCP server](./run-the-mcp-server.mdx) describes the owner states.
+While the owner prepares the embedding model, `agrag_apply_schema_additions`, `agrag_add_file` and `agrag_add_document` return a job in the new `waiting` state. The job moves to `pending` when the model is ready, to `cancelled` after `agrag_cancel_job`, or to `failed` if preparation fails. A client that matches job states needs a case for `waiting`. [Run the MCP server](./run-the-mcp-server.mdx) describes the owner states.
 
 ### Start 0.0.9 jobs again
 
@@ -121,7 +121,7 @@ Jobs saved by 0.0.9 do not record their document keys. `get_job` returns an erro
 
 ### Send `wait_seconds` from 0 to 20
 
-`get_job` now clamps `wait_seconds` to the range 0 to 20 instead of rejecting values outside it. A call with 60 waits at most 20 seconds, then returns the job in its current state. A client that relied on the rejection must check the range itself.
+`agrag_get_job` now clamps `wait_seconds` to the range 0 to 20 instead of rejecting values outside it. A call with 60 waits at most 20 seconds, then returns the job in its current state. A client that relied on the rejection must check the range itself.
 
 ### Wait out a lease from a 0.0.9 writer
 
@@ -131,5 +131,5 @@ A document lease now records the process ID and host of its holder. When that pr
 
 1. Start the MCP server with the store and extraction settings you chose.
 2. Add one of your documents with `add_document` or `add_file`, and run `get_job` until the job reports `done`.
-3. Call `list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
+3. Call `agrag_list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
 4. Call `search_evidence` with a term from the document. The results cite passages from it.

@@ -62,10 +62,6 @@ from agrag.evidence.contract import (
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_SUPPORT_LIMIT,
     DEFAULT_THEME_LIMIT,
-    ENTITY_SEARCH,
-    EXPLORE_RELATIONSHIPS,
-    NAVIGATE_DOCUMENT_TREE,
-    SEARCH_THEMES,
     EntityId,
     EvidenceId,
     ExploreBound,
@@ -98,6 +94,12 @@ from agrag.mcp_server.attribution import (
     attribute_read,
     delivered_decision_ids,
     delivered_document_keys,
+)
+from agrag.mcp_server.descriptions import (
+    ENTITY_SEARCH,
+    EXPLORE_RELATIONSHIPS,
+    NAVIGATE_DOCUMENT_TREE,
+    SEARCH_THEMES,
 )
 from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.results import bounded_result, bounded_value
@@ -426,7 +428,8 @@ def register_history_read_tools(
 
     @server.tool(
         name="agrag_list_steps",
-        annotations=_READ_ONLY, description="Read one bounded page of task steps."
+        annotations=_READ_ONLY,
+        description="Read one bounded page of task steps.",
     )
     async def list_steps(
         ctx: Context[Any, Any],
@@ -561,7 +564,8 @@ def register_history_read_tools(
 
     @server.tool(
         name="agrag_list_decisions_for_review",
-        annotations=_READ_ONLY, description="List active decisions that need review."
+        annotations=_READ_ONLY,
+        description="List active decisions that need review.",
     )
     async def list_decisions_for_review(
         ctx: Context[Any, Any],

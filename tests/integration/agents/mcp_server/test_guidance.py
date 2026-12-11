@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from mcp.types import TextResourceContents
 
 import agrag.mcp_server
-from agrag.mcp_server.guidance import register_guide_tool
+from agrag.mcp_server.guidance import SERVER_INSTRUCTIONS, register_guide_tool
 from agrag.mcp_server.packaged_skills import load_packaged_skills
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.sessions import SessionRegistry
@@ -40,6 +40,35 @@ def _topics() -> list[str]:
 class TestGuideTool:
     """The guide tool serves the packaged workflow files without changing them."""
 
+    async def test_guidance_names_registered_tools(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Every tool named in guidance and descriptions is discoverable."""
+        server = build_server(
+            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings(_env_file=None)
+        )
+        async with Client(server) as client:
+            listing = await client.list_tools()
+            retrieval = await client.call_tool(
+                "agrag_guide", {"topic": "agrag-retrieval"}
+            )
+
+        names = {tool.name for tool in listing.tools}
+        assert names and all(name.startswith("agrag_") for name in names)
+        descriptions = [tool.description or "" for tool in listing.tools]
+        skills = [path.read_text(encoding="utf-8") for path in _SKILLS.rglob("*.md")]
+        guidance = "\n".join([SERVER_INSTRUCTIONS, *descriptions, *skills])
+        mentions = set(re.findall(r"\bagrag_[a-z][a-z_]*\b", guidance))
+        assert mentions
+        assert mentions <= names, mentions - names
+        old_names = {name.removeprefix("agrag_") for name in names} - {"guide"}
+        words = set(re.findall(r"\b[a-z][a-z_]*\b", guidance))
+        assert not old_names & words, old_names & words
+        assert not retrieval.is_error, retrieval.content
+        assert _text(retrieval) == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+
     async def test_guide_without_topic_returns_the_index(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -48,7 +77,7 @@ class TestGuideTool:
             evidence_env.store, BagOfWordsEmbedder(), McpServerSettings(_env_file=None)
         )
         async with Client(server) as client:
-            result = await client.call_tool("guide", {})
+            result = await client.call_tool("agrag_guide", {})
 
         assert not result.is_error, result.content
         expected = (_SKILLS / "agrag-mcp" / "SKILL.md").read_text(encoding="utf-8")
@@ -63,7 +92,7 @@ class TestGuideTool:
         )
         async with Client(server) as client:
             for topic in _topics():
-                result = await client.call_tool("guide", {"topic": topic})
+                result = await client.call_tool("agrag_guide", {"topic": topic})
                 assert not result.is_error, result.content
                 expected = (_SKILLS / topic / "SKILL.md").read_text(encoding="utf-8")
                 assert _text(result) == expected
@@ -77,14 +106,15 @@ class TestGuideTool:
         )
         async with Client(server) as client:
             result = await client.call_tool(
-                "guide",
+                "agrag_guide",
                 {"topic": "agrag-retrieval", "reference": "references/citations.md"},
             )
             escaped = await client.call_tool(
-                "guide", {"topic": "agrag-retrieval", "reference": "../../server.py"}
+                "agrag_guide",
+                {"topic": "agrag-retrieval", "reference": "../../server.py"},
             )
             missing = await client.call_tool(
-                "guide", {"topic": "agrag-retrieval", "reference": "absent.md"}
+                "agrag_guide", {"topic": "agrag-retrieval", "reference": "absent.md"}
             )
 
         expected = (
@@ -103,7 +133,7 @@ class TestGuideTool:
             evidence_env.store, BagOfWordsEmbedder(), McpServerSettings(_env_file=None)
         )
         async with Client(server) as client:
-            result = await client.call_tool("guide", {"topic": "not-a-guide"})
+            result = await client.call_tool("agrag_guide", {"topic": "not-a-guide"})
 
         assert result.is_error
 
@@ -116,7 +146,7 @@ class TestGuideTool:
         )
         async with Client(server) as client:
             for topic in _topics():
-                result = await client.call_tool("guide", {"topic": topic})
+                result = await client.call_tool("agrag_guide", {"topic": topic})
 
                 assert not result.is_error, result.content
                 assert len(_text(result).encode("utf-8")) < 60000
@@ -128,7 +158,7 @@ class TestGuideTool:
         settings = McpServerSettings(_env_file=None, max_response_chars=100)
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
-            result = await client.call_tool("guide", {"topic": "agrag-retrieval"})
+            result = await client.call_tool("agrag_guide", {"topic": "agrag-retrieval"})
             assert result.is_error
             message = _text(result)
             assert "reference" in message.lower()
@@ -157,7 +187,7 @@ class TestGuideTool:
         register_guide_tool(server, load_packaged_skills(), sessions)
 
         async with Client(server) as client:
-            result = await client.call_tool("guide", {"topic": "agrag-mcp"})
+            result = await client.call_tool("agrag_guide", {"topic": "agrag-mcp"})
 
         assert result.is_error
         assert "skill://" not in _text(result)

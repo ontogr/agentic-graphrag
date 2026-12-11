@@ -45,7 +45,7 @@ class TestMcpSchemaPreview:
 
         async with self._client(evidence_env) as client:
             previewed = await client.call_tool(
-                "preview_schema_source",
+                "agrag_preview_schema_source",
                 {"source_type": "canonical", "schema_source": str(path)},
             )
 
@@ -64,7 +64,7 @@ class TestMcpSchemaPreview:
 
         async with self._client(evidence_env) as client:
             previewed = await client.call_tool(
-                "preview_schema_source",
+                "agrag_preview_schema_source",
                 {"source_type": "canonical", "schema_source": source},
             )
 
@@ -85,11 +85,11 @@ class TestMcpSchemaPreview:
 
         async with self._client(evidence_env) as client:
             named = await client.call_tool(
-                "preview_schema_source",
+                "agrag_preview_schema_source",
                 {"source_type": "canonical", "schema_source": "default"},
             )
             inline = await client.call_tool(
-                "preview_schema_source",
+                "agrag_preview_schema_source",
                 {
                     "source_type": "canonical",
                     "schema_source": json.dumps(dump_schema(schema)),

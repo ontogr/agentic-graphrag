@@ -238,14 +238,14 @@ class TestToolListing:
             listing = await client.list_tools()
 
         evidence_names = {
-            "check_citations",
-            "explore_relationships",
-            "fetch_evidence",
-            "entity_search",
-            "get_schema",
-            "navigate_document_tree",
-            "search_evidence",
-            "search_themes",
+            "agrag_check_citations",
+            "agrag_explore_relationships",
+            "agrag_fetch_evidence",
+            "agrag_entity_search",
+            "agrag_get_schema",
+            "agrag_navigate_document_tree",
+            "agrag_search_evidence",
+            "agrag_search_themes",
         }
         names = sorted(tool.name for tool in listing.tools)
         assert evidence_names <= set(names)
@@ -262,9 +262,9 @@ class TestToolListing:
     ) -> None:
         """The document tool validates both its list and its status result."""
         async with Client(_server(evidence_env.store, evidence_env)) as client:
-            listed = await _structured(client, "list_documents", {})
+            listed = await _structured(client, "agrag_list_documents", {})
             status = await _structured(
-                client, "list_documents", {"document_key": evidence_env.keep}
+                client, "agrag_list_documents", {"document_key": evidence_env.keep}
             )
 
         keys = [document["document_key"] for document in listed["documents"]]
@@ -286,7 +286,7 @@ class TestToolListing:
         await publish_fixture_schema(evidence_env.store, schema)
 
         async with Client(_server(evidence_env.store, evidence_env)) as client:
-            result = await _structured(client, "get_schema", {})
+            result = await _structured(client, "agrag_get_schema", {})
 
         assert result is not None
         assert result["schema_format"] == "canonical"
@@ -300,7 +300,7 @@ class TestToolListing:
         """A schema argument error reaches the client with the valid names."""
         async with Client(_server(evidence_env.store, evidence_env)) as client:
             response = await client.call_tool(
-                "entity_search", {"query": "harbor", "labels": ["Company"]}
+                "agrag_entity_search", {"query": "harbor", "labels": ["Company"]}
             )
 
         assert response.is_error
@@ -319,56 +319,56 @@ class TestToolListing:
 
         names = sorted(tool.name for tool in listing.tools)
         assert names == [
-            "add_document",
-            "add_file",
-            "apply_communities",
-            "apply_schema_additions",
-            "cancel_job",
-            "check_citations",
-            "consolidate_entities",
-            "continue_decision_review",
-            "create_task",
-            "deactivate_match",
-            "delete_document",
-            "delete_task",
-            "entity_search",
-            "explore_relationships",
-            "fetch_event",
-            "fetch_evidence",
-            "get_decision",
-            "get_job",
-            "get_schema",
-            "get_task",
-            "guide",
-            "lift_keep_apart",
-            "list_conflicts",
-            "list_decisions",
-            "list_decisions_for_review",
-            "list_documents",
-            "list_events",
-            "list_matches",
-            "list_pending_work",
-            "list_steps",
-            "list_support_history",
-            "navigate_document_tree",
-            "preview_communities",
-            "preview_schema_source",
-            "prune_vectors",
-            "reaffirm_decision",
-            "record_decision",
-            "record_event",
-            "redact_event",
-            "reevaluate_matches",
-            "reject_decision",
-            "repair_vectors",
-            "replace_schema",
-            "search_decisions",
-            "search_evidence",
-            "search_themes",
-            "set_step",
-            "submit_work_results",
-            "supersede_decision",
-            "update_document",
+            "agrag_add_document",
+            "agrag_add_file",
+            "agrag_apply_communities",
+            "agrag_apply_schema_additions",
+            "agrag_cancel_job",
+            "agrag_check_citations",
+            "agrag_consolidate_entities",
+            "agrag_continue_decision_review",
+            "agrag_create_task",
+            "agrag_deactivate_match",
+            "agrag_delete_document",
+            "agrag_delete_task",
+            "agrag_entity_search",
+            "agrag_explore_relationships",
+            "agrag_fetch_event",
+            "agrag_fetch_evidence",
+            "agrag_get_decision",
+            "agrag_get_job",
+            "agrag_get_schema",
+            "agrag_get_task",
+            "agrag_guide",
+            "agrag_lift_keep_apart",
+            "agrag_list_conflicts",
+            "agrag_list_decisions",
+            "agrag_list_decisions_for_review",
+            "agrag_list_documents",
+            "agrag_list_events",
+            "agrag_list_matches",
+            "agrag_list_pending_work",
+            "agrag_list_steps",
+            "agrag_list_support_history",
+            "agrag_navigate_document_tree",
+            "agrag_preview_communities",
+            "agrag_preview_schema_source",
+            "agrag_prune_vectors",
+            "agrag_reaffirm_decision",
+            "agrag_record_decision",
+            "agrag_record_event",
+            "agrag_redact_event",
+            "agrag_reevaluate_matches",
+            "agrag_reject_decision",
+            "agrag_repair_vectors",
+            "agrag_replace_schema",
+            "agrag_search_decisions",
+            "agrag_search_evidence",
+            "agrag_search_themes",
+            "agrag_set_step",
+            "agrag_submit_work_results",
+            "agrag_supersede_decision",
+            "agrag_update_document",
         ]
 
 
@@ -396,7 +396,9 @@ class TestEquivalenceWithDirectCalls:
             span_evidence_id(env.harbor, HARBOR_TEXT + "\nSource edition.", 0, 20),
         ]
         async with Client(_server(env.store, env)) as client:
-            response = await client.call_tool("fetch_evidence", {"evidence_ids": ids})
+            response = await client.call_tool(
+                "agrag_fetch_evidence", {"evidence_ids": ids}
+            )
             assert not response.is_error
             structured = response.structured_content
             assert structured is not None
@@ -417,10 +419,14 @@ class TestEquivalenceWithDirectCalls:
 
         budget = 2 * len(FetchResult.model_validate(structured).model_dump_json()) - 100
         async with Client(_server(env.store, env, max_response_chars=budget)) as client:
-            capped = await _structured(client, "fetch_evidence", {"evidence_ids": ids})
+            capped = await _structured(
+                client, "agrag_fetch_evidence", {"evidence_ids": ids}
+            )
             assert capped["truncated"] is True
             assert len(capped["outcomes"]) == 1
-            checked = await _structured(client, "check_citations", _citation_draft(ids))
+            checked = await _structured(
+                client, "agrag_check_citations", _citation_draft(ids)
+            )
             assert [item["verdict"] for item in checked["checks"]] == [
                 "valid",
                 "not_fetched",
@@ -451,7 +457,7 @@ class TestEquivalenceWithDirectCalls:
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
                 client,
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": query, "mode": mode.value, "limit": 5},
             )
 
@@ -479,7 +485,7 @@ class TestEquivalenceWithDirectCalls:
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
-                client, "search_evidence", {"query": "lamp", "mode": "lexical"}
+                client, "agrag_search_evidence", {"query": "lamp", "mode": "lexical"}
             )
 
         result = EvidenceSearchResult.model_validate(structured)
@@ -501,7 +507,7 @@ class TestEquivalenceWithDirectCalls:
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
-                client, "fetch_evidence", {"evidence_ids": ids}
+                client, "agrag_fetch_evidence", {"evidence_ids": ids}
             )
 
         outcomes = FetchResult.model_validate(structured).outcomes
@@ -528,9 +534,9 @@ class TestEquivalenceWithDirectCalls:
         cited = [gold, inner_span, wider_span, harbor_span, viber_span]
 
         async with Client(_server(env.store, env)) as client:
-            await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
+            await _structured(client, "agrag_fetch_evidence", {"evidence_ids": [gold]})
             structured = await _structured(
-                client, "check_citations", _citation_draft(cited)
+                client, "agrag_check_citations", _citation_draft(cited)
             )
 
         direct = await check_citations(env.store, cited, [gold], scope=scope)
@@ -551,11 +557,11 @@ class TestEquivalenceWithDirectCalls:
         env = evidence_env
         gold = _gold_span_id(env)
         async with Client(_server(env.store, env)) as client:
-            await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
+            await _structured(client, "agrag_fetch_evidence", {"evidence_ids": [gold]})
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
-                client, "check_citations", _citation_draft([gold])
+                client, "agrag_check_citations", _citation_draft([gold])
             )
 
         verdicts = CheckedAnswer.model_validate(structured).checks
@@ -628,7 +634,7 @@ class TestSharedEvidenceTools:
 
         async with Client(_server(env.store, env)) as client:
             entities = await client.call_tool(
-                "entity_search",
+                "agrag_entity_search",
                 {"query": "activity", "mode": "lexical", "limit": 5},
             )
             assert not entities.is_error, entities.content
@@ -640,14 +646,14 @@ class TestSharedEvidenceTools:
             )
 
             navigation = await client.call_tool(
-                "navigate_document_tree",
+                "agrag_navigate_document_tree",
                 {"evidence_id": outside_id, "relation": "next", "limit": 5},
             )
             assert not navigation.is_error, navigation.content
             assert navigation.structured_content["status"] == "unavailable"
 
             exploration = await client.call_tool(
-                "explore_relationships", {"entity_id": "not-an-entity-id"}
+                "agrag_explore_relationships", {"entity_id": "not-an-entity-id"}
             )
             assert not exploration.is_error, exploration.content
             assert exploration.structured_content["status"] == "malformed"
@@ -665,10 +671,10 @@ class TestOutputLimits:
         async with Client(_server(env.store, env)) as client:
             for evidence_id in ids:
                 await _structured(
-                    client, "fetch_evidence", {"evidence_ids": [evidence_id]}
+                    client, "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
                 )
             complete = CheckedAnswer.model_validate(
-                await _structured(client, "check_citations", _citation_draft(ids))
+                await _structured(client, "agrag_check_citations", _citation_draft(ids))
             )
         assert len(complete.summary.sources) == 2
 
@@ -676,10 +682,10 @@ class TestOutputLimits:
         async with Client(_server(env.store, env, max_response_chars=budget)) as client:
             for evidence_id in ids:
                 await _structured(
-                    client, "fetch_evidence", {"evidence_ids": [evidence_id]}
+                    client, "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
                 )
             capped = CheckedAnswer.model_validate(
-                await _structured(client, "check_citations", _citation_draft(ids))
+                await _structured(client, "agrag_check_citations", _citation_draft(ids))
             )
 
         assert capped.answer_markdown is not None
@@ -702,7 +708,9 @@ class TestOutputLimits:
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
-                client, "search_evidence", {"query": "observatory", "mode": "lexical"}
+                client,
+                "agrag_search_evidence",
+                {"query": "observatory", "mode": "lexical"},
             )
 
         [hit] = EvidenceSearchResult.model_validate(structured).hits
@@ -727,7 +735,7 @@ class TestOutputLimits:
         if limit is not None:
             arguments["limit"] = limit
         async with Client(_server(env.store, env, max_hits=2)) as client:
-            structured = await _structured(client, "search_evidence", arguments)
+            structured = await _structured(client, "agrag_search_evidence", arguments)
 
         result = EvidenceSearchResult.model_validate(structured)
         assert len(result.hits) == 2
@@ -741,7 +749,7 @@ class TestOutputLimits:
         async with Client(_server(env.store, env, max_fetch_chars=20)) as client:
             structured = await _structured(
                 client,
-                "fetch_evidence",
+                "agrag_fetch_evidence",
                 {"evidence_ids": [_gold_span_id(env)], "max_chars": 1_000_000},
             )
 
@@ -756,7 +764,9 @@ class TestOutputLimits:
         env = evidence_env
         ids = [_gold_span_id(env)] * 3
         async with Client(_server(env.store, env, max_fetch_ids=2)) as client:
-            result = await client.call_tool("fetch_evidence", {"evidence_ids": ids})
+            result = await client.call_tool(
+                "agrag_fetch_evidence", {"evidence_ids": ids}
+            )
 
         assert result.is_error is True
         assert "at most 2 evidence ids per call" in _text(result)
@@ -769,14 +779,14 @@ class TestOutputLimits:
         arguments = {"query": "privacy notice data", "mode": "lexical", "limit": 10}
         async with Client(_server(env.store, env)) as client:
             full = EvidenceSearchResult.model_validate(
-                await _structured(client, "search_evidence", arguments)
+                await _structured(client, "agrag_search_evidence", arguments)
             )
         full_size = 2 * len(full.model_dump_json())
 
         async with Client(
             _server(env.store, env, max_response_chars=full_size // 2)
         ) as client:
-            structured = await _structured(client, "search_evidence", arguments)
+            structured = await _structured(client, "agrag_search_evidence", arguments)
 
         capped = EvidenceSearchResult.model_validate(structured)
         assert len(capped.hits) < len(full.hits)
@@ -801,7 +811,7 @@ class TestStoreFailures:
         async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = fail
             result = await client.call_tool(
-                "search_evidence", {"query": _LEXICAL_QUERY, "mode": "lexical"}
+                "agrag_search_evidence", {"query": _LEXICAL_QUERY, "mode": "lexical"}
             )
 
         assert result.is_error is True
@@ -820,7 +830,7 @@ class TestStoreFailures:
         async with Client(_server(store, env)) as client:
             structured = await _structured(
                 client,
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": _LEXICAL_QUERY, "mode": "lexical"},
             )
 
@@ -841,7 +851,9 @@ class TestEmbeddingModelMismatch:
         async with Client(_server(store, env)) as client:
             for mode in ("semantic", "hybrid"):
                 structured = await _structured(
-                    client, "search_evidence", {"query": _HYBRID_QUERY, "mode": mode}
+                    client,
+                    "agrag_search_evidence",
+                    {"query": _HYBRID_QUERY, "mode": mode},
                 )
                 result = EvidenceSearchResult.model_validate(structured)
                 assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
@@ -849,7 +861,9 @@ class TestEmbeddingModelMismatch:
 
             store.vector_dimensions = VECTOR_DIMENSIONS
             structured = await _structured(
-                client, "search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
+                client,
+                "agrag_search_evidence",
+                {"query": _HYBRID_QUERY, "mode": "semantic"},
             )
             assert (
                 EvidenceSearchResult.model_validate(structured).status
@@ -858,12 +872,14 @@ class TestEmbeddingModelMismatch:
 
             store.vector_dimensions = VECTOR_DIMENSIONS + 1
             refused = await client.call_tool(
-                "search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
+                "agrag_search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
             )
             assert refused.is_error is True
             assert _EMBEDDING_MISMATCH in _text(refused)
             structured = await _structured(
-                client, "search_evidence", {"query": _LEXICAL_QUERY, "mode": "hybrid"}
+                client,
+                "agrag_search_evidence",
+                {"query": _LEXICAL_QUERY, "mode": "hybrid"},
             )
             result = EvidenceSearchResult.model_validate(structured)
             assert result.status is EvidenceSearchStatus.PARTIAL
@@ -872,7 +888,9 @@ class TestEmbeddingModelMismatch:
 
             store.vector_dimensions = VECTOR_DIMENSIONS
             structured = await _structured(
-                client, "search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
+                client,
+                "agrag_search_evidence",
+                {"query": _HYBRID_QUERY, "mode": "semantic"},
             )
             result = EvidenceSearchResult.model_validate(structured)
             assert result.status is EvidenceSearchStatus.OK
@@ -888,7 +906,7 @@ class TestEmbeddingModelMismatch:
         server = _server(store, env, embedder=BagOfWordsEmbedder())
         async with Client(server) as client:
             result = await client.call_tool(
-                "search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
+                "agrag_search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
             )
 
         assert result.is_error is True
@@ -906,7 +924,7 @@ class TestEmbeddingModelMismatch:
         async with Client(server) as client:
             structured = await _structured(
                 client,
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": _LEXICAL_QUERY, "mode": "hybrid", "limit": 5},
             )
         lexical = await search_evidence(
@@ -939,7 +957,7 @@ class TestEmbeddingModelMismatch:
         async with Client(server) as client:
             structured = await _structured(
                 client,
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": _LEXICAL_QUERY, "mode": "lexical", "limit": 5},
             )
         direct = await search_evidence(
@@ -966,7 +984,7 @@ class TestEmbeddingModelMismatch:
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
                 client,
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": _HYBRID_QUERY, "mode": "semantic", "limit": 5},
             )
 
@@ -983,7 +1001,7 @@ class TestEmbeddingModelMismatch:
         env = evidence_env
         async with Client(_server(env.store, env, max_response_chars=1)) as client:
             result = await client.call_tool(
-                "search_evidence", {"query": "unknown", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "unknown", "mode": "lexical"}
             )
 
         assert result.is_error is True
@@ -1006,14 +1024,16 @@ class TestCancellation:
 
         async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = block
-            call = asyncio.create_task(client.call_tool("search_evidence", arguments))
+            call = asyncio.create_task(
+                client.call_tool("agrag_search_evidence", arguments)
+            )
             await asyncio.wait_for(block.entered.wait(), timeout=30)
             call.cancel()
             with suppress(asyncio.CancelledError):
                 await call
 
             assert await _counts(env) == before
-            structured = await _structured(client, "search_evidence", arguments)
+            structured = await _structured(client, "agrag_search_evidence", arguments)
 
         assert EvidenceSearchResult.model_validate(structured).hits
 
@@ -1064,7 +1084,7 @@ class TestScopeDiagnostics:
                 listing = await client.list_tools()
 
         tool_names = {tool.name for tool in listing.tools}
-        assert "search_evidence" in tool_names
+        assert "agrag_search_evidence" in tool_names
         assert "Could not check the document scope at startup" in caplog.text
         assert "leaked" not in caplog.text
 
@@ -1079,7 +1099,7 @@ class TestScopeDiagnostics:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             structured = await _structured(
-                client, "search_evidence", {"query": _LEXICAL_QUERY}
+                client, "agrag_search_evidence", {"query": _LEXICAL_QUERY}
             )
 
         assert EvidenceSearchResult.model_validate(structured).unmatched_scope == [
@@ -1122,7 +1142,9 @@ async def test_renders_checked_draft_with_source_references(
             for query in ("connector", "rotate", "Friday"):
                 found = EvidenceSearchResult.model_validate(
                     await _structured(
-                        client, "search_evidence", {"query": query, "mode": "lexical"}
+                        client,
+                        "agrag_search_evidence",
+                        {"query": query, "mode": "lexical"},
                     )
                 )
                 ids.append(found.hits[0].evidence_id)
@@ -1135,9 +1157,9 @@ async def test_renders_checked_draft_with_source_references(
                 "The example uses `[ev1:example]`."
             )
             draft_arguments = {"question": question, "draft": draft}
-            await _structured(client, "fetch_evidence", {"evidence_ids": ids[:2]})
+            await _structured(client, "agrag_fetch_evidence", {"evidence_ids": ids[:2]})
             rejected = CheckedAnswer.model_validate(
-                await _structured(client, "check_citations", draft_arguments)
+                await _structured(client, "agrag_check_citations", draft_arguments)
             )
             assert rejected.answer_markdown is None
             assert [
@@ -1146,18 +1168,20 @@ async def test_renders_checked_draft_with_source_references(
                 {
                     "evidence_id": ids[2],
                     "verdict": "not_fetched",
-                    "next_step": "Fetch it with fetch_evidence, then check again.",
+                    "next_step": (
+                        "Fetch it with agrag_fetch_evidence, then check again."
+                    ),
                 }
             ]
 
-            await _structured(client, "fetch_evidence", {"evidence_ids": ids[2:]})
+            await _structured(client, "agrag_fetch_evidence", {"evidence_ids": ids[2:]})
             checked = CheckedAnswer.model_validate(
-                await _structured(client, "check_citations", draft_arguments)
+                await _structured(client, "agrag_check_citations", draft_arguments)
             )
             malformed = CheckedAnswer.model_validate(
                 await _structured(
                     client,
-                    "check_citations",
+                    "agrag_check_citations",
                     {"question": question, "draft": "Claim [ev1:bad]."},
                 )
             )

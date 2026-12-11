@@ -264,7 +264,7 @@ class TestExternalPlacementE2E:
                 deadline = time.monotonic() + _MODEL_PREPARATION_TIMEOUT_SECONDS
                 while True:
                     result = await client.call_tool(
-                        "search_evidence",
+                        "agrag_search_evidence",
                         {"query": "spacecraft trajectories", "mode": "hybrid"},
                     )
                     if not result.is_error:
@@ -278,14 +278,14 @@ class TestExternalPlacementE2E:
                     result.structured_content
                 )
                 lexical = await client.call_tool(
-                    "search_evidence",
+                    "agrag_search_evidence",
                     {"query": "spacecraft trajectories", "mode": "lexical"},
                 )
                 lexical_evidence = EvidenceSearchResult.model_validate(
                     lexical.structured_content
                 )
             assert lexical_evidence.hits == []
-            assert "search_evidence" in [tool.name for tool in listing.tools]
+            assert "agrag_search_evidence" in [tool.name for tool in listing.tools]
             assert evidence.status == EvidenceSearchStatus.OK
             assert [hit.document_key for hit in evidence.hits] == [key]
             assert "Orbit mechanics" in evidence.hits[0].snippet

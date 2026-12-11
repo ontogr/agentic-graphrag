@@ -11,7 +11,7 @@ Passage search finds the chunks of your documents that match a query and returns
 |---|---|
 | Python function | `search_evidence` |
 | Built-in agent tool | `search_evidence` |
-| MCP tool | `search_evidence` |
+| MCP tool | `agrag_search_evidence` |
 | Required inputs | `query`. Python also requires `store`, `embedder`, and `scope`. |
 | Optional inputs | `mode` (default `hybrid`) and `limit` (default 10) on every surface. In Python, also `timeout`. |
 | Returns | An `EvidenceSearchResult` with ranked `hits`. Each hit has an evidence id and a preview. |
@@ -101,7 +101,7 @@ The agent calls `search_evidence` on its own when it needs passages. You do not 
 
 ### On the MCP server
 
-An MCP client calls `search_evidence` with the query, the mode, and the limit. The server supplies the scope.
+An MCP client calls `agrag_search_evidence` with the query, the mode, and the limit. The server supplies the scope.
 
 ```json
 {"query": "How soon is customer data erased?", "mode": "hybrid", "limit": 3}

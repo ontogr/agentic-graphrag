@@ -44,8 +44,6 @@ from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.citation import find_uncited_sentences, parse_citations
 from agrag.evidence.contract import (
     DEFAULT_SEARCH_LIMIT,
-    FETCH_EVIDENCE,
-    SEARCH_EVIDENCE,
     EvidenceIds,
     FetchMaxChars,
     Query,
@@ -59,7 +57,11 @@ from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.attribution import attribute_read, delivered_document_keys
 from agrag.mcp_server.client_work_tools import register_client_work_tools
-from agrag.mcp_server.descriptions import CHECK_CITATIONS
+from agrag.mcp_server.descriptions import (
+    CHECK_CITATIONS,
+    FETCH_EVIDENCE,
+    SEARCH_EVIDENCE,
+)
 from agrag.mcp_server.graph_destructive_tools import register_graph_destructive_tools
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import register_graph_write_tools
@@ -90,7 +92,9 @@ _READ_ONLY = ToolAnnotations(
 )
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 _CITATION_NEXT_STEPS = {
-    CitationVerdict.NOT_FETCHED: "Fetch it with fetch_evidence, then check again.",
+    CitationVerdict.NOT_FETCHED: (
+        "Fetch it with agrag_fetch_evidence, then check again."
+    ),
     CitationVerdict.MALFORMED: "Copy the id exactly from a search or fetch result.",
     CitationVerdict.UNAVAILABLE: "Remove the claim or cite another passage.",
     CitationVerdict.FAILED: "Retry.",

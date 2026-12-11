@@ -11,7 +11,7 @@ Search themes finds the themes that match a query. A theme is a community of rel
 |---|---|
 | Python function | `search_themes` |
 | Built-in agent tool | `search_themes` |
-| MCP tool | `search_themes` |
+| MCP tool | `agrag_search_themes` |
 | Required inputs | `query`. Python also needs `store`, `embedder`, and `scope`. |
 | Optional inputs | `limit` (default 5) and `support_limit` (default 3). Python also takes `vector_store`, `settings`, and `timeout`. |
 | Returns | A `ThemeResult` with ranked `themes`. Each theme has `entities`, each with a `name` and a `type`, and `passages`. |
@@ -67,7 +67,7 @@ The agent calls `search_themes` on its own for a broad question. You do not call
 
 ### On the MCP server
 
-An MCP client calls `search_themes` with the query and optional limits. The server supplies the scope.
+An MCP client calls `agrag_search_themes` with the query and optional limits. The server supplies the scope.
 
 ```json
 {"query": "How is customer data handled?", "limit": 3, "support_limit": 2}

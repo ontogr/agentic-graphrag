@@ -39,10 +39,10 @@ async def seeded_store() -> AsyncIterator[GraphStore]:
     """Yield a store whose graph has a schema and one lighthouse document."""
     async with isolated_test_store() as (store, _environment):
         async with Client(graph_server(store)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": _KEY, "text": "The lighthouse logged ferries."},
             )
         yield store
@@ -86,7 +86,7 @@ class _InterleavedStore:
 async def _lexical_hits(client: Client, query: str) -> list[Any]:
     """Return the evidence hits of a lexical search."""
     found = await client.call_tool(
-        "search_evidence", {"query": query, "mode": "lexical"}
+        "agrag_search_evidence", {"query": query, "mode": "lexical"}
     )
     assert found.is_error is False, text_of(found)
     return found.structured_content["hits"]
@@ -100,12 +100,14 @@ class TestMcpDestructiveGraphTools:
     ) -> None:
         """The preview changes nothing, and the token removes the document."""
         async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            preview = await client.call_tool(
+                "agrag_delete_document", {"document_key": _KEY}
+            )
             token = preview.structured_content["confirmation_token"]
             before_apply = await _lexical_hits(client, "lighthouse")
 
             applied = await client.call_tool(
-                "delete_document",
+                "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
             job = await finish_job(client, applied.structured_content["job_id"])
@@ -120,15 +122,17 @@ class TestMcpDestructiveGraphTools:
     ) -> None:
         """A token whose previewed text has changed cannot remove the document."""
         async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            preview = await client.call_tool(
+                "agrag_delete_document", {"document_key": _KEY}
+            )
             token = preview.structured_content["confirmation_token"]
             await run_job(
                 client,
-                "update_document",
+                "agrag_update_document",
                 {"document_key": _KEY, "text": "The harbor log lists tide tables."},
             )
             refused = await client.call_tool(
-                "delete_document",
+                "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
             still_there = await _lexical_hits(client, "tide")
@@ -152,10 +156,12 @@ class TestMcpDestructiveGraphTools:
             },
         )
         async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            preview = await client.call_tool(
+                "agrag_delete_document", {"document_key": _KEY}
+            )
             token = preview.structured_content["confirmation_token"]
             applied = await client.call_tool(
-                "delete_document",
+                "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
             if applied.is_error is False:
@@ -179,7 +185,9 @@ class TestMcpDestructiveGraphTools:
             },
         )
         async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool("delete_document", {"document_key": _KEY})
+            preview = await client.call_tool(
+                "agrag_delete_document", {"document_key": _KEY}
+            )
             token = preview.structured_content["confirmation_token"]
             await seeded_store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) "
@@ -192,7 +200,7 @@ class TestMcpDestructiveGraphTools:
                 },
             )
             applied = await client.call_tool(
-                "delete_document",
+                "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
             if applied.is_error is False:
@@ -206,17 +214,19 @@ class TestMcpDestructiveGraphTools:
     ) -> None:
         """The stored schema changes only after the client confirms the preview."""
         async with Client(graph_server(seeded_store)) as client:
-            stored = await client.call_tool("get_schema", {})
-            preview = await client.call_tool("replace_schema", {"schema": "operations"})
+            stored = await client.call_tool("agrag_get_schema", {})
+            preview = await client.call_tool(
+                "agrag_replace_schema", {"schema": "operations"}
+            )
             token = preview.structured_content["confirmation_token"]
-            unchanged = await client.call_tool("get_schema", {})
+            unchanged = await client.call_tool("agrag_get_schema", {})
 
             applied = await client.call_tool(
-                "replace_schema",
+                "agrag_replace_schema",
                 {"schema": "operations", "confirmation_token": token},
             )
             job = await finish_job(client, applied.structured_content["job_id"])
-            replaced = await client.call_tool("get_schema", {})
+            replaced = await client.call_tool("agrag_get_schema", {})
 
         assert (
             unchanged.structured_content["schema"]["name"]
@@ -238,19 +248,22 @@ class TestMcpDestructiveGraphTools:
         ):
             await run_job(
                 first,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "first", "text": "First document."},
             )
-            preview = await second.call_tool("replace_schema", {"schema": "operations"})
+            preview = await second.call_tool(
+                "agrag_replace_schema", {"schema": "operations"}
+            )
             token = preview.structured_content["confirmation_token"]
             applied = await second.call_tool(
-                "replace_schema", {"schema": "operations", "confirmation_token": token}
+                "agrag_replace_schema",
+                {"schema": "operations", "confirmation_token": token},
             )
             replacement = await finish_job(second, applied.structured_content["job_id"])
             assert replacement["state"] == "done"
             write = await run_job(
                 first,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "second", "text": "Second document."},
             )
             assert write["state"] == "done", write
@@ -278,11 +291,13 @@ class TestMcpDestructiveGraphTools:
 
         racing = _InterleavedStore(seeded_store, publish_legal)
         async with Client(graph_server(racing)) as client:
-            preview = await client.call_tool("replace_schema", {"schema": "operations"})
+            preview = await client.call_tool(
+                "agrag_replace_schema", {"schema": "operations"}
+            )
             token = preview.structured_content["confirmation_token"]
             racing.armed = True
             applied = await client.call_tool(
-                "replace_schema",
+                "agrag_replace_schema",
                 {"schema": "operations", "confirmation_token": token},
             )
             job = await finish_job(client, applied.structured_content["job_id"])
@@ -297,7 +312,9 @@ class TestMcpDestructiveGraphTools:
     ) -> None:
         """A read-only server returns an error and no preview or token."""
         async with Client(graph_server(seeded_store, read_only=True)) as client:
-            result = await client.call_tool("delete_document", {"document_key": _KEY})
+            result = await client.call_tool(
+                "agrag_delete_document", {"document_key": _KEY}
+            )
 
         assert result.is_error is True
         assert "read-only" in text_of(result)

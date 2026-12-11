@@ -47,7 +47,7 @@ from agrag.mcp_server.settings import McpServerSettings
 settings = McpServerSettings()
 server = build_server(MagicMock(), MagicMock(), settings)
 names = {tool.name for tool in asyncio.run(server.list_tools())}
-print("add_file listed", "add_file" in names)
+print("add_file listed", "agrag_add_file" in names)
 """
 _WITHOUT_NO_FOLLOW_FLAGS = """
 import os
@@ -113,8 +113,10 @@ class TestStdioSession:
             )
             async with Client(parameters, raise_exceptions=False) as client:
                 listing = await client.list_tools()
-                assert "search_evidence" in {tool.name for tool in listing.tools}
-                result = await client.call_tool("search_evidence", {"query": _QUERY})
+                assert "agrag_search_evidence" in {tool.name for tool in listing.tools}
+                result = await client.call_tool(
+                    "agrag_search_evidence", {"query": _QUERY}
+                )
 
         assert result.is_error
         assert any(
@@ -141,15 +143,15 @@ class TestStdioSession:
         async with Client(parameters, raise_exceptions=True) as client:
             listing = await client.list_tools()
             search = await client.call_tool(
-                "search_evidence", {"query": _QUERY, "mode": "lexical"}
+                "agrag_search_evidence", {"query": _QUERY, "mode": "lexical"}
             )
             hits = EvidenceSearchResult.model_validate(search.structured_content).hits
             fetched = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
+                "agrag_fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
             )
             outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
             checked = await client.call_tool(
-                "check_citations",
+                "agrag_check_citations",
                 {
                     "question": "What did the document say?",
                     "draft": f"Answer [{hits[0].evidence_id}].",
@@ -157,56 +159,56 @@ class TestStdioSession:
             )
 
         assert sorted(tool.name for tool in listing.tools) == [
-            "add_document",
-            "add_file",
-            "apply_communities",
-            "apply_schema_additions",
-            "cancel_job",
-            "check_citations",
-            "consolidate_entities",
-            "continue_decision_review",
-            "create_task",
-            "deactivate_match",
-            "delete_document",
-            "delete_task",
-            "entity_search",
-            "explore_relationships",
-            "fetch_event",
-            "fetch_evidence",
-            "get_decision",
-            "get_job",
-            "get_schema",
-            "get_task",
-            "guide",
-            "lift_keep_apart",
-            "list_conflicts",
-            "list_decisions",
-            "list_decisions_for_review",
-            "list_documents",
-            "list_events",
-            "list_matches",
-            "list_pending_work",
-            "list_steps",
-            "list_support_history",
-            "navigate_document_tree",
-            "preview_communities",
-            "preview_schema_source",
-            "prune_vectors",
-            "reaffirm_decision",
-            "record_decision",
-            "record_event",
-            "redact_event",
-            "reevaluate_matches",
-            "reject_decision",
-            "repair_vectors",
-            "replace_schema",
-            "search_decisions",
-            "search_evidence",
-            "search_themes",
-            "set_step",
-            "submit_work_results",
-            "supersede_decision",
-            "update_document",
+            "agrag_add_document",
+            "agrag_add_file",
+            "agrag_apply_communities",
+            "agrag_apply_schema_additions",
+            "agrag_cancel_job",
+            "agrag_check_citations",
+            "agrag_consolidate_entities",
+            "agrag_continue_decision_review",
+            "agrag_create_task",
+            "agrag_deactivate_match",
+            "agrag_delete_document",
+            "agrag_delete_task",
+            "agrag_entity_search",
+            "agrag_explore_relationships",
+            "agrag_fetch_event",
+            "agrag_fetch_evidence",
+            "agrag_get_decision",
+            "agrag_get_job",
+            "agrag_get_schema",
+            "agrag_get_task",
+            "agrag_guide",
+            "agrag_lift_keep_apart",
+            "agrag_list_conflicts",
+            "agrag_list_decisions",
+            "agrag_list_decisions_for_review",
+            "agrag_list_documents",
+            "agrag_list_events",
+            "agrag_list_matches",
+            "agrag_list_pending_work",
+            "agrag_list_steps",
+            "agrag_list_support_history",
+            "agrag_navigate_document_tree",
+            "agrag_preview_communities",
+            "agrag_preview_schema_source",
+            "agrag_prune_vectors",
+            "agrag_reaffirm_decision",
+            "agrag_record_decision",
+            "agrag_record_event",
+            "agrag_redact_event",
+            "agrag_reevaluate_matches",
+            "agrag_reject_decision",
+            "agrag_repair_vectors",
+            "agrag_replace_schema",
+            "agrag_search_decisions",
+            "agrag_search_evidence",
+            "agrag_search_themes",
+            "agrag_set_step",
+            "agrag_submit_work_results",
+            "agrag_supersede_decision",
+            "agrag_update_document",
         ]
         assert hits[0].document_key == env.keep
         assert outcome.status is FetchStatus.OK

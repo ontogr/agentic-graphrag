@@ -305,6 +305,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_MAX_FETCH_CHARS` | `4000` | The most characters returned for each fetched evidence id. |
 | `MCP_MAX_FETCH_IDS` | `20` | The most evidence ids one fetch or citation check takes. Accepts 1 to 20. A value above 20 stops the server at startup. |
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | The most characters of one result as sent. Search, fetch, and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count the UTF-8 bytes of that JSON. Their results are not cut, so a result over the cap returns an error. |
+| `MCP_SOURCE_LINK_ROOTS` | `{}` | JSON object mapping local directory prefixes to HTTP(S) URL prefixes for cited sources. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
 Without `RELATE_GRAPH_DIR`, Relate uses the nearest existing `.agrag` directory at or above the working directory. If none exists, it creates `.agrag` at the Git root, or in the working directory if there is no Git root. Automatic discovery requires a working directory outside the home directory itself and outside plugin directories.
@@ -313,7 +314,7 @@ The server reads `NEO4J_*` or `FALKORDB_*` when the corresponding backend is sel
 
 ### File ingestion roots
 
-The working directory is always a root for `add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server resolves each path to its real location, following symbolic links and junctions, and reads the file only when that location lies under a root. A link inside a root that points to a file inside a root is read. Glob patterns and paths whose real location is outside every root are refused. The real location becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
+The working directory is always a root for `agrag_add_file`. `MCP_INGEST_ROOTS` adds directories outside it as a comma-separated list. The server resolves each path to its real location, following symbolic links and junctions, and reads the file only when that location lies under a root. A link inside a root that points to a file inside a root is read. Glob patterns and paths whose real location is outside every root are refused. The real location becomes the document key and must pass `MCP_SCOPE_DOCUMENT_KEYS` before the file is opened. File ingestion uses the local extraction model and makes no provider call.
 
 ## Weaviate
 

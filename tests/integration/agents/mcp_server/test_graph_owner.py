@@ -140,21 +140,21 @@ class TestSharedOwner:
         ) as client:
             listing = await client.list_tools()
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema["state"] == "done"
             added = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             assert added["state"] == "done"
-            listed = await client.call_tool("list_documents", {})
+            listed = await client.call_tool("agrag_list_documents", {})
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
-        assert "search_evidence" in {tool.name for tool in listing.tools}
+        assert "agrag_search_evidence" in {tool.name for tool in listing.tools}
         assert [
             row["document_key"] for row in listed.structured_content["documents"]
         ] == [_DOCUMENT_KEY]
@@ -172,12 +172,12 @@ class TestOwnerReadiness:
         environment, runtime = owned_graph
         async with Client(_proxy_parameters(environment, runtime)) as client:
             schema = await run_job(
-                client, "apply_schema_additions", {"schema": "default"}
+                client, "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema["state"] == "done"
             job = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             assert job["state"] == "done"
@@ -199,41 +199,41 @@ class TestOwnerReadiness:
         async with Client(parameters) as client:
             listing = await client.list_tools()
             elapsed = time.monotonic() - started
-            assert "search_evidence" in {tool.name for tool in listing.tools}
+            assert "agrag_search_evidence" in {tool.name for tool in listing.tools}
             assert elapsed < 5
             with anyio.fail_after(3):
                 while not (model_dir / "downloading").exists():
                     await anyio.sleep(0.02)
 
             query = {"query": "lighthouse", "mode": "semantic"}
-            blocked = await client.call_tool("search_evidence", query)
+            blocked = await client.call_tool("agrag_search_evidence", query)
             assert blocked.is_error
             assert "still preparing" in text_of(blocked)
             lexical = await client.call_tool(
-                "search_evidence", {**query, "mode": "lexical"}
+                "agrag_search_evidence", {**query, "mode": "lexical"}
             )
             assert lexical.is_error is False, text_of(lexical)
             hit = lexical.structured_content["hits"][0]
             assert hit["document_key"] == _DOCUMENT_KEY
-            documents = await client.call_tool("list_documents", {})
+            documents = await client.call_tool("agrag_list_documents", {})
             assert documents.structured_content["documents"][0]["document_key"] == (
                 _DOCUMENT_KEY
             )
             fetched = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
             )
             assert fetched.structured_content["outcomes"][0]["status"] == "ok"
-            job = await client.call_tool("get_job", {"job_id": job_id})
+            job = await client.call_tool("agrag_get_job", {"job_id": job_id})
             assert job.structured_content["state"] == "done"
             pending = await client.call_tool(
-                "list_pending_work", {"kind": "extraction"}
+                "agrag_list_pending_work", {"kind": "extraction"}
             )
             assert pending.is_error is False, text_of(pending)
 
             (model_dir / "release").touch()
             with anyio.fail_after(3):
                 while (
-                    result := await client.call_tool("search_evidence", query)
+                    result := await client.call_tool("agrag_search_evidence", query)
                 ).is_error:
                     assert "still preparing" in text_of(result)
                     await anyio.sleep(0.02)
@@ -296,7 +296,8 @@ class TestOwnerReadiness:
             with anyio.fail_after(5):
                 while True:
                     result = await client.call_tool(
-                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                        "agrag_search_evidence",
+                        {"query": "lighthouse", "mode": "semantic"},
                     )
                     if "still preparing" not in text_of(result):
                         break
@@ -323,14 +324,15 @@ class TestOwnerReadiness:
             with anyio.fail_after(5):
                 while True:
                     result = await client.call_tool(
-                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                        "agrag_search_evidence",
+                        {"query": "lighthouse", "mode": "semantic"},
                     )
                     if "still preparing" not in text_of(result):
                         break
                     await anyio.sleep(0.02)
 
             lexical = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
         assert result.is_error
@@ -356,16 +358,16 @@ class TestWaitingJobs:
         )
         async with Client(parameters) as client:
             schema = await client.call_tool(
-                "apply_schema_additions", {"schema": "default"}
+                "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema.structured_content["state"] == "waiting"
-            add = await client.call_tool("add_file", {"path": source.name})
+            add = await client.call_tool("agrag_add_file", {"path": source.name})
             job_id = add.structured_content["job_id"]
             assert add.structured_content["state"] == "waiting"
             for tool, args in [
-                ("update_document", {"text": "replacement"}),
-                ("delete_document", {}),
-                ("delete_document", {"purge": True}),
+                ("agrag_update_document", {"text": "replacement"}),
+                ("agrag_delete_document", {}),
+                ("agrag_delete_document", {"purge": True}),
             ]:
                 refused = await client.call_tool(
                     tool, {"document_key": str(source.resolve()), **args}
@@ -385,7 +387,8 @@ class TestWaitingJobs:
             with anyio.fail_after(3):
                 while (
                     found := await client.call_tool(
-                        "search_evidence", {"query": "lighthouse", "mode": "semantic"}
+                        "agrag_search_evidence",
+                        {"query": "lighthouse", "mode": "semantic"},
                     )
                 ).is_error:
                     assert "still preparing" in text_of(found)
@@ -404,13 +407,14 @@ class TestWaitingJobs:
         default_name = load_schema("default").name
         async with Client(parameters) as client:
             add = await client.call_tool(
-                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+                "agrag_add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             assert add.structured_content["state"] == "waiting"
             (tmp_path / "release").touch()
             with anyio.fail_after(20):
                 done = await finish_job(client, add.structured_content["job_id"])
-            stored = await client.call_tool("get_schema", {})
+            stored = await client.call_tool("agrag_get_schema", {})
 
         assert done["state"] == "done"
         assert done["result"]["schema"] == default_name
@@ -426,11 +430,12 @@ class TestWaitingJobs:
         )
         async with Client(parameters) as client:
             schema = await client.call_tool(
-                "apply_schema_additions", {"schema": "default"}
+                "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema.structured_content["state"] == "waiting"
             add = await client.call_tool(
-                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+                "agrag_add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             assert add.structured_content["state"] == "waiting"
             job_id = add.structured_content["job_id"]
@@ -439,7 +444,7 @@ class TestWaitingJobs:
 
         async with Client(parameters) as client:
             assert _read_discovery(runtime)["generation"] != owner["generation"]
-            waiting = await client.call_tool("get_job", {"job_id": job_id})
+            waiting = await client.call_tool("agrag_get_job", {"job_id": job_id})
             assert waiting.structured_content["state"] == "waiting"
             assert waiting.structured_content["embedding"] != "ready"
             assert waiting.structured_content["runs"] == []
@@ -467,25 +472,27 @@ class TestWaitingJobs:
         )
         async with Client(parameters) as client:
             schema = await client.call_tool(
-                "apply_schema_additions", {"schema": "default"}
+                "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema.structured_content["state"] == "waiting"
             oversized = await client.call_tool(
-                "add_document", {"document_key": _DOCUMENT_KEY, "text": "é" * 500_001}
+                "agrag_add_document",
+                {"document_key": _DOCUMENT_KEY, "text": "é" * 500_001},
             )
             assert oversized.is_error
             assert "retry when the model is ready" in text_of(oversized)
             add = await client.call_tool(
-                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+                "agrag_add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             job_id = add.structured_content["job_id"]
-            cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
+            cancelled = await client.call_tool("agrag_cancel_job", {"job_id": job_id})
             assert cancelled.structured_content["cancellation_requested"] is True
 
             (tmp_path / "release").touch()
             with anyio.fail_after(5):
                 failed = await finish_job(client, schema.structured_content["job_id"])
-            job = await client.call_tool("get_job", {"job_id": job_id})
+            job = await client.call_tool("agrag_get_job", {"job_id": job_id})
 
         assert failed["state"] == "failed"
         assert "failed after 3 attempts" in failed["error"]
@@ -554,7 +561,7 @@ class TestSessionIsolation:
         async with Client(
             _proxy_parameters(environment, runtime), raise_exceptions=True
         ) as setup:
-            await run_job(setup, "apply_schema_additions", {"schema": "default"})
+            await run_job(setup, "agrag_apply_schema_additions", {"schema": "default"})
 
         async with (
             Client(harbor, raise_exceptions=True) as harbor_client,
@@ -562,24 +569,24 @@ class TestSessionIsolation:
         ):
             harbor_job = await run_job(
                 harbor_client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "notes/harbor.txt", "text": _DOCUMENT_TEXT},
             )
             keep_job = await run_job(
                 keep_client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "notes/keep.txt", "text": "A second ferry log."},
             )
-            harbor_listing = await harbor_client.call_tool("list_documents", {})
-            keep_listing = await keep_client.call_tool("list_documents", {})
+            harbor_listing = await harbor_client.call_tool("agrag_list_documents", {})
+            keep_listing = await keep_client.call_tool("agrag_list_documents", {})
             own_job = await harbor_client.call_tool(
-                "get_job", {"job_id": harbor_job["job_id"]}
+                "agrag_get_job", {"job_id": harbor_job["job_id"]}
             )
             foreign_job = await harbor_client.call_tool(
-                "get_job", {"job_id": keep_job["job_id"]}
+                "agrag_get_job", {"job_id": keep_job["job_id"]}
             )
             foreign_cancel = await harbor_client.call_tool(
-                "cancel_job", {"job_id": keep_job["job_id"]}
+                "agrag_cancel_job", {"job_id": keep_job["job_id"]}
             )
 
         assert [
@@ -623,12 +630,14 @@ class TestSessionIsolation:
             Client(first, raise_exceptions=True) as first_client,
             Client(second, raise_exceptions=True) as second_client,
         ):
-            await run_job(setup, "apply_schema_additions", {"schema": "default"})
-            first_added = await run_job(first_client, "add_file", {"path": "alpha.txt"})
-            second_added = await run_job(
-                second_client, "add_file", {"path": "beta.txt"}
+            await run_job(setup, "agrag_apply_schema_additions", {"schema": "default"})
+            first_added = await run_job(
+                first_client, "agrag_add_file", {"path": "alpha.txt"}
             )
-            listed = await setup.call_tool("list_documents", {})
+            second_added = await run_job(
+                second_client, "agrag_add_file", {"path": "beta.txt"}
+            )
+            listed = await setup.call_tool("agrag_list_documents", {})
 
         keys = sorted(
             row["document_key"] for row in listed.structured_content["documents"]
@@ -667,15 +676,15 @@ class TestOwnerStartup:
         assert _owner_log(runtime).count("graph owner started") == 1
 
         async with Client(parameters, raise_exceptions=True) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
         async with Client(parameters, raise_exceptions=True) as client:
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
         assert found.structured_content["hits"]
@@ -789,10 +798,10 @@ class TestOwnerAuthentication:
         async with Client(
             _proxy_parameters(environment, runtime), raise_exceptions=True
         ) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             os.kill(_read_discovery(runtime)["pid"], signal.SIGKILL)
-            failed = await client.call_tool("list_documents", {})
-            recovered = await client.call_tool("list_documents", {})
+            failed = await client.call_tool("agrag_list_documents", {})
+            recovered = await client.call_tool("agrag_list_documents", {})
 
         assert failed.is_error
         assert "result unknown" in text_of(failed)
@@ -871,13 +880,13 @@ class TestOwnerHandover:
 
         async def attach() -> None:
             async with Client(second) as client:
-                result = await client.call_tool("list_documents", {})
+                result = await client.call_tool("agrag_list_documents", {})
                 assert result.is_error is False, text_of(result)
                 if boundary == "idle":
                     (tmp_path / "finish-idle").touch()
                     await anyio.sleep(0.15)
                     assert (
-                        await client.call_tool("list_documents", {})
+                        await client.call_tool("agrag_list_documents", {})
                     ).is_error is False
                     assert (
                         _read_discovery(runtime)["generation"] == previous["generation"]
@@ -921,11 +930,12 @@ class TestOwnerHandover:
         async with Client(old_proxy) as client:
             previous = _read_discovery(runtime)
             schema = await client.call_tool(
-                "apply_schema_additions", {"schema": "default"}
+                "agrag_apply_schema_additions", {"schema": "default"}
             )
             assert schema.structured_content["state"] == "waiting"
             queued = await client.call_tool(
-                "add_document", {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT}
+                "agrag_add_document",
+                {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
             assert queued.structured_content["state"] == "waiting"
             (tmp_path / "release").touch()
@@ -934,7 +944,7 @@ class TestOwnerHandover:
                     await anyio.sleep(0.02)
             schema_id = schema.structured_content["job_id"]
             add_id = queued.structured_content["job_id"]
-            running = await client.call_tool("get_job", {"job_id": schema_id})
+            running = await client.call_tool("agrag_get_job", {"job_id": schema_id})
             assert running.structured_content["state"] == "running"
 
             async def replace() -> None:
@@ -952,7 +962,7 @@ class TestOwnerHandover:
                     group.start_soon(replace)
                     while True:
                         mutation = await client.call_tool(
-                            "cancel_job", {"job_id": "unknown"}
+                            "agrag_cancel_job", {"job_id": "unknown"}
                         )
                         if mutation.is_error:
                             break
@@ -1029,7 +1039,7 @@ class TestOwnerElicitation:
                 elicitation_callback=accept if choice == "accept" else decline,
             ) as client:
                 result = await client.call_tool(
-                    "delete_document", {"document_key": key}
+                    "agrag_delete_document", {"document_key": key}
                 )
                 assert result.is_error is False, text_of(result)
                 if choice == "accept":
@@ -1049,12 +1059,12 @@ class TestOwnerElicitation:
         async with Client(params) as client:
             assert await self._visible_documents(client) == {decline_key}
             preview = await client.call_tool(
-                "delete_document", {"document_key": decline_key}
+                "agrag_delete_document", {"document_key": decline_key}
             )
             token = preview.structured_content["confirmation_token"]
             assert await self._visible_documents(client) == {decline_key}
             deleted = await client.call_tool(
-                "delete_document",
+                "agrag_delete_document",
                 {"document_key": decline_key, "confirmation_token": token},
             )
             assert (await finish_job(client, deleted.structured_content["job_id"]))[
@@ -1092,7 +1102,7 @@ class TestOwnerElicitation:
             async def remove() -> None:
                 with request:
                     await client.call_tool(
-                        "delete_document", {"document_key": _DOCUMENT_KEY}
+                        "agrag_delete_document", {"document_key": _DOCUMENT_KEY}
                     )
 
             with anyio.fail_after(5):
@@ -1123,7 +1133,7 @@ class TestOwnerElicitation:
         ) as client:
             await self._seed_documents(client, _DOCUMENT_KEY)
             applied = await client.call_tool(
-                "delete_document", {"document_key": _DOCUMENT_KEY}
+                "agrag_delete_document", {"document_key": _DOCUMENT_KEY}
             )
             assert applied.is_error is False, text_of(applied)
             assert (await finish_job(client, applied.structured_content["job_id"]))[
@@ -1135,18 +1145,22 @@ class TestOwnerElicitation:
 
     async def _seed_documents(self, client: Client, *keys: str) -> None:
         """Add documents with deterministic contents through the owner."""
-        schema = await run_job(client, "apply_schema_additions", {"schema": "default"})
+        schema = await run_job(
+            client, "agrag_apply_schema_additions", {"schema": "default"}
+        )
         assert schema["state"] == "done"
         for key in keys:
             added = await run_job(
-                client, "add_document", {"document_key": key, "text": _DOCUMENT_TEXT}
+                client,
+                "agrag_add_document",
+                {"document_key": key, "text": _DOCUMENT_TEXT},
             )
             assert added["state"] == "done"
 
     async def _visible_documents(self, client: Client) -> set[str]:
         """Return keys still searchable after confirmation."""
         result = await client.call_tool(
-            "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
         )
         assert result.is_error is False, text_of(result)
         return {hit["document_key"] for hit in result.structured_content["hits"]}
