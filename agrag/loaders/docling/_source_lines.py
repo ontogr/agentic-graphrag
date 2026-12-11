@@ -8,7 +8,7 @@ from agrag.common.data_models.document import DocumentSection, Unit
 
 
 def _tokens(text: str) -> list[tuple[str, int]]:
-    newlines = [index for index, char in enumerate(text) if char == "\n"]
+    newlines = [match.end() - 1 for match in re.finditer(r"\r\n|\r|\n", text)]
     return [
         (match.group().casefold(), bisect_left(newlines, match.start()) + 1)
         for match in re.finditer(r"[^\W_]+", text)
@@ -67,8 +67,8 @@ def assign_source_lines(
             cursor = match_end + 1
 
     logging.getLogger(__name__).debug(
-        "Matched source lines for %d/%d units in %s",
-        total - unmatched,
+        "Unmatched source lines for %d/%d units in %s",
+        unmatched,
         total,
         source_uri or "document",
     )

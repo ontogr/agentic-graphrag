@@ -19,6 +19,8 @@ Passage search finds the chunks of your documents that match a query and returns
 | Reads | The current versions of the documents in scope |
 | API reference | [`agrag.evidence.search_evidence`](../api/evidence/search/search_evidence.md) |
 
+
+Search returns passages from the latest ingest of each document. Hits include `published_at` and the inclusive source line range in `location` when known. Keyword search includes the full heading path of the passage.
 ## Overview
 
 Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a preview of up to 1,200 characters and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the text named by the id, subject to scope and fetch limits. A complete fetch is required before citing the id, even when the preview contains the whole chunk.

@@ -600,7 +600,9 @@ class _Run:
         if not pieces:
             return
         text = _SEPARATOR.join(piece.text for piece in pieces)
-        line_starts = [piece.line_start for piece in pieces if piece.line_start is not None]
+        line_starts = [
+            piece.line_start for piece in pieces if piece.line_start is not None
+        ]
         line_ends = [piece.line_end for piece in pieces if piece.line_end is not None]
         provenance: TextProvenance | PageProvenance
         if self._is_text:

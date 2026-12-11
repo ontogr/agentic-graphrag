@@ -156,8 +156,8 @@ def _unavailable(evidence_id: str) -> FetchOutcome:
 def _version_status(stored: StoredChunk, content_hash: str) -> VersionStatus:
     """Return whether a version's full content hash is the document's current one."""
     if stored.current_content_hash == content_hash:
-        return VersionStatus.CURRENT
-    return VersionStatus.SUPERSEDED
+        return VersionStatus.LATEST_INGEST
+    return VersionStatus.EARLIER_INGEST
 
 
 def _limited(text: str, max_chars: int) -> tuple[str, bool]:
@@ -219,6 +219,7 @@ def _span_outcome(
 
     parts: list[str] = []
     covered_start: int | None = None
+    covered_locations: list[EvidenceLocation] = []
     covered_heading: list[str] = []
     cursor = start
     for row in sorted(chunk_set, key=lambda row: _source_bounds(row.chunk)[0]):
@@ -235,6 +236,7 @@ def _span_outcome(
         elif chunk_start > cursor:
             # A gap ends the covered part.
             break
+        covered_locations.append(chunk_location(row.chunk))
         stop = min(end, chunk_end)
         body = row.chunk.body_text
         parts.append(body[cursor - chunk_start : stop - chunk_start])
@@ -262,7 +264,20 @@ def _span_outcome(
         document_metadata=first.document_metadata or {},
         uri=first.uri,
         location=EvidenceLocation(
-            char_start=covered_start, char_end=covered_start + len(text)
+            char_start=covered_start,
+            char_end=covered_start + len(text),
+            line_start=min(
+                (
+                    loc.line_start
+                    for loc in covered_locations
+                    if loc.line_start is not None
+                ),
+                default=None,
+            ),
+            line_end=max(
+                (loc.line_end for loc in covered_locations if loc.line_end is not None),
+                default=None,
+            ),
         ),
         heading_path=covered_heading,
         content_hash=first.chunk.content_hash,

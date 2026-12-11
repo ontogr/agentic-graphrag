@@ -51,7 +51,7 @@ def _candidate_tail() -> str:
         "AS chunk, score, "
         "document.document_key AS document_key, document.title AS title, "
         "document.published_at AS published_at, "
-        "document.metadata_json AS document_metadata, "
+        "document.metadata AS document_metadata, "
         "document.current_content_hash AS current_content_hash "
         "ORDER BY score DESC, chunk_id"
     )
@@ -175,7 +175,7 @@ def evidence_chunks_query(*, by_chunk_id: bool) -> str:
         "toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, document.title AS title, "
         "document.uri AS uri, document.published_at AS published_at, "
-        "document.metadata_json AS document_metadata, "
+        "document.metadata AS document_metadata, "
         "document.current_content_hash AS current_content_hash, "
         "document.activation_sequence AS activation_sequence"
     )

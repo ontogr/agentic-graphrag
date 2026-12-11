@@ -51,8 +51,9 @@ SearchMode = EvidenceSearchMode
 
 SEARCH_EVIDENCE = (
     "Search the configured documents for passages that match a query, by "
-    "keyword, by meaning, or both. Each hit carries an evidence id, a snippet "
-    "and the heading path above it. A score orders hits and is not a confidence. "
+    "keyword, by meaning, or both. Hits come from the latest ingest of each "
+    "document and include an evidence id, snippet, heading path, publication "
+    "date and source lines when known. A score orders hits and is not a confidence. "
     "No hits does not "
     "prove that the documents lack the information. Use this tool for "
     "passages. Use entity_search when the question names a thing, and "
@@ -99,7 +100,8 @@ FETCH_EVIDENCE = (
     "entity_search, explore_relationships, navigate_document_tree or "
     "search_themes. Always fetch the ids you use before citing them. Ids "
     "outside the configured scope and missing ids both return unavailable. "
-    "Complete fetches carry a citation reference; keep the evidence id for "
+    "Fetches include source lines, publication date and document metadata when "
+    "available. Complete fetches carry a citation reference. Keep the evidence id for "
     "check_citations."
 )
 CHECK_CITATIONS = (

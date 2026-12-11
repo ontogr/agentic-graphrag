@@ -32,7 +32,7 @@ here are the values that the evidence operations exchange with callers.
 - [**SourceIndexStatus**](SourceIndexStatus.md) – The state and population progress of one search index.
 - [**SourceState**](SourceState.md) – The lifecycle state of one document source.
 - [**SourceStatus**](SourceStatus.md) – The committed version, active job and index state for one source.
-- [**VersionStatus**](VersionStatus.md) – Whether the fetched text is the current version of its document.
+- [**VersionStatus**](VersionStatus.md) – Whether the fetched text is from the latest ingest of its document.
 
 **Attributes:**
 

@@ -112,7 +112,7 @@ class TestExactFetch:
         assert outcome.content_hash == sha256_of(KEEP_TEXT)
         assert outcome.covered_range == (_GOLD_START, _GOLD_END)
         assert outcome.partial is False
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_span_across_chunk_boundaries_is_exact(
         self, evidence_env: EvidenceEnv
@@ -183,7 +183,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT[start:end]
-        assert outcome.version_status is VersionStatus.SUPERSEDED
+        assert outcome.version_status is VersionStatus.EARLIER_INGEST
         assert outcome.content_hash == sha256_of(HARBOR_TEXT)
 
         new_sentence = "The crew replaced the brass lantern gasket on the third landing"
@@ -197,7 +197,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT_V2[start:end]
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_chunk_reference_returns_the_chunk_text(
         self, evidence_env: EvidenceEnv
@@ -221,7 +221,7 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == chunk_text
-        assert outcome.version_status is VersionStatus.CURRENT
+        assert outcome.version_status is VersionStatus.LATEST_INGEST
 
     async def test_wrong_content_hash_is_unavailable(
         self, evidence_env: EvidenceEnv

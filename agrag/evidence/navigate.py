@@ -256,8 +256,8 @@ def _version_status(anchor: StoredChunk) -> VersionStatus:
         and anchor.current_content_hash[:CONTENT_HASH_PREFIX_LENGTH]
         == anchor.chunk.content_hash[:CONTENT_HASH_PREFIX_LENGTH]
     ):
-        return VersionStatus.CURRENT
-    return VersionStatus.SUPERSEDED
+        return VersionStatus.LATEST_INGEST
+    return VersionStatus.EARLIER_INGEST
 
 
 async def _passages(

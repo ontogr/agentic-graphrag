@@ -566,7 +566,7 @@ class TestMcpHistoryTools:
             )
             assert (
                 stale.structured_content["outcomes"][0]["version_status"]
-                == VersionStatus.SUPERSEDED.value
+                == VersionStatus.EARLIER_INGEST.value
             )
             refused = await client.call_tool(
                 "record_decision",

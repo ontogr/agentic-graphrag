@@ -64,7 +64,7 @@ asyncio.run(main())
 
 `search_evidence` takes three modes. `EvidenceSearchMode.LEXICAL` runs a lexical search, `EvidenceSearchMode.SEMANTIC` runs a semantic (vector) search, and `EvidenceSearchMode.HYBRID` runs both and combines them. Use the embedder that you used for ingestion.
 
-`fetch_evidence` returns a `FetchResult` whose `outcomes` list holds one `FetchOutcome` per id, in order. Its `text` is the exact stored text, cut to `max_chars`, which defaults to 4000 characters. The `status` is `ok`, `partial`, `truncated`, `unavailable`, `malformed`, `index_not_ready`, or `failed`, and `version_status` is `current` or `superseded`. An id from an earlier version of an updated document still returns its text and is labeled superseded.
+`fetch_evidence` returns a `FetchResult` whose `outcomes` list holds one `FetchOutcome` per id, in order. Its `text` is the exact stored text, cut to `max_chars`, which defaults to 4000 characters. The `status` is `ok`, `partial`, `truncated`, `unavailable`, `malformed`, `index_not_ready`, or `failed`, and `version_status` is `latest_ingest` or `earlier_ingest`. An id from an earlier version of an updated document still returns its text with the `earlier_ingest` label.
 
 `check_citations` returns a `CitationResult` whose `checks` list holds one verdict for each cited id. A verdict is `valid` when you fetched the id in scope. The other verdicts are `not_fetched`, `unavailable`, `malformed`, and `failed`. `failed` means the document scope could not be read, so every id in that call gets `failed`.
 

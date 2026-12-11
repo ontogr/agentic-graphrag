@@ -19,6 +19,8 @@ One piece of content in a section, such as a paragraph or a table.
   empty.
 - [**char_end**](#agrag-common-data_models-document-Unit-char_end) (<code>int | None</code>) – The end character offset of the unit, exclusive. Set together with
   `char_start`.
+- [**line_start**](#agrag-common-data_models-document-Unit-line_start) (<code>int | None</code>) – The first source line, numbered from 1.
+- [**line_end**](#agrag-common-data_models-document-Unit-line_end) (<code>int | None</code>) – The last source line, numbered from 1, inclusive.
 - [**pages**](#agrag-common-data_models-document-Unit-pages) (<code>list\[[PageSpan](../provenance/PageSpan.md)\]</code>) – The pages and boxes the unit covers. A source with page layout sets
   this field.
 - [**caption**](#agrag-common-data_models-document-Unit-caption) (<code>str | None</code>) – The caption of a table or figure.
@@ -82,6 +84,18 @@ header_rows: int = Field(default=0, ge=0)
 
 ```python
 kind: UnitKind
+```
+
+## `line_end` \{#agrag-common-data_models-document-Unit-line_end}
+
+```python
+line_end: int | None = None
+```
+
+## `line_start` \{#agrag-common-data_models-document-Unit-line_start}
+
+```python
+line_start: int | None = None
 ```
 
 ## `pages` \{#agrag-common-data_models-document-Unit-pages}

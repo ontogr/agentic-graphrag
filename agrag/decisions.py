@@ -1128,9 +1128,9 @@ class DecisionTraces:
             or not outcome.content_hash
         ):
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
-        if outcome.version_status is VersionStatus.SUPERSEDED:
+        if outcome.version_status is VersionStatus.EARLIER_INGEST:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_CURRENT)
-        if outcome.version_status is not VersionStatus.CURRENT:
+        if outcome.version_status is not VersionStatus.LATEST_INGEST:
             raise _DecisionRefusedError(WriteErrorCode.SUPPORT_NOT_FETCHED)
         doc_id = str(ref.document_node_id)
         docs = await tx.execute_read(

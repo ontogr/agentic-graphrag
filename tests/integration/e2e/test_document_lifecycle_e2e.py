@@ -506,7 +506,7 @@ class TestDocumentLifecycleE2E:
             max_chars=1000,
         )
         assert before_delete.outcomes[0].status is FetchStatus.OK
-        assert before_delete.outcomes[0].version_status is VersionStatus.CURRENT
+        assert before_delete.outcomes[0].version_status is VersionStatus.LATEST_INGEST
         assert before_delete.outcomes[0].text is not None
         assert "Ibuprofen" in before_delete.outcomes[0].text
         deleted = await env.graph.delete_document(key_b)

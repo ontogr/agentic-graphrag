@@ -120,12 +120,16 @@ class EvidenceLocation(BaseModel):
             with page provenance.
         char_end: The exclusive end offset, or None for a passage with page
             provenance.
+        line_start: First source line, 1-based, when known.
+        line_end: Last source line, inclusive, when known.
         page_numbers: The pages of a passage with page provenance. Empty for a
             text passage.
     """
 
     char_start: int | None = None
     char_end: int | None = None
+    line_start: int | None = None
+    line_end: int | None = None
     page_numbers: list[int] = Field(default_factory=list)
 
 
@@ -133,7 +137,7 @@ class EvidenceSearchMode(StrEnum):
     """Which search legs search runs.
 
     Attributes:
-        LEXICAL: Full-text search over chunk text.
+        LEXICAL: Full-text search over chunk text and the full heading path.
         SEMANTIC: Vector search over chunk embeddings.
         HYBRID: Both legs, fused with reciprocal rank fusion.
     """
@@ -364,16 +368,16 @@ class FetchStatus(StrEnum):
 
 
 class VersionStatus(StrEnum):
-    """Whether the fetched text is the current version of its document.
+    """Whether the fetched text is from the latest ingest of its document.
 
     Attributes:
-        CURRENT: The content hash equals the document's current content hash.
-        SUPERSEDED: The document has changed since this text was written. The
-            text is still returned, and it is not searchable.
+        LATEST_INGEST: The passage belongs to the document's latest ingest.
+        EARLIER_INGEST: The same document has been re-ingested since this text
+            was written. The earlier text can still be fetched by id.
     """
 
-    CURRENT = "current"
-    SUPERSEDED = "superseded"
+    LATEST_INGEST = "latest_ingest"
+    EARLIER_INGEST = "earlier_ingest"
 
 
 class FetchOutcome(BaseModel):
@@ -394,7 +398,7 @@ class FetchOutcome(BaseModel):
             innermost. For a span, the headings of the chunk where the range
             starts. Empty when there are none.
         content_hash: The full content hash of the version the text came from.
-        version_status: Whether that version is current, when text is
+        version_status: Whether the text comes from the latest ingest, when text is
             returned.
         observed_activation_sequence: The document activation sequence observed in
             the same read as the text, including for a superseded version.
@@ -432,8 +436,8 @@ class FetchOutcome(BaseModel):
         if self.status is not FetchStatus.OK or self.partial:
             return None
         label = self.title or self.document_key or "Source"
-        if self.version_status is VersionStatus.SUPERSEDED:
-            label += ", superseded version"
+        if self.version_status is VersionStatus.EARLIER_INGEST:
+            label += ", earlier ingest"
         return _source_reference(label, self.uri)
 
     @field_validator("uri")

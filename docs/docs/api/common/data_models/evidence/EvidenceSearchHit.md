@@ -15,6 +15,7 @@ One visible passage found by search.
   check_citations.
 - [**document_key**](#agrag-common-data_models-evidence-EvidenceSearchHit-document_key) (<code>str</code>) – The key of the document the passage belongs to.
 - [**title**](#agrag-common-data_models-evidence-EvidenceSearchHit-title) (<code>str</code>) – The title of that document.
+- [**published_at**](#agrag-common-data_models-evidence-EvidenceSearchHit-published_at) (<code>date | None</code>) – The publication date of that document, when available.
 - [**content_hash**](#agrag-common-data_models-evidence-EvidenceSearchHit-content_hash) (<code>str</code>) – The full sha256 content hash of the current version.
 - [**location**](#agrag-common-data_models-evidence-EvidenceSearchHit-location) (<code>[EvidenceLocation](EvidenceLocation.md)</code>) – The offsets or pages of the passage. The passage is a whole
   chunk, so the range can be wider than the text that matched.
@@ -64,6 +65,12 @@ legs: list[EvidenceSearchLeg]
 
 ```python
 location: EvidenceLocation
+```
+
+## `published_at` \{#agrag-common-data_models-evidence-EvidenceSearchHit-published_at}
+
+```python
+published_at: date | None = None
 ```
 
 ## `run` \{#agrag-common-data_models-evidence-EvidenceSearchHit-run}
