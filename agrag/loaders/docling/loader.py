@@ -85,8 +85,9 @@ class DoclingLoader(ProseLoader):
         Yields:
             One Document. When ``read_options.store_text`` is on, its text is the
             docling Markdown export and its sections hold the content; with the flag
-            off both are empty. Its title comes from YAML front matter, the first
-            heading, or the file name, in that order.
+            off both are empty. For a Markdown or MDX source, a title set in YAML
+            front matter comes first. Otherwise the title is the first heading, or
+            the file name, in that order.
 
         Raises:
             DocumentTooLargeError: The source is larger than the configured byte

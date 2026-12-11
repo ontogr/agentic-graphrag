@@ -83,8 +83,9 @@ Yield one prose Document parsed by docling.
 
 - <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – One Document. When `read_options.store_text` is on, its text is the
 - <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – docling Markdown export and its sections hold the content; with the flag
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – off both are empty. Its title comes from YAML front matter, the first
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – heading, or the file name, in that order.
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – off both are empty. For a Markdown or MDX source, a title set in YAML
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – front matter comes first. Otherwise the title is the first heading, or
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – the file name, in that order.
 
 **Raises:**
 
