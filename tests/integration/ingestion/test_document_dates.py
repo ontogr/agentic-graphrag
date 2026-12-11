@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import unicodedata
 from collections.abc import Iterator, Sequence
 from datetime import date
@@ -305,6 +306,38 @@ class TestDocumentDates:
             )
             await store.close()
 
+    async def test_metadata_only_update_refreshes_updated_at(
+        self, tmp_path: Path
+    ) -> None:
+        """A date-only update writes a new updated_at on the document node."""
+        store = build_test_store()
+        await store.connect()
+        graph = await _open_graph(store, _FixedEmbedder(), _NoopExtractor())
+        key = f"dates://{uuid4().hex}"
+        text = "metadata update refreshes the timestamp. " * 60
+        source = tmp_path / "timestamp.dated"
+        source.write_text("source")
+        loader = _DatedLoader(key, text)
+        query = "MATCH (d:Document {document_key: $key}) RETURN d.updated_at AS value"
+        try:
+            await graph.add(documents=[_document(key, text)])
+            added = await store.execute_read(query, {"key": key})
+            loader.published_at = date(2025, 1, 2)
+
+            result = await graph.update(key, sources=source, loader=loader)
+
+            updated = await store.execute_read(query, {"key": key})
+            assert result.decision == UpdateDecision.METADATA_ONLY
+            assert updated[0]["value"] != added[0]["value"]
+        finally:
+            await store.execute_write(
+                "MATCH (d:Document {document_key: $key}) "
+                "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) "
+                "DETACH DELETE d, c",
+                {"key": key},
+            )
+            await store.close()
+
     async def test_force_reextracts_and_preserves_chunks_until_content_changes(
         self, tmp_path: Path
     ) -> None:
@@ -377,4 +410,108 @@ class TestDocumentDates:
                 "DETACH DELETE d, c",
                 {"key": key},
             )
+            await store.close()
+
+    async def test_markdown_front_matter_updates_without_a_new_activation(
+        self, tmp_path: Path
+    ) -> None:
+        """Store Markdown headers and keep current chunks on a header-only edit."""
+        markdown = tmp_path / "notes.md"
+        markdown.write_text(
+            "---\nstatus: draft\ndate: 2026-11-29\ntitle: Release notes\n"
+            "tags: [updates]\n---\n# Changes\n\nThe release adds a search filter.\n"
+        )
+        (tmp_path / "guide.mdx").write_text(
+            "---\ntitle: Setup guide\ndate: 2026-12-01\n...\n"
+            "import Diagram from './Diagram'\n\n# Setup\n\n"
+            '<Diagram\n  name="diagram-only-marker" />\n\n'
+            '<Panel name="panel-only-marker">\n\n'
+            "<details><summary>Setup requirements</summary>\n\n"
+            "Keep a copy of the config.\n\n</details>\n\n"
+            "```python\nimport x\n```\n\n</Panel>\n"
+        )
+        (tmp_path / "plain.md").write_text("# Plain notes\n\nOrdinary Markdown.\n")
+
+        (tmp_path / "invalid-date.md").write_text(
+            "---\ntitle: Untimed\ndate: unknown\n---\n# Undated\n\nDate unknown.\n"
+        )
+
+        store = build_test_store()
+        await store.connect()
+        embedder, extractor = _FixedEmbedder(), _NoopExtractor()
+        graph = await _open_graph(store, embedder, extractor)
+        query = (
+            "MATCH (d:Document)-[:HAS_PART]->(c:Chunk) "
+            "RETURN d.title AS title, d.published_at AS published_at, "
+            "d.metadata AS metadata, d.activation_sequence AS activation_sequence, "
+            "c.id AS id, c.text AS text, c.heading_path AS heading_path ORDER BY c.id"
+        )
+        try:
+            await graph.add(sources=tmp_path)
+            before = await store.execute_read(query, {})
+            assert {row["title"] for row in before} == {
+                "Release notes",
+                "Setup guide",
+                "Plain notes",
+                "Untimed",
+            }
+            for row in before:
+                assert "status:" not in row["text"]
+                assert "---" not in row["text"]
+            untimed = [row for row in before if row["title"] == "Untimed"]
+            assert all(row["published_at"] is None for row in untimed)
+            assert all(
+                json.loads(row["metadata"])["date"] == "unknown" for row in untimed
+            )
+            notes = [row for row in before if row["title"] == "Release notes"]
+            assert all(row["heading_path"] == ["Changes"] for row in notes)
+            assert all(row["published_at"] == "2026-11-29" for row in notes)
+            assert all(
+                json.loads(row["metadata"])
+                == {"title": "Release notes", "date": "2026-11-29", "status": "draft"}
+                for row in notes
+            )
+            guide = [row for row in before if row["title"] == "Setup guide"]
+            assert all(row["published_at"] == "2026-12-01" for row in guide)
+            assert all(
+                json.loads(row["metadata"])
+                == {"title": "Setup guide", "date": "2026-12-01"}
+                for row in guide
+            )
+            guide_text = "\n".join(row["text"] for row in guide)
+            assert "import Diagram" not in guide_text
+            assert "diagram-only-marker" not in guide_text
+            assert "panel-only-marker" not in guide_text
+            assert "Panel" not in guide_text
+            assert "Setup requirements" in guide_text
+            assert "Keep a copy of the config." in guide_text
+            assert "import x" in guide_text
+
+            initial_calls, initial_embeds = extractor.calls, len(embedder.texts)
+            markdown.write_text(
+                markdown.read_text()
+                .replace("draft", "published")
+                .replace("title: Release notes\n", "title: Release notes 2\n")
+            )
+            await graph.add(sources=tmp_path)
+            after = await store.execute_read(query, {})
+            assert [row["id"] for row in after] == [row["id"] for row in before]
+            assert [row["activation_sequence"] for row in after] == [
+                row["activation_sequence"] for row in before
+            ]
+            published = [row for row in after if row["title"] == "Release notes 2"]
+            assert published
+            assert all(
+                json.loads(row["metadata"])
+                == {
+                    "title": "Release notes 2",
+                    "date": "2026-11-29",
+                    "status": "published",
+                }
+                for row in published
+            )
+            assert extractor.calls == initial_calls
+            assert len(embedder.texts) == initial_embeds
+            write_artifact("markdown_front_matter", {"before": before, "after": after})
+        finally:
             await store.close()

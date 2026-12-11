@@ -35,7 +35,6 @@ class TestMarkdown:
         document = _load("structured.md")
 
         assert _outline(document) == [
-            (1, ""),
             (0, "Platform Guide"),
             (1, "Setup"),
             (2, "Requirements"),
@@ -48,22 +47,24 @@ class TestMarkdown:
         ]
         assert [s.parent for s in document.sections] == [
             None,
-            None,
+            0,
             1,
             2,
-            3,
-            3,
             2,
             1,
-            1,
-            1,
+            0,
+            0,
+            0,
         ]
+        assert document.title == "Structured Doc"
+        assert document.metadata == {"title": "Structured Doc"}
         assert document.source_format.value == "markdown"
         assert document.loader_name == "docling"
 
-    def test_the_markdown_suffix_is_read_as_markdown(self) -> None:
-        """A .markdown source is parsed as Markdown, with its sections kept."""
-        document = _load("structured.md", uri="notes.markdown")
+    @pytest.mark.parametrize("suffix", ["markdown", "mdx"])
+    def test_markdown_suffixes_keep_sections(self, suffix: str) -> None:
+        """Markdown and MDX suffixes preserve Markdown section structure."""
+        document = _load("structured.md", uri=f"notes.{suffix}")
 
         assert document.sections
         assert document.source_format.value == "markdown"

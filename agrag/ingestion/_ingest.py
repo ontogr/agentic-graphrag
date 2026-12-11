@@ -12,6 +12,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import TypeVar
 from uuid import UUID
@@ -48,7 +49,7 @@ from agrag.cypher.documents import (
     document_cited_relation_ids_query,
     document_content_ids_query,
     document_mentioned_entities_query,
-    update_document_dates_query,
+    update_document_metadata_query,
 )
 from agrag.cypher.relations import entities_in_documents_query
 from agrag.embedding.base import Embedder
@@ -1565,6 +1566,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 chunker_hash=chunker.fingerprint,
                 run=run,
                 force=force,
+                metadata=document.metadata,
                 published_at=document.published_at,
                 content_date=document.content_date,
             )
@@ -1579,11 +1581,13 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             )
         if found is not None and decision is UpdateDecision.METADATA_ONLY:
 
-            async def write_dates(transaction: GraphStoreTransaction) -> None:
+            async def write_metadata(transaction: GraphStoreTransaction) -> None:
                 await transaction.execute_write(
-                    update_document_dates_query(),
+                    update_document_metadata_query(),
                     {
                         "document_node_id": str(found.document_node_id),
+                        "title": document.title,
+                        "metadata": json.dumps(document.metadata),
                         "published_at": (
                             document.published_at.isoformat()
                             if document.published_at is not None
@@ -1594,10 +1598,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                             if document.content_date is not None
                             else None
                         ),
+                        "updated_at": datetime.now(UTC).isoformat(),
                     },
                 )
 
-            await graph_store.run_in_transaction(write_dates)
+            await graph_store.run_in_transaction(write_metadata)
             return UpdateResult(
                 document_key=document_key,
                 no_op=False,

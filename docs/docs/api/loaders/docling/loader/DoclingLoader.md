@@ -7,11 +7,12 @@ sidebar_label: DoclingLoader
 
 Bases: <code>[ProseLoader](../../base/ProseLoader.md)</code>
 
-Reads Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
+Reads Markdown, MDX, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
 
 The loader gives a document its sections from the structure that docling finds. It
-needs no model and no extra. The content hash comes from the raw source bytes,
-because the parsed output can change between docling versions and runs.
+reads scalar YAML front matter as metadata and omits MDX imports, exports,
+and component tags outside fenced code. It needs no model or extra. The source
+hash comes from the raw bytes, and the content hash comes from the converted text.
 
 **Attributes:**
 
@@ -77,8 +78,9 @@ Yield one prose Document parsed by docling.
 
 - <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – One Document. When `read_options.store_text` is on, its text is the
 - <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – docling Markdown export and its sections hold the content; with the flag
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – off both are empty. Its title is the first heading, or the file name when
-- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – the source has no heading.
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – off both are empty. For a Markdown or MDX source, a title set in YAML
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – front matter comes first. Otherwise the title is the first heading, or
+- <code>[Document](../../../common/data_models/document/Document-ref.md)</code> – the file name, in that order.
 
 **Raises:**
 

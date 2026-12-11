@@ -1,7 +1,7 @@
 """Docling-backed loaders.
 
-``DoclingLoader`` reads the formats that need no model: Markdown, HTML, AsciiDoc, DOCX,
-PPTX and XLSX. ``DoclingPdfLoader`` reads PDF and image files and needs the ``docling``
+``DoclingLoader`` reads Markdown, MDX, HTML, AsciiDoc, DOCX, PPTX and XLSX
+without a model. ``DoclingPdfLoader`` reads PDF and image files with the ``docling``
 extra. Importing this module does not import the docling library: the loaders import
 it when they convert.
 """
@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import io
 from collections.abc import Iterator
+from contextlib import suppress
+from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any, BinaryIO
 
@@ -26,6 +28,8 @@ from agrag.loaders.common import (
     source_title,
 )
 from agrag.loaders.docling._converters import ocr_choice, pdf_converter, slim_converter
+from agrag.loaders.docling._markdown import split_front_matter
+from agrag.loaders.docling._mdx import preprocess_mdx
 from agrag.loaders.docling._sections import (
     DocumentBody,
     numbered_depths,
@@ -37,11 +41,12 @@ from agrag.loaders.types import ReadOptions, SourceRef
 
 
 class DoclingLoader(ProseLoader):
-    """Reads Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
+    """Reads Markdown, MDX, HTML, AsciiDoc, DOCX, PPTX and XLSX files with docling.
 
     The loader gives a document its sections from the structure that docling finds. It
-    needs no model and no extra. The content hash comes from the raw source bytes,
-    because the parsed output can change between docling versions and runs.
+    reads scalar YAML front matter as metadata and omits MDX imports, exports,
+    and component tags outside fenced code. It needs no model or extra. The source
+    hash comes from the raw bytes, and the content hash comes from the converted text.
 
     Attributes:
         extensions: The formats this loader reads.
@@ -50,6 +55,7 @@ class DoclingLoader(ProseLoader):
     _formats: dict[str, SourceFormat] = {
         ".md": SourceFormat.MARKDOWN,
         ".markdown": SourceFormat.MARKDOWN,
+        ".mdx": SourceFormat.MARKDOWN,
         ".html": SourceFormat.HTML,
         ".htm": SourceFormat.HTML,
         ".adoc": SourceFormat.ASCIIDOC,
@@ -79,8 +85,9 @@ class DoclingLoader(ProseLoader):
         Yields:
             One Document. When ``read_options.store_text`` is on, its text is the
             docling Markdown export and its sections hold the content; with the flag
-            off both are empty. Its title is the first heading, or the file name when
-            the source has no heading.
+            off both are empty. For a Markdown or MDX source, a title set in YAML
+            front matter comes first. Otherwise the title is the first heading, or
+            the file name, in that order.
 
         Raises:
             DocumentTooLargeError: The source is larger than the configured byte
@@ -98,8 +105,14 @@ class DoclingLoader(ProseLoader):
             ValueError: ``read_options.max_document_bytes`` is not a positive integer.
         """
         raw = read_within_limit(stream, source, read_options)
+        source_format = self._formats[source.extension]
+        body_bytes, front_matter = raw, {}
         try:
-            parsed = self._convert(source, raw)
+            if source_format is SourceFormat.MARKDOWN:
+                body_bytes, front_matter = split_front_matter(raw)
+                if source.extension == ".mdx":
+                    body_bytes = preprocess_mdx(body_bytes)
+            parsed = self._convert(source, body_bytes)
             text = parsed.export_to_markdown()
         except Exception as exc:
             if isinstance(exc, ImportError):
@@ -118,24 +131,45 @@ class DoclingLoader(ProseLoader):
                 loader_version = version("docling-slim")
             except PackageNotFoundError:
                 loader_version = None
-        title = next((s.heading for s in sections if s.heading), None)
-        yield build_prose_document(
+        title = front_matter.get("title")
+        if not isinstance(title, str):
+            title = next(
+                (s.heading for s in sections if s.heading), source_title(source)
+            )
+        metadata = {
+            str(key): value.isoformat() if isinstance(value, date) else str(value)
+            for key, value in front_matter.items()
+            if isinstance(value, (str, int, float, bool, date))
+        }
+        published_at = None
+        if "date" in metadata:
+            with suppress(ValueError):
+                published_at = datetime.fromisoformat(metadata["date"]).date()
+        document = build_prose_document(
             source=source,
             text=text,
             encoding="utf-8",
-            source_format=self._formats[source.extension],
+            source_format=source_format,
             loader_name="docling",
             read_options=read_options,
-            title=title or source_title(source),
+            title=title,
             sections=sections,
             source_hash=hashlib.sha256(raw).hexdigest(),
             loader_version=loader_version,
+        )
+        yield document.model_copy(
+            update={"metadata": metadata, "published_at": published_at}
         )
 
     def _convert(self, source: SourceRef, raw: bytes) -> DoclingDocument:
         from docling.datamodel.base_models import DocumentStream  # noqa: PLC0415
 
-        stream = DocumentStream(name=source.uri, stream=io.BytesIO(raw))
+        name = (
+            source.uri[: -len(source.extension)] + ".md"
+            if source.extension == ".mdx"
+            else source.uri
+        )
+        stream = DocumentStream(name=name, stream=io.BytesIO(raw))
         return self._converter(source, raw).convert(stream).document
 
     def _converter(self, source: SourceRef, raw: bytes) -> Any:
