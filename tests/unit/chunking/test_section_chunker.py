@@ -705,6 +705,18 @@ class TestLineRanges:
 
         assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 6)
 
+    def test_a_packed_heading_keeps_the_line_range_of_its_body(self) -> None:
+        """A heading packed into a chunk does not remove its body's line range."""
+        unit = Unit(
+            kind=UnitKind.PARAGRAPH, text="beta gamma", line_start=4, line_end=4
+        )
+        section = DocumentSection(heading="Alpha", depth=1, units=[unit])
+
+        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
+
+        assert chunk.text == "Alpha\n\nbeta gamma"
+        assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 4)
+
     def test_pieces_of_a_split_unit_claim_no_line_range(self) -> None:
         """Pieces of a unit split by size do not claim the unit's whole range."""
         unit = Unit(

@@ -603,12 +603,18 @@ class _Run:
         if not pieces:
             return
         text = _SEPARATOR.join(piece.text for piece in pieces)
+        # A packed heading has no bounds and lies outside the body, so only body
+        # pieces decide the range. A body piece without bounds would leave part of
+        # the chunk's body unlocated.
+        body_pieces = [piece for piece in pieces if not piece.is_heading]
         line_starts = [
-            piece.line_start for piece in pieces if piece.line_start is not None
+            piece.line_start for piece in body_pieces if piece.line_start is not None
         ]
-        line_ends = [piece.line_end for piece in pieces if piece.line_end is not None]
-        # A piece without line bounds would leave part of the chunk's text unlocated.
-        lines_known = len(line_starts) == len(pieces) == len(line_ends)
+        line_ends = [
+            piece.line_end for piece in body_pieces if piece.line_end is not None
+        ]
+        bounded = len(line_starts) == len(line_ends) == len(body_pieces)
+        lines_known = bool(body_pieces) and bounded
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
