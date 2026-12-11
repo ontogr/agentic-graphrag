@@ -11,7 +11,7 @@ Fetch evidence returns the exact stored text for each evidence id you give it, i
 |---|---|
 | Python function | `fetch_evidence` |
 | Built-in agent tool | `fetch_evidence` |
-| MCP tool | `fetch_evidence` |
+| MCP tool | `agrag_fetch_evidence` |
 | Required inputs | `evidence_ids`. Python also needs `store`, `scope`, and `max_chars`. |
 | Optional inputs | `max_chars` on MCP |
 | Returns | One `FetchOutcome` per id unless the MCP reply budget drops trailing outcomes |
@@ -129,7 +129,7 @@ The agent calls `fetch_evidence` on its own, with at most 20 ids per call. It ca
 
 ### On the MCP server
 
-An MCP client calls `fetch_evidence` with the ids and an optional `max_chars`. The server remembers each complete fetch for the session.
+An MCP client calls `agrag_fetch_evidence` with the ids and an optional `max_chars`. The server remembers each complete fetch for the session.
 
 ```json
 {"evidence_ids": ["ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:efae06f9-f4e7-5a7a-af99-d7f5d7c4d6ef"], "max_chars": 4000}

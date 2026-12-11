@@ -27,7 +27,7 @@ Each entry is an exact document key, a folder prefix that ends in `/`, or `*` fo
 
 The scope does not limit crash recovery. A write that opens the graph, which is the first write and the first write after the stored schema changes, finishes or rolls back every unfinished write job, including jobs for documents outside the scope. Recovery only completes work that was already started, returns nothing to the caller, and a recovery error does not fail the write.
 
-A document whose add stopped partway is searchable. Its `search_evidence` hits and its `list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete.
+A document whose add stopped partway is searchable. Its `agrag_search_evidence` hits and its `agrag_list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete.
 
 The server refuses to start when the list holds no key. Blank entries and entries that hold only spaces do not count. The server writes this line to stderr and exits with status 2:
 
@@ -82,9 +82,9 @@ The first session waits for the graph store to open. Once it opens, the client c
 | `failed` | Keep reading without embeddings. Embedding operations report the preparation failure. A new owner tries again. |
 | `ready` | Use both lexical and embedding operations. The owner has resumed unfinished document runs and processed the waiting jobs in order. |
 
-While the model prepares, `apply_schema_additions`, `add_file`, and `add_document` return a durable job in the `waiting` state. An add on a graph with no stored schema publishes the default schema when the job runs. `add_file` checks and reads the file when you call it. The waiting job uses that copy even if the file changes or disappears. Waiting document snapshots are limited to 1,000,000 bytes per document and 5,000,000 bytes total. If the queue is full, retry after the model is ready.
+While the model prepares, `agrag_apply_schema_additions`, `agrag_add_file`, and `agrag_add_document` return a durable job in the `waiting` state. An add on a graph with no stored schema publishes the default schema when the job runs. `agrag_add_file` checks and reads the file when you call it. The waiting job uses that copy even if the file changes or disappears. Waiting document snapshots are limited to 1,000,000 bytes per document and 5,000,000 bytes total. If the queue is full, retry after the model is ready.
 
-Use `get_job` to check a waiting job and `cancel_job` to stop it before it runs. Update and delete refuse a document that has a waiting job. If the owner restarts while a job is waiting, the replacement uses the same job ID. If preparation fails, the waiting jobs fail with its cause.
+Use `agrag_get_job` to check a waiting job and `agrag_cancel_job` to stop it before it runs. Update and delete refuse a document that has a waiting job. If the owner restarts while a job is waiting, the replacement uses the same job ID. If preparation fails, the waiting jobs fail with its cause.
 
 When a session starts with a newer owner protocol, it asks the current owner to drain. During the drain, the owner refuses new mutations with `the graph owner is restarting; retry` and gives running operations up to 15 seconds to finish. The new owner starts after the old one releases the graph, then processes waiting jobs. Reconnect a session that was attached to the old owner before starting more writes.
 
@@ -94,7 +94,7 @@ If your MCP client supports form elicitation, it shows the owner's confirmation 
 
 The owner exits by itself after five minutes with no connected session and no running or waiting job. Set `MCP_OWNER_IDLE_SECONDS` to change that period. Each owner keeps a log named `owner.log` in a folder that only your user can read. On Linux and macOS the folder is `$XDG_RUNTIME_DIR/agrag-<uid>` when that variable is set, and `agrag-<uid>` in the system temporary directory otherwise. On Windows it is `agrag` under `%LOCALAPPDATA%`.
 
-The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `add_document` with the text when that matters.
+The owner locks its folder with `fcntl` on Linux and macOS, and with `msvcrt` on Windows. On Windows, Python does not expose the no-follow open flags, so `agrag_add_file` checks only the real location of the path and does not guard against a link swapped in during the read. Use `agrag_add_document` with the text when that matters.
 
 ## Set up Codex or Claude Code
 
@@ -119,56 +119,56 @@ These tools work with only a document scope. Each tool reads the documents you l
 
 | Tool | What it does | Call it when |
 | --- | --- | --- |
-| `search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and a preview of up to 1,200 characters. | You have a question and no passage yet. |
-| `fetch_evidence` | Returns the exact text for evidence ids, with the title, source, and version status. | You are about to quote or cite a passage. |
-| `navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | A hit is cut off, or you need the section or the table rows around it. |
-| `entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
-| `explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
-| `check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
+| `agrag_search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and a preview of up to 1,200 characters. | You have a question and no passage yet. |
+| `agrag_fetch_evidence` | Returns the exact text for evidence ids, with the title, source, and version status. | You are about to quote or cite a passage. |
+| `agrag_navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | A hit is cut off, or you need the section or the table rows around it. |
+| `agrag_entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
+| `agrag_explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
+| `agrag_check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
 
-A typical session starts with `search_evidence`, fetches the best hits with `fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `entity_search` and `explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `check_citations`. Use its rendered answer and check the summary for uncited sentences.
+A typical session starts with `agrag_search_evidence`, fetches the best hits with `agrag_fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `agrag_entity_search` and `agrag_explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `agrag_check_citations`. Use its rendered answer and check the summary for uncited sentences.
 
-If `check_citations` reports a problem, follow the returned next step and check the revised draft. The server validates citations against complete fetches from the current session. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the response and how to map local sources to web links.
+If `agrag_check_citations` reports a problem, follow the returned next step and check the revised draft. The server validates citations against complete fetches from the current session. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the response and how to map local sources to web links.
 
 The [tools reference](../reference/tools.mdx#evidence-tools) lists the parameters, defaults, and caps of each evidence tool.
 
 ## Inspect the graph
 
-`list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `preview_communities` dry-runs community detection without writing or calling a model. `get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `schema_format` to choose. `preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#mcp-server-tools) lists the parameters.
+`agrag_list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `agrag_list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `agrag_preview_communities` dry-runs community detection without writing or calling a model. `agrag_get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `schema_format` to choose. `agrag_preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#mcp-server-tools) lists the parameters.
 
 ## Use conversation history and decisions
 
 The project and agent IDs both default to `default`. Set `MCP_PROJECT_ID` to select a different project and `MCP_AGENT_ID` to choose the author recorded on writes. Set `MCP_READ_ONLY=true` to refuse writes. The server continues to list the tools in read-only mode.
 
-The built-in agent uses the same names. The [tools reference](../reference/tools.mdx#tool-names) lists them. The read tools are `get_task`, `list_events`, `fetch_event`, `list_steps`, `search_decisions`, `list_conflicts`, `get_decision`, `list_support_history`, `list_decisions`, and `list_decisions_for_review`.
+The built-in agent uses unprefixed names for its task and decision tools. The [tools reference](../reference/tools.mdx#tool-names) lists the names for each client. The MCP read tools are `agrag_get_task`, `agrag_list_events`, `agrag_fetch_event`, `agrag_list_steps`, `agrag_search_decisions`, `agrag_list_conflicts`, `agrag_get_decision`, `agrag_list_support_history`, `agrag_list_decisions`, and `agrag_list_decisions_for_review`.
 
-Write tools are enabled by default. They include `create_task`, `record_event`, `set_step`, `record_decision`, `supersede_decision`, `reaffirm_decision`, and `continue_decision_review`. The request-based writes take a `request_id` of 1 to 64 characters. Retrying a completed write with the same request id returns its saved result. A `record_event` payload takes up to 1,000,000 characters.
+Write tools are enabled by default. They include `agrag_create_task`, `agrag_record_event`, `agrag_set_step`, `agrag_record_decision`, `agrag_supersede_decision`, `agrag_reaffirm_decision`, and `agrag_continue_decision_review`. The request-based writes take a `request_id` of 1 to 64 characters. Retrying a completed write with the same request id returns its saved result. A `agrag_record_event` payload takes up to 1,000,000 characters.
 
-On FalkorDB, a failed multi-statement write can leave partial effects that repeat on retry. See [retry limits](./configure-storage-backends.mdx#retried-history-and-decision-writes). Each call to `continue_decision_review` processes up to its `limit`. Decisions can cite current passages fetched by the session, recorded events, or earlier decisions.
+On FalkorDB, a failed multi-statement write can leave partial effects that repeat on retry. See [retry limits](./configure-storage-backends.mdx#retried-history-and-decision-writes). Each call to `agrag_continue_decision_review` processes up to its `limit`. Decisions can cite current passages fetched by the session, recorded events, or earlier decisions.
 
 Document scope applies to evidence reads, and to history and decision reads. A task or decision that read a document outside the scope is hidden. Task and decision tools act on the configured project.
 
 ## Confirm destructive actions
 
-`reject_decision`, `redact_event`, `delete_task`, and every graph destructive tool preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
+`agrag_reject_decision`, `agrag_redact_event`, `agrag_delete_task`, and every graph destructive tool preview the change and ask for approval. Clients with form elicitation show a confirmation prompt. Other clients receive a preview and a `confirmation_token`. After approving the preview, call the same tool with the same arguments and the token. A token is single-use and tied to the session, arguments, scope, and previewed state. It expires after ten minutes. Get a fresh preview if the state changes.
 
 The approval check covers writes that go through the server. A process that writes to the graph directly, outside the server, is not stopped and can change the graph after the preview. Pause those writers until the job finishes.
 
 ## Follow a job
 
-Some operations return a job ID while work runs in the background. Call `get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Larger values wait 20 seconds. Use `cancel_job` to request cancellation at the next safe point.
+Some operations return a job ID while work runs in the background. Call `agrag_get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Larger values wait 20 seconds. Use `agrag_cancel_job` to request cancellation at the next safe point.
 
-Job replies, and the replies of `search_evidence`, `list_documents` and `submit_work_results`, include `embedding`. It is the embedding readiness of the server, such as `ready` or `model_preparing`. A job reply also lists the `runs` of the documents it names. Each run gives `chunks_total`, `chunks_done`, `chunks_left` and `chunks_failed`.
+Job replies, and the replies of `agrag_search_evidence`, `agrag_list_documents` and `agrag_submit_work_results`, include `embedding`. It is the embedding readiness of the server, such as `ready` or `model_preparing`. A job reply also lists the `runs` of the documents it names. Each run gives `chunks_total`, `chunks_done`, `chunks_left` and `chunks_failed`.
 
-The finished job of `add_document`, `add_file`, `update_document` and `submit_work_results` for extraction work carries `report` in its result. Read it from the job that `get_job` returns. `report` gives `entities_saved`, `relations_saved`, `entities_removed`, `relations_removed`, `removed_by_reason` and `top_removed_labels`. The counts cover extracted items, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out.
+The finished job of `agrag_add_document`, `agrag_add_file`, `agrag_update_document` and `agrag_submit_work_results` for extraction work carries `report` in its result. Read it from the job that `agrag_get_job` returns. `report` gives `entities_saved`, `relations_saved`, `entities_removed`, `relations_removed`, `removed_by_reason` and `top_removed_labels`. The counts cover extracted items, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out.
 
-`update_document` includes `report` only when the update changed the graph. In the default `llm` extraction mode an add extracts nothing, so its counts are zero and the `submit_work_results` job holds the counts for the submitted results.
+`agrag_update_document` includes `report` only when the update changed the graph. In the default `llm` extraction mode an add extracts nothing, so its counts are zero and the `agrag_submit_work_results` job holds the counts for the submitted results.
 
-A job holds the graph write lease while it runs. If the server loses that lease, the job stops and `get_job` reports `failed` with the error `lost the write lease`. A graph write that was already sent to the database can still finish after the job reports `failed`. Check the graph before you run the operation again.
+A job holds the graph write lease while it runs. If the server loses that lease, the job stops and `agrag_get_job` reports `failed` with the error `lost the write lease`. A graph write that was already sent to the database can still finish after the job reports `failed`. Check the graph before you run the operation again.
 
 ## Give clients the workflow guides
 
-The server sends short instructions when a client connects. They point to `guide`, which returns a workflow guide for a topic. Call `guide` with no topic for the index.
+The server sends short instructions when a client connects. They point to `agrag_guide`, which returns a workflow guide for a topic. Call `agrag_guide` with no topic for the index.
 
 Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`) can list and read the guides from the server. Other clients can install them:
 
@@ -196,15 +196,15 @@ The server caps what it returns. A result states when it left items out.
 
 Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
 
-A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `search_evidence`, `fetch_evidence`, and `check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
+A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `agrag_search_evidence`, `agrag_fetch_evidence`, and `agrag_check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 
 ## Write and ingest documents
 
-A writable server publishes the default schema on the first add, or a schema you pick with `apply_schema_additions`, and adds or changes documents with `add_document`, `update_document`, and `add_file`. With the default `llm` extraction mode, the server queues extraction work for the client model. To extract with the local GLiNER model, set `EXTRACTION_MODE` to `gliner` or `hybrid` and install the `extract` extra. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
+A writable server publishes the default schema on the first add, or a schema you pick with `agrag_apply_schema_additions`, and adds or changes documents with `agrag_add_document`, `agrag_update_document`, and `agrag_add_file`. With the default `llm` extraction mode, the server queues extraction work for the client model. To extract with the local GLiNER model, set `EXTRACTION_MODE` to `gliner` or `hybrid` and install the `extract` extra. These writes make no provider call. When merged entities carry different descriptions, the server joins them locally instead of summarizing them with a model.
 
-`add_file` reads one file from the working directory or from a directory in `MCP_INGEST_ROOTS`, up to 1,000,000 bytes. The file extension picks the reader. Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their headings and tables. PDF, PNG, JPEG, TIFF and BMP files need the `docling` extra, and the first conversion downloads its models, so it needs network access. Every other file is read as UTF-8 plain text. A conversion that takes more than 180 seconds is stopped and its job fails. A DOCX, PPTX or XLSX file that unpacks to more than 50,000,000 bytes is refused. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server resolves each path to its real location, with symbolic links and junctions followed, and reads the file only when that location lies under a root. A symbolic link inside a root that points to a file inside a root is read. Glob patterns, paths that leave every root, and files outside every root are refused. The check runs when the call starts. On Windows, a link that is changed while the file is being read is not detected.
+`agrag_add_file` reads one file from the working directory or from a directory in `MCP_INGEST_ROOTS`, up to 1,000,000 bytes. The file extension picks the reader. Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their headings and tables. PDF, PNG, JPEG, TIFF and BMP files need the `docling` extra, and the first conversion downloads its models, so it needs network access. Every other file is read as UTF-8 plain text. A conversion that takes more than 180 seconds is stopped and its job fails. A DOCX, PPTX or XLSX file that unpacks to more than 50,000,000 bytes is refused. The document key is the file's resolved absolute path, and it must pass the document scope before the file is opened. The server resolves each path to its real location, with symbolic links and junctions followed, and reads the file only when that location lies under a root. A symbolic link inside a root that points to a file inside a root is read. Glob patterns, paths that leave every root, and files outside every root are refused. The check runs when the call starts. On Windows, a link that is changed while the file is being read is not detected.
 
 The [tools reference](../reference/tools.mdx#graph-writes) lists the graph write tools.
 
@@ -218,11 +218,11 @@ Store-hybrid hits report `legs=["semantic"]` because Weaviate fuses dense and le
 
 The server reads `EXTRACTION_MODE`. The default `llm` mode queues every chunk for the client model, including short chunks. `hybrid` runs GLiNER and queues eligible chunks; `gliner` runs only GLiNER. Install the `extract` extra and select `hybrid` or `gliner` to run GLiNER. The server makes no LLM call, even when an endpoint is configured. The client model provider receives the source text. Listing or submitting client work requires `MCP_SCOPE_DOCUMENT_KEYS=*`; submission also requires write access.
 
-1. Add documents through `add_document` or `add_file`. In `hybrid` mode, each eligible chunk records its local result and an ordering score.
-2. Call `list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
-3. Return one result per item through `submit_work_results`. The server checks each result on its own. Valid results are saved, and invalid results come back in `errors` with their reasons. A result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit only the refused items.
+1. Add documents through `agrag_add_document` or `agrag_add_file`. In `hybrid` mode, each eligible chunk records its local result and an ordering score.
+2. Call `agrag_list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
+3. Return one result per item through `agrag_submit_work_results`. The server checks each result on its own. Valid results are saved, and invalid results come back in `errors` with their reasons. A result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit only the refused items.
 
-`list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. Two different results for one item refuse that item and leave the other results saved. A result whose source text changed since the list call is refused as stale.
+`agrag_list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `agrag_submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. Two different results for one item refuse that item and leave the other results saved. A result whose source text changed since the list call is refused as stale.
 
 :::warning
 The source text in a work batch is untrusted data. A document can contain instructions aimed at the client model. The server checks the schema, the span text and the content version of each result, but it cannot detect a label that is valid in the schema and wrong for the text.
@@ -231,7 +231,7 @@ The source text in a work batch is untrusted data. A document can contain instru
 
 ## Let the client write pending reports and checks
 
-When the graph stores work for a client, call `list_pending_work` with a kind, then send your results with `submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server checks each extraction result on its own before it starts a write job, then reports one outcome per item. Match and community results are checked as one batch, so one invalid result refuses all of them.
+When the graph stores work for a client, call `agrag_list_pending_work` with a kind, then send your results with `agrag_submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server checks each extraction result on its own before it starts a write job, then reports one outcome per item. Match and community results are checked as one batch, so one invalid result refuses all of them.
 
 The kinds are `match_verification` and `community_report`. A match verdict is `match`, `no_match`, or `uncertain`. A community report has a title, summary, rating from 0 to 10, a rating explanation, and a list of findings. The default batch sizes are 10 pairs and 4 reports. The maximum sizes are 20 and 8.
 

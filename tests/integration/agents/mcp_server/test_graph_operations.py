@@ -56,7 +56,7 @@ async def empty_store() -> AsyncIterator[GraphStore]:
 async def seeded_store(empty_store: GraphStore) -> AsyncIterator[GraphStore]:
     """Yield an isolated store with the default schema published."""
     async with Client(graph_server(empty_store)) as client:
-        await run_job(client, "apply_schema_additions", {"schema": "default"})
+        await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
     yield empty_store
 
 
@@ -122,12 +122,14 @@ class TestMcpGraphOperations:
             ],
         }
         async with Client(graph_server(empty_store)) as client:
-            first = await run_job(client, "apply_schema_additions", {"schema": _SCHEMA})
-            before = await client.call_tool("get_schema", {})
-            second = await run_job(
-                client, "apply_schema_additions", {"schema": extended}
+            first = await run_job(
+                client, "agrag_apply_schema_additions", {"schema": _SCHEMA}
             )
-            after = await client.call_tool("get_schema", {})
+            before = await client.call_tool("agrag_get_schema", {})
+            second = await run_job(
+                client, "agrag_apply_schema_additions", {"schema": extended}
+            )
+            after = await client.call_tool("agrag_get_schema", {})
 
         assert first["state"] == "done"
         assert second["state"] == "done"
@@ -149,14 +151,14 @@ class TestMcpGraphOperations:
             vector_store=vectors,
         )
         async with Client(server) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": "notes/harbor.txt", "text": "The harbor log."},
             )
-            repaired = await run_job(client, "repair_vectors", {})
-            _, applied = await confirm(client, "prune_vectors", {})
+            repaired = await run_job(client, "agrag_repair_vectors", {})
+            _, applied = await confirm(client, "agrag_prune_vectors", {})
             pruned = await finish_job(client, applied["job_id"])
 
         assert repaired["state"] == "done"
@@ -171,7 +173,7 @@ class TestMcpGraphOperations:
         match_id = await seed_match(seeded_store)
         async with Client(graph_server(seeded_store)) as client:
             preview, applied = await confirm(
-                client, "deactivate_match", {"match_id": match_id}
+                client, "agrag_deactivate_match", {"match_id": match_id}
             )
             job = await finish_job(client, applied["job_id"])
             rows = await seeded_store.execute_read(
@@ -192,7 +194,7 @@ class TestMcpGraphOperations:
             )
             lifted_preview, lifted = await confirm(
                 client,
-                "lift_keep_apart",
+                "agrag_lift_keep_apart",
                 {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
             )
             await finish_job(client, lifted["job_id"])
@@ -217,8 +219,8 @@ class TestMcpGraphOperations:
     @pytest.mark.parametrize(
         "tool",
         [
-            "deactivate_match",
-            "lift_keep_apart",
+            "agrag_deactivate_match",
+            "agrag_lift_keep_apart",
         ],
     )
     async def test_quick_writes_are_refused_while_a_job_holds_the_graph_lease(
@@ -227,8 +229,11 @@ class TestMcpGraphOperations:
         """A quick write waits behind a running job, like the other graph writes."""
         match_id = await seed_match(seeded_store)
         arguments = {
-            "deactivate_match": {"match_id": match_id},
-            "lift_keep_apart": {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+            "agrag_deactivate_match": {"match_id": match_id},
+            "agrag_lift_keep_apart": {
+                "entity_a_id": _ENTITY_A,
+                "entity_b_id": _ENTITY_B,
+            },
         }[tool]
         async with Client(graph_server(seeded_store)) as client:
             await seeded_store.execute_write(
@@ -258,7 +263,7 @@ class TestMcpGraphOperations:
         """An approved consolidation applies when no entity has changed."""
         await seed_near_duplicate_organizations(seeded_store)
         async with Client(graph_server(seeded_store)) as client:
-            _, applied = await confirm(client, "consolidate_entities", {})
+            _, applied = await confirm(client, "agrag_consolidate_entities", {})
             job = await finish_job(client, applied["job_id"])
 
         assert job["state"] == "done"
@@ -284,7 +289,7 @@ class TestMcpGraphOperations:
             },
         )
         async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool("consolidate_entities", {})
+            preview = await client.call_tool("agrag_consolidate_entities", {})
         jobs = await seeded_store.execute_read(
             "MATCH (job:CutoverJob {document_key: $key}) "
             "RETURN job.state AS state, job.lease_expires_at_ms AS expiry",
@@ -297,9 +302,9 @@ class TestMcpGraphOperations:
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
-            ("apply_communities", {}),
-            ("consolidate_entities", {}),
-            ("reevaluate_matches", {"entity_ids": []}),
+            ("agrag_apply_communities", {}),
+            ("agrag_consolidate_entities", {}),
+            ("agrag_reevaluate_matches", {"entity_ids": []}),
         ],
         ids=["communities", "consolidate", "reevaluate"],
     )
@@ -313,7 +318,7 @@ class TestMcpGraphOperations:
         async with Client(graph_server(seeded_store)) as client:
             _, applied = await confirm(client, tool, arguments)
             job = await client.call_tool(
-                "get_job", {"job_id": applied["job_id"], "wait_seconds": 20}
+                "agrag_get_job", {"job_id": applied["job_id"], "wait_seconds": 20}
             )
 
         assert job.structured_content["state"] == "done"
@@ -321,12 +326,15 @@ class TestMcpGraphOperations:
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
-            ("apply_schema_additions", {"schema": _SCHEMA}),
-            ("deactivate_match", {"match_id": _ENTITY_A}),
-            ("lift_keep_apart", {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}),
-            ("apply_communities", {}),
-            ("consolidate_entities", {}),
-            ("reevaluate_matches", {"entity_ids": []}),
+            ("agrag_apply_schema_additions", {"schema": _SCHEMA}),
+            ("agrag_deactivate_match", {"match_id": _ENTITY_A}),
+            (
+                "agrag_lift_keep_apart",
+                {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+            ),
+            ("agrag_apply_communities", {}),
+            ("agrag_consolidate_entities", {}),
+            ("agrag_reevaluate_matches", {"entity_ids": []}),
         ],
     )
     async def test_read_only_server_refuses_before_a_preview(

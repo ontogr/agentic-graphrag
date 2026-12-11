@@ -84,7 +84,7 @@ class TestMcpHistoryTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "harbor",
                     "goal": "Review the log",
@@ -92,7 +92,7 @@ class TestMcpHistoryTools:
                 },
             )
             event = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "harbor",
                     "kind": "note",
@@ -101,12 +101,12 @@ class TestMcpHistoryTools:
                 },
             )
             found = await client.call_tool(
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": "lighthouse", "mode": "lexical", "limit": 1},
             )
             evidence_id = found.structured_content["hits"][0]["evidence_id"]
             fetch_reply = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 10}
+                "agrag_fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 10}
             )
             outcome = fetch_reply.structured_content["outcomes"][0]
             assert outcome["status"] == "truncated"
@@ -126,11 +126,11 @@ class TestMcpHistoryTools:
                     }
                 ],
             }
-            recorded = await client.call_tool("record_decision", arguments)
+            recorded = await client.call_tool("agrag_record_decision", arguments)
             await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 5}
+                "agrag_fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 5}
             )
-            retried = await client.call_tool("record_decision", arguments)
+            retried = await client.call_tool("agrag_record_decision", arguments)
             assert retried.structured_content == recorded.structured_content
             decision = recorded.structured_content["decision"]
             assert decision["review_state"] == "clear"
@@ -142,7 +142,7 @@ class TestMcpHistoryTools:
             )
 
             reviewed = await client.call_tool(
-                "get_decision", {"decision_id": decision["id"]}
+                "agrag_get_decision", {"decision_id": decision["id"]}
             )
             assert (
                 reviewed.structured_content["decision"]["review_reason"]
@@ -170,46 +170,46 @@ class TestMcpHistoryTools:
             create_schema = next(
                 tool.input_schema
                 for tool in tool_list.tools
-                if tool.name == "create_task"
+                if tool.name == "agrag_create_task"
             )
             assert "project_id" not in create_schema["properties"]
             assert "agent_id" not in create_schema["properties"]
             decision_schema = next(
                 tool.input_schema
                 for tool in tool_list.tools
-                if tool.name == "record_decision"
+                if tool.name == "agrag_record_decision"
             )
             assert "fetched_evidence" not in decision_schema["properties"]
             tool_by_name = {tool.name: tool for tool in tool_list.tools}
-            create_annotations = tool_by_name["create_task"].annotations
+            create_annotations = tool_by_name["agrag_create_task"].annotations
             if create_annotations is None:
                 pytest.fail("create_task must expose its tool annotations")
-            read_annotations = tool_by_name["get_task"].annotations
+            read_annotations = tool_by_name["agrag_get_task"].annotations
             if read_annotations is None:
                 pytest.fail("get_task must expose its tool annotations")
             assert create_annotations.read_only_hint is False
             assert read_annotations.read_only_hint is True
             assert {
-                "create_task",
-                "record_event",
-                "set_step",
-                "get_task",
-                "list_events",
-                "fetch_event",
-                "list_steps",
-                "record_decision",
-                "supersede_decision",
-                "search_decisions",
-                "list_conflicts",
-                "get_decision",
-                "list_decisions",
-                "list_decisions_for_review",
-                "reaffirm_decision",
-                "continue_decision_review",
+                "agrag_create_task",
+                "agrag_record_event",
+                "agrag_set_step",
+                "agrag_get_task",
+                "agrag_list_events",
+                "agrag_fetch_event",
+                "agrag_list_steps",
+                "agrag_record_decision",
+                "agrag_supersede_decision",
+                "agrag_search_decisions",
+                "agrag_list_conflicts",
+                "agrag_get_decision",
+                "agrag_list_decisions",
+                "agrag_list_decisions_for_review",
+                "agrag_reaffirm_decision",
+                "agrag_continue_decision_review",
             } <= names
-            assert "reject_decision" in names
+            assert "agrag_reject_decision" in names
             create = await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "mcp task",
                     "goal": "record an event",
@@ -225,21 +225,21 @@ class TestMcpHistoryTools:
                 "request_id": "event-once",
                 "role": "user",
             }
-            first = await client.call_tool("record_event", event_arguments)
-            retry = await client.call_tool("record_event", event_arguments)
+            first = await client.call_tool("agrag_record_event", event_arguments)
+            retry = await client.call_tool("agrag_record_event", event_arguments)
             event = first.structured_content["event"]
             assert event["sequence"] == 1
             assert event["payload"] == "event from the MCP host"
             assert retry.structured_content == first.structured_content
             reused_request = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {**event_arguments, "payload": "different event body"},
             )
             assert reused_request.structured_content["recorded"] is False
             assert reused_request.structured_content["error"] == "request_id_reused"
             long_payload = "x" * 32_001
             long_event = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "mcp task",
                     "kind": "tool_result",
@@ -253,7 +253,7 @@ class TestMcpHistoryTools:
                 hashlib.sha256(long_payload.encode()).hexdigest()
             )
             tool_call = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "mcp task",
                     "kind": "tool_call",
@@ -264,24 +264,24 @@ class TestMcpHistoryTools:
             )
             assert tool_call.structured_content["event"]["kind"] == "tool_call"
             listed = await client.call_tool(
-                "list_events", {"task_name": "mcp task", "limit": 5}
+                "agrag_list_events", {"task_name": "mcp task", "limit": 5}
             )
             assert [
                 item["sequence"] for item in listed.structured_content["events"]
             ] == [1, 2, 3]
             fetched = await client.call_tool(
-                "fetch_event", {"task_name": "mcp task", "sequence": 1}
+                "agrag_fetch_event", {"task_name": "mcp task", "sequence": 1}
             )
             assert fetched.structured_content["event"]["payload"] == (
                 "event from the MCP host"
             )
             exact_event = await client.call_tool(
-                "fetch_event", {"task_name": "mcp task", "sequence": 2}
+                "agrag_fetch_event", {"task_name": "mcp task", "sequence": 2}
             )
             assert exact_event.structured_content["event"]["sequence"] == 2
             assert exact_event.structured_content["event"]["kind"] == "tool_result"
             evidence_search = await client.call_tool(
-                "search_evidence",
+                "agrag_search_evidence",
                 {
                     "query": "keep upload activity database",
                     "mode": "lexical",
@@ -290,7 +290,7 @@ class TestMcpHistoryTools:
             )
             evidence_id = evidence_search.structured_content["hits"][0]["evidence_id"]
             missing_fetch = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "mcp task",
                     "choice_key": "unfetched-support",
@@ -305,11 +305,11 @@ class TestMcpHistoryTools:
             assert missing_fetch.structured_content["recorded"] is False
             assert missing_fetch.structured_content["error"] == "support_not_fetched"
             evidence_fetch = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [evidence_id]}
+                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
             )
             assert evidence_fetch.structured_content["outcomes"][0]["status"] == "ok"
             step = await client.call_tool(
-                "set_step",
+                "agrag_set_step",
                 {
                     "task_name": "mcp task",
                     "name": "capture event",
@@ -322,13 +322,15 @@ class TestMcpHistoryTools:
             )
             assert step.structured_content["recorded"] is True
             steps = await client.call_tool(
-                "list_steps", {"task_name": "mcp task", "state": "completed"}
+                "agrag_list_steps", {"task_name": "mcp task", "state": "completed"}
             )
             assert steps.structured_content["steps"][0]["result_basis"] == "supported"
-            task_view = await client.call_tool("get_task", {"task_name": "mcp task"})
+            task_view = await client.call_tool(
+                "agrag_get_task", {"task_name": "mcp task"}
+            )
             assert task_view.structured_content["found"] is True
             decision = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "mcp task",
                     "choice_key": "store-event",
@@ -345,7 +347,7 @@ class TestMcpHistoryTools:
             )
             decision_id = decision.structured_content["decision"]["id"]
             replacement = await client.call_tool(
-                "supersede_decision",
+                "agrag_supersede_decision",
                 {
                     "decision_id": decision_id,
                     "conclusion": "Keep the event after review",
@@ -359,28 +361,28 @@ class TestMcpHistoryTools:
             )
             assert replacement.structured_content["recorded"] is True
             original = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert original.structured_content["decision"]["state"] == "superseded"
             decision_id = replacement.structured_content["decision"]["id"]
             history = await client.call_tool(
-                "list_decisions", {"task_name": "mcp task"}
+                "agrag_list_decisions", {"task_name": "mcp task"}
             )
             assert history.structured_content["page"]["decision_count"] == 2
-            review_list = await client.call_tool("list_decisions_for_review", {})
+            review_list = await client.call_tool("agrag_list_decisions_for_review", {})
             assert (
                 review_list.structured_content["decisions"][0]["review_state"]
                 == "unknown"
             )
             propagation = await client.call_tool(
-                "continue_decision_review", {"limit": 5}
+                "agrag_continue_decision_review", {"limit": 5}
             )
             assert propagation.structured_content["result"] == 1
-            reviewed = await client.call_tool("list_decisions_for_review", {})
+            reviewed = await client.call_tool("agrag_list_decisions_for_review", {})
             assert reviewed.structured_content["decisions"] == []
 
             reaffirm_task = await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "reaffirm task",
                     "goal": "reaffirm a supported decision",
@@ -389,7 +391,7 @@ class TestMcpHistoryTools:
             )
             assert reaffirm_task.structured_content["recorded"] is True
             reaffirm_decision = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "reaffirm task",
                     "choice_key": "reaffirm-choice",
@@ -403,7 +405,7 @@ class TestMcpHistoryTools:
             )
             reaffirm_id = reaffirm_decision.structured_content["decision"]["id"]
             reaffirmed = await client.call_tool(
-                "reaffirm_decision",
+                "agrag_reaffirm_decision",
                 {
                     "decision_id": reaffirm_id,
                     "evidence_ids": [evidence_id],
@@ -414,7 +416,7 @@ class TestMcpHistoryTools:
             assert reaffirmed.structured_content["recorded"] is True
             assert reaffirmed.structured_content["decision"]["review_state"] == "clear"
             other_task_created = await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "another task",
                     "goal": "compare the decision",
@@ -423,7 +425,7 @@ class TestMcpHistoryTools:
             )
             assert other_task_created.structured_content["recorded"] is True
             conflict_decision = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "another task",
                     "choice_key": "store-event",
@@ -436,16 +438,16 @@ class TestMcpHistoryTools:
                 },
             )
             assert conflict_decision.structured_content["recorded"] is True
-            conflicts = await client.call_tool("list_conflicts", {})
+            conflicts = await client.call_tool("agrag_list_conflicts", {})
             assert conflicts.structured_content["groups"][0]["choice_key"] == (
                 "store-event"
             )
             precedents = await client.call_tool(
-                "search_decisions", {"query": "Keep", "limit": 5}
+                "agrag_search_decisions", {"query": "Keep", "limit": 5}
             )
             assert precedents.structured_content["hits"]
             preview_reject = await client.call_tool(
-                "reject_decision",
+                "agrag_reject_decision",
                 {
                     "decision_id": decision_id,
                     "reason": "The decision is no longer accepted.",
@@ -454,7 +456,7 @@ class TestMcpHistoryTools:
             )
             assert preview_reject.structured_content["confirmation_token"]
             still_active = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert still_active.structured_content["decision"]["state"] == "active"
 
@@ -464,11 +466,11 @@ class TestMcpHistoryTools:
         ) as client:
             hidden = await client.list_tools()
             hidden_names = {tool.name for tool in hidden.tools}
-            assert "record_event" in hidden_names
-            assert "reaffirm_decision" in hidden_names
-            assert "continue_decision_review" in hidden_names
+            assert "agrag_record_event" in hidden_names
+            assert "agrag_reaffirm_decision" in hidden_names
+            assert "agrag_continue_decision_review" in hidden_names
             denied = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "mcp task",
                     "kind": "note",
@@ -478,7 +480,7 @@ class TestMcpHistoryTools:
             )
             assert denied.is_error is True
             existing = await client.call_tool(
-                "list_events", {"task_name": "mcp task", "limit": 5}
+                "agrag_list_events", {"task_name": "mcp task", "limit": 5}
             )
             assert len(existing.structured_content["events"]) == 3
 
@@ -488,14 +490,16 @@ class TestMcpHistoryTools:
         async with Client(
             build_server(evidence_env.store, BagOfWordsEmbedder(), other_scope)
         ) as client:
-            hidden_task = await client.call_tool("get_task", {"task_name": "mcp task"})
+            hidden_task = await client.call_tool(
+                "agrag_get_task", {"task_name": "mcp task"}
+            )
             assert hidden_task.structured_content["found"] is False
             hidden_events = await client.call_tool(
-                "list_events", {"task_name": "mcp task", "limit": 5}
+                "agrag_list_events", {"task_name": "mcp task", "limit": 5}
             )
             assert hidden_events.structured_content["found"] is False
             hidden_decision = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert hidden_decision.structured_content["found"] is False
 
@@ -504,7 +508,9 @@ class TestMcpHistoryTools:
         ) as client:
             reject_tools = await client.list_tools()
             annotations = next(
-                tool for tool in reject_tools.tools if tool.name == "reject_decision"
+                tool
+                for tool in reject_tools.tools
+                if tool.name == "agrag_reject_decision"
             ).annotations
             if annotations is None:
                 pytest.fail("reject_decision must expose its tool annotations")
@@ -514,14 +520,14 @@ class TestMcpHistoryTools:
                 "reason": "The decision is no longer accepted.",
                 "request_id": "reject-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
             rejected = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert rejected.structured_content["recorded"] is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "rejected"
 
@@ -539,7 +545,7 @@ class TestMcpHistoryTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "harbor",
                     "goal": "Review the log",
@@ -547,12 +553,13 @@ class TestMcpHistoryTools:
                 },
             )
             found = await client.call_tool(
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": "lighthouse", "mode": "lexical", "limit": 1},
             )
             evidence_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 500}
+                "agrag_fetch_evidence",
+                {"evidence_ids": [evidence_id], "max_chars": 500},
             )
             await evidence_env.graph.add(
                 documents=[make_document(evidence_env.harbor, HARBOR_TEXT_V2)]
@@ -562,14 +569,14 @@ class TestMcpHistoryTools:
                 evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
             )
             stale = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [old_id], "max_chars": 500}
+                "agrag_fetch_evidence", {"evidence_ids": [old_id], "max_chars": 500}
             )
             assert (
                 stale.structured_content["outcomes"][0]["version_status"]
                 == VersionStatus.EARLIER_INGEST.value
             )
             refused = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "harbor",
                     "choice_key": "stale",
@@ -585,16 +592,16 @@ class TestMcpHistoryTools:
             assert refused.structured_content["error"] == "support_not_current"
 
             found = await client.call_tool(
-                "search_evidence",
+                "agrag_search_evidence",
                 {"query": "lighthouse", "mode": "lexical", "limit": 1},
             )
             current_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
-                "fetch_evidence",
+                "agrag_fetch_evidence",
                 {"evidence_ids": [current_id], "max_chars": 500},
             )
             parent = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "harbor",
                     "choice_key": "parent",
@@ -613,7 +620,7 @@ class TestMcpHistoryTools:
                 ]
             )
             child = await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "harbor",
                     "choice_key": "child",
@@ -644,7 +651,7 @@ class TestMcpHistoryTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "steps",
                     "goal": "Record finished work",
@@ -652,7 +659,7 @@ class TestMcpHistoryTools:
                 },
             )
             result = await client.call_tool(
-                "set_step",
+                "agrag_set_step",
                 {
                     "task_name": "steps",
                     "name": "finish",
@@ -661,7 +668,7 @@ class TestMcpHistoryTools:
                 },
             )
             listed = await client.call_tool(
-                "list_steps",
+                "agrag_list_steps",
                 {"task_name": "steps", "state": "completed", "limit": 10},
             )
 
@@ -698,7 +705,7 @@ class TestMcpScopeAttribution:
         )
         async with Client(wide) as client:
             created = await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "attributed",
                     "goal": "Read the harbor log",
@@ -707,7 +714,7 @@ class TestMcpScopeAttribution:
             )
             assert created.structured_content["recorded"] is True
             searched = await client.call_tool(
-                "search_evidence",
+                "agrag_search_evidence",
                 {
                     "query": "lighthouse harbor gasket keeper",
                     "attribute_to_task": "attributed",
@@ -717,7 +724,9 @@ class TestMcpScopeAttribution:
             assert searched.is_error is False
 
         async with Client(narrow) as client:
-            hidden = await client.call_tool("get_task", {"task_name": "attributed"})
+            hidden = await client.call_tool(
+                "agrag_get_task", {"task_name": "attributed"}
+            )
 
         assert hidden.structured_content["found"] is False
 
@@ -740,7 +749,7 @@ class TestMcpReadOnlyAttribution:
             build_server(evidence_env.store, BagOfWordsEmbedder(), writable)
         ) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "reader",
                     "goal": "Review the log",
@@ -748,7 +757,7 @@ class TestMcpReadOnlyAttribution:
                 },
             )
             await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "reader",
                     "kind": "note",
@@ -757,7 +766,7 @@ class TestMcpReadOnlyAttribution:
                 },
             )
             await client.call_tool(
-                "record_decision",
+                "agrag_record_decision",
                 {
                     "task_name": "reader",
                     "choice_key": "reader-choice",
@@ -774,7 +783,9 @@ class TestMcpReadOnlyAttribution:
         async with Client(
             build_server(evidence_env.store, BagOfWordsEmbedder(), read_only)
         ) as client:
-            listed = await client.call_tool("list_decisions", {"task_name": "reader"})
+            listed = await client.call_tool(
+                "agrag_list_decisions", {"task_name": "reader"}
+            )
 
         assert listed.structured_content["page"]["decisions"]
         saved = await evidence_env.store.execute_read(
@@ -792,7 +803,7 @@ class TestMcpDestructiveConfirmation:
     async def _decision_id(self, client: Client, task_name: str) -> str:
         """Create one task, event and decision as the target of a rejection."""
         await client.call_tool(
-            "create_task",
+            "agrag_create_task",
             {
                 "task_name": task_name,
                 "goal": "Record a decision to reject",
@@ -800,7 +811,7 @@ class TestMcpDestructiveConfirmation:
             },
         )
         event = await client.call_tool(
-            "record_event",
+            "agrag_record_event",
             {
                 "task_name": task_name,
                 "kind": "note",
@@ -809,7 +820,7 @@ class TestMcpDestructiveConfirmation:
             },
         )
         decision = await client.call_tool(
-            "record_decision",
+            "agrag_record_decision",
             {
                 "task_name": task_name,
                 "choice_key": f"choice-{task_name}",
@@ -844,21 +855,21 @@ class TestMcpDestructiveConfirmation:
                 "reason": "No longer accepted.",
                 "request_id": "confirm-reject-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             assert preview.structured_content["preview"]
             token = preview.structured_content["confirmation_token"]
             assert token
             unchanged = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert unchanged.structured_content["decision"]["state"] == "active"
 
             rejected = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert rejected.structured_content["recorded"] is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "rejected"
 
@@ -878,18 +889,18 @@ class TestMcpDestructiveConfirmation:
                 "reason": "No longer accepted.",
                 "request_id": "single-use-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
             applied = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert applied.structured_content["recorded"] is True
             replay = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert replay.is_error is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "rejected"
 
@@ -909,10 +920,10 @@ class TestMcpDestructiveConfirmation:
                 "reason": "No longer accepted.",
                 "request_id": "bound-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
             changed = await client.call_tool(
-                "reject_decision",
+                "agrag_reject_decision",
                 {
                     **arguments,
                     "reason": "A different reason",
@@ -921,7 +932,7 @@ class TestMcpDestructiveConfirmation:
             )
             assert changed.is_error is True
             still_active = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert still_active.structured_content["decision"]["state"] == "active"
 
@@ -948,15 +959,17 @@ class TestMcpDestructiveConfirmation:
                 "reason": "No longer accepted.",
                 "request_id": "expired-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
             clock.now += confirm_module.CONFIRMATION_TTL_SECONDS + 1.0
             expired = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert expired.is_error is True
             assert (
-                await client.call_tool("get_decision", {"decision_id": decision_id})
+                await client.call_tool(
+                    "agrag_get_decision", {"decision_id": decision_id}
+                )
             ).structured_content["decision"]["state"] == "active"
 
     async def test_elicitation_accept_performs_the_action(
@@ -975,7 +988,7 @@ class TestMcpDestructiveConfirmation:
         async with Client(server, elicitation_callback=accept) as client:
             decision_id = await self._decision_id(client, "elicited-reject")
             rejected = await client.call_tool(
-                "reject_decision",
+                "agrag_reject_decision",
                 {
                     "decision_id": decision_id,
                     "reason": "No longer accepted.",
@@ -1000,7 +1013,7 @@ class TestMcpDestructiveConfirmation:
         async with Client(server, elicitation_callback=decline) as client:
             decision_id = await self._decision_id(client, "declined-reject")
             declined = await client.call_tool(
-                "reject_decision",
+                "agrag_reject_decision",
                 {
                     "decision_id": decision_id,
                     "reason": "No longer accepted.",
@@ -1009,7 +1022,7 @@ class TestMcpDestructiveConfirmation:
             )
             assert declined.structured_content["declined"] is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "active"
 
@@ -1051,7 +1064,7 @@ class TestMcpDestructiveConfirmation:
                 "request_id": "stale-elicitation-once",
             }
             first_call = asyncio.create_task(
-                client.call_tool("reject_decision", arguments)
+                client.call_tool("agrag_reject_decision", arguments)
             )
             await asyncio.wait_for(first_prompt_started.wait(), timeout=20)
             await evidence_env.store.execute_write(
@@ -1060,13 +1073,13 @@ class TestMcpDestructiveConfirmation:
                 {"decision_id": decision_id},
             )
             second_call = asyncio.create_task(
-                client.call_tool("reject_decision", arguments)
+                client.call_tool("agrag_reject_decision", arguments)
             )
             await asyncio.wait_for(second_prompt_started.wait(), timeout=20)
 
             await asyncio.wait_for(first_call, timeout=30)
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "active"
 
@@ -1089,7 +1102,7 @@ class TestMcpDestructiveConfirmation:
         async with Client(server, elicitation_callback=accept, mode="legacy") as client:
             decision_id = await self._decision_id(client, "legacy-reject")
             rejected = await client.call_tool(
-                "reject_decision",
+                "agrag_reject_decision",
                 {
                     "decision_id": decision_id,
                     "reason": "No longer accepted.",
@@ -1098,7 +1111,7 @@ class TestMcpDestructiveConfirmation:
             )
             assert rejected.structured_content["recorded"] is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "rejected"
 
@@ -1118,10 +1131,10 @@ class TestMcpDestructiveConfirmation:
                 "reason": "No longer accepted.",
                 "request_id": "changed-reject-once",
             }
-            preview = await client.call_tool("reject_decision", arguments)
+            preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
             superseded = await client.call_tool(
-                "supersede_decision",
+                "agrag_supersede_decision",
                 {
                     "decision_id": decision_id,
                     "conclusion": "Keep the note after review",
@@ -1135,11 +1148,11 @@ class TestMcpDestructiveConfirmation:
             )
             assert superseded.structured_content["recorded"] is True
             changed = await client.call_tool(
-                "reject_decision", {**arguments, "confirmation_token": token}
+                "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
             assert changed.is_error is True
             persisted = await client.call_tool(
-                "get_decision", {"decision_id": decision_id}
+                "agrag_get_decision", {"decision_id": decision_id}
             )
             assert persisted.structured_content["decision"]["state"] == "superseded"
 
@@ -1158,7 +1171,7 @@ class TestMcpRetentionTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "redact-target",
                     "goal": "Hold a redactable event",
@@ -1166,7 +1179,7 @@ class TestMcpRetentionTools:
                 },
             )
             event = await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "redact-target",
                     "kind": "note",
@@ -1180,19 +1193,21 @@ class TestMcpRetentionTools:
                 "sequence": sequence,
                 "request_id": "redact-once",
             }
-            preview = await client.call_tool("redact_event", arguments)
+            preview = await client.call_tool("agrag_redact_event", arguments)
             token = preview.structured_content["confirmation_token"]
             before = await client.call_tool(
-                "fetch_event", {"task_name": "redact-target", "sequence": sequence}
+                "agrag_fetch_event",
+                {"task_name": "redact-target", "sequence": sequence},
             )
             assert before.structured_content["event"]["payload"] == "A secret to remove"
 
             applied = await client.call_tool(
-                "redact_event", {**arguments, "confirmation_token": token}
+                "agrag_redact_event", {**arguments, "confirmation_token": token}
             )
             assert applied.structured_content["recorded"] is True
             after = await client.call_tool(
-                "fetch_event", {"task_name": "redact-target", "sequence": sequence}
+                "agrag_fetch_event",
+                {"task_name": "redact-target", "sequence": sequence},
             )
             assert after.structured_content["event"]["payload"] == "[REDACTED]"
 
@@ -1207,7 +1222,7 @@ class TestMcpRetentionTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "delete-target",
                     "goal": "Hold an event to delete",
@@ -1215,7 +1230,7 @@ class TestMcpRetentionTools:
                 },
             )
             await client.call_tool(
-                "record_event",
+                "agrag_record_event",
                 {
                     "task_name": "delete-target",
                     "kind": "note",
@@ -1227,19 +1242,23 @@ class TestMcpRetentionTools:
                 "task_name": "delete-target",
                 "request_id": "delete-once",
             }
-            preview = await client.call_tool("delete_task", arguments)
+            preview = await client.call_tool("agrag_delete_task", arguments)
             token = preview.structured_content["confirmation_token"]
-            before = await client.call_tool("get_task", {"task_name": "delete-target"})
+            before = await client.call_tool(
+                "agrag_get_task", {"task_name": "delete-target"}
+            )
             assert before.structured_content["found"] is True
 
             applied = await client.call_tool(
-                "delete_task", {**arguments, "confirmation_token": token}
+                "agrag_delete_task", {**arguments, "confirmation_token": token}
             )
             assert applied.structured_content["recorded"] is True
-            after = await client.call_tool("get_task", {"task_name": "delete-target"})
+            after = await client.call_tool(
+                "agrag_get_task", {"task_name": "delete-target"}
+            )
             assert after.structured_content["found"] is False
             events = await client.call_tool(
-                "list_events", {"task_name": "delete-target"}
+                "agrag_list_events", {"task_name": "delete-target"}
             )
             assert events.structured_content["found"] is False
 
@@ -1274,7 +1293,9 @@ class TestClientWorkTools:
         assert before != after
         server = build_server(store, BagOfWordsEmbedder(), McpServerSettings())
         async with Client(server) as client:
-            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            result = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
         assert result.is_error is False
         assert after == sorted(
             (i.name, i.type, i.labels, i.properties) for i in await store.list_indexes()
@@ -1294,7 +1315,9 @@ class TestClientWorkTools:
         settings = McpServerSettings(request_deadline_seconds=0.05)
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
-            result = await client.call_tool("list_pending_work", {"kind": "extraction"})
+            result = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
         assert result.is_error is True
         assert "deadline" in str(result.content)
 
@@ -1304,7 +1327,9 @@ class TestClientWorkTools:
             evidence_env.store, BagOfWordsEmbedder(), McpServerSettings()
         )
         async with Client(server) as client:
-            result = await client.call_tool("list_pending_work", {"kind": "not_a_kind"})
+            result = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "not_a_kind"}
+            )
         assert result.is_error is True
         text = " ".join(
             block.text for block in result.content if isinstance(block, TextContent)
@@ -1325,7 +1350,7 @@ class TestClientWorkTools:
         ]
         async with Client(server) as client:
             result = await client.call_tool(
-                "submit_work_results", {"kind": "extraction", "results": results}
+                "agrag_submit_work_results", {"kind": "extraction", "results": results}
             )
         assert result.is_error is True
         text = " ".join(
@@ -1346,7 +1371,7 @@ class TestClientWorkTools:
 
         async with Client(server) as client:
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "delete-target",
                     "goal": goal,
@@ -1357,23 +1382,24 @@ class TestClientWorkTools:
                 "task_name": "delete-target",
                 "request_id": "delete-with-token",
             }
-            preview = await client.call_tool("delete_task", arguments)
+            preview = await client.call_tool("agrag_delete_task", arguments)
             token = preview.structured_content["confirmation_token"]
 
             removal = {
                 "task_name": "delete-target",
                 "request_id": "remove-original",
             }
-            removed = await client.call_tool("delete_task", removal)
+            removed = await client.call_tool("agrag_delete_task", removal)
             removed_token = removed.structured_content["confirmation_token"]
             assert (
                 await client.call_tool(
-                    "delete_task", {**removal, "confirmation_token": removed_token}
+                    "agrag_delete_task",
+                    {**removal, "confirmation_token": removed_token},
                 )
             ).structured_content["recorded"] is True
 
             await client.call_tool(
-                "create_task",
+                "agrag_create_task",
                 {
                     "task_name": "delete-target",
                     "goal": goal,
@@ -1381,9 +1407,11 @@ class TestClientWorkTools:
                 },
             )
             reused = await client.call_tool(
-                "delete_task", {**arguments, "confirmation_token": token}
+                "agrag_delete_task", {**arguments, "confirmation_token": token}
             )
-            after = await client.call_tool("get_task", {"task_name": "delete-target"})
+            after = await client.call_tool(
+                "agrag_get_task", {"task_name": "delete-target"}
+            )
 
         assert reused.is_error is True
         assert after.structured_content["found"] is True

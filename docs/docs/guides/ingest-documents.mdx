@@ -335,7 +335,7 @@ An unknown format raises `UnsupportedFormatError`. A format that needs docling, 
 
 ## Recover an interrupted add
 
-An add that stops partway keeps the chunks it saved. Those chunks are searchable right away. Search hits and `list_documents` report the document's run until it completes, with the number of chunks done, left and failed:
+An add that stops partway keeps the chunks it saved. Those chunks are searchable right away. Search hits and the MCP tool `agrag_list_documents` report the document's run until it completes, with the number of chunks done, left and failed:
 
 ```python notest
 status = await graph.document_run_status("docs/guide.md")

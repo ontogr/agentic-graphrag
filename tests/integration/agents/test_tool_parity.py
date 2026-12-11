@@ -197,7 +197,7 @@ class TestParity:
             tool.name: _strip_titles(tool.input_schema) for tool in listing.tools
         }
 
-        assert set(mcp_schemas["check_citations"]["properties"]) == {
+        assert set(mcp_schemas["agrag_check_citations"]["properties"]) == {
             "question",
             "draft",
         }
@@ -209,7 +209,7 @@ class TestParity:
                 ].items()
                 if argument not in _SURFACE_ONLY_ARGUMENTS
             }
-            mcp_properties = mcp_schemas[name]["properties"]
+            mcp_properties = mcp_schemas[f"agrag_{name}"]["properties"]
             assert set(agent_properties) == set(mcp_properties), name
             for argument in mcp_properties:
                 assert agent_properties[argument] == mcp_properties[argument], (
@@ -217,10 +217,10 @@ class TestParity:
                     argument,
                 )
 
-    async def test_descriptions_come_from_the_contract(
+    async def test_agent_descriptions_come_from_the_contract(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Both surfaces describe each tool with the contract string."""
+        """The built-in agent describes each tool with the evidence contract."""
         descriptions = {
             "search_evidence": contract.SEARCH_EVIDENCE,
             "entity_search": contract.ENTITY_SEARCH,
@@ -231,20 +231,8 @@ class TestParity:
             "check_citations": contract.CHECK_CITATIONS,
         }
         agent_tools = _agent_tools(evidence_env)
-        server = build_server(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _mcp_settings(evidence_env),
-        )
-        async with Client(server) as client:
-            listing = await client.list_tools()
-        mcp_descriptions = {tool.name: tool.description for tool in listing.tools}
-
         for name, description in descriptions.items():
             assert agent_tools[name].description == description, name
-            if name != "check_citations":
-                assert mcp_descriptions[name] == description, name
-        assert "draft" in (mcp_descriptions["check_citations"] or "")
 
     async def test_search_returns_the_same_hits_on_all_three_surfaces(
         self, evidence_env: EvidenceEnv
@@ -269,7 +257,7 @@ class TestParity:
         )
         async with Client(server) as client:
             call = await client.call_tool(
-                "search_evidence", {"query": _QUERY, "limit": 3}
+                "agrag_search_evidence", {"query": _QUERY, "limit": 3}
             )
             assert not call.is_error
             mcp_result = EvidenceSearchResult.model_validate(call.structured_content)
@@ -317,11 +305,13 @@ class TestParity:
             _mcp_settings(evidence_env),
         )
         async with Client(server) as client:
-            fetch_call = await client.call_tool("fetch_evidence", {"evidence_ids": ids})
+            fetch_call = await client.call_tool(
+                "agrag_fetch_evidence", {"evidence_ids": ids}
+            )
             assert not fetch_call.is_error
             mcp_fetch = FetchResult.model_validate(fetch_call.structured_content)
             citation_call = await client.call_tool(
-                "check_citations",
+                "agrag_check_citations",
                 {
                     "question": "What does the source say?",
                     "draft": f"Claim [{', '.join(ids)}].",
@@ -356,7 +346,7 @@ class TestParity:
         )
         async with Client(server) as client:
             call = await client.call_tool(
-                "entity_search", {"query": _QUERY, "labels": ["Company"]}
+                "agrag_entity_search", {"query": _QUERY, "labels": ["Company"]}
             )
 
         assert call.is_error

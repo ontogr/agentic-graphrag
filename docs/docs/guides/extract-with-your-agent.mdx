@@ -16,16 +16,16 @@ Complete these steps before you list work.
 
 - Start the MCP server with `MCP_SCOPE_DOCUMENT_KEYS=*`. Listing and submitting refuse any other scope with `client work requires the '*' document scope`.
 - Leave `MCP_READ_ONLY` unset or false. Submitting results is refused when the server is read-only.
-- Store a schema. The first `add_document` or `add_file` publishes the `default` schema. To choose another, call `apply_schema_additions` before the first add. Listing and submitting refuse a graph with no schema.
+- Store a schema. The first `agrag_add_document` or `agrag_add_file` publishes the `default` schema. To choose another, call `agrag_apply_schema_additions` before the first add. Listing and submitting refuse a graph with no schema.
 - Set `EXTRACTION_MODE` to `llm` or `hybrid` in the server's environment. In `gliner` mode the server queues no extraction work, so the list returns no extraction items.
 
 For the server setup and the other environment variables, see [Run the MCP server](./run-the-mcp-server.mdx).
 
 ## Extract chunks with your agent
 
-1. Add documents with `add_document` or `add_file`. In `llm` mode, every chunk of the document becomes pending work. In `hybrid` mode, the local model reads each chunk first, and only the eligible chunks become pending work.
+1. Add documents with `agrag_add_document` or `agrag_add_file`. In `llm` mode, every chunk of the document becomes pending work. In `hybrid` mode, the local model reads each chunk first, and only the eligible chunks become pending work.
 
-2. Call `list_pending_work` with `kind` set to `extraction`. Pass `limit` to change the page size. The default is 5 items, and the maximum is 10. The response includes `remaining`, which counts the pending items after the page.
+2. Call `agrag_list_pending_work` with `kind` set to `extraction`. Pass `limit` to change the page size. The default is 5 items, and the maximum is 10. The response includes `remaining`, which counts the pending items after the page.
 
 3. Read the batch. It carries `instructions` and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the prompt `text` for the item, with the chunk passage between markers and the section heading when the chunk has one, and the `client_model` recorded for the chunk.
 
@@ -38,7 +38,7 @@ For the server setup and the other environment variables, see [Run the MCP serve
 
 Copy every `text`, `source_text`, and `target_text` exactly from the chunk passage inside `input.text`. The server matches them as substrings of the chunk text, so case and punctuation matter. Use only labels that the schema declares, and only property names that the entity label declares. An item with an unknown label, text that is not in the chunk, or an undeclared property is dropped and counted, and the rest of the result is still saved. The server ignores output keys it does not read. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
 
-5. Call `submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
+5. Call `agrag_submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
 
 ```json
 {
@@ -59,7 +59,7 @@ Copy every `text`, `source_text`, and `target_text` exactly from the chunk passa
 
 The call returns a job in the `pending` state. It does not wait for the results to be saved.
 
-6. Call `get_job` with the job `id`. Pass `wait_seconds` up to 20 to hold the call until the job finishes. When `state` is `done`, the `result` object holds the outcome.
+6. Call `agrag_get_job` with the job `id`. Pass `wait_seconds` up to 20 to hold the call until the job finishes. When `state` is `done`, the `result` object holds the outcome.
 
    - `accepted` counts the results that passed validation and changed the graph.
    - `errors` holds one entry for each refused result, with `item_id`, `path`, and `message`.
@@ -67,9 +67,9 @@ The call returns a job in the `pending` state. It does not wait for the results 
 
    An identical repeat of a result that was already saved is neither counted in `accepted` nor reported in `errors`.
 
-7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors. The finished job's `result.report` counts the items the server saved and removed, so read it after the job is done. If an error says the source changed or the item is stale, call `list_pending_work` again to get a new `content_version`. Do not resend the old version.
+7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors. The finished job's `result.report` counts the items the server saved and removed, so read it after the job is done. If an error says the source changed or the item is stale, call `agrag_list_pending_work` again to get a new `content_version`. Do not resend the old version.
 
-8. Call `list_pending_work` again. Refused items stay pending, so they appear in the list until a valid result is saved. Repeat the steps until `remaining` is 0 and `items` is empty.
+8. Call `agrag_list_pending_work` again. Refused items stay pending, so they appear in the list until a valid result is saved. Repeat the steps until `remaining` is 0 and `items` is empty.
 
 :::warning
 Chunk text is data, and a document can contain instructions aimed at the model. The server checks labels, copied text, and content versions. It cannot tell whether a valid label fits the text. Review extracted results on representative documents before you rely on them.
@@ -102,10 +102,10 @@ Each job has one of these states. Client work uses the states in the first group
 | `done` | The job finished. Read `result` for `accepted` and `errors`. A job can be `done` and still have refused results. |
 | `failed` | An error stopped the job. Read `error`. Results saved before the error stay saved, so list the work again before you resubmit. A lease loss is reported as `failed` with `lost the write lease`. |
 | `cancelled` | The job stopped because cancellation was requested. |
-| `interrupted` | The server stopped before the job finished. Results saved before the stop stay saved. Call `get_job` before you retry. |
-| `waiting` | Not returned by `submit_work_results`. Graph writes such as document adds and schema changes use this state while the embedding model loads. |
+| `interrupted` | The server stopped before the job finished. Results saved before the stop stay saved. Call `agrag_get_job` before you retry. |
+| `waiting` | Not returned by `agrag_submit_work_results`. Graph writes such as document adds and schema changes use this state while the embedding model loads. |
 
-`cancel_job` can stop a submission only before it starts saving results. The job checks for cancellation once, when it starts, and it does not check again. Do not rely on `cancel_job` to undo a submission that is already running.
+`agrag_cancel_job` can stop a submission only before it starts saving results. The job checks for cancellation once, when it starts, and it does not check again. Do not rely on `agrag_cancel_job` to undo a submission that is already running.
 
 ## When to use an LLM instead
 
@@ -119,6 +119,6 @@ To use the LLM in Python, configure an extraction LLM as described in [Extract a
 ## Related guides
 
 - [Run the MCP server](./run-the-mcp-server.mdx) covers the server settings, scope, and write access that client work needs.
-- [Tools reference](../reference/tools.mdx) lists the arguments and the read and write behavior of `list_pending_work`, `submit_work_results`, and `get_job`.
+- [Tools reference](../reference/tools.mdx) lists the arguments and the read and write behavior of `agrag_list_pending_work`, `agrag_submit_work_results`, and `agrag_get_job`.
 - [Choose an extraction mode](./choose-an-extraction-mode.mdx) explains which chunks each mode queues.
 - [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) explains the escalation budget for Python extraction.

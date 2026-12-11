@@ -13,7 +13,7 @@ import Diagram from '@site/src/components/Diagram';
 |---|---|
 | Python function | `navigate_document_tree` |
 | Built-in agent tool | `navigate_document_tree` |
-| MCP tool | `navigate_document_tree` |
+| MCP tool | `agrag_navigate_document_tree` |
 | Required inputs | `evidence_id` and `relation`. Python also needs `store`, `scope`, `limit`, and `max_chars`. |
 | Optional inputs | `limit` (default 10) and `max_chars` (default 12000) |
 | Returns | A `NavigationResult` with `items` |
@@ -39,7 +39,7 @@ Pick the relation that matches what you need.
 | `table_context` | The table passage, with the row passages before and after it when the table spans several chunks. Every table passage repeats the header rows. A table that fits in one chunk returns itself, and a passage that is not a table gives `no_match`. | A hit is part of a table and you need the rows around it. |
 
 :::note[Navigation results are not citable until you fetch them]
-Navigation returns text, and returned text does not count as fetched. The built-in agent and the MCP server accept a citation only for ids that a `fetch_evidence` call returned in full. Call [fetch evidence](./fetch-evidence.mdx) on the ids you plan to cite.
+Navigation returns text, and returned text does not count as fetched. The built-in agent and MCP server accept citations for complete fetches through `fetch_evidence` and `agrag_fetch_evidence`, respectively. Call [fetch evidence](./fetch-evidence.mdx) on the ids you plan to cite.
 :::
 
 <Diagram folder="docs" name="document-navigation" alt="A document tree has sections that hold passages. From one starting passage, parent returns the sections that hold it, siblings returns the other sections under the same parent section, children returns the other passages under the same parent, previous and next return the adjacent passage in reading order, and table_context returns the table rows around a table passage." />
@@ -143,7 +143,7 @@ The agent calls `navigate_document_tree` on its own when a passage is cut off. T
 
 ### On the MCP server
 
-An MCP client calls `navigate_document_tree` with the relation spelled in lowercase.
+An MCP client calls `agrag_navigate_document_tree` with the relation spelled in lowercase.
 
 ```json
 {"evidence_id": "ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:440441fc-6865-5391-8e02-a44c3e66aa77", "relation": "next", "limit": 3, "max_chars": 4000}

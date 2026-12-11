@@ -62,10 +62,6 @@ from agrag.evidence.contract import (
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_SUPPORT_LIMIT,
     DEFAULT_THEME_LIMIT,
-    ENTITY_SEARCH,
-    EXPLORE_RELATIONSHIPS,
-    NAVIGATE_DOCUMENT_TREE,
-    SEARCH_THEMES,
     EntityId,
     EvidenceId,
     ExploreBound,
@@ -98,6 +94,13 @@ from agrag.mcp_server.attribution import (
     attribute_read,
     delivered_decision_ids,
     delivered_document_keys,
+)
+from agrag.mcp_server.descriptions import (
+    ENTITY_SEARCH,
+    EXPLORE_RELATIONSHIPS,
+    GET_SCHEMA,
+    NAVIGATE_DOCUMENT_TREE,
+    SEARCH_THEMES,
 )
 from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.results import bounded_result, bounded_value
@@ -191,6 +194,7 @@ def register_evidence_read_tools(
     """
 
     @server.tool(
+        name="agrag_entity_search",
         annotations=_READ_ONLY,
         description=ENTITY_SEARCH,
     )
@@ -228,6 +232,7 @@ def register_evidence_read_tools(
         )
 
     @server.tool(
+        name="agrag_explore_relationships",
         annotations=_READ_ONLY,
         description=EXPLORE_RELATIONSHIPS,
     )
@@ -262,6 +267,7 @@ def register_evidence_read_tools(
         )
 
     @server.tool(
+        name="agrag_navigate_document_tree",
         annotations=_READ_ONLY,
         description=NAVIGATE_DOCUMENT_TREE,
     )
@@ -292,6 +298,7 @@ def register_evidence_read_tools(
         )
 
     @server.tool(
+        name="agrag_search_themes",
         annotations=_READ_ONLY,
         description=SEARCH_THEMES,
     )
@@ -325,11 +332,9 @@ def register_evidence_read_tools(
         )
 
     @server.tool(
+        name="agrag_get_schema",
         annotations=_READ_ONLY,
-        description=(
-            "Return the stored schema in the requested export format: canonical "
-            "JSON, JSON Schema, JSON-LD, or SHACL Turtle."
-        ),
+        description=GET_SCHEMA,
     )
     async def get_schema(
         ctx: Context[Any, Any],
@@ -365,6 +370,7 @@ def register_history_read_tools(
     """
 
     @server.tool(
+        name="agrag_get_task",
         annotations=_READ_ONLY,
         description="Read the bounded task resume view in the configured project.",
     )
@@ -383,6 +389,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_list_events",
         annotations=_READ_ONLY,
         description="List bounded events for a task after a sequence number.",
     )
@@ -403,6 +410,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_fetch_event",
         annotations=_READ_ONLY,
         description="Fetch one event by task name and sequence number.",
     )
@@ -417,7 +425,9 @@ def register_history_read_tools(
         return await _bounded(settings, state.history.fetch_event(task_name, sequence))
 
     @server.tool(
-        annotations=_READ_ONLY, description="Read one bounded page of task steps."
+        name="agrag_list_steps",
+        annotations=_READ_ONLY,
+        description="Read one bounded page of task steps.",
     )
     async def list_steps(
         ctx: Context[Any, Any],
@@ -437,6 +447,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_search_decisions",
         annotations=_READ_ONLY,
         description=(
             "Find same-project decisions as precedents. Results do not imply "
@@ -467,6 +478,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_list_conflicts",
         annotations=_READ_ONLY,
         description=(
             "List active cross-task conflicts in the configured project, one page "
@@ -487,6 +499,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_get_decision",
         annotations=_READ_ONLY,
         description=(
             "Fetch one decision by id only when it belongs to the configured project."
@@ -508,6 +521,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_list_support_history",
         annotations=_READ_ONLY,
         description="Read one page of original and refreshed decision supports.",
     )
@@ -528,6 +542,7 @@ def register_history_read_tools(
         )
 
     @server.tool(
+        name="agrag_list_decisions",
         annotations=_READ_ONLY,
         description="List a task's decisions and lifecycle history.",
     )
@@ -546,7 +561,9 @@ def register_history_read_tools(
         )
 
     @server.tool(
-        annotations=_READ_ONLY, description="List active decisions that need review."
+        name="agrag_list_decisions_for_review",
+        annotations=_READ_ONLY,
+        description="List active decisions that need review.",
     )
     async def list_decisions_for_review(
         ctx: Context[Any, Any],
@@ -680,6 +697,7 @@ def register_resource_read_tools(  # noqa: PLR0915
     """
 
     @server.tool(
+        name="agrag_list_documents",
         annotations=_READ_ONLY,
         description=(
             "Without document_key, list the visible documents in `documents`. "
@@ -721,6 +739,7 @@ def register_resource_read_tools(  # noqa: PLR0915
         return bounded_value(settings.max_response_chars, listing)
 
     @server.tool(
+        name="agrag_preview_schema_source",
         annotations=_READ_ONLY,
         description=(
             "Preview a schema source without writing it. Accepts a shipped "
@@ -758,6 +777,7 @@ def register_resource_read_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_list_matches",
         annotations=_READ_ONLY,
         description=(
             "List committed match decisions or keep apart blocks. Rows whose "
@@ -829,6 +849,7 @@ def register_resource_read_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_preview_communities",
         annotations=_READ_ONLY,
         description=(
             "Preview the communities a detection run would write, without "

@@ -185,10 +185,11 @@ def register_graph_write_tools(  # noqa: PLR0915
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
+        name="agrag_add_document",
         annotations=_WRITE,
         description=(
             "Add one text document under a document key, as a background job. "
-            "Read the job with get_job. Unchanged text is skipped. On a graph "
+            "Read the job with agrag_get_job. Unchanged text is skipped. On a graph "
             "with no schema, the job publishes the default schema first, and its "
             "result names the schema used. The finished job's result carries "
             "report, with the entities and relations saved and removed, removed "
@@ -210,10 +211,11 @@ def register_graph_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_add_file",
         annotations=_WRITE,
         description=(
             "Add one file from the working directory or from a directory in "
-            "MCP_INGEST_ROOTS, as a background job. Read the job with get_job. "
+            "MCP_INGEST_ROOTS, as a background job. Read the job with agrag_get_job. "
             "Markdown, HTML, AsciiDoc, DOCX, PPTX and XLSX files keep their "
             "headings and tables. PDF and image files need the docling extra. "
             "Every other file must be UTF-8 text. "
@@ -256,10 +258,11 @@ def register_graph_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_update_document",
         annotations=_WRITE,
         description=(
             "Replace the text of one stored document, as a background job. "
-            "Read the job with get_job. force re-stores text that is unchanged. "
+            "Read the job with agrag_get_job. force re-stores text that is unchanged. "
             "When the update changed the graph, the finished job's result "
             "carries report, with the entities and relations saved and removed, "
             "removed counts by reason, and the most common removed labels."
@@ -296,6 +299,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
+        name="agrag_apply_schema_additions",
         annotations=_WRITE,
         description=(
             "Add schema types and properties without removing or tightening "
@@ -319,11 +323,12 @@ def register_graph_write_tools(  # noqa: PLR0915
         return await start_or_queue(ctx, McpSchemaAddition(graph_schema=_load(schema)))
 
     @server.tool(
+        name="agrag_repair_vectors",
         annotations=_WRITE,
         description=(
             "Re-embed missing committed vectors, as a background job. The "
             "server scope must be '*' and the graph must use an external "
-            "vector store. Read the job with get_job."
+            "vector store. Read the job with agrag_get_job."
         ),
     )
     async def repair_vectors(

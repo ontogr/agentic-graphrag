@@ -48,9 +48,9 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
-            job = await run_job(client, "add_file", {"path": str(harbor)})
-            listed = await client.call_tool("list_documents", {})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
+            job = await run_job(client, "agrag_add_file", {"path": str(harbor)})
+            listed = await client.call_tool("agrag_list_documents", {})
 
         keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
@@ -69,16 +69,16 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(tmp_path)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            job = await run_job(client, "add_file", {"path": str(notes)})
+            job = await run_job(client, "agrag_add_file", {"path": str(notes)})
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             hit = found.structured_content["hits"][0]
             fetched = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
             )
             parents = await client.call_tool(
-                "navigate_document_tree",
+                "agrag_navigate_document_tree",
                 {"evidence_id": hit["evidence_id"], "relation": "parent"},
             )
             tables = await empty_store.execute_read(
@@ -107,9 +107,9 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(tmp_path)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            job = await run_job(client, "add_file", {"path": str(report)})
+            job = await run_job(client, "agrag_add_file", {"path": str(report)})
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
 
         assert job["state"] == "done", job
@@ -127,13 +127,14 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(tmp_path)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            job = await run_job(client, "add_file", {"path": str(outline)})
+            job = await run_job(client, "agrag_add_file", {"path": str(outline)})
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             hits = found.structured_content["hits"]
             fetched = await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hit["evidence_id"] for hit in hits]}
+                "agrag_fetch_evidence",
+                {"evidence_ids": [hit["evidence_id"] for hit in hits]},
             )
 
         assert job["state"] == "done", job
@@ -156,12 +157,12 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             # Start the worker first, so the limit stops a running conversion.
-            await run_job(client, "add_file", {"path": str(notes)})
+            await run_job(client, "agrag_add_file", {"path": str(notes)})
             with monkeypatch.context() as patched:
                 patched.setattr(conversion, "CONVERSION_TIMEOUT_SECONDS", 0.2)
-                stopped = await run_job(client, "add_file", {"path": str(slow)})
+                stopped = await run_job(client, "agrag_add_file", {"path": str(slow)})
             notes.write_text("# Harbor\n\nThe lighthouse closed.\n")
-            next_job = await run_job(client, "add_file", {"path": str(notes)})
+            next_job = await run_job(client, "agrag_add_file", {"path": str(notes)})
 
         assert stopped["state"] == "failed", stopped
         assert "longer than" in stopped["error"]
@@ -177,7 +178,7 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(tmp_path)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            result = await client.call_tool("add_file", {"path": str(packed)})
+            result = await client.call_tool("agrag_add_file", {"path": str(packed)})
 
         assert result.is_error is True
         assert "unpacks" in text_of(result)
@@ -193,10 +194,10 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(tmp_path)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            job = await run_job(client, "add_file", {"path": str(corrupt)})
-            refused = await client.call_tool("add_file", {"path": str(binary)})
-            schema = await client.call_tool("get_schema", {})
-            listed = await client.call_tool("list_documents", {})
+            job = await run_job(client, "agrag_add_file", {"path": str(corrupt)})
+            refused = await client.call_tool("agrag_add_file", {"path": str(binary)})
+            schema = await client.call_tool("agrag_get_schema", {})
+            listed = await client.call_tool("agrag_list_documents", {})
 
         assert job["state"] == "failed", job
         assert "not UTF-8" in text_of(refused)
@@ -221,11 +222,12 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             results = [
-                await client.call_tool("add_file", {"path": path}) for path in refused
+                await client.call_tool("agrag_add_file", {"path": path})
+                for path in refused
             ]
-            listed = await client.call_tool("list_documents", {})
+            listed = await client.call_tool("agrag_list_documents", {})
 
         for path, result in zip(refused, results, strict=True):
             assert result.is_error is True, path
@@ -249,10 +251,10 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as client:
-            await run_job(client, "apply_schema_additions", {"schema": "default"})
+            await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             threading.Thread(target=open_writer_later, daemon=True).start()
             started = time.monotonic()
-            result = await client.call_tool("add_file", {"path": str(pipe)})
+            result = await client.call_tool("agrag_add_file", {"path": str(pipe)})
             elapsed = time.monotonic() - started
 
         assert result.is_error is True
@@ -271,11 +273,11 @@ class TestMcpFileIngestion:
         settings = {"ingest_roots": str(root)}
 
         async with Client(graph_server(empty_store, **settings)) as writer:
-            await run_job(writer, "apply_schema_additions", {"schema": "default"})
+            await run_job(writer, "agrag_apply_schema_additions", {"schema": "default"})
         narrow = graph_server(empty_store, scope_document_keys=key, **settings)
         async with Client(narrow) as client:
-            job = await run_job(client, "add_file", {"path": "./harbor.txt"})
-            listed = await client.call_tool("list_documents", {})
+            job = await run_job(client, "agrag_add_file", {"path": "./harbor.txt"})
+            listed = await client.call_tool("agrag_list_documents", {})
 
         keys = [row["document_key"] for row in listed.structured_content["documents"]]
         assert job["state"] == "done"
@@ -291,14 +293,14 @@ class TestMcpFileIngestion:
         harbor.write_text("The lighthouse logged ferries.", encoding="utf-8")
 
         async with Client(graph_server(empty_store, ingest_roots=str(root))) as writer:
-            await run_job(writer, "apply_schema_additions", {"schema": "default"})
+            await run_job(writer, "agrag_apply_schema_additions", {"schema": "default"})
         narrow = graph_server(
             empty_store,
             ingest_roots=str(root),
             scope_document_keys="reports/",
         )
         async with Client(narrow) as client:
-            result = await client.call_tool("add_file", {"path": str(harbor)})
+            result = await client.call_tool("agrag_add_file", {"path": str(harbor)})
 
         assert result.is_error is True
         assert "outside the configured scope" in text_of(result)

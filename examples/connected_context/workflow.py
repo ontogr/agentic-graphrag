@@ -485,19 +485,19 @@ async def mcp() -> dict[str, Any]:
         await session.initialize()
         available = {tool.name for tool in (await session.list_tools()).tools}
         needed = {
-            "create_task",
-            "search_evidence",
-            "fetch_evidence",
-            "list_decisions_for_review",
-            "record_decision",
-            "reaffirm_decision",
+            "agrag_create_task",
+            "agrag_search_evidence",
+            "agrag_fetch_evidence",
+            "agrag_list_decisions_for_review",
+            "agrag_record_decision",
+            "agrag_reaffirm_decision",
         }
         _require(
             needed.issubset(available),
             f"MCP tools missing: {sorted(needed - available)}",
         )
         search_result = await session.call_tool(
-            "search_evidence",
+            "agrag_search_evidence",
             {
                 "query": "Keep personal information advertising partners",
                 "mode": "hybrid",
@@ -507,13 +507,13 @@ async def mcp() -> dict[str, Any]:
         hits = search_result.structured_content["hits"]
         _require(bool(hits), "MCP evidence search returned no hits")
         fetched = await session.call_tool(
-            "fetch_evidence", {"evidence_ids": [hits[0]["evidence_id"]]}
+            "agrag_fetch_evidence", {"evidence_ids": [hits[0]["evidence_id"]]}
         )
         _require(not fetched.is_error, "MCP evidence fetch failed")
         hit_fetch = fetched.structured_content["outcomes"][0]
         _require(hit_fetch["status"] == "ok", "MCP did not return fetched evidence")
         task = await session.call_tool(
-            "create_task",
+            "agrag_create_task",
             {
                 "task_name": "mcp-review-check",
                 "goal": "Review the current sharing policy.",
@@ -525,7 +525,7 @@ async def mcp() -> dict[str, Any]:
             "MCP task creation failed",
         )
         created = await session.call_tool(
-            "record_decision",
+            "agrag_record_decision",
             {
                 "task_name": "mcp-review-check",
                 "choice_key": "current-policy",
@@ -543,7 +543,7 @@ async def mcp() -> dict[str, Any]:
         )
         decision_id = created.structured_content["decision"]["id"]
         reaffirmed = await session.call_tool(
-            "reaffirm_decision",
+            "agrag_reaffirm_decision",
             {
                 "decision_id": decision_id,
                 "evidence_ids": [hit_fetch["evidence_id"]],
@@ -556,7 +556,7 @@ async def mcp() -> dict[str, Any]:
             "MCP decision reaffirm failed",
         )
         reviews = await session.call_tool(
-            "list_decisions_for_review", {"task_name": "source_change_review"}
+            "agrag_list_decisions_for_review", {"task_name": "source_change_review"}
         )
         _require(not reviews.is_error, "MCP review listing failed")
         return {

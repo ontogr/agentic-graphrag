@@ -101,7 +101,7 @@ The agent validates canonical IDs before formatting the answer. Do not pass the 
 
 ## Citations in MCP clients
 
-Pass the user's original question and complete draft to the MCP `check_citations` tool. It checks bracketed evidence ids against complete fetches in the session and returns the rendered answer, Sources list and a structured summary. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the fields and source links.
+Pass the user's original question and complete draft to the MCP `agrag_check_citations` tool. It checks bracketed evidence ids against complete fetches in the session and returns the rendered answer, Sources list and a structured summary. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the fields and source links.
 
 :::note
 The agent needs the `agents` extra. `build_agent` raises `AgentMissingExtraError` when the extra is not installed.

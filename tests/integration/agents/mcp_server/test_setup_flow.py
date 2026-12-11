@@ -126,46 +126,52 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         listing = await session.list_tools()
         names = {tool.name for tool in listing.tools}
         assert {
-            "add_document",
-            "list_pending_work",
-            "submit_work_results",
-            "search_evidence",
-            "fetch_evidence",
-            "check_citations",
+            "agrag_add_document",
+            "agrag_list_pending_work",
+            "agrag_submit_work_results",
+            "agrag_search_evidence",
+            "agrag_fetch_evidence",
+            "agrag_check_citations",
         } <= names
 
-        schema = await run_job(session, "apply_schema_additions", {"schema": "default"})
+        schema = await run_job(
+            session, "agrag_apply_schema_additions", {"schema": "default"}
+        )
         assert schema["state"] == "done"
         added = await run_job(
             session,
-            "add_document",
+            "agrag_add_document",
             {"document_key": _DOCUMENT_KEY, "text": _TEXT},
         )
         assert added["state"] == "done"
 
-        pending = await session.call_tool("list_pending_work", {"kind": "extraction"})
+        pending = await session.call_tool(
+            "agrag_list_pending_work", {"kind": "extraction"}
+        )
         batch = pending.structured_content
         assert batch is not None
         label = DEFAULT_SCHEMA.entities[0].label
         results = [_extraction_result(item, label) for item in batch["items"]]
         submitted = await run_job(
-            session, "submit_work_results", {"kind": "extraction", "results": results}
+            session,
+            "agrag_submit_work_results",
+            {"kind": "extraction", "results": results},
         )
         assert submitted["state"] == "done"
         assert submitted["result"]["accepted"] == len(results)
         assert submitted["result"]["errors"] == []
 
         search = await session.call_tool(
-            "search_evidence", {"query": _QUERY, "mode": "lexical"}
+            "agrag_search_evidence", {"query": _QUERY, "mode": "lexical"}
         )
         hits = EvidenceSearchResult.model_validate(search.structured_content).hits
         assert hits[0].document_key == _DOCUMENT_KEY
         fetched = await session.call_tool(
-            "fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
+            "agrag_fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
         )
         outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
         checked = await session.call_tool(
-            "check_citations",
+            "agrag_check_citations",
             {
                 "question": "What did the document say?",
                 "draft": f"Answer [{hits[0].evidence_id}].",

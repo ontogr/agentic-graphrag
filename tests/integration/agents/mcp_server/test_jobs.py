@@ -230,8 +230,8 @@ class TestMcpJobTools:
         await _insert_job(evidence_env, job_id, ["*"])
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), _settings())
         async with Client(server) as client:
-            found = await client.call_tool("get_job", {"job_id": job_id})
-            missing = await client.call_tool("get_job", {"job_id": str(uuid4())})
+            found = await client.call_tool("agrag_get_job", {"job_id": job_id})
+            missing = await client.call_tool("agrag_get_job", {"job_id": str(uuid4())})
 
         assert found.structured_content["state"] == "running"
         assert found.structured_content["progress"] == "working"
@@ -249,10 +249,10 @@ class TestMcpJobTools:
             evidence_env.store, BagOfWordsEmbedder(), _settings("doc-a")
         )
         async with Client(server) as client:
-            cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
-            refused = await client.call_tool("cancel_job", {"job_id": other_id})
-            found = await client.call_tool("get_job", {"job_id": job_id})
-            hidden = await client.call_tool("get_job", {"job_id": other_id})
+            cancelled = await client.call_tool("agrag_cancel_job", {"job_id": job_id})
+            refused = await client.call_tool("agrag_cancel_job", {"job_id": other_id})
+            found = await client.call_tool("agrag_get_job", {"job_id": job_id})
+            hidden = await client.call_tool("agrag_get_job", {"job_id": other_id})
 
         assert cancelled.structured_content["cancellation_requested"] is True
         assert refused.structured_content["cancellation_requested"] is False
@@ -269,9 +269,9 @@ class TestMcpJobTools:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             listing = await client.list_tools()
-            cancelled = await client.call_tool("cancel_job", {"job_id": job_id})
+            cancelled = await client.call_tool("agrag_cancel_job", {"job_id": job_id})
 
-        assert "cancel_job" in {tool.name for tool in listing.tools}
+        assert "agrag_cancel_job" in {tool.name for tool in listing.tools}
         assert cancelled.is_error is True
 
 

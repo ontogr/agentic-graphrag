@@ -165,7 +165,7 @@ class TestProjectSettingsFile:
             )
             async with Client(graph_server(store)) as client:
                 result = await client.call_tool(
-                    "search_evidence", {"query": "lighthouse lamp"}
+                    "agrag_search_evidence", {"query": "lighthouse lamp"}
                 )
         finally:
             await graph.close()
