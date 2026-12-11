@@ -140,7 +140,7 @@ The [tools reference](../reference/tools.mdx#evidence-tools) lists the parameter
 
 The project and agent IDs both default to `default`. Set `MCP_PROJECT_ID` to select a different project and `MCP_AGENT_ID` to choose the author recorded on writes. Set `MCP_READ_ONLY=true` to refuse writes. The server continues to list the tools in read-only mode.
 
-The built-in agent uses the same names. The [tools reference](../reference/tools.mdx#tool-names) lists them. The read tools are `agrag_get_task`, `agrag_list_events`, `agrag_fetch_event`, `agrag_list_steps`, `agrag_search_decisions`, `agrag_list_conflicts`, `agrag_get_decision`, `agrag_list_support_history`, `agrag_list_decisions`, and `agrag_list_decisions_for_review`.
+The built-in agent uses unprefixed names for its task and decision tools. The [tools reference](../reference/tools.mdx#tool-names) lists the names for each client. The MCP read tools are `agrag_get_task`, `agrag_list_events`, `agrag_fetch_event`, `agrag_list_steps`, `agrag_search_decisions`, `agrag_list_conflicts`, `agrag_get_decision`, `agrag_list_support_history`, `agrag_list_decisions`, and `agrag_list_decisions_for_review`.
 
 Write tools are enabled by default. They include `agrag_create_task`, `agrag_record_event`, `agrag_set_step`, `agrag_record_decision`, `agrag_supersede_decision`, `agrag_reaffirm_decision`, and `agrag_continue_decision_review`. The request-based writes take a `request_id` of 1 to 64 characters. Retrying a completed write with the same request id returns its saved result. A `agrag_record_event` payload takes up to 1,000,000 characters.
 

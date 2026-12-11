@@ -29,8 +29,9 @@ ENTITY_SEARCH = (
     "Next: agrag_explore_relationships to read the relations around an entity."
 )
 EXPLORE_RELATIONSHIPS = (
-    "Read agrag relations within two steps of one entity. A relation with "
-    "supporting passages is an assertion. A path without passages is a "
+    "Read agrag relations around one entity. The default depth is one step. "
+    "Set depth to two to include relations one step farther away. A relation "
+    "with supporting passages is an assertion. A path without passages is a "
     "connection. Next: agrag_fetch_evidence for passages on assertions you use."
 )
 NAVIGATE_DOCUMENT_TREE = (
@@ -40,7 +41,8 @@ NAVIGATE_DOCUMENT_TREE = (
 )
 GET_SCHEMA = (
     "Read the stored agrag schema, including entity types, relation types "
-    "and allowed pairs. Next: agrag_entity_search with labels from the schema."
+    "and allowed pairs. Export it as canonical JSON, JSON Schema, JSON-LD, "
+    "or SHACL Turtle. Next: agrag_entity_search with labels from the schema."
 )
 SEARCH_THEMES = (
     _THEME_DESCRIPTION.replace("search_evidence", "agrag_search_evidence")

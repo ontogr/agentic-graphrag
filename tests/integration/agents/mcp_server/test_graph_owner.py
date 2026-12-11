@@ -917,14 +917,13 @@ class TestOwnerHandover:
         old_proxy = _proxy_parameters(
             environment,
             runtime,
-            AGRAG_TEST_PROXY_PROTOCOL="1",
+            AGRAG_TEST_PROXY_PROTOCOL="3",
             AGRAG_TEST_MODEL_DIR=str(tmp_path),
             AGRAG_TEST_PAUSE_WRITE=str(tmp_path),
         )
         new_proxy = _proxy_parameters(
             environment,
             runtime,
-            AGRAG_TEST_PROXY_PROTOCOL="2",
             AGRAG_TEST_MODEL_DIR=str(tmp_path),
         )
         async with Client(old_proxy) as client:
@@ -951,7 +950,11 @@ class TestOwnerHandover:
                 async with Client(new_proxy) as upgraded_client:
                     current = _read_discovery(runtime)
                     assert current["generation"] != previous["generation"]
-                    assert current["protocol_version"] == 2
+                    assert current["protocol_version"] == 4
+                    tools = await upgraded_client.list_tools()
+                    assert "agrag_search_evidence" in {
+                        tool.name for tool in tools.tools
+                    }
                     finished_schema = await finish_job(upgraded_client, schema_id)
                     assert finished_schema["state"] == "done"
                     finished_add = await finish_job(upgraded_client, add_id)

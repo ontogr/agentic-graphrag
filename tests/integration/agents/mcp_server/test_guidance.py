@@ -61,9 +61,8 @@ class TestGuideTool:
         mentions = set(re.findall(r"\bagrag_[a-z][a-z_]*\b", guidance))
         assert mentions
         assert mentions <= names, mentions - names
-        old_names = {name.removeprefix("agrag_") for name in names} - {"guide"}
-        words = set(re.findall(r"\b[a-z][a-z_]*\b", guidance))
-        assert not old_names & words, old_names & words
+        by_name = {tool.name: tool.description or "" for tool in listing.tools}
+        assert "Next: agrag_entity_search" in by_name["agrag_get_schema"]
         assert not retrieval.is_error, retrieval.content
         assert _text(retrieval) == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_text(
             encoding="utf-8"

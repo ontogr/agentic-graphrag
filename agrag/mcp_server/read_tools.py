@@ -98,6 +98,7 @@ from agrag.mcp_server.attribution import (
 from agrag.mcp_server.descriptions import (
     ENTITY_SEARCH,
     EXPLORE_RELATIONSHIPS,
+    GET_SCHEMA,
     NAVIGATE_DOCUMENT_TREE,
     SEARCH_THEMES,
 )
@@ -333,10 +334,7 @@ def register_evidence_read_tools(
     @server.tool(
         name="agrag_get_schema",
         annotations=_READ_ONLY,
-        description=(
-            "Return the stored schema in the requested export format: canonical "
-            "JSON, JSON Schema, JSON-LD, or SHACL Turtle."
-        ),
+        description=GET_SCHEMA,
     )
     async def get_schema(
         ctx: Context[Any, Any],
