@@ -1600,7 +1600,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     update_document_metadata_query(),
                     {
                         "document_node_id": str(found.document_node_id),
-                        "title": document.title,
+                        "title": (
+                            found.current_title
+                            if header_title is None
+                            else document.title
+                        ),
                         "metadata": json.dumps(document.metadata),
                         "published_at": (
                             document.published_at.isoformat()

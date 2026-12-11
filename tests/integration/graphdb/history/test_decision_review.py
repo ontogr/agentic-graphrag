@@ -17,6 +17,7 @@ from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.history.tasks import ConversationHistory
+from agrag.loaders.common import text_sections
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
     BagOfWordsEmbedder,
@@ -944,3 +945,69 @@ async def test_title_only_front_matter_change_flags_cited_decision(
         "Harbor policy",
         "Harbor policy, revised",
     )
+
+
+async def test_removed_front_matter_title_keeps_built_in_title_change(
+    store, project, documents, tmp_path
+):
+    """A removed metadata title does not replace the built-in title change."""
+    key = documents.key("collision")
+    source = tmp_path / "collision.md"
+    body = "# Lighthouse policy\n\nHarbor pier inspections happen every spring."
+    await documents.graph.add(
+        documents=[make_document(key, "Placeholder harbor seed text.")]
+    )
+    source.write_text(_policy_markdown(title="Harbor policy", body=body))
+    await documents.graph.update(key, sources=source)
+    history, decision = await _record_document_decision(
+        store, project, documents, "title-collision", key
+    )
+
+    source.write_text(f"---\nstatus: draft\n---\n\n{body}\n")
+    result = await documents.graph.update(key, sources=source)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    changes = current.decision.source_header_changes.changes
+    title_change = changes["title"]
+    assert (title_change.old, title_change.new) == (
+        "Harbor policy",
+        "Lighthouse policy",
+    )
+    metadata_change = changes["metadata.title"]
+    assert (metadata_change.old, metadata_change.new) == ("Harbor policy", None)
+
+
+async def test_inline_update_keeps_stored_title_outside_review_diff(
+    store, project, documents
+):
+    """An inline metadata-only update keeps a stored title it does not compare."""
+    key = documents.key("inline-title")
+    document = make_document(key, HARBOR_TEXT).model_copy(
+        update={
+            "title": "Harbor maintenance log",
+            "loader_name": "text",
+            "metadata": {"status": "draft"},
+            "sections": text_sections(HARBOR_TEXT),
+        }
+    )
+    await documents.graph.add(documents=[document])
+    history, decision = await _record_document_decision(
+        store, project, documents, "inline-title", key
+    )
+
+    result = await documents.graph.update(key, text=HARBOR_TEXT)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key}) RETURN d.title AS title",
+        {"key": key},
+    )
+    assert rows[0]["title"] == "Harbor maintenance log"
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    changes = current.decision.source_header_changes.changes
+    assert "title" not in changes
+    status_change = changes["status"]
+    assert (status_change.old, status_change.new) == ("draft", None)

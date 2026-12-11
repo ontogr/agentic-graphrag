@@ -112,7 +112,10 @@ class DocumentLookup(BaseModel):
         Returns:
             The header keys that changed, mapped to their stored and new values.
             A key that was added has a ``None`` old value, and a key that was
-            removed has a ``None`` new value. Empty when nothing changed.
+            removed has a ``None`` new value. A metadata key named ``title``,
+            ``published_at`` or ``content_date`` is reported under
+            ``metadata.<key>``, so a metadata entry never replaces a built-in
+            change. Empty when nothing changed.
         """
         changes: dict[str, HeaderChange] = {}
         if title is not None and title != self.current_title:
@@ -128,11 +131,17 @@ class DocumentLookup(BaseModel):
                 new=_optional_str(content_date),
             )
         new_metadata = metadata or {}
+        taken_keys = {"title", "published_at", "content_date"}
         for key in sorted(self.current_metadata.keys() | new_metadata.keys()):
             old_value = self.current_metadata.get(key)
             new_value = new_metadata.get(key)
-            if old_value != new_value:
-                changes[key] = HeaderChange(old=old_value, new=new_value)
+            if old_value == new_value:
+                continue
+            change_key = key
+            while change_key in taken_keys:
+                change_key = f"metadata.{change_key}"
+            taken_keys.add(change_key)
+            changes[change_key] = HeaderChange(old=old_value, new=new_value)
         return changes
 
     def decide(
