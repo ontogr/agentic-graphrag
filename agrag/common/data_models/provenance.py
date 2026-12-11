@@ -89,10 +89,14 @@ class PageProvenance(BaseModel):
         kind: The literal tag ``"page"``. Marks this as page provenance.
         page_spans: The page spans for this chunk. Has more than one entry when
             the chunk crosses a page boundary.
+        line_start: The first source line, numbered from 1.
+        line_end: The last source line, numbered from 1, inclusive.
     """
 
     kind: Literal["page"] = "page"
     page_spans: list[PageSpan]
+    line_start: int | None = None
+    line_end: int | None = None
 
     @model_validator(mode="after")
     def _check_page_spans(self) -> "PageProvenance":

@@ -127,6 +127,8 @@ class _Piece:
     start: int | None
     end: int | None
     pages: list[PageSpan]
+    line_start: int | None
+    line_end: int | None
     section: int
     position: int
     tokens: int
@@ -442,6 +444,8 @@ class _Run:
         size: int,
         base: int | None = None,
         pages: list[PageSpan] | None = None,
+        line_start: int | None = None,
+        line_end: int | None = None,
     ) -> list[_Piece]:
         tokens = self._chunker.count_tokens(text)
         if tokens <= size:
@@ -454,6 +458,8 @@ class _Run:
                 start=None if base is None else base + part.start_index,
                 end=None if base is None else base + part.end_index,
                 pages=pages or [],
+                line_start=line_start,
+                line_end=line_end,
                 section=section,
                 position=position,
                 tokens=part.token_count,
@@ -477,6 +483,8 @@ class _Run:
                     start=None,
                     end=None,
                     pages=[],
+                    line_start=None,
+                    line_end=None,
                     section=section,
                     position=position,
                     tokens=tokens,
@@ -515,6 +523,8 @@ class _Run:
                 size=size,
                 base=unit.char_start,
                 pages=unit.pages,
+                line_start=unit.line_start,
+                line_end=unit.line_end,
             )
         else:
             if self._open:
@@ -528,6 +538,8 @@ class _Run:
                     size=size,
                     base=unit.char_start,
                     pages=unit.pages,
+                    line_start=unit.line_start,
+                    line_end=unit.line_end,
                 )
             else:
                 pieces = self._split_text(
@@ -537,6 +549,8 @@ class _Run:
                     size=size - lead,
                     base=unit.char_start,
                     pages=unit.pages,
+                    line_start=unit.line_start,
+                    line_end=unit.line_end,
                 )
                 if pieces[0].tokens <= size - lead:
                     self._release_pending()
@@ -549,6 +563,8 @@ class _Run:
                         size=size,
                         base=unit.char_start,
                         pages=unit.pages,
+                        line_start=unit.line_start,
+                        line_end=unit.line_end,
                     )
         for piece in pieces:
             self._add(piece)
@@ -568,7 +584,11 @@ class _Run:
         for text in texts:
             self._emit(
                 text,
-                PageProvenance(page_spans=spans),
+                PageProvenance(
+                    page_spans=spans,
+                    line_start=unit.line_start,
+                    line_end=unit.line_end,
+                ),
                 [section],
                 position,
                 kind="table",
@@ -580,19 +600,28 @@ class _Run:
         if not pieces:
             return
         text = _SEPARATOR.join(piece.text for piece in pieces)
+        line_starts = [piece.line_start for piece in pieces if piece.line_start is not None]
+        line_ends = [piece.line_end for piece in pieces if piece.line_end is not None]
         provenance: TextProvenance | PageProvenance
         if self._is_text:
             starts = [piece.start for piece in pieces if piece.start is not None]
             ends = [piece.end for piece in pieces if piece.end is not None]
             if not starts or not ends:
                 raise ChunkingError("a text chunk holds no text offsets")
-            provenance = TextProvenance(char_start=min(starts), char_end=max(ends))
+            provenance = TextProvenance(
+                char_start=min(starts),
+                char_end=max(ends),
+                line_start=min(line_starts) if line_starts else None,
+                line_end=max(line_ends) if line_ends else None,
+            )
             # The source slice keeps any heading that sits between two pieces, so
             # the body length matches the offsets and fetch can slice it.
             body_text = self._text[provenance.char_start : provenance.char_end]
         else:
             provenance = PageProvenance(
-                page_spans=_by_page([span for piece in pieces for span in piece.pages])
+                page_spans=_by_page([span for piece in pieces for span in piece.pages]),
+                line_start=min(line_starts) if line_starts else None,
+                line_end=max(line_ends) if line_ends else None,
             )
             body_text = _SEPARATOR.join(
                 piece.text for piece in pieces if not piece.is_heading
