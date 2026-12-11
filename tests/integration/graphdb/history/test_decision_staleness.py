@@ -5,7 +5,9 @@ from uuid import UUID
 import pytest
 
 from agrag.common.data_models.decision import (
+    DocumentSupport,
     DocumentSupportInput,
+    DocumentSupportStaleness,
     ReviewState,
     SupportStaleness,
 )
@@ -89,12 +91,16 @@ async def _record_citation(
     return history, result.decision.id
 
 
-async def _staleness(history: DecisionTraces, decision_id: UUID):
+async def _staleness(
+    history: DecisionTraces, decision_id: UUID
+) -> DocumentSupportStaleness:
     """Read a decision and return the staleness of its one document support."""
     lookup = await history.get_decision(decision_id)
     if lookup.decision is None:
         pytest.fail("Expected the decision to be readable")
     (support,) = lookup.decision.supports
+    if not isinstance(support, DocumentSupport) or support.staleness is None:
+        pytest.fail("Expected staleness for the document support")
     return support.staleness
 
 
@@ -139,7 +145,10 @@ async def test_edit_inside_cited_passage_reports_old_and_new_text(
     flagged = await history.list_decisions_for_review(limit=5)
     listed = [item for item in flagged.decisions if item.id == decision_id]
     assert listed[0].review_state is ReviewState.NEEDS_REVIEW
-    assert listed[0].supports[0].staleness == staleness
+    (support,) = listed[0].supports
+    if not isinstance(support, DocumentSupport):
+        pytest.fail("Expected a document support in the review list")
+    assert support.staleness == staleness
 
 
 @pytest.mark.parametrize("removal", ["delete_document", "purge_document"])
