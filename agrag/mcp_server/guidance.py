@@ -67,7 +67,9 @@ def register_guide_tool(
     by_topic = {skill.name: skill for skill in skills}
     allowed = set(get_args(GuideTopic))
 
-    @server.tool(name="guide", annotations=_READ_ONLY, description=_GUIDE_DESCRIPTION)
+    @server.tool(
+        name="agrag_guide", annotations=_READ_ONLY, description=_GUIDE_DESCRIPTION
+    )
     async def guide(
         ctx: Context[Any, Any],
         topic: GuideTopic = "agrag-mcp",

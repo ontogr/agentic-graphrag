@@ -313,7 +313,7 @@ def build_server(  # noqa: PLR0915
     register_guide_tool(server, skills, sessions)
 
     @server.tool(
-        name="search_evidence",
+        name="agrag_search_evidence",
         annotations=_READ_ONLY,
         description=SEARCH_EVIDENCE,
     )
@@ -411,7 +411,7 @@ def build_server(  # noqa: PLR0915
         return delivered
 
     @server.tool(
-        name="fetch_evidence",
+        name="agrag_fetch_evidence",
         annotations=_READ_ONLY,
         description=FETCH_EVIDENCE,
     )
@@ -491,6 +491,7 @@ def build_server(  # noqa: PLR0915
         return delivered
 
     @server.tool(
+        name="agrag_check_citations",
         annotations=_READ_ONLY,
         description=CHECK_CITATIONS,
     )

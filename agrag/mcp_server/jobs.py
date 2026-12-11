@@ -610,6 +610,7 @@ def register_job_tools(
     """
 
     @server.tool(
+        name="agrag_get_job",
         annotations=_READ_ONLY,
         description=(
             "Read a job's state, progress and document runs by id. wait_seconds "
@@ -654,6 +655,7 @@ def register_job_tools(
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
+        name="agrag_cancel_job",
         annotations=_WRITE,
         description="Cancel a waiting job or ask a running job to stop safely.",
     )

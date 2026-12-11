@@ -73,6 +73,7 @@ def register_client_work_tools(
             raise ToolError("client work requires the '*' document scope")
 
     @server.tool(
+        name="agrag_list_pending_work",
         annotations=_READ,
         description=(
             "List pending LLM work for an MCP client's model. Each item carries "
@@ -105,6 +106,7 @@ def register_client_work_tools(
             raise ToolError("tool operation deadline exceeded") from None
 
     @server.tool(
+        name="agrag_submit_work_results",
         annotations=_WRITE,
         description=(
             "Submit up to 20 results for one kind of pending work. Each extraction "

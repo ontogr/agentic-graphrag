@@ -185,6 +185,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
+        name="agrag_add_document",
         annotations=_WRITE,
         description=(
             "Add one text document under a document key, as a background job. "
@@ -210,6 +211,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_add_file",
         annotations=_WRITE,
         description=(
             "Add one file from the working directory or from a directory in "
@@ -256,6 +258,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_update_document",
         annotations=_WRITE,
         description=(
             "Replace the text of one stored document, as a background job. "
@@ -296,6 +299,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         return bounded_value(settings.max_response_chars, await jobs.reply(job))
 
     @server.tool(
+        name="agrag_apply_schema_additions",
         annotations=_WRITE,
         description=(
             "Add schema types and properties without removing or tightening "
@@ -319,6 +323,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         return await start_or_queue(ctx, McpSchemaAddition(graph_schema=_load(schema)))
 
     @server.tool(
+        name="agrag_repair_vectors",
         annotations=_WRITE,
         description=(
             "Re-embed missing committed vectors, as a background job. The "

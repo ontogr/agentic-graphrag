@@ -275,6 +275,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_delete_document",
         annotations=_DESTRUCTIVE,
         description=(
             "Remove a document from the graph, as a background job. purge also "
@@ -351,6 +352,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_replace_schema",
         annotations=_DESTRUCTIVE,
         description=(
             "Replace the stored schema, as a background job. The preview lists "
@@ -421,6 +423,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_deactivate_match",
         annotations=_DESTRUCTIVE,
         description=(
             "Deactivate one committed match and keep its pair apart, as a "
@@ -494,6 +497,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_lift_keep_apart",
         annotations=_DESTRUCTIVE,
         description=(
             "Lift the keep apart block on a pair of entities, as a background "
@@ -565,6 +569,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_apply_communities",
         annotations=_DESTRUCTIVE,
         description=(
             "Recompute and write entity communities from the current schema, "
@@ -628,6 +633,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_consolidate_entities",
         annotations=_DESTRUCTIVE,
         description=(
             "Consolidate matching entities into resolved groups, as a "
@@ -693,6 +699,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_reevaluate_matches",
         annotations=_DESTRUCTIVE,
         description=(
             "Reevaluate matches among the given entities, as a background "
@@ -760,6 +767,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_prune_vectors",
         annotations=_DESTRUCTIVE,
         description=(
             "Delete stored vectors whose graph nodes no longer exist, as a "

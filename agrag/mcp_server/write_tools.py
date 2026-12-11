@@ -88,6 +88,7 @@ def register_write_tools(  # noqa: PLR0915
     """
 
     @server.tool(
+        name="agrag_create_task",
         annotations=_WRITE,
         description=(
             "Create a task or return its existing record. A name with another "
@@ -111,6 +112,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_record_event",
         annotations=_WRITE,
         description=(
             "Append a bounded raw event. The payload hash covers the full "
@@ -143,7 +145,11 @@ def register_write_tools(  # noqa: PLR0915
             ),
         )
 
-    @server.tool(annotations=_WRITE, description="Create or update a named task step.")
+    @server.tool(
+        name="agrag_set_step",
+        annotations=_WRITE,
+        description="Create or update a named task step.",
+    )
     async def set_step(  # noqa: PLR0917
         ctx: Context[Any, Any],
         task_name: Annotated[str, Field(min_length=1, max_length=200)],
@@ -177,6 +183,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_record_decision",
         annotations=_WRITE,
         description=(
             "Record a decision with explicit support references. Document "
@@ -218,6 +225,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_supersede_decision",
         annotations=_WRITE,
         description="Supersede a decision while preserving its history.",
     )
@@ -254,6 +262,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_reaffirm_decision",
         annotations=_WRITE,
         description=(
             "Reaffirm an active decision using current fetched document evidence."
@@ -284,6 +293,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_continue_decision_review",
         annotations=_WRITE,
         description="Continue bounded project-scoped decision review propagation.",
     )
@@ -340,6 +350,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_reject_decision",
         annotations=_DESTRUCTIVE,
         description="Reject a decision while preserving its history.",
     )
@@ -429,6 +440,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_redact_event",
         annotations=_DESTRUCTIVE,
         description="Blank an event body while keeping its identity and history.",
     )
@@ -520,6 +532,7 @@ def register_write_tools(  # noqa: PLR0915
         )
 
     @server.tool(
+        name="agrag_delete_task",
         annotations=_DESTRUCTIVE,
         description="Delete a task and its history, and flag dependent decisions.",
     )
