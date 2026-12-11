@@ -73,7 +73,6 @@ class DocumentLookup(BaseModel):
             chunk, or ``None`` when it records none.
         current_extraction_fingerprint: The extraction fingerprint recorded on
             that chunk, or ``None`` when it records none.
-        current_title: The stored title.
         current_metadata: The stored source metadata.
         current_published_at: The stored publication date.
         current_content_date: The stored content date.
@@ -86,7 +85,6 @@ class DocumentLookup(BaseModel):
     current_chunker_hash: str | None = None
     current_schema_fingerprint: str | None = None
     current_extraction_fingerprint: str | None = None
-    current_title: str | None = None
     current_metadata: dict[str, str] = Field(default_factory=dict)
     current_published_at: date | None = None
     current_content_date: date | None = None
@@ -99,7 +97,6 @@ class DocumentLookup(BaseModel):
         chunker_hash: str,
         run: RunRecord,
         force: bool = False,
-        title: str | None = None,
         metadata: dict[str, str] | None = None,
         published_at: date | None = None,
         content_date: date | None = None,
@@ -118,7 +115,6 @@ class DocumentLookup(BaseModel):
             chunker_hash: The chunker fingerprint of the new input.
             run: The run record of the new run.
             force: Whether to re-extract matching chunks.
-            title: The new document title.
             metadata: The new source metadata, empty when omitted.
             published_at: The new publication date, if known.
             content_date: The new content date, if known.
@@ -137,8 +133,7 @@ class DocumentLookup(BaseModel):
         if force or self.current_extraction_fingerprint != run.extraction_fingerprint:
             return UpdateDecision.IN_PLACE
         if (
-            (title is not None and self.current_title != title)
-            or self.current_metadata != (metadata or {})
+            self.current_metadata != (metadata or {})
             or self.current_published_at != published_at
             or self.current_content_date != content_date
         ):
@@ -172,7 +167,6 @@ async def find_document(
         current_content_hash = str(row["current_content_hash"])
     except (KeyError, TypeError, ValueError):
         return None
-    current_title = _optional_str(row.get("title"))
     stored_metadata = row.get("metadata")
     current_metadata = (
         json.loads(stored_metadata) if isinstance(stored_metadata, str) else {}
@@ -186,7 +180,6 @@ async def find_document(
         return DocumentLookup(
             document_node_id=document_node_id,
             current_content_hash=current_content_hash,
-            current_title=current_title,
             current_metadata=current_metadata,
             current_published_at=current_published_at,
             current_content_date=current_content_date,
@@ -195,7 +188,6 @@ async def find_document(
     return DocumentLookup(
         document_node_id=document_node_id,
         current_content_hash=current_content_hash,
-        current_title=current_title,
         current_metadata=current_metadata,
         current_published_at=current_published_at,
         current_content_date=current_content_date,

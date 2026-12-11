@@ -1565,7 +1565,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 chunker_hash=chunker.fingerprint,
                 run=run,
                 force=force,
-                title=document.title,
                 metadata=document.metadata,
                 published_at=document.published_at,
                 content_date=document.content_date,

@@ -35,7 +35,6 @@ class TestMarkdown:
         document = _load("structured.md")
 
         assert _outline(document) == [
-            (1, ""),
             (0, "Platform Guide"),
             (1, "Setup"),
             (2, "Requirements"),
@@ -48,16 +47,17 @@ class TestMarkdown:
         ]
         assert [s.parent for s in document.sections] == [
             None,
-            None,
+            0,
             1,
             2,
-            3,
-            3,
             2,
             1,
-            1,
-            1,
+            0,
+            0,
+            0,
         ]
+        assert document.title == "Structured Doc"
+        assert document.metadata == {"title": "Structured Doc"}
         assert document.source_format.value == "markdown"
         assert document.loader_name == "docling"
 
