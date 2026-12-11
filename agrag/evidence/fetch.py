@@ -180,6 +180,10 @@ def _chunk_outcome(
     covered = None if bounds is None else (bounds[0], bounds[0] + len(text))
     version_status = _version_status(stored, stored.chunk.content_hash)
     current = version_status is VersionStatus.LATEST_INGEST
+    location = chunk_location(stored.chunk)
+    if cut:
+        # The chunk's lines describe its whole text, which the cut text does not hold.
+        location = location.model_copy(update={"line_start": None, "line_end": None})
     return FetchOutcome(
         evidence_id=evidence_id,
         status=FetchStatus.TRUNCATED if cut else FetchStatus.OK,
@@ -190,7 +194,7 @@ def _chunk_outcome(
         published_at=stored.published_at if current else None,
         document_metadata=(stored.document_metadata or {}) if current else {},
         uri=stored.uri,
-        location=chunk_location(stored.chunk),
+        location=location,
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
         version_status=version_status,

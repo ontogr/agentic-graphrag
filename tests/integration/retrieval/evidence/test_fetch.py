@@ -624,3 +624,39 @@ class TestSpanLines:
         assert outcome.text == document.text
         assert outcome.location is not None
         assert (outcome.location.line_start, outcome.location.line_end) == (1, 3)
+
+
+class TestChunkLines:
+    """A chunk reference reports source lines only for the text it returns."""
+
+    async def test_chunk_cut_by_max_chars_reports_no_lines(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A chunk cut to max_chars does not claim the lines of the whole chunk."""
+        key = evidence_env.key("chunk-lines-cut")
+        document = make_line_document(key)
+        await evidence_env.graph.add(documents=[document])
+        [row] = await evidence_env.store.execute_read(
+            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
+            "WHERE r.invalid_at IS NULL RETURN c.id AS id",
+            {"key": key},
+        )
+        reference = EvidenceReference(
+            kind=EvidenceKind.CHUNK,
+            document_node_id=Document.node_id_for(document_key=key),
+            content_hash_prefix=sha256_of(document.text)[:16],
+            chunk_id=UUID(row["id"]),
+        )
+
+        outcome = await _fetch_one(
+            evidence_env,
+            encode_evidence_id(reference),
+            scope_keys=frozenset({key}),
+            max_chars=10,
+        )
+
+        assert outcome.status is FetchStatus.TRUNCATED
+        assert outcome.text == document.text[:10]
+        assert outcome.location is not None
+        assert outcome.location.line_start is None
+        assert outcome.location.line_end is None
