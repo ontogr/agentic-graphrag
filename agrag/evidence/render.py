@@ -60,7 +60,24 @@ def render_citation_parts(
     source_link_roots: dict[str, str] | None = None,
     max_sources: int | None = None,
 ) -> tuple[str, list[CitationSource], list[FetchOutcome]]:
-    """Number citations and collect sources before applying a response budget."""
+    """Number citations and collect sources before applying a response budget.
+
+    A citation is replaced only when every id in its group resolves to a complete
+    fetch. Each citation links to its own passage lines when the source has a
+    link root. Code spans and existing Markdown links stay unchanged.
+
+    Args:
+        answer: Answer containing square-bracket evidence IDs, alone or grouped.
+        valid_ids: IDs accepted by the final citation validation pass.
+        fetched: Fetch outcomes from the same session or run.
+        source_link_roots: Local directories mapped to HTTP(S) URL prefixes.
+        max_sources: The most source numbers to keep. Markers for later sources
+            are removed. None keeps every source.
+
+    Returns:
+        The answer with numbered markers, the numbered sources in citation order,
+        and the deduplicated fetched sources.
+    """
     complete = {
         item.evidence_id: item
         for item in fetched
@@ -121,7 +138,18 @@ def render_citation_parts(
 
 
 def append_sources(answer: str, sources: Sequence[CitationSource]) -> str:
-    """Append source labels to the numbered answer."""
+    """Append a Sources list with one entry for each numbered source.
+
+    A source with an HTTP(S) address links to it. A local source shows its path
+    and line or page range once, as plain text.
+
+    Args:
+        answer: The rendered answer to extend.
+        sources: Numbered sources, listed in the order given.
+
+    Returns:
+        The answer, followed by a Sources heading when there is at least one source.
+    """
     entries = []
     for source in sources:
         label = " › ".join([source.title, *source.heading_path])

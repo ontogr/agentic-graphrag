@@ -293,6 +293,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | --- | --- | --- |
 | `MCP_SCOPE_DOCUMENT_KEYS` | `*` | A comma-separated list of exact document keys or folder prefixes ending in `/`. The default selects every document. A file document's key is its resolved absolute path. An empty scope stops the server at startup. |
 | `MCP_INGEST_ROOTS` | none | Comma-separated directories, besides the working directory, that file ingestion may read. A file is read only when its resolved path lies under one of these directories, and a symbolic link cannot lead out of one. |
+| `MCP_SOURCE_LINK_ROOTS` | none | A JSON object that maps local directories to HTTP(S) URL prefixes, for example `{"/repo/docs": "https://github.com/org/repo/blob/main/docs"}`. A source under a mapped directory links to the matching URL. The longest matching directory wins. The file name goes into the URL path, any query in the prefix is kept, and the line range becomes a fragment such as `#L18-L24`. |
 | `MCP_READ_ONLY` | `false` | Set to `true` to refuse writes while keeping all tools listed. |
 | `MCP_PROJECT_ID` | `default` | The project that conversation history and decision tools read and write. |
 | `MCP_AGENT_ID` | `default` | The author recorded on writes. |
