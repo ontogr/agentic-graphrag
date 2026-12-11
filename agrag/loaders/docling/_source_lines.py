@@ -22,6 +22,49 @@ def _unit_text(unit: Unit) -> str:
     return unit.text
 
 
+# Source markup such as link targets adds a few tokens between the words of a unit.
+_MAX_SOURCE_GAP = 8
+
+
+def _chain_end(
+    unit_tokens: list[str],
+    positions_by_token: dict[str, list[int]],
+    start: int,
+) -> int | None:
+    """Return the source index of the last unit token, or None if the chain breaks."""
+    end = start
+    for token in unit_tokens[1:]:
+        positions = positions_by_token.get(token, [])
+        index = bisect_left(positions, end + 1)
+        if index == len(positions) or positions[index] - end - 1 > _MAX_SOURCE_GAP:
+            return None
+        end = positions[index]
+    return end
+
+
+def _match_span(
+    unit_tokens: list[str],
+    positions_by_token: dict[str, list[int]],
+    cursor: int,
+) -> tuple[int, int] | None:
+    """Return the tightest source token span for a unit at or after the cursor.
+
+    Every start of the unit's first token is tried, and the shortest span wins, so
+    a repeated word in an earlier heading does not stretch the match.
+    """
+    starts = positions_by_token.get(unit_tokens[0], [])
+    best: tuple[int, int] | None = None
+    for start in starts[bisect_left(starts, cursor) :]:
+        end = _chain_end(unit_tokens, positions_by_token, start)
+        if end is None:
+            continue
+        if best is None or end - start < best[1] - best[0]:
+            best = (start, end)
+        if end - start + 1 == len(unit_tokens):
+            break
+    return best
+
+
 def assign_source_lines(
     sections: list[DocumentSection],
     source: bytes,
@@ -51,25 +94,14 @@ def assign_source_lines(
                 unmatched += 1
                 continue
 
-            match_start = None
-            next_position = cursor
-            for token in unit_tokens:
-                positions = positions_by_token.get(token, [])
-                candidate = bisect_left(positions, next_position)
-                if candidate == len(positions):
-                    unmatched += 1
-                    break
-                position = positions[candidate]
-                if match_start is None:
-                    match_start = position
-                next_position = position + 1
-            else:
-                if match_start is not None:
-                    unit.line_start = source_tokens[match_start][1] + header_line_offset
-                    unit.line_end = (
-                        source_tokens[next_position - 1][1] + header_line_offset
-                    )
-                    cursor = next_position
+            match = _match_span(unit_tokens, positions_by_token, cursor)
+            if match is None:
+                unmatched += 1
+                continue
+            start, end = match
+            unit.line_start = source_tokens[start][1] + header_line_offset
+            unit.line_end = source_tokens[end][1] + header_line_offset
+            cursor = end + 1
 
     logging.getLogger(__name__).debug(
         "Unmatched source lines for %d/%d units in %s",

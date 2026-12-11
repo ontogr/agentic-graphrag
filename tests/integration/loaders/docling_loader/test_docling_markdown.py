@@ -36,3 +36,16 @@ def test_mdx_inline_and_indented_code_keeps_component_like_text() -> None:
 
     assert "`<Note/>`" in document.text
     assert document.text.count("<Note/>") == 2
+
+
+def test_unit_lines_ignore_repeated_words_in_an_earlier_heading() -> None:
+    """Match a paragraph to its own lines when a heading repeats its words."""
+    document = _load(
+        "notes.md",
+        ".md",
+        b"# Install notes\n\nInstall the connector.\n",
+    )
+
+    [unit] = [unit for section in document.sections for unit in section.units]
+    assert unit.text == "Install the connector."
+    assert (unit.line_start, unit.line_end) == (3, 3)
