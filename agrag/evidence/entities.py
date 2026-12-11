@@ -1024,7 +1024,7 @@ async def _load_derived_relationships(
         explore_edges_query(),
         {
             "node_ids": node_ids,
-            "relation_types": sorted({*relation_types, "SUPERSEDED_BY"}),
+            "relation_types": list(relation_types),
             "scope_ids": sorted(resolved.node_ids),
             "all_documents": resolved.all_documents,
             "support_limit": _EDGE_SUPPORT_LIMIT,
@@ -1044,22 +1044,13 @@ async def _load_derived_relationships(
             timeout=timeout,
         )
         kind = _edge_kind(row)
-        relation_type = str(row["relation_type"])
         source_type = schema.visible_type(
             leaf_label_of_merge_key(str(row["source_merge_key"]))
         )
         target_type = schema.visible_type(
             leaf_label_of_merge_key(str(row["target_merge_key"]))
         )
-        if (
-            kind is None
-            or source_type is None
-            or target_type is None
-            or (
-                relation_type != "SUPERSEDED_BY"
-                and not schema.allows(relation_type, source_type, target_type)
-            )
-        ):
+        if kind is None or source_type is None or target_type is None:
             continue
         origin_id = str(row["origin_id"])
         if len(grouped[origin_id]) < support_limit:
@@ -1187,7 +1178,7 @@ async def _walk(
                 source_type is None
                 or target_type is None
                 or (
-                    not (row.get("derived") and relation_type == "SUPERSEDED_BY")
+                    not row.get("derived")
                     and not schema.allows(relation_type, source_type, target_type)
                 )
             ):

@@ -67,15 +67,21 @@ class TestDerivedFacts:
         """Graph reads expose only derived facts whose premise proof is visible."""
         store = build_test_store()
         label = f"Entity_{uuid4().hex[:8]}"
+        a_label = f"EntityA_{uuid4().hex[:8]}"
+        c_label = f"EntityC_{uuid4().hex[:8]}"
         schema = GraphSchema(
             name="derived-facts",
             version="1",
-            entities=[EntityType(label=label, description="A test entity")],
+            entities=[
+                EntityType(label=label, description="A test entity"),
+                EntityType(label=a_label, description="A source entity"),
+                EntityType(label=c_label, description="A terminal entity"),
+            ],
             relations=[
                 RelationType(
                     label="PART_OF",
                     description="Part of another entity",
-                    patterns=[(label, label)],
+                    patterns=[(a_label, label), (label, c_label)],
                 ),
                 RelationType(
                     label="SUPERSEDES",
@@ -164,6 +170,8 @@ class TestDerivedFacts:
             for _key, (text, source, relation, target) in zip(
                 keys, source_rows, strict=True
             ):
+                source_label = {"A": a_label, "C": c_label}.get(source, label)
+                target_label = {"A": a_label, "C": c_label}.get(target, label)
                 item = next(
                     item for item in pending.items if text in str(item.input["text"])
                 )
@@ -173,8 +181,8 @@ class TestDerivedFacts:
                         content_version=item.content_version,
                         output={
                             "entities": [
-                                {"label": label, "text": source},
-                                {"label": label, "text": target},
+                                {"label": source_label, "text": source},
+                                {"label": target_label, "text": target},
                             ],
                             "relations": [
                                 {
@@ -192,7 +200,14 @@ class TestDerivedFacts:
             assert outcome.accepted == 6
 
             entities = await store.execute_read(
-                f"MATCH (entity:{label}) RETURN entity.name AS name, entity.id AS id"
+                "MATCH (entity) WHERE entity.name IN $names "
+                "AND any(entity_label IN labels(entity) "
+                "WHERE entity_label IN $entity_labels) "
+                "RETURN entity.name AS name, entity.id AS id",
+                {
+                    "names": ["A", "B", "C", "X", "Y", "Z", "M", "N"],
+                    "entity_labels": [label, a_label, c_label],
+                },
             )
             entity_ids = {str(row["name"]): str(row["id"]) for row in entities}
             scope = frozenset(keys)
@@ -247,7 +262,7 @@ class TestDerivedFacts:
                 _Embedder(),
                 "A",
                 scope=scope,
-                labels=[label],
+                labels=[a_label],
                 mode=EvidenceSearchMode.LEXICAL,
             )
             entity_hit = next(hit for hit in entity_result.hits if hit.name == "A")
@@ -263,7 +278,7 @@ class TestDerivedFacts:
                 _Embedder(),
                 "A",
                 scope=frozenset({keys[0]}),
-                labels=[label],
+                labels=[a_label],
                 mode=EvidenceSearchMode.LEXICAL,
             )
             restricted_hit = next(
@@ -279,7 +294,7 @@ class TestDerivedFacts:
                 _Embedder(),
                 "A",
                 scope=scope,
-                labels=[label],
+                labels=[a_label],
                 mode=EvidenceSearchMode.LEXICAL,
                 include_derived=False,
             )
