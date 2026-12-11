@@ -75,8 +75,7 @@ def render_citation_parts(
             are removed. None keeps every source.
 
     Returns:
-        The answer with numbered markers, the numbered sources in citation order,
-        and the deduplicated fetched sources.
+        The rendered answer, the numbered sources, and the fetched sources.
     """
     complete = {
         item.evidence_id: item

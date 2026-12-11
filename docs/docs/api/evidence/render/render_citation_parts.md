@@ -26,5 +26,4 @@ link root. Code spans and existing Markdown links stay unchanged.
 
 **Returns:**
 
-- <code>str</code> – The answer with numbered markers, the numbered sources in citation order,
-- <code>list\[[CitationSource](../../common/data_models/evidence/CitationSource.md)\]</code> – and the deduplicated fetched sources.
+- <code>tuple\[str, list\[[CitationSource](../../common/data_models/evidence/CitationSource.md)\], list\[[FetchOutcome](../../common/data_models/evidence/FetchOutcome.md)\]\]</code> – The rendered answer, the numbered sources, and the fetched sources.
