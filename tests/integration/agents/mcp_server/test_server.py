@@ -581,11 +581,11 @@ class TestEquivalenceWithDirectCalls:
             "Open [bracket splits too."
         )
         async with Client(_server(env.store, env)) as client:
-            await _structured(client, "fetch_evidence", {"evidence_ids": [gold]})
+            await _structured(client, "agrag_fetch_evidence", {"evidence_ids": [gold]})
             checked = CheckedAnswer.model_validate(
                 await _structured(
                     client,
-                    "check_citations",
+                    "agrag_check_citations",
                     {"question": "What does the gold passage say?", "draft": draft},
                 )
             )
@@ -610,7 +610,7 @@ class TestEquivalenceWithDirectCalls:
             checked = CheckedAnswer.model_validate(
                 await _structured(
                     client,
-                    "check_citations",
+                    "agrag_check_citations",
                     {"question": "What does the source say?", "draft": "Claim [ev1]."},
                 )
             )

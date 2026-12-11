@@ -393,19 +393,19 @@ class TestMcpGraphWrites:
         async with Client(graph_server(empty_store)) as client:
             await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": key, "text": "The lighthouse logged ferry signals."},
             )
             readded = await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": key, "text": "The harbor closed for repairs."},
             )
             old = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             new = await client.call_tool(
-                "search_evidence", {"query": "repairs", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "repairs", "mode": "lexical"}
             )
 
         assert readded["state"] == "done"
@@ -420,19 +420,19 @@ class TestMcpGraphWrites:
         async with Client(graph_server(empty_store)) as client:
             await run_job(
                 client,
-                "add_document",
+                "agrag_add_document",
                 {"document_key": key, "text": "The lighthouse logged ferry signals."},
             )
             found = await client.call_tool(
-                "search_evidence", {"query": "lighthouse", "mode": "lexical"}
+                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
             )
             [hit] = found.structured_content["hits"]
             await client.call_tool(
-                "fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
             )
             draft = f"The lighthouse logged ferry signals [{hit['evidence_id']}]."
             checked = await client.call_tool(
-                "check_citations",
+                "agrag_check_citations",
                 {"question": "What did the lighthouse log?", "draft": draft},
             )
 
