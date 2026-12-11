@@ -16,6 +16,15 @@ One relation between two entities found by exploration.
 - [**relation_type**](#agrag-common-data_models-entity_search-ExplorationEdge-relation_type) (<code>str</code>) – The relation type.
 - [**kind**](#agrag-common-data_models-entity_search-ExplorationEdge-kind) (<code>[EdgeKind](EdgeKind.md)</code>) – Whether the edge is an assertion or a path.
 - [**evidence**](#agrag-common-data_models-entity_search-ExplorationEdge-evidence) (<code>list\[[SupportingPassage](SupportingPassage.md)\]</code>) – The visible supporting passages. Empty for a path.
+- [**derived**](#agrag-common-data_models-entity_search-ExplorationEdge-derived) (<code>bool</code>) – Whether the relation was inferred by a deterministic rule.
+- [**rule_id**](#agrag-common-data_models-entity_search-ExplorationEdge-rule_id) (<code>str | None</code>) – The rule that created a derived relation.
+- [**premises**](#agrag-common-data_models-entity_search-ExplorationEdge-premises) (<code>list\[[RelationPremise](../derived_facts/RelationPremise.md)\]</code>) – The source relations used to infer a derived relation.
+
+## `derived` \{#agrag-common-data_models-entity_search-ExplorationEdge-derived}
+
+```python
+derived: bool = False
+```
 
 ## `evidence` \{#agrag-common-data_models-entity_search-ExplorationEdge-evidence}
 
@@ -29,10 +38,22 @@ evidence: list[SupportingPassage] = Field(default_factory=list)
 kind: EdgeKind
 ```
 
+## `premises` \{#agrag-common-data_models-entity_search-ExplorationEdge-premises}
+
+```python
+premises: list[RelationPremise] = Field(default_factory=list)
+```
+
 ## `relation_type` \{#agrag-common-data_models-entity_search-ExplorationEdge-relation_type}
 
 ```python
 relation_type: str
+```
+
+## `rule_id` \{#agrag-common-data_models-entity_search-ExplorationEdge-rule_id}
+
+```python
+rule_id: str | None = None
 ```
 
 ## `source_id` \{#agrag-common-data_models-entity_search-ExplorationEdge-source_id}

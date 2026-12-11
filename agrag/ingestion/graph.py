@@ -31,6 +31,7 @@ from agrag.common.data_models.client_work import (
     WorkResultError,
 )
 from agrag.common.data_models.community import COMMUNITY_LABEL
+from agrag.common.data_models.derived_facts import DerivedRuleCount
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
 from agrag.common.data_models.document_run import DocumentRunState, DocumentRunStatus
 from agrag.common.data_models.evidence import SourceStatus
@@ -81,7 +82,12 @@ from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.relate import RelateGraphStore
-from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
+from agrag.ingestion._cutover import (
+    InPlaceRefresh,
+    activation_id_for_job,
+    run_cutover_job,
+)
+from agrag.ingestion._derived_facts import recompute_derived_facts
 from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
 from agrag.ingestion._document_runs import (
     read_run,
@@ -875,13 +881,19 @@ class Graph:
                 # keep any tagged writes invisible to retrieval until a later
                 # open succeeds.
                 with contextlib.suppress(Exception):
-                    await resume_incomplete_jobs(
+                    recovered_jobs = await resume_incomplete_jobs(
                         graph_store,
                         vector_sync=graph._vector_sync,
                         roll_forward=graph._cleanup(),
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
                     )
+                    for job_id in recovered_jobs:
+                        await recompute_derived_facts(
+                            graph_store,
+                            graph._cutover_settings.derived_facts,
+                            activation_id=activation_id_for_job(job_id),
+                        )
                 await graph.resume_document_runs()
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
@@ -1335,6 +1347,21 @@ class Graph:
             cutover_settings=self._cutover_settings,
             cleanup=self._cleanup(),
             tracer=self._tracer,
+        )
+
+    async def recompute_derived_facts(self) -> list[DerivedRuleCount]:
+        """Reload the rules file and rebuild derived relationships.
+
+        The run uses current asserted relationship evidence and records its
+        counts on the latest activation. With no rules file configured or no
+        recorded activation, it returns an empty list.
+
+        Returns:
+            Per-rule edge and skipped cycle counts.
+        """
+        await self._require_current_schema()
+        return await recompute_derived_facts(
+            self._graph_store, self._cutover_settings.derived_facts
         )
 
     async def source_status(self, document_key: str) -> SourceStatus:

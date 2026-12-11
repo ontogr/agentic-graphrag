@@ -287,6 +287,7 @@ def make_core_tools(  # noqa: PLR0915
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
+        include_derived: bool = True,
         attribute_to_task: str | None = None,
         *,
         callbacks: Any = None,
@@ -303,6 +304,7 @@ def make_core_tools(  # noqa: PLR0915
                     mode=mode,
                     limit=limit,
                     support_limit=support_limit,
+                    include_derived=include_derived,
                     vector_store=vector_store,
                     settings=retrieval_settings,
                     timeout=timeout,
@@ -332,6 +334,7 @@ def make_core_tools(  # noqa: PLR0915
         relation_types: RelationTypes = None,
         max_nodes: ExploreBound = DEFAULT_MAX_NODES,
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
+        include_derived: bool = True,
         attribute_to_task: str | None = None,
         *,
         callbacks: Any = None,
@@ -347,6 +350,7 @@ def make_core_tools(  # noqa: PLR0915
                     depth=depth,
                     max_nodes=max_nodes,
                     max_edges=max_edges,
+                    include_derived=include_derived,
                     timeout=timeout,
                 )
             except UnknownSchemaNameError as exc:

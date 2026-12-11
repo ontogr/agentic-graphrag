@@ -21,6 +21,7 @@ from opentelemetry.trace import Tracer
 from pydantic import TypeAdapter
 
 from agrag.common.data_models.client_work import ChunkLlmWork
+from agrag.common.data_models.derived_facts import DerivedFactsSettings
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import (
@@ -74,6 +75,7 @@ from agrag.graphdb.errors import (
 )
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import replay_deferred
+from agrag.ingestion._derived_facts import recompute_derived_facts
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
     close_open_has_part_edges,
@@ -521,6 +523,11 @@ async def _purge_document_content(
     await txn.execute_write(purge_document_nodes_query(), params)
 
 
+def activation_id_for_job(job_id: UUID | str) -> str:
+    """Return the stable activation id used by the cutover job."""
+    return str(uuid5(NAMESPACE_OID, f"DocumentActivation:{job_id}"))
+
+
 def _activation_params(job_id: UUID, change: DocumentChange) -> dict[str, object]:
     """Return the parameters of the activation record one job writes.
 
@@ -529,7 +536,7 @@ def _activation_params(job_id: UUID, change: DocumentChange) -> dict[str, object
     """
     return {
         "document_node_id": str(change.document_node_id),
-        "id": str(uuid5(NAMESPACE_OID, f"DocumentActivation:{job_id}")),
+        "id": activation_id_for_job(job_id),
         "document_key": change.document_key,
         "verb": change.verb,
         "content_hash": change.content_hash,
@@ -1173,6 +1180,7 @@ async def run_cutover_job(
                 stop_renewal=stop_renewal,
                 renewal_stopped=renewal_stopped,
                 lease_ttl_seconds=settings.lease_ttl_seconds,
+                derived_facts=settings.derived_facts,
                 expected_schema_fingerprint=expected_schema_fingerprint,
             )
         )
@@ -1220,6 +1228,7 @@ async def _run_leased(
     stop_renewal: asyncio.Event,
     renewal_stopped: asyncio.Event,
     lease_ttl_seconds: int,
+    derived_facts: DerivedFactsSettings,
     expected_schema_fingerprint: str | None,
 ) -> tuple[T, S, int]:
     """Run the pending, commit, and cleanup phases under a held lease."""
@@ -1285,6 +1294,12 @@ async def _run_leased(
         if applied is None:
             raise
         parts_closed = applied
+    if change is not None or in_place is not None:
+        await recompute_derived_facts(
+            graph_store,
+            derived_facts,
+            activation_id=activation_id_for_job(job_id) if change is not None else None,
+        )
     if isinstance(pending_result, AddResult):
         row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
         pending_result.refused_matches += int(row.get("refused_matches") or 0)

@@ -6,7 +6,7 @@ sidebar_label: entity_search
 # `agrag.evidence.entities.entity_search` \{#agrag-evidence-entities-entity_search}
 
 ```python
-entity_search(store:GraphStore, embedder:Embedder, query:str, *, scope:frozenset[str], labels:Sequence[str] | None = None, mode:EvidenceSearchMode = EvidenceSearchMode.HYBRID, limit:int = DEFAULT_SEARCH_LIMIT, support_limit:int = DEFAULT_SUPPORT_LIMIT, vector_store:VectorStore | None = None, settings:RetrievalSettings | None = None, timeout:float | None = None) -> EntityResult
+entity_search(store:GraphStore, embedder:Embedder, query:str, *, scope:frozenset[str], labels:Sequence[str] | None = None, mode:EvidenceSearchMode = EvidenceSearchMode.HYBRID, limit:int = DEFAULT_SEARCH_LIMIT, support_limit:int = DEFAULT_SUPPORT_LIMIT, vector_store:VectorStore | None = None, settings:RetrievalSettings | None = None, include_derived:bool = True, timeout:float | None = None) -> EntityResult
 ```
 
 Find up to `limit` entities that match a query by name or by meaning.
@@ -36,6 +36,8 @@ An entity with passages in scope and no visible passage is returned with kind
 - **limit** (<code>int</code>) – The most entities to return. Must be positive.
 - **support_limit** (<code>int</code>) – The most supporting passages listed for each entity. Must
   be positive.
+- **include_derived** (<code>bool</code>) – Whether to include derived relations adjacent to each
+  returned entity.
 - **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store. Placement is not validated
   by this function.
 - **settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md) | None</code>) – Fusion configuration. None uses the defaults.

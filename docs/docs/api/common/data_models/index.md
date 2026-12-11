@@ -18,6 +18,7 @@ Shared data models used by agrag components.
 - [**data_point**](data_point/index.md) – The base class for a graph node.
 - [**decision**](decision/index.md) – Models for decision records: choices, their evidence supports and reads.
 - [**default_schema**](default_schema/index.md) – The default schema: fourteen entity types and twenty-one typed relations.
+- [**derived_facts**](derived_facts/index.md) – Models for deterministic derived relationship rules and their proofs.
 - [**document**](document/index.md) – The Document model: one unit of source text, before chunking.
 - [**document_run**](document_run/index.md) – Names, states and status of the run that saves one document chunk by chunk.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.

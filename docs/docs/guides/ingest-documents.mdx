@@ -393,6 +393,27 @@ asyncio.run(main())
 
 `Graph.add` reads documents in batches of up to 100. It writes each batch to the graph as soon as the batch is extracted, before it reads the next batch. If a later batch fails, the earlier batches stay in the graph. Calling `add` again with the same documents skips the ones that already have the same content in the graph. The result counts them in `ingestion.unchanged`. A document whose content changed replaces its current version. Each add call needs distinct document keys. A duplicate key found in a later batch raises an error, and the batches before it stay in the graph.
 
+## Configure derived relationships
+
+1. Save a YAML rules file for the graph. Set each `relation` to the name of an asserted relationship type in the project's schema.
+
+   ```yaml
+   rules:
+     - id: part-of-chain
+       kind: transitive
+       relation: PART_OF
+       max_hops: 4
+     - id: current-policy
+       kind: supersession
+       relation: SUPERSEDES
+   ```
+
+2. Set `DERIVED_FACTS_RULES_FILE` to the file path before opening the graph. Without a configured file, ingestion skips recomputation.
+3. Ingest the documents that supply the asserted relationships. After a cutover commits, the job rebuilds derived relationships from current source evidence. Header-only changes leave derived relationships as they are.
+4. After editing the file, call `await graph.recompute_derived_facts()` to apply the new rules immediately. Use `rules: []` to clear the derived relationships.
+
+A transitive rule adds a relationship of the same type when two entities connect through a chain within `max_hops` and have no direct asserted relationship of that type. A supersession rule adds `SUPERSEDED_BY` from a superseded entity to each reachable head of the chain. A head has no incoming relationship of the configured type. The rule skips entities in a cycle and records their count on the activation.
+
 ## Supported formats
 
 Loaders are chosen by file extension. See [Loading documents](../concepts/loading.mdx#supported-formats) for the formats and the extra each one needs.

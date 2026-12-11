@@ -9,6 +9,7 @@ connection with no passage is a path.
 """
 
 import asyncio
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -17,6 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.derived_facts import RelationPremise
 from agrag.common.data_models.entity import leaf_label_of_merge_key
 from agrag.common.data_models.entity_search import (
     EdgeKind,
@@ -41,6 +43,7 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import IndexInfo
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.evidence import (
+    derived_premise_evidence_query,
     entity_candidates_from_rows_query,
     entity_candidates_query,
     entity_mentions_query,
@@ -164,7 +167,8 @@ def _search_labels(schema: GraphSchema, labels: Sequence[str] | None) -> list[st
 
 
 def _relation_types(
-    schema: GraphSchema, relation_types: Sequence[str] | None
+    schema: GraphSchema,
+    relation_types: Sequence[str] | None,
 ) -> list[str]:
     """Return the declared relation types to follow, or raise for an unknown one.
 
@@ -180,6 +184,8 @@ def _relation_types(
         UnknownSchemaNameError: A supplied type is not declared.
     """
     valid = [relation.label for relation in schema.relations]
+    if "SUPERSEDED_BY" not in valid:
+        valid.append("SUPERSEDED_BY")
     if not relation_types:
         return sorted(valid)
     for relation_type in relation_types:
@@ -188,7 +194,7 @@ def _relation_types(
     return sorted(set(relation_types))
 
 
-async def entity_search(  # noqa: PLR0911
+async def entity_search(  # noqa: PLR0911, PLR0912
     store: GraphStore,
     embedder: Embedder,
     query: str,
@@ -200,6 +206,7 @@ async def entity_search(  # noqa: PLR0911
     support_limit: int = DEFAULT_SUPPORT_LIMIT,
     vector_store: VectorStore | None = None,
     settings: RetrievalSettings | None = None,
+    include_derived: bool = True,
     timeout: float | None = None,
 ) -> EntityResult:
     """Find up to ``limit`` entities that match a query by name or by meaning.
@@ -228,6 +235,8 @@ async def entity_search(  # noqa: PLR0911
         limit: The most entities to return. Must be positive.
         support_limit: The most supporting passages listed for each entity. Must
             be positive.
+        include_derived: Whether to include derived relations adjacent to each
+            returned entity.
         vector_store: Optional external vector store. Placement is not validated
             by this function.
         settings: Fusion configuration. None uses the defaults.
@@ -331,6 +340,28 @@ async def entity_search(  # noqa: PLR0911
         rrf_k=retrieval.rrf_k,
     )
     truncated = any(ranked.hit_search_limit for ranked in outcome.rankings.values())
+    derived_by_entity: dict[str, list[ExplorationEdge]] = {}
+    if include_derived and hits:
+        try:
+            derived_by_entity = await _load_derived_relationships(
+                store,
+                hits,
+                schema=schema,
+                resolved=resolved,
+                relation_types=_relation_types(schema, None),
+                support_limit=support_limit,
+                timeout=timeout,
+            )
+        except Exception:
+            _LOGGER.exception("Derived entity relations read failed")
+        hits = [
+            hit.model_copy(
+                update={
+                    "derived_relationships": derived_by_entity.get(hit.entity_id, [])
+                }
+            )
+            for hit in hits
+        ]
     return EntityResult(
         status=_result_status(
             outcome.leg_failures, len(legs), guard_failure, bool(hits)
@@ -636,6 +667,7 @@ async def explore_relationships(  # noqa: PLR0911
     depth: int = 1,
     max_nodes: int = DEFAULT_MAX_NODES,
     max_edges: int = DEFAULT_MAX_EDGES,
+    include_derived: bool = True,
     timeout: float | None = None,
 ) -> ExplorationResult:
     """Explore the entity relations around one entity, within bounds.
@@ -666,6 +698,7 @@ async def explore_relationships(  # noqa: PLR0911
         max_nodes: The most entities to return, not counting the start. Between 1
             and 200.
         max_edges: The most edges to return. Between 1 and 200.
+        include_derived: Whether derived relations are included in the walk.
         timeout: Server-side transaction timeout in seconds for each store read.
             None uses the server's default.
 
@@ -733,6 +766,7 @@ async def explore_relationships(  # noqa: PLR0911
             depth=depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            include_derived=include_derived,
             timeout=timeout,
         )
     except Exception:
@@ -972,6 +1006,67 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
     )
 
 
+async def _load_derived_relationships(
+    store: GraphStore,
+    hits: Sequence[EntityHit],
+    *,
+    schema: GraphSchema,
+    resolved: ResolvedScope,
+    relation_types: Sequence[str],
+    support_limit: int,
+    timeout: float | None,
+) -> dict[str, list[ExplorationEdge]]:
+    """Read bounded derived relations adjacent to a batch of entity hits."""
+    node_ids = [hit.entity_id for hit in hits]
+    if not node_ids:
+        return {}
+    rows = await store.execute_read(
+        explore_edges_query(),
+        {
+            "node_ids": node_ids,
+            "relation_types": sorted({*relation_types, "SUPERSEDED_BY"}),
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": resolved.all_documents,
+            "support_limit": _EDGE_SUPPORT_LIMIT,
+            "row_limit": min(_EXPLORE_ROW_LIMIT + 1, len(node_ids) * support_limit + 1),
+            "include_derived": True,
+            "derived_only": True,
+        },
+        timeout=timeout,
+    )
+    grouped: dict[str, list[ExplorationEdge]] = defaultdict(list)
+    for raw_row in rows:
+        row = await _derived_evidence(
+            store,
+            raw_row,
+            scope_ids=sorted(resolved.node_ids),
+            all_documents=resolved.all_documents,
+            timeout=timeout,
+        )
+        kind = _edge_kind(row)
+        relation_type = str(row["relation_type"])
+        source_type = schema.visible_type(
+            leaf_label_of_merge_key(str(row["source_merge_key"]))
+        )
+        target_type = schema.visible_type(
+            leaf_label_of_merge_key(str(row["target_merge_key"]))
+        )
+        if (
+            kind is None
+            or source_type is None
+            or target_type is None
+            or (
+                relation_type != "SUPERSEDED_BY"
+                and not schema.allows(relation_type, source_type, target_type)
+            )
+        ):
+            continue
+        origin_id = str(row["origin_id"])
+        if len(grouped[origin_id]) < support_limit:
+            grouped[origin_id].append(_edge(row, kind))
+    return dict(grouped)
+
+
 def _combine(
     rankings: Mapping[EvidenceSearchLeg, _Ranked],
     visible: Mapping[str, _VisibleEntity],
@@ -1033,6 +1128,7 @@ async def _walk(
     depth: int,
     max_nodes: int,
     max_edges: int,
+    include_derived: bool,
     timeout: float | None = None,
 ) -> tuple[list[ExplorationNode], list[ExplorationEdge], list[ExplorationBound]]:
     """Walk the entity relations breadth first and return the bounded result.
@@ -1059,6 +1155,8 @@ async def _walk(
                 "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
                 "row_limit": _EXPLORE_ROW_LIMIT + 1,
+                "include_derived": include_derived,
+                "derived_only": False,
             },
             timeout=timeout,
         )
@@ -1066,7 +1164,14 @@ async def _walk(
             bounds.add(ExplorationBound.CANDIDATES)
             rows = rows[:_EXPLORE_ROW_LIMIT]
         next_frontier: list[str] = []
-        for row in rows:
+        for raw_row in rows:
+            row = await _derived_evidence(
+                store,
+                raw_row,
+                scope_ids=scope_ids,
+                all_documents=all_documents,
+                timeout=timeout,
+            )
             relation_id = str(row["relation_id"])
             kind = _edge_kind(row)
             if relation_id in seen_relations or kind is None:
@@ -1081,7 +1186,10 @@ async def _walk(
             if (
                 source_type is None
                 or target_type is None
-                or not schema.allows(relation_type, source_type, target_type)
+                or (
+                    not (row.get("derived") and relation_type == "SUPERSEDED_BY")
+                    and not schema.allows(relation_type, source_type, target_type)
+                )
             ):
                 continue
             seen_relations.add(relation_id)
@@ -1118,6 +1226,56 @@ async def _walk(
     return nodes, edges, _ordered(bounds)
 
 
+async def _derived_evidence(
+    store: GraphStore,
+    raw_row: Mapping[str, Any],
+    *,
+    scope_ids: Sequence[str],
+    all_documents: bool,
+    timeout: float | None,
+) -> dict[str, Any]:
+    """Load scoped source evidence for a derived relation row."""
+    row = dict(raw_row)
+    if not row.get("derived"):
+        return row
+    premises = row.get("premises", "[]")
+    row["premises"] = json.loads(premises) if isinstance(premises, str) else premises
+    row["source_count"] = len(row["premises"])
+    evidence_rows = await store.execute_read(
+        derived_premise_evidence_query(),
+        {
+            "premises": row["premises"],
+            "scope_ids": list(scope_ids),
+            "all_documents": all_documents,
+            "support_limit": _EDGE_SUPPORT_LIMIT,
+        },
+        timeout=timeout,
+    )
+    proof = evidence_rows[0]["proof"] if evidence_rows else []
+    if len(proof) != len(row["premises"]) or any(
+        not premise_proof["supports"] for premise_proof in proof
+    ):
+        row["source_count"] = 0
+        row["supports"] = []
+    else:
+        row["supports"] = [premise_proof["supports"][0] for premise_proof in proof][
+            :_EDGE_SUPPORT_LIMIT
+        ]
+        support_index = 1
+        while len(row["supports"]) < _EDGE_SUPPORT_LIMIT:
+            additional = [
+                premise_proof["supports"][support_index]
+                for premise_proof in proof
+                if len(premise_proof["supports"]) > support_index
+            ]
+            if not additional:
+                break
+            remaining = _EDGE_SUPPORT_LIMIT - len(row["supports"])
+            row["supports"].extend(additional[:remaining])
+            support_index += 1
+    return row
+
+
 def _ordered(bounds: set[ExplorationBound]) -> list[ExplorationBound]:
     """Return the bounds in a fixed order, so results compare equal."""
     return [bound for bound in ExplorationBound if bound in bounds]
@@ -1130,6 +1288,8 @@ def _edge_kind(row: Mapping[str, Any]) -> EdgeKind | None:
     is an assertion when one of them is visible in scope. A relation whose source
     passages are all hidden is dropped.
     """
+    if row.get("derived") and not row["supports"]:
+        return None
     if row["source_count"] == 0:
         return EdgeKind.PATH
     if row["supports"]:
@@ -1149,4 +1309,10 @@ def _edge(row: Mapping[str, Any], kind: EdgeKind) -> ExplorationEdge:
         relation_type=str(row["relation_type"]),
         kind=kind,
         evidence=evidence if kind is EdgeKind.ASSERTION else [],
+        derived=bool(row.get("derived", False)),
+        rule_id=str(row["rule_id"]) if row.get("rule_id") is not None else None,
+        premises=[
+            RelationPremise.model_validate(premise)
+            for premise in row.get("premises", [])
+        ],
     )

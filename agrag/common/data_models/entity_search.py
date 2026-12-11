@@ -6,11 +6,14 @@ which is a connection that no passage states. The models here are the values
 that these calls exchange with callers.
 """
 
+from __future__ import annotations
+
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from agrag.common.data_models.derived_facts import RelationPremise
 from agrag.common.data_models.evidence import (
     EvidenceLocation,
     EvidenceSearchLeg,
@@ -65,6 +68,8 @@ class EntityHit(BaseModel):
         legs: The search legs that found the entity.
         support: Visible passages that mention the entity, up to the support
             limit of the call. Empty for an unsupported entity.
+        derived_relationships: Derived relations around the entity, with their
+            rule ids, premises and in-scope source evidence.
     """
 
     entity_id: str
@@ -75,6 +80,7 @@ class EntityHit(BaseModel):
     score: float
     legs: list[EvidenceSearchLeg]
     support: list[SupportingPassage] = Field(default_factory=list)
+    derived_relationships: list["ExplorationEdge"] = Field(default_factory=list)
 
 
 class EntityResult(BaseModel):
@@ -176,6 +182,9 @@ class ExplorationEdge(BaseModel):
         relation_type: The relation type.
         kind: Whether the edge is an assertion or a path.
         evidence: The visible supporting passages. Empty for a path.
+        derived: Whether the relation was inferred by a deterministic rule.
+        rule_id: The rule that created a derived relation.
+        premises: The source relations used to infer a derived relation.
     """
 
     source_id: str
@@ -183,6 +192,9 @@ class ExplorationEdge(BaseModel):
     relation_type: str
     kind: EdgeKind
     evidence: list[SupportingPassage] = Field(default_factory=list)
+    derived: bool = False
+    rule_id: str | None = None
+    premises: list[RelationPremise] = Field(default_factory=list)
 
 
 class ExplorationResult(BaseModel):

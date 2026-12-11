@@ -449,6 +449,8 @@ def explore_edges_query() -> str:
         f"AND {pending_filter_clause('other')} "
         "AND other.merge_key IS NOT NULL "
         "AND type(relation) IN $relation_types "
+        "AND ($include_derived OR coalesce(relation.derived, false) = false) "
+        "AND (NOT $derived_only OR coalesce(relation.derived, false)) "
         "CALL { WITH other "
         f"MATCH (scope_document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
         f"-[scope_part:{HAS_PART}]->"
@@ -459,8 +461,9 @@ def explore_edges_query() -> str:
         f"AND {pending_filter_clause('scope_part')} "
         f"AND {pending_filter_clause('scope_chunk')} "
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
-        "WITH relation, other, n WHERE n > 0 "
-        "WITH DISTINCT relation, other, startNode(relation) AS source, "
+        "WITH relation, other, node, n WHERE n > 0 "
+        "WITH DISTINCT relation, other, node AS origin, "
+        "startNode(relation) AS source, "
         "endNode(relation) AS target ORDER BY relation.id LIMIT $row_limit "
         "CALL { "
         "WITH relation "
@@ -487,8 +490,50 @@ def explore_edges_query() -> str:
         "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
         "source.id AS source_id, target.id AS target_id, "
         "source.merge_key AS source_merge_key, target.merge_key AS target_merge_key, "
-        "other.id AS entity_id, other.name AS name, "
+        "origin.id AS origin_id, other.id AS entity_id, other.name AS name, "
         "other {.*, embedding: null} AS entity, "
-        "size(coalesce(relation.source_chunk_ids, [])) AS source_count, supports "
+        "size(coalesce(relation.source_chunk_ids, [])) AS source_count, "
+        "coalesce(relation.derived, false) AS derived, relation.rule_id AS rule_id, "
+        "coalesce(relation.premises, []) AS premises, supports "
         "ORDER BY relation_id"
+    )
+
+
+def derived_premise_evidence_query() -> str:
+    """Build a scoped evidence read for the source relations of a derived edge.
+
+    Returns:
+        Parameterized Cypher expecting premise maps in ``$premises``,
+        ``$scope_ids`` and ``$support_limit``. The rows are the source passages
+        for those premises that are current and within the caller's scope.
+    """
+    return (
+        "UNWIND $premises AS premise "
+        f"MATCH (source:{NODE_IDENTITY_LABEL})-[source_relation]->"
+        f"(target:{NODE_IDENTITY_LABEL}) "
+        "WHERE source.id = premise.source_id AND target.id = premise.target_id "
+        "AND type(source_relation) = premise.relation_type "
+        "AND NOT coalesce(source_relation.derived, false) "
+        f"AND {pending_filter_clause('source_relation')} "
+        f"AND {pending_filter_clause('source')} AND {pending_filter_clause('target')} "
+        "WITH DISTINCT premise, source_relation "
+        f"OPTIONAL MATCH (support_document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
+        f"-[support_part:{HAS_PART}]->"
+        f"(support_chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
+        "WHERE support_chunk.id IN coalesce(source_relation.source_chunk_ids, []) "
+        "AND support_part.invalid_at IS NULL "
+        "AND ($all_documents OR support_document.id IN $scope_ids) "
+        f"AND {pending_filter_clause('support_document')} "
+        f"AND {pending_filter_clause('support_part')} "
+        f"AND {pending_filter_clause('support_chunk')} "
+        "WITH premise, support_chunk, support_document, support_part "
+        "ORDER BY support_chunk.index "
+        "WITH premise, collect(CASE WHEN support_chunk IS NULL THEN NULL ELSE {"
+        f"chunk: support_chunk {CHUNK_FIELDS}, "
+        "version_id: support_part.version_id, "
+        "closed_at: toString(support_part.invalid_at), "
+        "document_key: support_document.document_key, "
+        "current_content_hash: support_document.current_content_hash} END) "
+        "[..$support_limit] AS supports "
+        "RETURN collect({premise: premise, supports: supports}) AS proof"
     )

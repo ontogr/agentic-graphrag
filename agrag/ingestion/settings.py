@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agrag.common.data_models.derived_facts import DerivedFactsSettings
+
 
 _Score = Annotated[float, Field(ge=0, le=1)]
 
@@ -18,6 +20,7 @@ class CutoverJobSettings(BaseSettings):
         document_run_backoff_seconds: The wait before the second attempt to
             resume a document run in one call. Each later attempt waits twice
             as long. Env: CUTOVER_JOB_DOCUMENT_RUN_BACKOFF_SECONDS.
+        derived_facts: Rule file settings for post-cutover recomputation.
 
     Env prefix: ``CUTOVER_JOB_``.
     """
@@ -31,6 +34,7 @@ class CutoverJobSettings(BaseSettings):
 
     lease_ttl_seconds: int = Field(default=60, gt=0)
     document_run_backoff_seconds: float = Field(default=2.0, ge=0)
+    derived_facts: DerivedFactsSettings = Field(default_factory=DerivedFactsSettings)
 
 
 class ExtractionSettings(BaseSettings):
