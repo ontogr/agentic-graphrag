@@ -211,6 +211,7 @@ class _ParsingClient:
         candidates: list[dict] | None = None,
         entity_types: str = "",
         relation_types: str = "",
+        document_title: str | None = None,
         options: dict | None = None,
     ) -> object:
         """Record the call and return the parsed canned reply."""
@@ -224,6 +225,7 @@ class _ParsingClient:
                 "candidates": candidates,
                 "entity_types": entity_types,
                 "relation_types": relation_types,
+                "document_title": document_title,
                 "options": options,
             }
         )
@@ -260,6 +262,7 @@ async def _render_prompt(client: _ParsingClient) -> str:
         call["candidates"],
         call["entity_types"],
         call["relation_types"],
+        call["document_title"],
         {"tb": call["options"]["tb"]},
     )
     return _prompt_of(request)
@@ -1705,12 +1708,18 @@ class TestHeadingContext:
             candidates=None,
             entity_types="",
             relation_types="",
+            document_title=None,
             options=None,
         ):
             self.calls.append((text, section))
             return SimpleNamespace(
                 entities=[
-                    SimpleNamespace(label="Person", text="Ada", description=None)
+                    SimpleNamespace(
+                        label="Person",
+                        text="Ada",
+                        description=None,
+                        is_source_document=None,
+                    )
                 ],
                 relations=[],
             )
@@ -1783,12 +1792,12 @@ class TestHeadingContext:
 
         with_section = _prompt_of(
             await b.request.ExtractEntitiesAndRelations(
-                "Ada works.", "A > B", None, "- Person: A person.", "", {}
+                "Ada works.", "A > B", None, "- Person: A person.", "", None, {}
             )
         )
         without = _prompt_of(
             await b.request.ExtractEntitiesAndRelations(
-                "Ada works.", None, None, "- Person: A person.", "", {}
+                "Ada works.", None, None, "- Person: A person.", "", None, {}
             )
         )
 
@@ -1807,7 +1816,7 @@ class TestHeadingContext:
         await BAMLExtractor(client=client).extract(chunk, DEFAULT_SCHEMA)
         section = client.calls[0][1]
         request = await b.request.ExtractEntitiesAndRelations(
-            "Ada works.", section, None, "- Person: A person.", "", {}
+            "Ada works.", section, None, "- Person: A person.", "", None, {}
         )
         prompt = _prompt_of(request)
 

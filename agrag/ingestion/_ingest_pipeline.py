@@ -103,6 +103,7 @@ async def _run_extractor(
     tracer: Tracer,
     phase: str,
     candidates: Sequence[Sequence[ExtractedEntity]] | None = None,
+    document_titles: Mapping[UUID, str | None] | None = None,
 ) -> list[ExtractionResult | StageFailure]:
     """Run one extractor over chunks, keeping its own concurrency limit.
 
@@ -119,7 +120,9 @@ async def _run_extractor(
         phase: ``"primary"`` or ``"escalation"``, recorded on each span.
         candidates: For the escalation phase, the kept first-phase entities of
             each chunk, in the order of ``chunks``. Only an ``LLMExtractor``
-            receives them. ``None`` calls every extractor with ``(chunk, schema)``.
+            receives them. ``None`` leaves the model without candidates.
+        document_titles: Titles keyed by document node id. Only an
+            ``LLMExtractor`` receives the matching title.
 
     Returns:
         One result or failure per chunk, in the order of ``chunks``.
@@ -138,9 +141,18 @@ async def _run_extractor(
                 },
             ) as span:
                 try:
-                    if candidates is not None and isinstance(extractor, LLMExtractor):
+                    if isinstance(extractor, LLMExtractor):
                         result = await extractor.extract(
-                            chunk, schema, candidates=candidates[position]
+                            chunk,
+                            schema,
+                            candidates=(
+                                candidates[position] if candidates is not None else None
+                            ),
+                            document_title=(
+                                document_titles.get(chunk.document_node_id)
+                                if document_titles is not None
+                                else None
+                            ),
                         )
                     else:
                         result = await extractor.extract(chunk, schema)
@@ -193,6 +205,7 @@ async def _escalate(
     schema: GraphSchema,
     settings: ExtractionSettings,
     tracer: Tracer,
+    document_titles: Mapping[UUID, str | None] | None = None,
 ) -> tuple[list[ExtractionResult | StageFailure], list[StageFailure], EscalationReport]:
     """Run the LLM extractor on the weakest eligible chunks of a batch.
 
@@ -211,6 +224,7 @@ async def _escalate(
         schema: The schema to extract against.
         settings: The thresholds and the budget.
         tracer: The tracer for the batch span and the per-chunk spans.
+        document_titles: Titles keyed by document node id.
 
     Returns:
         The outcomes with each accepted LLM result combined in, the failures of
@@ -252,6 +266,7 @@ async def _escalate(
                 else []
                 for position in plan.selected
             ],
+            document_titles=document_titles,
         )
         seconds = time.perf_counter() - started
         merged = list(outcomes)
@@ -284,6 +299,7 @@ async def _extract_llm_only(
     error_policy: ErrorPolicy,
     llm_extractor: LLMExtractor,
     tracer: Tracer,
+    document_titles: Mapping[UUID, str | None] | None = None,
 ) -> tuple[list[ExtractionResult | StageFailure], list[StageFailure], EscalationReport]:
     """Run the LLM extractor on every chunk, with no candidates.
 
@@ -296,6 +312,7 @@ async def _extract_llm_only(
         schema: The schema to extract against.
         error_policy: The run's error policy.
         llm_extractor: The LLM extractor.
+        document_titles: Titles keyed by document node id.
         tracer: The tracer for the per-chunk spans.
 
     Returns:
@@ -310,6 +327,7 @@ async def _extract_llm_only(
         raise_errors=error_policy is ErrorPolicy.RAISE,
         tracer=tracer,
         phase="escalation",
+        document_titles=document_titles,
     )
     seconds = time.perf_counter() - started
     failures = [answer for answer in answers if isinstance(answer, StageFailure)]
@@ -358,6 +376,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     llm_extractor: LLMExtractor | None = None,
     client_results: Mapping[UUID, ExtractionResult] | None = None,
     client_work: Mapping[UUID, ChunkLlmWork] | None = None,
+    document_titles: Mapping[UUID, str | None] | None = None,
     tracer: Tracer | None = None,
 ) -> ExtractionBatch:
     """Extract a batch in the mode that the settings and the LLM slot resolve to.
@@ -391,6 +410,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             in-place update keeps work the client already returned.
         client_work: The applied work records for those results, retained when
             the unchanged chunks are refreshed in place.
+        document_titles: Titles keyed by document node id for the LLM extractor.
         tracer: The tracer for the extraction spans.
 
     Returns:
@@ -416,6 +436,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             error_policy=error_policy,
             llm_extractor=llm_extractor,
             tracer=resolved_tracer,
+            document_titles=document_titles,
         )
         primary_seconds = 0.0
     else:
@@ -434,6 +455,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                 schema=schema,
                 raise_errors=error_policy is ErrorPolicy.RAISE,
                 tracer=resolved_tracer,
+                document_titles=document_titles,
                 phase="primary",
             )
         primary_seconds = time.perf_counter() - started
@@ -446,6 +468,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                 schema=schema,
                 settings=settings,
                 tracer=resolved_tracer,
+                document_titles=document_titles,
             )
         elif mode == "client":
             client_settings = settings.model_copy(update={"escalation_budget": "all"})

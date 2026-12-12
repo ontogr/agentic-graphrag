@@ -123,11 +123,13 @@ result = await graph.update("apollo-notes", document=replacement)
 
 Read the result:
 
-- `no_op` is `True` when the content, chunker settings, schema structure, extraction settings and dates match the stored version, the document has an open chunk, and `force` is false. Agentic GraphRAG then skips chunking, extraction and writes.
+- `no_op` is `True` when the content, chunker settings, schema structure, extraction settings, title, metadata and dates match the stored version, the document has an open chunk, and `force` is false. Agentic GraphRAG then skips chunking, extraction and writes.
 - `parts_closed` counts the `HAS_PART` links of the old version that Agentic GraphRAG closed. The links go to chunks, sections, tables and figures.
 - `add_result` holds the summary of the new ingestion, as `Graph.add` returns it.
 
 If the key does not exist yet, `Graph.update` adds the content as a new document.
+
+Updating with `text` keeps the stored title. If a replacement source changes only the title that the model sees, `llm` and `hybrid` modes refresh extraction in place. The chunks and embeddings stay the same. In client mode, list pending work again to get the new title and content version. A refresh with the same title and unchanged chunks reuses applied replies.
 
 Set `force=True` to extract entities again when the text and schema structure did not change. The update keeps the existing chunks and embeddings. If only `published_at` or `content_date` changed, `Graph.update` writes the dates without extracting again.
 

@@ -258,3 +258,51 @@ class TestConvertReply:
 
         assert [entity.label for entity in result.entities] == ["Person"]
         assert result.dropped == []
+
+    def test_keeps_grounded_source_policy_without_a_chunk_span(self) -> None:
+        """A marked title policy may anchor a relation without invented offsets."""
+        schema = GraphSchema(
+            name="policies",
+            version="1",
+            entities=[
+                EntityType(label="Policy", description="A document."),
+            ],
+            relations=[
+                RelationType(
+                    label="SUPERSEDES",
+                    description="A policy supersedes another policy.",
+                    patterns=[("Policy", "Policy")],
+                )
+            ],
+        )
+        chunk = _chunk("This policy supersedes the previous staff manual.")
+        reply = ExtractionReply(
+            entities=[
+                ReplyEntity(
+                    label="Policy",
+                    text="HR 12 employee handbook",
+                    is_source_document=True,
+                ),
+                ReplyEntity(label="Policy", text="staff manual"),
+            ],
+            relations=[
+                ReplyRelation(
+                    label="SUPERSEDES",
+                    source_text="HR 12 employee handbook",
+                    target_text="staff manual",
+                )
+            ],
+        )
+
+        result = convert_reply(
+            reply, chunk, schema, document_title="HR12 employee handbook.pdf"
+        )
+
+        assert [
+            (entity.text, entity.char_start, entity.char_end)
+            for entity in result.entities
+        ] == [("HR 12 employee handbook", None, None), ("staff manual", 36, 48)]
+        assert [
+            (item.source_index, item.target_index) for item in result.relations
+        ] == [(0, 1)]
+        assert result.dropped == []

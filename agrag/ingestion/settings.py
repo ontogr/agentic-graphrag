@@ -118,10 +118,10 @@ class ExtractionSettings(BaseSettings):
 
 
 # The prompt id is included in extraction fingerprints; prompt edits must bump it.
-EXTRACTION_PROMPT_ID = "llm-prompt-5"
+EXTRACTION_PROMPT_ID = "llm-prompt-6"
 
 # Identity of the instructions a client model follows in client work mode.
-CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-4"
+CLIENT_EXTRACTION_PROMPT_ID = "client-extraction-5"
 
 
 def effective_mode(

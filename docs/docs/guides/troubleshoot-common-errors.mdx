@@ -134,7 +134,7 @@ A source with a missing loader extra follows your error policy. With `SKIP`, Age
 
 ## The LLM extractor returns fewer entities than expected
 
-`BAMLExtractor` keeps an entity only when its name appears in the chunk text. Check these causes in order:
+`BAMLExtractor` looks for names in the chunk text. Only a [source document reference](../concepts/extraction.mdx#references-to-the-source-document) can use the title instead. Check these causes in order:
 
 1. The model changed the spelling. The match is case-sensitive and uses whole words. "ada lovelace" does not match "Ada Lovelace". Use a stronger model, or add the exact spelling rule to your entity-type descriptions.
 2. The name appears only in a heading that is not in the chunk text, such as a heading above a table. The heading is context. The extractor does not search it.

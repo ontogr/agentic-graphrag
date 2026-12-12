@@ -288,6 +288,7 @@ def _item_refusal(
         row["schema_fingerprint"],
         current_schema_fingerprint=current_schema_fingerprint,
         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+        document_title=row.get("title"),
     )
     if version != result.content_version:
         return WorkResultError(
@@ -1088,8 +1089,11 @@ class Graph:
         Looks up the persisted ``Document`` node by ``document_key``. The update
         is a no-op, returning before any chunking, extraction, or writes, only
         when the document has an open chunk and the content hash, the chunker
-        fingerprint, the schema fingerprint, the extraction fingerprint, the metadata
-        and the dates all equal the stored ones, and ``force`` is false.
+        fingerprint, the schema fingerprint, the extraction fingerprint, the title,
+        the metadata and the dates all equal the stored ones, and ``force`` is false.
+        A text update preserves the stored title. In LLM and hybrid modes, a
+        change to the title in the prompt triggers in-place extraction and
+        invalidates client replies for the previous title.
         If only the extraction fingerprint differs (a
         description, a threshold, or the model name), the document is extracted
         again in place. Its chunks stay and are not embedded again. The old
@@ -1764,11 +1768,15 @@ class Graph:
                 if include_heading_path
                 else None
             )
+            document_title = row.get("title")
+            if not isinstance(document_title, str):
+                document_title = None
             system, user = await render_extraction_prompt(
                 str(row["text"]),
                 section,
                 local_result.entities if local_result is not None else None,
                 self._schema,
+                document_title=document_title,
             )
             items.append(
                 PendingWorkItem(
@@ -1782,6 +1790,7 @@ class Graph:
                             self._schema
                         ),
                         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+                        document_title=document_title,
                     ),
                     input={
                         "text": user,
@@ -1972,8 +1981,17 @@ class Graph:
         primary = stored_local_result(
             local_result if isinstance(local_result, str) else None
         )
+        document_title = row.get("title")
+        if not isinstance(document_title, str):
+            document_title = None
         escalated = validate_extraction(
-            convert_reply(reply, chunk, self._schema), self._schema
+            convert_reply(
+                reply,
+                chunk,
+                self._schema,
+                document_title=document_title,
+            ),
+            self._schema,
         )
         if primary is not None and accept_escalated(primary, escalated):
             merged = validate_extraction(

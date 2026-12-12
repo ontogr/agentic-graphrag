@@ -31,6 +31,7 @@ class BAMLExtractedEntity(BaseModel):
     label: typing.Optional[str] = None
     text: typing.Optional[str] = None
     description: typing.Optional[str] = None
+    is_source_document: typing.Optional[bool] = None
 
 class BAMLExtractedRelation(BaseModel):
     label: typing.Optional[str] = None

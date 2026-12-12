@@ -393,6 +393,8 @@ class _EmptyLLMExtractor(LLMExtractor):
         chunk: Chunk,
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         return ExtractionResult(entities=[], relations=[], extractor_name="llm-fake")
 
@@ -1534,6 +1536,8 @@ class _CountingLlm(LLMExtractor):
         chunk: Chunk,
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         self.calls += 1
         return ExtractionResult(entities=[], relations=[], extractor_name="llm")

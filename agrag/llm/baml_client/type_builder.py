@@ -85,7 +85,7 @@ class BAMLExtractedEntityAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractedEntity")
-        self._properties: typing.Set[str] = set([  "label",  "text",  "description",  ])
+        self._properties: typing.Set[str] = set([  "label",  "text",  "description",  "is_source_document",  ])
         self._props = BAMLExtractedEntityProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -141,6 +141,10 @@ class BAMLExtractedEntityProperties:
     @property
     def description(self) -> baml_py.ClassPropertyBuilder:
         return self.__bldr.property("description")
+    
+    @property
+    def is_source_document(self) -> baml_py.ClassPropertyBuilder:
+        return self.__bldr.property("is_source_document")
     
     
 

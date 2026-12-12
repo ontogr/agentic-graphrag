@@ -152,7 +152,11 @@ def _relations(
     Returns:
         The kept relations and one count per rejected relation.
     """
-    by_span = {(item.char_start, item.char_end): i for i, item in enumerate(entities)}
+    by_span = {
+        (item.char_start, item.char_end): i
+        for i, item in enumerate(entities)
+        if item.char_start is not None and item.char_end is not None
+    }
     by_text: dict[str, list[int]] = {}
     for index, item in enumerate(entities):
         by_text.setdefault(item.text.casefold(), []).append(index)
@@ -235,7 +239,11 @@ def _band_dropped(
     Returns:
         One count per band span, by label.
     """
-    kept_spans = [(item.char_start, item.char_end) for item in entities]
+    kept_spans = [
+        (item.char_start, item.char_end)
+        for item in entities
+        if item.char_start is not None and item.char_end is not None
+    ]
     dropped: list[DroppedCount] = []
     for mention in _mentions(band_raw.get("entities", {}), chunk.text, schema):
         cut = settings.label_thresholds.get(mention.label, settings.entity_threshold)

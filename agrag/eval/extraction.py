@@ -308,6 +308,13 @@ def per_type_scores(metrics: Iterable[ScoreMetric]) -> dict[str, TypeScores]:
 
 def _overlap(a: ExtractedEntity, b: ExtractedEntity) -> float:
     """Return the intersection over union of two character spans."""
+    if (
+        a.char_start is None
+        or a.char_end is None
+        or b.char_start is None
+        or b.char_end is None
+    ):
+        return 0.0
     inside = min(a.char_end, b.char_end) - max(a.char_start, b.char_start)
     if inside <= 0:
         return 0.0

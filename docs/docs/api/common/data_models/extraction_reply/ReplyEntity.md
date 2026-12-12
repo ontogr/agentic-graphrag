@@ -16,11 +16,18 @@ One entity a model reported, with the text it found.
 - [**description**](#agrag-common-data_models-extraction_reply-ReplyEntity-description) (<code>str</code>) – One sentence about the entity, or "" when the model gave
   none.
 - [**properties**](#agrag-common-data_models-extraction_reply-ReplyEntity-properties) (<code>dict\[str, object\]</code>) – Property values keyed by name, when the model supplies them.
+- [**is_source_document**](#agrag-common-data_models-extraction_reply-ReplyEntity-is_source_document) (<code>bool</code>) – Whether the entity names the passage's own document.
 
 ## `description` \{#agrag-common-data_models-extraction_reply-ReplyEntity-description}
 
 ```python
 description: str = ''
+```
+
+## `is_source_document` \{#agrag-common-data_models-extraction_reply-ReplyEntity-is_source_document}
+
+```python
+is_source_document: bool = False
 ```
 
 ## `label` \{#agrag-common-data_models-extraction_reply-ReplyEntity-label}

@@ -49,6 +49,7 @@ from agrag.cypher.cutover_job_write import (
 )
 from agrag.cypher.documents import (
     flag_decisions_for_activation_query,
+    flag_decisions_for_header_change_query,
     purge_document_nodes_query,
     purge_entity_descriptions_query,
     purge_relation_evidence_query,
@@ -152,6 +153,8 @@ class InPlaceRefresh:
             the commit must leave the stamps as they are.
         llm_work: Client-mode work to write in the same commit transaction.
             Empty for an ordinary re-extraction.
+        review_header_changes: Header changes to report when a title change
+            also requires new extraction work.
     """
 
     document_node_id: UUID
@@ -159,6 +162,7 @@ class InPlaceRefresh:
     extraction_fingerprint: str | None
     llm_work: Sequence[ChunkLlmWork] = ()
     clear_missing_llm_work: bool = False
+    review_header_changes: str | None = None
 
 
 T = TypeVar("T")
@@ -628,6 +632,14 @@ async def apply_plan_after_fold(
             },
         )
     if plan.in_place is not None:
+        if plan.in_place.review_header_changes is not None:
+            await txn.execute_write(
+                flag_decisions_for_header_change_query(),
+                {
+                    "document_node_id": str(plan.in_place.document_node_id),
+                    "review_header_changes": plan.in_place.review_header_changes,
+                },
+            )
         llm_work_items = [
             work.model_dump(mode="json") for work in plan.in_place.llm_work
         ]

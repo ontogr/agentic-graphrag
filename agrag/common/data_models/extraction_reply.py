@@ -12,12 +12,14 @@ class ReplyEntity(BaseModel):
         description: One sentence about the entity, or "" when the model gave
             none.
         properties: Property values keyed by name, when the model supplies them.
+        is_source_document: Whether the entity names the passage's own document.
     """
 
     label: str = ""
     text: str = ""
     description: str = ""
     properties: dict[str, object] = Field(default_factory=dict)
+    is_source_document: bool = False
 
 
 class ReplyRelation(BaseModel):

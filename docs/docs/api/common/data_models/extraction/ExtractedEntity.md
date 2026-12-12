@@ -17,9 +17,11 @@ which ExtractedEntity mentions refer to the same real-world thing.
 - [**chunk_id**](#agrag-common-data_models-extraction-ExtractedEntity-chunk_id) (<code>UUID</code>) – The id of the Chunk this mention came from.
 - [**label**](#agrag-common-data_models-extraction-ExtractedEntity-label) (<code>str</code>) – The EntityType label this mention was extracted as.
 - [**text**](#agrag-common-data_models-extraction-ExtractedEntity-text) (<code>str</code>) – The mention's surface text.
-- [**char_start**](#agrag-common-data_models-extraction-ExtractedEntity-char_start) (<code>int</code>) – The start character offset within the chunk's text.
-- [**char_end**](#agrag-common-data_models-extraction-ExtractedEntity-char_end) (<code>int</code>) – The end character offset within the chunk's text. The
-  offsets of a mention never include the whitespace around its text.
+- [**char_start**](#agrag-common-data_models-extraction-ExtractedEntity-char_start) (<code>int | None</code>) – The start character offset within the chunk's text, or
+  `None` when the mention comes from the document title.
+- [**char_end**](#agrag-common-data_models-extraction-ExtractedEntity-char_end) (<code>int | None</code>) – The end character offset within the chunk's text, or
+  `None` when the mention comes from the document title. The offsets
+  of a mention never include the whitespace around its text.
 - [**confidence**](#agrag-common-data_models-extraction-ExtractedEntity-confidence) (<code>float | None</code>) – The extractor's confidence in this mention, when the
   extractor reports one. The local extractor always sets it.
 - [**properties**](#agrag-common-data_models-extraction-ExtractedEntity-properties) (<code>dict\[str, object\]</code>) – Property values this mention carries, keyed by property
@@ -30,13 +32,13 @@ which ExtractedEntity mentions refer to the same real-world thing.
 ## `char_end` \{#agrag-common-data_models-extraction-ExtractedEntity-char_end}
 
 ```python
-char_end: int
+char_end: int | None
 ```
 
 ## `char_start` \{#agrag-common-data_models-extraction-ExtractedEntity-char_start}
 
 ```python
-char_start: int
+char_start: int | None
 ```
 
 ## `chunk_id` \{#agrag-common-data_models-extraction-ExtractedEntity-chunk_id}
