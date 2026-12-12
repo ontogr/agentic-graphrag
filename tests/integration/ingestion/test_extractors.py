@@ -70,6 +70,8 @@ class TestGlinerExtractorIntegration:
         for entity in result.entities:
             assert entity.label in {e.label for e in DEFAULT_SCHEMA.entities}
             assert entity.text
+            if entity.char_start is None or entity.char_end is None:
+                pytest.fail("GLiNER must return a text span for every entity")
             assert entity.char_start < entity.char_end
             assert entity.confidence is not None
             assert entity.confidence >= 0.5
