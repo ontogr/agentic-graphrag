@@ -1363,11 +1363,24 @@ class Graph:
 
         Returns:
             Per-rule edge and skipped cycle counts.
+
+        Raises:
+            StaleSchemaError: Another handle stored a schema that does not
+                match this graph's schema.
+            ValueError: A rules file is configured but no schema is stored,
+                the file is invalid, or a rule names a relation type absent
+                from the stored schema.
+            FileNotFoundError: A configured rules file does not exist.
+            GraphStoreWriteConflictError: Source evidence changed while the
+                rebuild was running.
         """
-        await self._require_current_schema()
-        return await recompute_derived_facts(
-            self._graph_store, self._cutover_settings.derived_facts
-        )
+        with self._tracer.start_as_current_span(
+            "agrag.ingestion.recompute_derived_facts"
+        ):
+            await self._require_current_schema()
+            return await recompute_derived_facts(
+                self._graph_store, self._cutover_settings.derived_facts
+            )
 
     async def source_status(self, document_key: str) -> SourceStatus:
         """Read a source's version, job lease and search index state."""
