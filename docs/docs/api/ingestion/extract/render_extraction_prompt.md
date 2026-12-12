@@ -6,7 +6,7 @@ sidebar_label: render_extraction_prompt
 # `agrag.ingestion.extract.render_extraction_prompt` \{#agrag-ingestion-extract-render_extraction_prompt}
 
 ```python
-render_extraction_prompt(chunk_text:str, section:str | None, candidates:Sequence[ExtractedEntity] | None, schema:GraphSchema, *, document_title:str | None = None) -> tuple[str, str]
+render_extraction_prompt(chunk_text:str, section:str | None, candidates:Sequence[ExtractedEntity] | None, schema:GraphSchema, *, source_name:SourceName | None = None) -> tuple[str, str]
 ```
 
 Render the extraction prompt without calling a model.
@@ -20,7 +20,7 @@ and the client model read the same instructions, types and passage.
 - **section** (<code>str | None</code>) – The heading path as one line, or None to leave it out.
 - **candidates** (<code>Sequence\[[ExtractedEntity](../../common/data_models/extraction/ExtractedEntity.md)\] | None</code>) – Entities an earlier extractor kept, or None.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The entity and relation types the prompt offers.
-- **document_title** (<code>str | None</code>) – The source title for references to the document itself.
+- **source_name** (<code>[SourceName](../../common/data_models/document/SourceName.md) | None</code>) – The title and file name for references to the document itself.
 
 **Returns:**
 

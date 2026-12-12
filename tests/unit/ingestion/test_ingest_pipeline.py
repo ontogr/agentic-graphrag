@@ -24,7 +24,12 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from agrag.chunking.chunker import ChunkPlacement
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
-from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
+from agrag.common.data_models.document import (
+    Document,
+    DocumentFamily,
+    SourceFormat,
+    SourceName,
+)
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -807,7 +812,7 @@ class _LlmExtractor(LLMExtractor):
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
         *,
-        document_title: str | None = None,
+        source_name: SourceName | None = None,
     ) -> ExtractionResult:
         """Record the call, then raise, return no entities, or answer."""
         self.active += 1

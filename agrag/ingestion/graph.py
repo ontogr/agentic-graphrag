@@ -32,7 +32,12 @@ from agrag.common.data_models.client_work import (
 )
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.derived_facts import DerivedRuleCount
-from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
+from agrag.common.data_models.document import (
+    DOCUMENT_LABEL,
+    Document,
+    DocumentSummary,
+    SourceName,
+)
 from agrag.common.data_models.document_run import DocumentRunState, DocumentRunStatus
 from agrag.common.data_models.evidence import SourceStatus
 from agrag.common.data_models.extraction_reply import ExtractionReply
@@ -113,6 +118,7 @@ from agrag.ingestion._ingest import (
 )
 from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
+from agrag.ingestion._mentions import source_name as build_source_name
 from agrag.ingestion._resolution_maintenance import (
     consolidate,
     deactivate_match,
@@ -288,7 +294,7 @@ def _item_refusal(
         row["schema_fingerprint"],
         current_schema_fingerprint=current_schema_fingerprint,
         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
-        document_title=row.get("title"),
+        source_name=_row_source_name(row),
     )
     if version != result.content_version:
         return WorkResultError(
@@ -312,6 +318,18 @@ def _item_refusal(
             message="the item is not pending",
         )
     return None
+
+
+def _row_source_name(row: Mapping[str, Any]) -> SourceName | None:
+    """Build the extraction source name from a document work row."""
+    title = row.get("title")
+    uri = row.get("uri")
+    key = row.get("document_key")
+    return build_source_name(
+        title if isinstance(title, str) else None,
+        uri if isinstance(uri, str) else None,
+        key if isinstance(key, str) else "",
+    )
 
 
 def _collapse_submission(
@@ -1090,10 +1108,10 @@ class Graph:
         is a no-op, returning before any chunking, extraction, or writes, only
         when the document has an open chunk and the content hash, the chunker
         fingerprint, the schema fingerprint, the extraction fingerprint, the title,
-        the metadata and the dates all equal the stored ones, and ``force`` is false.
-        A text update preserves the stored title. In LLM and hybrid modes, a
-        change to the title in the prompt triggers in-place extraction and
-        invalidates client replies for the previous title.
+        file name, metadata and dates all equal the stored ones, and ``force`` is
+        false. A text update preserves the stored title and URI. In LLM and hybrid
+        modes, a change to the title or file name in the prompt triggers in-place
+        extraction and invalidates client replies for the previous source name.
         If only the extraction fingerprint differs (a
         description, a threshold, or the model name), the document is extracted
         again in place. Its chunks stay and are not embedded again. The old
@@ -1768,15 +1786,13 @@ class Graph:
                 if include_heading_path
                 else None
             )
-            document_title = row.get("title")
-            if not isinstance(document_title, str):
-                document_title = None
+            source_name = _row_source_name(row)
             system, user = await render_extraction_prompt(
                 str(row["text"]),
                 section,
                 local_result.entities if local_result is not None else None,
                 self._schema,
-                document_title=document_title,
+                source_name=source_name,
             )
             items.append(
                 PendingWorkItem(
@@ -1790,7 +1806,7 @@ class Graph:
                             self._schema
                         ),
                         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
-                        document_title=document_title,
+                        source_name=source_name,
                     ),
                     input={
                         "text": user,
@@ -1981,15 +1997,13 @@ class Graph:
         primary = stored_local_result(
             local_result if isinstance(local_result, str) else None
         )
-        document_title = row.get("title")
-        if not isinstance(document_title, str):
-            document_title = None
+        source_name = _row_source_name(row)
         escalated = validate_extraction(
             convert_reply(
                 reply,
                 chunk,
                 self._schema,
-                document_title=document_title,
+                source_name=source_name,
             ),
             self._schema,
         )

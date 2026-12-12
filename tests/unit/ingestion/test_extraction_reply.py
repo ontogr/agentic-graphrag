@@ -4,6 +4,8 @@ import hashlib
 from collections import Counter
 from uuid import uuid4
 
+import pytest
+
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction_reply import (
     ExtractionReply,
@@ -16,6 +18,7 @@ from agrag.common.data_models.graph_schema import (
     RelationType,
 )
 from agrag.common.data_models.provenance import TextProvenance
+from agrag.ingestion._mentions import source_name
 from agrag.ingestion.extract import convert_reply
 
 
@@ -295,7 +298,10 @@ class TestConvertReply:
         )
 
         result = convert_reply(
-            reply, chunk, schema, document_title="HR12 employee handbook.pdf"
+            reply,
+            chunk,
+            schema,
+            source_name=source_name("HR12 employee handbook.pdf", None, None),
         )
 
         assert [
@@ -306,3 +312,33 @@ class TestConvertReply:
             (item.source_index, item.target_index) for item in result.relations
         ] == [(0, 1)]
         assert result.dropped == []
+
+    @pytest.mark.parametrize(
+        ("title", "name", "kept"),
+        [
+            ("Handbook 2", "HR 12 revision 2", True),
+            ("Handbook 2", "HR 12 revision 3", False),
+            (None, "HR 12", True),
+            (None, "PDF", False),
+            ("HR12.pdf", "PDF", False),
+        ],
+    )
+    def test_source_numbers_and_file_extension(
+        self, title: str | None, name: str, kept: bool
+    ) -> None:
+        """Numbers may come from either field, but extensions cannot ground names."""
+        reply = ExtractionReply(
+            entities=[
+                ReplyEntity(label="Organization", text=name, is_source_document=True)
+            ],
+            relations=[],
+        )
+
+        result = convert_reply(
+            reply,
+            _chunk("This group employs Jo."),
+            _SCHEMA,
+            source_name=source_name(title, "/private/HR12.pdf", "key"),
+        )
+
+        assert [entity.text for entity in result.entities] == ([name] if kept else [])

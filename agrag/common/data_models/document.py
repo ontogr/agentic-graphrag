@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from typing import NamedTuple
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import (
@@ -23,6 +24,27 @@ from agrag.common.data_models.provenance import PageSpan, check_page_spans
 
 DOCUMENT_LABEL = "Document"
 _UNRESOLVED_DOCUMENT_ID = UUID(int=0)
+
+
+class SourceName(NamedTuple):
+    """The source of a passage, as identified by the document loader.
+
+    Attributes:
+        title: The document title without the inline placeholder.
+        file_name: The file name without its directory, for single-document files.
+    """
+
+    title: str | None
+    file_name: str | None
+
+    def prompt_text(self) -> str:
+        """Return one labelled line for each distinct part of the source name."""
+        lines = []
+        if self.title:
+            lines.append(f"Title: {self.title}")
+        if self.file_name and self.file_name != self.title:
+            lines.append(f"File name: {self.file_name}")
+        return "\n".join(lines)
 
 
 class DocumentSummary(BaseModel):

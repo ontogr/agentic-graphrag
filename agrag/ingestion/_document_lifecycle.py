@@ -75,6 +75,7 @@ class DocumentLookup(BaseModel):
         current_extraction_fingerprint: The extraction fingerprint recorded on
             that chunk, or ``None`` when it records none.
         current_title: The stored title.
+        current_uri: The stored source URI.
         current_metadata: The stored source metadata.
         current_published_at: The stored publication date.
         current_content_date: The stored content date.
@@ -88,6 +89,7 @@ class DocumentLookup(BaseModel):
     current_schema_fingerprint: str | None = None
     current_extraction_fingerprint: str | None = None
     current_title: str | None = None
+    current_uri: str | None = None
     current_metadata: dict[str, str] = Field(default_factory=dict)
     current_published_at: date | None = None
     current_content_date: date | None = None
@@ -162,8 +164,8 @@ class DocumentLookup(BaseModel):
         A document without an open chunk is always written as a new version.
         So is any change to the content, the section structure, the chunking or
         the schema. When those match, the chunks are kept and re-extracted if
-        forced or if the extraction stamp differs or is missing. A change to the
-        title, the metadata or the dates is written without extraction.
+        forced or if the extraction stamp differs or is missing. A change to
+        the title, metadata or dates is written without extraction.
 
         Args:
             content_hash: The content hash of the new input.
@@ -233,6 +235,7 @@ async def find_document(
     current_published_at = row.get("published_at")
     current_content_date = row.get("content_date")
     current_title = _optional_str(row.get("title"))
+    current_uri = _optional_str(row.get("uri"))
     run_rows = await graph_store.execute_read(
         current_run_record_query(), {"document_key": document_key}
     )
@@ -241,6 +244,7 @@ async def find_document(
             document_node_id=document_node_id,
             current_content_hash=current_content_hash,
             current_title=current_title,
+            current_uri=current_uri,
             current_metadata=current_metadata,
             current_published_at=current_published_at,
             current_content_date=current_content_date,
@@ -250,6 +254,7 @@ async def find_document(
         document_node_id=document_node_id,
         current_content_hash=current_content_hash,
         current_title=current_title,
+        current_uri=current_uri,
         current_metadata=current_metadata,
         current_published_at=current_published_at,
         current_content_date=current_content_date,

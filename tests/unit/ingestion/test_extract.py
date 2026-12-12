@@ -211,7 +211,7 @@ class _ParsingClient:
         candidates: list[dict] | None = None,
         entity_types: str = "",
         relation_types: str = "",
-        document_title: str | None = None,
+        document_source: str | None = None,
         options: dict | None = None,
     ) -> object:
         """Record the call and return the parsed canned reply."""
@@ -225,7 +225,7 @@ class _ParsingClient:
                 "candidates": candidates,
                 "entity_types": entity_types,
                 "relation_types": relation_types,
-                "document_title": document_title,
+                "document_source": document_source,
                 "options": options,
             }
         )
@@ -262,7 +262,7 @@ async def _render_prompt(client: _ParsingClient) -> str:
         call["candidates"],
         call["entity_types"],
         call["relation_types"],
-        call["document_title"],
+        call["document_source"],
         {"tb": call["options"]["tb"]},
     )
     return _prompt_of(request)
@@ -1708,7 +1708,7 @@ class TestHeadingContext:
             candidates=None,
             entity_types="",
             relation_types="",
-            document_title=None,
+            document_source=None,
             options=None,
         ):
             self.calls.append((text, section))

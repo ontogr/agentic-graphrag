@@ -27,6 +27,7 @@ from agrag.common.data_models.client_work import (
     PendingWorkKind,
     WorkResult,
 )
+from agrag.common.data_models.document import Document, SourceName
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import (
     EntityType,
@@ -64,7 +65,7 @@ class _UnusedLLMExtractor(LLMExtractor):
         schema: Any,
         candidates: Any = None,
         *,
-        document_title: str | None = None,
+        source_name: SourceName | None = None,
     ) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
@@ -79,7 +80,7 @@ class _FixedLLMExtractor(LLMExtractor):
         schema: GraphSchema,
         candidates: Any = None,
         *,
-        document_title: str | None = None,
+        source_name: SourceName | None = None,
     ) -> ExtractionResult:
         """Extract Ada from the supplied chunk."""
         return ExtractionResult(
@@ -578,6 +579,133 @@ class TestClientModelWork:
         assert all(not relation["chunks"] for relation in active_relations)
 
     @pytest.mark.parametrize(
+        ("source_text", "kept"),
+        [("HR-56", True), ("HR-57", False)],
+    )
+    async def test_file_name_grounds_source_document_identifier(
+        self,
+        env: _Env,
+        policy_graph: Graph,
+        tmp_path: Path,
+        source_text: str,
+        kept: bool,
+    ) -> None:
+        """A file identifier grounds a source entity when its heading lacks it."""
+        graph = policy_graph
+        text = f"This policy replaces HR-55. {env.run}"
+        source = tmp_path / "HR-56-policy.md"
+        source.write_text(
+            "# Current policy\n\n" + text,
+            encoding="utf-8",
+        )
+        await graph.add(sources=str(source))
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        item = _item_for(batch, text)
+        prompt = str(item.input["text"])
+        assert "BEGIN DOCUMENT SOURCE" in prompt
+        assert "Title: Current policy" in prompt
+        assert "File name: HR-56-policy.md" in prompt
+        assert str(tmp_path) not in prompt
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [
+                            {
+                                "label": env.person,
+                                "text": source_text,
+                                "is_source_document": True,
+                            },
+                            {"label": env.person, "text": "HR-55"},
+                        ],
+                        "relations": [
+                            {
+                                "label": env.knows,
+                                "source_text": source_text,
+                                "target_text": "HR-55",
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+
+        assert outcome.accepted == 1
+        assert outcome.report is not None
+        assert outcome.report.relations_saved == int(kept)
+        assert outcome.report.entities_removed == int(not kept)
+        if not kept:
+            assert outcome.report.removed_by_reason["not_in_text"] >= 1
+        rows = await env.store.execute_read(
+            f"MATCH (source:{env.person})-[relation:{env.knows}]->"
+            f"(target:{env.person}) WHERE source.name = $source "
+            "RETURN target.name AS target",
+            {"source": "HR-56"},
+        )
+        assert [row["target"] for row in rows] == (["HR-55"] if kept else [])
+
+    async def test_file_rename_refreshes_source_name_when_title_is_unchanged(
+        self, env: _Env, policy_graph: Graph, tmp_path: Path
+    ) -> None:
+        """A renamed file refreshes pending work while its heading stays fixed."""
+        graph = policy_graph
+        text = f"HR-56 replaces HR-55. {env.run}"
+        source = tmp_path / "HR-56-policy.md"
+        renamed_source = tmp_path / "HR-57-policy.md"
+        content = "# Current policy\n\n" + text
+        source.write_text(content, encoding="utf-8")
+        renamed_source.write_text(content, encoding="utf-8")
+        await graph.add(sources=str(source))
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        initial_item = _item_for(batch, text)
+        initial_prompt = str(initial_item.input["text"])
+        assert "Title: Current policy" in initial_prompt
+        assert "File name: HR-56-policy.md" in initial_prompt
+
+        await graph.update(str(source), sources=str(renamed_source))
+
+        refreshed = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        renamed_item = _item_for(refreshed, text)
+        renamed_prompt = str(renamed_item.input["text"])
+        assert "Title: Current policy" in renamed_prompt
+        assert "File name: HR-57-policy.md" in renamed_prompt
+        assert "HR-56-policy.md" not in renamed_prompt
+        assert renamed_item.content_version != initial_item.content_version
+
+    async def test_file_name_is_omitted_for_record_and_inline_documents(
+        self, env: _Env, policy_graph: Graph, tmp_path: Path
+    ) -> None:
+        """Shared file names do not identify records or inline documents."""
+        graph = policy_graph
+        source = tmp_path / "policies.csv"
+        record_text = f"Record policy {env.run}"
+        source.write_text(
+            f"text\n{record_text}\nAnother record {env.run}\n", encoding="utf-8"
+        )
+        await graph.add(sources=str(source))
+        inline_text = f"Inline policy {env.run}"
+        key = env.key("inline-policy")
+        await graph.update(key, text=inline_text)
+        repeated = await graph.update(key, text=inline_text)
+        assert repeated.no_op
+        rows = await env.store.execute_read(
+            "MATCH (d:Document {document_key: $key}) RETURN d.id AS id", {"key": key}
+        )
+        assert str(rows[0]["id"]) == str(Document.node_id_for(document_key=key))
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        record_prompt = str(_item_for(batch, record_text).input["text"])
+        inline_prompt = str(_item_for(batch, inline_text).input["text"])
+        assert "File name:" not in record_prompt
+        assert "File name:" not in inline_prompt
+        assert "BEGIN DOCUMENT SOURCE" not in inline_prompt
+
+    @pytest.mark.parametrize(
         ("force", "change_content"), [(False, True), (True, False)]
     )
     async def test_refresh_keeps_stored_title_in_pending_prompt(
@@ -600,7 +728,7 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         prompt = str(_item_for(batch, refreshed_text).input["text"])
         assert title in prompt
-        assert "BEGIN DOCUMENT TITLE" in prompt
+        assert "BEGIN DOCUMENT SOURCE" in prompt
 
     async def test_unverified_source_document_entities_are_counted_as_not_in_text(
         self, env: _Env, policy_graph: Graph
@@ -618,7 +746,16 @@ class TestClientModelWork:
         documents = [
             _document(
                 env.key(str(index)), f"This replaces HR-{index}. {env.run}"
-            ).model_copy(update={"title": title})
+            ).model_copy(
+                update={
+                    "title": title,
+                    "uri": (
+                        f"inline://{index}"
+                        if title == "inline"
+                        else env.key(str(index))
+                    ),
+                }
+            )
             for index, (title, _) in enumerate(cases)
         ]
         await graph.add(documents=documents)
@@ -627,7 +764,7 @@ class TestClientModelWork:
         for document, (_, entities) in zip(documents, cases, strict=True):
             item = _item_for(batch, document.text)
             if document.title == "inline":
-                assert "BEGIN DOCUMENT TITLE" not in str(item.input["text"])
+                assert "File name:" not in str(item.input["text"])
             results.append(
                 WorkResult(
                     item_id=item.item_id,
@@ -643,8 +780,9 @@ class TestClientModelWork:
         assert outcome.report.removed_by_reason == {"not_in_text": 6}
         assert await _names(env) == []
 
+    @pytest.mark.parametrize("force", [False, True])
     async def test_reingesting_applied_reply_without_source_flag_stays_current(
-        self, env: _Env, policy_graph: Graph
+        self, env: _Env, policy_graph: Graph, force: bool
     ) -> None:
         """Re-ingestion retains applied relations between two located entities."""
         graph = policy_graph
@@ -687,7 +825,7 @@ class TestClientModelWork:
 
         assert before_names == ["HR-12", "HR-56"]
         assert len(before_relations) == 1
-        await graph.update(key, text=text, force=True)
+        await graph.update(key, text=text, force=force)
 
         assert await _names(env) == before_names
         assert not (

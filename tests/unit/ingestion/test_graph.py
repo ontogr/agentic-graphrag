@@ -38,6 +38,7 @@ from agrag.common.data_models.document import (
     Document,
     DocumentFamily,
     SourceFormat,
+    SourceName,
 )
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
@@ -394,7 +395,7 @@ class _EmptyLLMExtractor(LLMExtractor):
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
         *,
-        document_title: str | None = None,
+        source_name: SourceName | None = None,
     ) -> ExtractionResult:
         return ExtractionResult(entities=[], relations=[], extractor_name="llm-fake")
 
@@ -1537,7 +1538,7 @@ class _CountingLlm(LLMExtractor):
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
         *,
-        document_title: str | None = None,
+        source_name: SourceName | None = None,
     ) -> ExtractionResult:
         self.calls += 1
         return ExtractionResult(entities=[], relations=[], extractor_name="llm")

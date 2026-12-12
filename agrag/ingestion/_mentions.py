@@ -7,24 +7,45 @@ so the code, not the model, sets the offsets.
 
 import re
 from collections.abc import Sequence
+from pathlib import PurePosixPath
+
+from agrag.common.data_models.document import SourceName
+from agrag.loaders.common import source_title
+from agrag.loaders.types import SourceRef
 
 
-def extraction_title(title: str | None) -> str | None:
-    """Prepare the source document title for the extraction prompt.
+def _clean_name(title: str) -> str:
+    """Keep the name on one line and prevent it from inserting prompt delimiters."""
+    return re.sub(r"-{3,}", "-", " ".join(title.split()))
 
-    Collapse whitespace and replace runs of three or more hyphens with one
-    hyphen so the title cannot insert a prompt delimiter.
+
+def source_name(
+    title: str | None, uri: str | None, document_key: str | None
+) -> SourceName | None:
+    """Identify one document without exposing its directory or a shared file name.
 
     Args:
-        title: The stored document title, if available.
+        title: The loader's title, if available.
+        uri: The source location.
+        document_key: The stable key, with a record suffix for multi-record files.
 
     Returns:
-        The title on one line, or ``None`` for a missing, blank or ``inline`` title.
+        The cleaned name, or None when neither field identifies this document.
     """
-    if not title:
+    title = _clean_name(title or "")
+    if title == "inline":
+        title = ""
+    file_name = ""
+    if (
+        uri
+        and not uri.startswith("inline://")
+        and not (document_key and document_key.startswith(f"{uri}:"))
+    ):
+        source = SourceRef(uri=uri, extension=PurePosixPath(uri).suffix.lower())
+        file_name = _clean_name(source_title(source))
+    if not title and not file_name:
         return None
-    line = re.sub(r"-{3,}", "-", " ".join(title.split()))
-    return None if line in ("", "inline") else line
+    return SourceName(title or None, file_name or None)
 
 
 def endpoint_key(text: str) -> str:
