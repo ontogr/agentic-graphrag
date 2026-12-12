@@ -32,11 +32,11 @@ prompt_text() -> str
 
 Format the source name for the extraction prompt.
 
+Omit missing fields and a file name identical to the title.
+
 **Returns:**
 
-- <code>str</code> – The title and file name on separate labelled lines. Missing fields
-- <code>str</code> – and a file name identical to the title are omitted. If both fields
-- <code>str</code> – are absent, the result is an empty string.
+- <code>str</code> – One labelled line per field, or an empty string if both are absent.
 
 ## `title` \{#agrag-common-data_models-document-SourceName-title}
 

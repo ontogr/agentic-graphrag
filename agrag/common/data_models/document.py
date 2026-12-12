@@ -40,10 +40,10 @@ class SourceName(NamedTuple):
     def prompt_text(self) -> str:
         """Format the source name for the extraction prompt.
 
+        Omit missing fields and a file name identical to the title.
+
         Returns:
-            The title and file name on separate labelled lines. Missing fields
-            and a file name identical to the title are omitted. If both fields
-            are absent, the result is an empty string.
+            One labelled line per field, or an empty string if both are absent.
         """
         lines = []
         if self.title:
