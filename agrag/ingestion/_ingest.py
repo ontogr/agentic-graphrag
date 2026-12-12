@@ -1579,18 +1579,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         found = await find_document(graph_store, document_key=document_key)
         if text is not None and found is not None:
             document = document.model_copy(
-                update={
-                    "title": (
-                        found.current_title
-                        if found.current_title is not None
-                        else document.title
-                    ),
-                    "uri": (
-                        found.current_uri
-                        if found.current_uri is not None
-                        else document.uri
-                    ),
-                }
+                update={"title": found.current_title, "uri": found.current_uri}
             )
         document_source_name = build_source_name(
             document.title, document.uri, document.resolved_document_key

@@ -1812,18 +1812,6 @@ class TestHeadingContext:
         assert "private" not in prompt
         assert "secret" not in prompt
 
-    async def test_inline_placeholder_does_not_expose_the_document_key(self) -> None:
-        """Inline updates can use the key itself as their source URI."""
-        _, prompt = await render_extraction_prompt(
-            "This policy applies.",
-            None,
-            None,
-            DEFAULT_SCHEMA,
-            source_name=source_name("inline", "private-key", "private-key"),
-        )
-        assert "private-key" not in prompt
-        assert "BEGIN DOCUMENT SOURCE" not in prompt
-
     async def test_direct_source_name_cannot_close_the_prompt_block(self) -> None:
         """Raw caller metadata stays inside one source block."""
         name = SourceName(

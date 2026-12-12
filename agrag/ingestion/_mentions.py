@@ -33,8 +33,6 @@ def source_name(
     """
     if title and title.strip() == "inline":
         title = None
-        if uri == document_key:
-            uri = None
     if uri and (
         uri.startswith("inline://")
         or (document_key and document_key.startswith(f"{uri}:"))
