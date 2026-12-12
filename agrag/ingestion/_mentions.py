@@ -9,14 +9,13 @@ import re
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
-from agrag.common.data_models.document import SourceName
-from agrag.loaders.common import source_title
-from agrag.loaders.types import SourceRef
+from agrag.common.data_models.document import SourceName, source_file_name
+from agrag.loaders.records import CsvLoader, JsonlLoader, JsonLoader
 
 
-def _clean_name(title: str) -> str:
-    """Keep the name on one line and prevent it from inserting prompt delimiters."""
-    return re.sub(r"-{3,}", "-", " ".join(title.split()))
+_RECORD_EXTENSIONS = (
+    CsvLoader.extensions | JsonlLoader.extensions | JsonLoader.extensions
+)
 
 
 def source_name(
@@ -32,20 +31,28 @@ def source_name(
     Returns:
         The cleaned name, or None when neither field identifies this document.
     """
-    title = _clean_name(title or "")
-    if title == "inline":
-        title = ""
-    file_name = ""
-    if (
-        uri
-        and not uri.startswith("inline://")
-        and not (document_key and document_key.startswith(f"{uri}:"))
+    if title and title.strip() == "inline":
+        title = None
+        if uri == document_key:
+            uri = None
+    if uri and (
+        uri.startswith("inline://")
+        or (document_key and document_key.startswith(f"{uri}:"))
     ):
-        source = SourceRef(uri=uri, extension=PurePosixPath(uri).suffix.lower())
-        file_name = _clean_name(source_title(source))
-    if not title and not file_name:
-        return None
-    return SourceName(title or None, file_name or None)
+        uri = None
+    if uri and title == PurePosixPath(uri).name:
+        title = source_file_name(uri)
+    name = SourceName(title=title, file_name=uri)
+    # A custom key can hide the record suffix. Whole-file reads of these
+    # formats use the file name itself as the title.
+    if (
+        name.file_name
+        and name.title
+        and name.title != name.file_name
+        and PurePosixPath(name.file_name).suffix.lower() in _RECORD_EXTENSIONS
+    ):
+        return SourceName(title=name.title, file_name=None)
+    return name if name.title or name.file_name else None
 
 
 def endpoint_key(text: str) -> str:

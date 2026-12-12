@@ -75,7 +75,9 @@ def extraction_content_version(
             "schema_fingerprint": schema_fingerprint,
             "current_schema_fingerprint": current_schema_fingerprint,
             "prompt_id": prompt_id,
-            "source_name": source_name,
+            "source_name": (source_name.title, source_name.file_name)
+            if source_name
+            else None,
         }
     )
 

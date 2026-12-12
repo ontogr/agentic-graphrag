@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.decision import HeaderChange
+from agrag.common.data_models.document import source_file_name
 from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.schema_fingerprint import RunRecord
 from agrag.cypher.documents import current_run_record_query, find_document_query
@@ -101,6 +102,7 @@ class DocumentLookup(BaseModel):
         metadata: dict[str, str] | None,
         published_at: date | None,
         content_date: date | None,
+        file_name: str | None = None,
     ) -> dict[str, HeaderChange]:
         """Compare the stored header values with the new ones.
 
@@ -110,6 +112,8 @@ class DocumentLookup(BaseModel):
             metadata: The new source metadata, empty when omitted.
             published_at: The new publication date, if known.
             content_date: The new content date, if known.
+            file_name: The new file name, or ``None`` when the source has no
+                file that identifies it.
 
         Returns:
             The header keys that changed, mapped to their stored and new values.
@@ -122,6 +126,11 @@ class DocumentLookup(BaseModel):
         changes: dict[str, HeaderChange] = {}
         if title is not None and title != self.current_title:
             changes["title"] = HeaderChange(old=self.current_title, new=title)
+        current_file_name = (
+            source_file_name(self.current_uri) if self.current_uri else None
+        )
+        if file_name is not None and file_name != current_file_name:
+            changes["file_name"] = HeaderChange(old=current_file_name, new=file_name)
         if published_at != self.current_published_at:
             changes["published_at"] = HeaderChange(
                 old=_optional_str(self.current_published_at),

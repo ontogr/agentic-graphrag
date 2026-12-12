@@ -5,7 +5,7 @@ sidebar_label: SourceName
 
 # `agrag.common.data_models.document.SourceName` \{#agrag-common-data_models-document-SourceName}
 
-Bases: <code>NamedTuple</code>
+Bases: <code>BaseModel</code>
 
 The source of a passage, as identified by the document loader.
 
@@ -22,6 +22,12 @@ The source of a passage, as identified by the document loader.
 
 ```python
 file_name: str | None
+```
+
+## `model_config` \{#agrag-common-data_models-document-SourceName-model_config}
+
+```python
+model_config = ConfigDict(frozen=True)
 ```
 
 ## `prompt_text` \{#agrag-common-data_models-document-SourceName-prompt_text}

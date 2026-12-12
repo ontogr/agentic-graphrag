@@ -688,6 +688,10 @@ class TestClientModelWork:
             f"text\n{record_text}\nAnother record {env.run}\n", encoding="utf-8"
         )
         await graph.add(sources=str(source))
+        replacement = tmp_path / "new-policies.csv"
+        replacement_text = f"Replacement policy {env.run}"
+        replacement.write_text(f"text\n{replacement_text}\n", encoding="utf-8")
+        await graph.update(env.key("stable-record"), sources=str(replacement))
         inline_text = f"Inline policy {env.run}"
         key = env.key("inline-policy")
         await graph.update(key, text=inline_text)
@@ -701,6 +705,9 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         record_prompt = str(_item_for(batch, record_text).input["text"])
         inline_prompt = str(_item_for(batch, inline_text).input["text"])
+        assert "new-policies.csv" not in str(
+            _item_for(batch, replacement_text).input["text"]
+        )
         assert "File name:" not in record_prompt
         assert "File name:" not in inline_prompt
         assert "BEGIN DOCUMENT SOURCE" not in inline_prompt

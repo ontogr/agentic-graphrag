@@ -1,9 +1,11 @@
 """The Document model: one unit of source text, before chunking."""
 
 import json
+import re
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import NamedTuple
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import (
@@ -26,7 +28,25 @@ DOCUMENT_LABEL = "Document"
 _UNRESOLVED_DOCUMENT_ID = UUID(int=0)
 
 
-class SourceName(NamedTuple):
+def source_file_name(uri: str) -> str:
+    """Extract a file name from a local path or source URL.
+
+    Args:
+        uri: The source location with either path separator.
+
+    Returns:
+        The base name without URL parameters or fragments, or an empty string.
+    """
+    path = uri.replace("\\", "/")
+    if "://" in path:
+        try:
+            path = urlsplit(path).path
+        except ValueError:
+            return ""
+    return PurePosixPath(path).name
+
+
+class SourceName(BaseModel):
     """The source of a passage, as identified by the document loader.
 
     Attributes:
@@ -34,8 +54,22 @@ class SourceName(NamedTuple):
         file_name: The file name without its directory, for single-document files.
     """
 
+    model_config = ConfigDict(frozen=True)
+
     title: str | None
     file_name: str | None
+
+    @field_validator("file_name")
+    @classmethod
+    def _base_name(cls, value: str | None) -> str | None:
+        """Discard directory and URL details from caller-supplied file names."""
+        return source_file_name(value) if value else None
+
+    @field_validator("title", "file_name")
+    @classmethod
+    def _clean_name(cls, value: str | None) -> str | None:
+        """Keep each field on one line and prevent prompt delimiters."""
+        return re.sub(r"-{3,}", "-", " ".join((value or "").split())) or None
 
     def prompt_text(self) -> str:
         """Format the source name for the extraction prompt.

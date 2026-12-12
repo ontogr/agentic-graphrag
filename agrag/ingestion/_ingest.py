@@ -1636,6 +1636,9 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 metadata=document.metadata,
                 published_at=document.published_at,
                 content_date=document.content_date,
+                file_name=(
+                    document_source_name.file_name if document_source_name else None
+                ),
             )
             if changes:
                 review_header_changes = SourceHeaderChanges(

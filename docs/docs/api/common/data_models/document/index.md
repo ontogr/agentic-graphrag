@@ -18,6 +18,10 @@ The Document model: one unit of source text, before chunking.
 - [**Unit**](Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](UnitKind.md) – The kind of content in a unit.
 
+**Functions:**
+
+- [**source_file_name**](source_file_name.md) – Extract a file name from a local path or source URL.
+
 **Attributes:**
 
 - [**DOCUMENT_LABEL**](DOCUMENT_LABEL.md) –

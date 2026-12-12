@@ -7,13 +7,13 @@ sidebar_label: SourceHeaderChanges
 
 Bases: <code>BaseModel</code>
 
-The header values that changed in the last metadata-only re-ingest.
+The source header values that changed during re-ingestion.
 
 **Attributes:**
 
 - [**document_key**](#agrag-common-data_models-decision-SourceHeaderChanges-document_key) (<code>str</code>) – The stable key of the re-ingested document.
-- [**changes**](#agrag-common-data_models-decision-SourceHeaderChanges-changes) (<code>dict\[str, [HeaderChange](HeaderChange.md)\]</code>) – The changed header keys, which are `title`, `published_at`,
-  `content_date` and the metadata keys, mapped to their values.
+- [**changes**](#agrag-common-data_models-decision-SourceHeaderChanges-changes) (<code>dict\[str, [HeaderChange](HeaderChange.md)\]</code>) – The old and new values for changed titles, file names, dates
+  and metadata. A `file_name` change omits the directory.
 
 ## `changes` \{#agrag-common-data_models-decision-SourceHeaderChanges-changes}
 
