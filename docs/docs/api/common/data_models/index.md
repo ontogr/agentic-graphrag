@@ -62,6 +62,7 @@ Shared data models used by agrag components.
 - [**Entity**](entity/Entity-ref.md) – A permanent mention-level node, never destroyed once written.
 - [**EntityType**](graph_schema/EntityType.md) – One kind of entity a schema recognizes.
 - [**GraphSchema**](graph_schema/GraphSchema.md) – A versioned contract of entity and relation types.
+- [**HeaderChange**](decision/HeaderChange.md) – One source header value before and after a metadata-only re-ingest.
 - [**NodeRecord**](graph_record/NodeRecord.md) – One graph node, ready to write.
 - [**Normalization**](normalization/Normalization-ref.md) – How a loader turned source bytes into `Document.text`.
 - [**PageProvenance**](provenance/PageProvenance.md) – The location of a chunk across one or more pages.
@@ -73,6 +74,7 @@ Shared data models used by agrag components.
 - [**ResolvedEntity**](resolved_entity/ResolvedEntity.md) – A cluster of entities that refer to the same thing.
 - [**SearchResult**](search_result/SearchResult.md) – One retrieved item, tagged with where it came from.
 - [**SourceFormat**](document/SourceFormat.md) – A source format that a loader can read.
+- [**SourceHeaderChanges**](decision/SourceHeaderChanges.md) – The header values that changed in the last metadata-only re-ingest.
 - [**TextProvenance**](provenance/TextProvenance.md) – The location of a chunk inside flattened document text.
 - [**Unit**](document/Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](document/UnitKind.md) – The kind of content in a unit.

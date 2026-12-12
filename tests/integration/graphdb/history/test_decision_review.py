@@ -12,10 +12,12 @@ from agrag.common.data_models.decision import (
 )
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
 from agrag.common.data_models.task import EventKind
+from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.history.tasks import ConversationHistory
+from agrag.loaders.common import text_sections
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
     BagOfWordsEmbedder,
@@ -849,3 +851,163 @@ async def test_read_only_change_keeps_reason_of_cited_change(store, project, doc
     current = await history.get_decision(decision.id)
     assert current.decision.review_state is ReviewState.NEEDS_REVIEW
     assert current.decision.review_reason.value == "source_changed"
+
+
+def _policy_markdown(
+    *, status: str = "draft", title: str = "Harbor policy", body: str | None = None
+) -> str:
+    body = body or "Harbor pier inspections happen every spring."
+    return f"---\ntitle: {title}\nstatus: {status}\n---\n\n{body}\n"
+
+
+async def _open_chunk_ids(store, document_key: str) -> set[str]:
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key})-[p:HAS_PART]->(c:Chunk) "
+        "WHERE p.invalid_at IS NULL RETURN c.id AS id",
+        {"key": document_key},
+    )
+    return {row["id"] for row in rows}
+
+
+async def _activation_sequence(store, document_key: str) -> int:
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key}) "
+        "RETURN d.activation_sequence AS sequence",
+        {"key": document_key},
+    )
+    return rows[0]["sequence"]
+
+
+async def test_front_matter_only_reingest_flags_cited_decision_with_header_changes(
+    store, project, documents, tmp_path
+):
+    """A front matter change flags the decision and keeps its chunks in place."""
+    key = documents.key("policy")
+    source = tmp_path / "policy.md"
+    await documents.graph.add(
+        documents=[make_document(key, "Placeholder harbor seed text.")]
+    )
+    source.write_text(_policy_markdown(status="draft"))
+    await documents.graph.update(key, sources=source)
+    history, decision = await _record_document_decision(
+        store, project, documents, "header-review", key
+    )
+    chunks_before = await _open_chunk_ids(store, key)
+    sequence_before = await _activation_sequence(store, key)
+
+    source.write_text(_policy_markdown(status="final"))
+    result = await documents.graph.update(key, sources=source)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    assert await _activation_sequence(store, key) == sequence_before
+    assert await _open_chunk_ids(store, key) == chunks_before
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_state is ReviewState.NEEDS_REVIEW
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    status_change = current.decision.source_header_changes.changes["status"]
+    assert (status_change.old, status_change.new) == ("draft", "final")
+
+    source.write_text(
+        _policy_markdown(
+            status="final", body="Harbor pier inspections happen every autumn."
+        )
+    )
+    await documents.graph.update(key, sources=source)
+
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_changed"
+    assert current.decision.source_header_changes is None
+
+
+async def test_title_only_front_matter_change_flags_cited_decision(
+    store, project, documents, tmp_path
+):
+    """A title change in front matter alone flags the decision."""
+    key = documents.key("titled")
+    source = tmp_path / "titled.md"
+    await documents.graph.add(
+        documents=[make_document(key, "Placeholder harbor seed text.")]
+    )
+    source.write_text(_policy_markdown(title="Harbor policy"))
+    await documents.graph.update(key, sources=source)
+    history, decision = await _record_document_decision(
+        store, project, documents, "title-review", key
+    )
+
+    source.write_text(_policy_markdown(title="Harbor policy, revised"))
+    result = await documents.graph.update(key, sources=source)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    title_change = current.decision.source_header_changes.changes["title"]
+    assert (title_change.old, title_change.new) == (
+        "Harbor policy",
+        "Harbor policy, revised",
+    )
+
+
+async def test_removed_front_matter_title_keeps_built_in_title_change(
+    store, project, documents, tmp_path
+):
+    """A removed metadata title does not replace the built-in title change."""
+    key = documents.key("collision")
+    source = tmp_path / "collision.md"
+    body = "# Lighthouse policy\n\nHarbor pier inspections happen every spring."
+    await documents.graph.add(
+        documents=[make_document(key, "Placeholder harbor seed text.")]
+    )
+    source.write_text(_policy_markdown(title="Harbor policy", body=body))
+    await documents.graph.update(key, sources=source)
+    history, decision = await _record_document_decision(
+        store, project, documents, "title-collision", key
+    )
+
+    source.write_text(f"---\nstatus: draft\n---\n\n{body}\n")
+    result = await documents.graph.update(key, sources=source)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    changes = current.decision.source_header_changes.changes
+    title_change = changes["title"]
+    assert (title_change.old, title_change.new) == (
+        "Harbor policy",
+        "Lighthouse policy",
+    )
+    metadata_change = changes["metadata.title"]
+    assert (metadata_change.old, metadata_change.new) == ("Harbor policy", None)
+
+
+async def test_inline_update_keeps_stored_title_outside_review_diff(
+    store, project, documents
+):
+    """An inline metadata-only update keeps a stored title it does not compare."""
+    key = documents.key("inline-title")
+    document = make_document(key, HARBOR_TEXT).model_copy(
+        update={
+            "title": "Harbor maintenance log",
+            "loader_name": "text",
+            "metadata": {"status": "draft"},
+            "sections": text_sections(HARBOR_TEXT),
+        }
+    )
+    await documents.graph.add(documents=[document])
+    history, decision = await _record_document_decision(
+        store, project, documents, "inline-title", key
+    )
+
+    result = await documents.graph.update(key, text=HARBOR_TEXT)
+
+    assert result.decision is UpdateDecision.METADATA_ONLY
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key}) RETURN d.title AS title",
+        {"key": key},
+    )
+    assert rows[0]["title"] == "Harbor maintenance log"
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    changes = current.decision.source_header_changes.changes
+    assert "title" not in changes
+    status_change = changes["status"]
+    assert (status_change.old, status_change.new) == ("draft", None)

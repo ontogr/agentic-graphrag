@@ -38,7 +38,7 @@ def find_document_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$document_key``. Returns the node's
-        ``id``, ``current_content_hash``, ``metadata``,
+        ``id``, ``current_content_hash``, ``title``, ``metadata``,
         ``published_at`` and ``content_date``.
         Skips a node an in-flight job
         wrote, so an uncommitted hash never counts as the current one.
@@ -47,7 +47,7 @@ def find_document_query() -> str:
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{document_key: $document_key}}) "
         f"WHERE {pending_filter_clause('n')} "
         "RETURN n.id AS id, n.current_content_hash AS current_content_hash, "
-        "n.metadata AS metadata, n.published_at AS published_at, "
+        "n.title AS title, n.metadata AS metadata, n.published_at AS published_at, "
         "n.content_date AS content_date"
     )
 
@@ -212,6 +212,66 @@ def flag_decisions_for_activation_query() -> str:
         "THEN 'source_removed' WHEN cited THEN 'source_changed' "
         "WHEN prior_state = 'needs_review' AND prior_reason IS NOT NULL "
         "THEN prior_reason ELSE 'consulted_source_changed' END "
+        "RETURN count(DISTINCT d) AS flagged"
+    )
+
+
+def flag_decisions_for_header_change_query() -> str:
+    """Build Cypher flagging decisions after a metadata-only re-ingest.
+
+    The update path runs it in the same transaction as the metadata write, so a
+    flag exists exactly when the new header values are stored. Only active
+    decisions are flagged. A decision is flagged when it cites the document
+    through a current support, or when it read the document without citing it,
+    which means any ``consulted_refs`` entry starts with the document id. The
+    chunks and the activation sequence do not change, so
+    ``review_activation_id`` is left alone.
+
+    Reason precedence for a flagged decision:
+
+    - A cited decision gets ``source_metadata_changed``, unless it already needs
+      review for another reason. A prior reason other than
+      ``consulted_source_changed`` or ``source_metadata_changed`` is kept.
+    - A decision that only read the document keeps any prior needs-review reason,
+      and otherwise gets ``consulted_source_changed``.
+
+    A cited decision also stores the JSON header changes in
+    ``review_header_changes``, which replaces any earlier value. The project's
+    review epoch moves once for each flagged decision.
+
+    Returns:
+        Parameterized Cypher expecting ``$document_node_id`` and
+        ``$review_header_changes``, a JSON string. Returns one row with the
+        number of flagged decisions.
+    """
+    return (
+        f"MATCH (d:Decision {{{HISTORY_RECORD_PROPERTY}: true, state: 'active'}}) "
+        f"OPTIONAL MATCH (d)-[:{HAS_SUPPORT}]->"
+        f"(s:DecisionSupport {{{HISTORY_RECORD_PROPERTY}: true, "
+        "kind: 'document', current: true}) "
+        "WHERE s.document_node_id = $document_node_id "
+        "WITH d, count(s) > 0 AS cited "
+        "WITH d, cited, any(ref IN coalesce(d.consulted_refs, []) "
+        "WHERE ref STARTS WITH ($document_node_id + ':')) AS consulted "
+        "WHERE cited OR consulted "
+        "WITH DISTINCT d, cited "
+        f"MATCH (t:HistoryTask {{{HISTORY_RECORD_PROPERTY}: true}})-[:MADE]->(d) "
+        f"MATCH (p:HistoryProject {{{HISTORY_RECORD_PROPERTY}: true, "
+        "project_id: t.project_id}) "
+        "WITH d, cited, p, d.review_state AS prior_state, "
+        "d.review_reason AS prior_reason "
+        "SET p.review_incomplete = true, "
+        "p.review_epoch = coalesce(p.review_epoch, 0) + 1, "
+        "d.review_pending = true, d.review_state = 'needs_review', "
+        "d.review_reason = CASE "
+        "WHEN cited AND prior_state = 'needs_review' AND prior_reason IS NOT NULL "
+        "AND prior_reason <> 'consulted_source_changed' "
+        "AND prior_reason <> 'source_metadata_changed' THEN prior_reason "
+        "WHEN cited THEN 'source_metadata_changed' "
+        "WHEN prior_state = 'needs_review' AND prior_reason IS NOT NULL "
+        "THEN prior_reason ELSE 'consulted_source_changed' END, "
+        "d.review_header_changes = CASE WHEN cited THEN $review_header_changes "
+        "ELSE d.review_header_changes END "
         "RETURN count(DISTINCT d) AS flagged"
     )
 

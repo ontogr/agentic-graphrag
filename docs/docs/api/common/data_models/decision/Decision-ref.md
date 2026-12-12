@@ -25,6 +25,8 @@ One recorded decision of a task.
 - [**state**](#agrag-common-data_models-decision-Decision-state) (<code>[DecisionState](DecisionState.md)</code>) – Lifecycle state.
 - [**review_state**](#agrag-common-data_models-decision-Decision-review_state) (<code>[ReviewState](ReviewState.md)</code>) – Whether the supports still hold.
 - [**review_reason**](#agrag-common-data_models-decision-Decision-review_reason) (<code>[ReviewReason](ReviewReason.md) | None</code>) – Why the decision needs review, or None.
+- [**source_header_changes**](#agrag-common-data_models-decision-Decision-source_header_changes) (<code>[SourceHeaderChanges](SourceHeaderChanges.md) | None</code>) – The header values that changed in the cited
+  document, when the review reason is `source_metadata_changed`.
 - [**rejection_reason**](#agrag-common-data_models-decision-Decision-rejection_reason) (<code>str | None</code>) – The reason given when the decision was rejected.
 - [**rejected_by**](#agrag-common-data_models-decision-Decision-rejected_by) (<code>str | None</code>) – Who rejected the decision.
 - [**rejected_at**](#agrag-common-data_models-decision-Decision-rejected_at) (<code>datetime | None</code>) – When the decision was rejected, or None for older decisions.
@@ -119,6 +121,12 @@ review_state: ReviewState
 
 ```python
 revision: int
+```
+
+## `source_header_changes` \{#agrag-common-data_models-decision-Decision-source_header_changes}
+
+```python
+source_header_changes: SourceHeaderChanges | None = None
 ```
 
 ## `state` \{#agrag-common-data_models-decision-Decision-state}

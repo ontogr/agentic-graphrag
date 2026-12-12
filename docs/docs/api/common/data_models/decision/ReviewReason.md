@@ -10,7 +10,9 @@ Bases: <code>StrEnum</code>
 Why a decision needs review.
 
 `consulted_source_changed` means a document the decision read while
-deciding, but did not cite, changed or was removed.
+deciding, but did not cite, changed or was removed. `source_metadata_changed`
+means a cited document was re-ingested with only its header values changed,
+such as YAML front matter.
 
 **Attributes:**
 
@@ -18,6 +20,7 @@ deciding, but did not cite, changed or was removed.
 - [**DEPENDENCY_REVIEW**](#agrag-common-data_models-decision-ReviewReason-DEPENDENCY_REVIEW) –
 - [**SOURCE_CHANGED**](#agrag-common-data_models-decision-ReviewReason-SOURCE_CHANGED) –
 - [**SOURCE_CHANGED_DURING_RECORDING**](#agrag-common-data_models-decision-ReviewReason-SOURCE_CHANGED_DURING_RECORDING) –
+- [**SOURCE_METADATA_CHANGED**](#agrag-common-data_models-decision-ReviewReason-SOURCE_METADATA_CHANGED) –
 - [**SOURCE_REMOVED**](#agrag-common-data_models-decision-ReviewReason-SOURCE_REMOVED) –
 
 ## `CONSULTED_SOURCE_CHANGED` \{#agrag-common-data_models-decision-ReviewReason-CONSULTED_SOURCE_CHANGED}
@@ -42,6 +45,12 @@ SOURCE_CHANGED = 'source_changed'
 
 ```python
 SOURCE_CHANGED_DURING_RECORDING = 'source_changed_during_recording'
+```
+
+## `SOURCE_METADATA_CHANGED` \{#agrag-common-data_models-decision-ReviewReason-SOURCE_METADATA_CHANGED}
+
+```python
+SOURCE_METADATA_CHANGED = 'source_metadata_changed'
 ```
 
 ## `SOURCE_REMOVED` \{#agrag-common-data_models-decision-ReviewReason-SOURCE_REMOVED}

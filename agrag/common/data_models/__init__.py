@@ -2,6 +2,7 @@
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import Community
+from agrag.common.data_models.decision import HeaderChange, SourceHeaderChanges
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import (
     Document,
@@ -52,6 +53,7 @@ __all__ = [
     "Entity",
     "EntityType",
     "GraphSchema",
+    "HeaderChange",
     "NodeRecord",
     "Normalization",
     "PageProvenance",
@@ -63,6 +65,7 @@ __all__ = [
     "ResolvedEntity",
     "SearchResult",
     "SourceFormat",
+    "SourceHeaderChanges",
     "TextProvenance",
     "Unit",
     "UnitKind",
