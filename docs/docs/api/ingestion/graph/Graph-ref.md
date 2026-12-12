@@ -622,6 +622,17 @@ recorded activation, it returns an empty list.
 
 - <code>list\[[DerivedRuleCount](../../common/data_models/derived_facts/DerivedRuleCount.md)\]</code> – Per-rule edge and skipped cycle counts.
 
+**Raises:**
+
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – Another handle stored a schema that does not
+  match this graph's schema.
+- <code>ValueError</code> – A rules file is configured but no schema is stored,
+  the file is invalid, or a rule names a relation type absent
+  from the stored schema.
+- <code>FileNotFoundError</code> – A configured rules file does not exist.
+- <code>GraphStoreWriteConflictError</code> – Source evidence changed while the
+  rebuild was running.
+
 ## `reevaluate` \{#agrag-ingestion-graph-Graph-reevaluate}
 
 ```python
