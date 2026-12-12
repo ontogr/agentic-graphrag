@@ -94,18 +94,18 @@ class BamlSyncClient:
     def parse_stream(self):
       return self.__llm_stream_parser
 
-    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,
+    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,document_title: typing.Optional[str] = None,
         baml_options: BamlCallOptions = {},
     ) -> types.BAMLExtractionResult:
         # Check if on_tick is provided
         if 'on_tick' in baml_options:
-            __stream__ = self.stream.ExtractEntitiesAndRelations(chunk_text=chunk_text,section=section,candidates=candidates,entity_types=entity_types,relation_types=relation_types,
+            __stream__ = self.stream.ExtractEntitiesAndRelations(chunk_text=chunk_text,section=section,candidates=candidates,entity_types=entity_types,relation_types=relation_types,document_title=document_title,
                 baml_options=baml_options)
             return __stream__.get_final_response()
         else:
             # Original non-streaming code
             __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ExtractEntitiesAndRelations", args={
-                "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,
+                "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,"document_title": document_title,
             })
             return typing.cast(types.BAMLExtractionResult, __result__.cast_to(types, types, stream_types, False, __runtime__))
     def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
@@ -145,11 +145,11 @@ class BamlStreamClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
-    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,
+    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,document_title: typing.Optional[str] = None,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[stream_types.BAMLExtractionResult, types.BAMLExtractionResult]:
         __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ExtractEntitiesAndRelations", args={
-            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,
+            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,"document_title": document_title,
         })
         return baml_py.BamlSyncStream[stream_types.BAMLExtractionResult, types.BAMLExtractionResult](
           __result__,
@@ -189,11 +189,11 @@ class BamlHttpRequestClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
-    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,
+    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,document_title: typing.Optional[str] = None,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractEntitiesAndRelations", args={
-            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,
+            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,"document_title": document_title,
         }, mode="request")
         return __result__
     def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
@@ -218,11 +218,11 @@ class BamlHttpStreamRequestClient:
     def __init__(self, options: DoNotUseDirectlyCallManager):
         self.__options = options
 
-    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,
+    def ExtractEntitiesAndRelations(self, chunk_text: str,section: typing.Optional[str],candidates: typing.Optional[typing.List["types.CandidateEntity"]],entity_types: str,relation_types: str,document_title: typing.Optional[str] = None,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ExtractEntitiesAndRelations", args={
-            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,
+            "chunk_text": chunk_text,"section": section,"candidates": candidates,"entity_types": entity_types,"relation_types": relation_types,"document_title": document_title,
         }, mode="stream")
         return __result__
     def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],

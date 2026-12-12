@@ -12,7 +12,7 @@ Extraction examples run on one chunk of text, and resolution examples run on a g
 
 ## Extract with the default schema
 
-`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` then finds each name in the chunk text and sets the offsets itself. The client ships with the base install, so no extra is needed.
+`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` sets the offsets for names it finds in the chunk. A [source document reference](../concepts/extraction.mdx#references-to-the-source-document) can use the title without a text span. The client ships with the base install, so no extra is needed.
 
 ```python notest
 import asyncio
@@ -57,7 +57,7 @@ To record what the extractor does, pass a `tracer` to it. See [Trace an agent ru
 
 ## Give the model the section heading
 
-When a chunk has a heading path, `BAMLExtractor` sends it as a separate `section` line above the text block, for example `Guide > Setup`. The prompt says that the line is context only. `BAMLExtractor` looks for each name in the chunk text only. A heading that leads the chunk is part of that text, so a name in it can be found. A heading kept only in `heading_path`, as above a table, is not searched. Set `include_heading_path=False` to turn this off:
+When a chunk has a heading path, `BAMLExtractor` sends it as a separate `section` line above the text block, for example `Guide > Setup`. The prompt says that the line is context only. A heading that leads the chunk is part of that text, so a name in it can be found. A heading kept only in `heading_path`, as above a table, is not searched. Set `include_heading_path=False` to turn this off:
 
 ```python notest
 import asyncio

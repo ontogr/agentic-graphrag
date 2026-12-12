@@ -8,6 +8,7 @@ from uuid import UUID
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import ChunkLlmWork, WorkResultError
+from agrag.common.data_models.document import extraction_title
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.extraction_reply import (
     ExtractionReply,
@@ -63,6 +64,7 @@ def extraction_content_version(
     *,
     current_schema_fingerprint: str,
     prompt_id: str,
+    document_title: str | None = None,
 ) -> str:
     """Return the hash of the inputs that determine one extraction item."""
     return fingerprint_of(
@@ -73,6 +75,7 @@ def extraction_content_version(
             "schema_fingerprint": schema_fingerprint,
             "current_schema_fingerprint": current_schema_fingerprint,
             "prompt_id": prompt_id,
+            "document_title": extraction_title(document_title),
         }
     )
 
@@ -126,6 +129,7 @@ def validate_extraction_reply(
                     text=_reply_text(item, "text"),
                     description=_reply_text(item, "description"),
                     properties=_reply_properties(item),
+                    is_source_document=item.get("is_source_document") is True,
                 )
                 for item in map(_reply_mapping, lists["entities"])
             ],

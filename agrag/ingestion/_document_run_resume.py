@@ -162,10 +162,11 @@ async def _drive(  # noqa: PLR0913
             await asyncio.sleep(backoff_seconds * 2 ** (current.attempts - 1))
         try:
             if current.kind is RunKind.ADD:
+                document = current.document()
                 chunked = (
                     await asyncio.to_thread(
                         chunk_documents,
-                        [current.document()],
+                        [document],
                         chunker=chunker,
                         tracer=tracer,
                     )
@@ -184,6 +185,7 @@ async def _drive(  # noqa: PLR0913
                     error_policy=context.error_policy,
                     settings=context.extraction_settings,
                     llm_extractor=context.llm_extractor,
+                    document_titles={document.id: document.title},
                     tracer=tracer,
                 )
                 previous = await find_document(

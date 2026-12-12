@@ -14,6 +14,7 @@ import asyncio
 import importlib.util
 import re
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
     PropertySpec,
+    RelationType,
 )
 from agrag.cypher.client_work import chunk_work_query
 from agrag.cypher.cutover_job_write import acquire_lease_query
@@ -56,7 +58,14 @@ _BODY = "Ada met Bob in Paris."
 class _UnusedLLMExtractor(LLMExtractor):
     """LLM slot that fails if client mode ever calls it."""
 
-    async def extract(self, chunk: Any, schema: Any, candidates: Any = None) -> Any:
+    async def extract(
+        self,
+        chunk: Any,
+        schema: Any,
+        candidates: Any = None,
+        *,
+        document_title: str | None = None,
+    ) -> Any:
         """Refuse the call, because client mode must not use this slot."""
         raise AssertionError("client mode must not call the LLM extractor")
 
@@ -65,7 +74,12 @@ class _FixedLLMExtractor(LLMExtractor):
     """Return a fixed entity from a short chunk without a model service."""
 
     async def extract(
-        self, chunk: Chunk, schema: GraphSchema, candidates: Any = None
+        self,
+        chunk: Chunk,
+        schema: GraphSchema,
+        candidates: Any = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         """Extract Ada from the supplied chunk."""
         return ExtractionResult(
@@ -469,6 +483,181 @@ class TestClientModelWork:
         entity_count = record["entity_count"]
         assert isinstance(entity_count, int)
         assert entity_count >= 1
+
+    @pytest.fixture
+    async def policy_graph(self, env: _Env) -> Graph:
+        """Open a client graph for policies that replace other policies."""
+        schema = GraphSchema(
+            name="client_work",
+            version="1",
+            entities=[EntityType(label=env.person, description="A record.")],
+            relations=[
+                RelationType(
+                    label=env.knows,
+                    description="One record replaces another.",
+                    patterns=[(env.person, env.person)],
+                )
+            ],
+        )
+        return await Graph.open(
+            schema=schema,
+            graph_store=env.store,
+            embedder=_RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            max_llm_pairs=0,
+        )
+
+    async def test_source_document_entity_is_written_with_chunk_evidence(
+        self, env: _Env, policy_graph: Graph, tmp_path: Path
+    ) -> None:
+        """A marked title entity can be the source of a grounded relation."""
+        graph = policy_graph
+        title = "HR-56"
+        text = f"This policy replaces HR-12. {env.run}"
+        source = tmp_path / "HR-56-policy.txt"
+        source.write_text(text)
+        await graph.add(sources=str(source))
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        item = _item_for(batch, text)
+        assert source.name in str(item.input["text"])
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [
+                            {
+                                "label": env.person,
+                                "text": title,
+                                "is_source_document": True,
+                            },
+                            {"label": env.person, "text": "HR-12"},
+                        ],
+                        "relations": [
+                            {
+                                "label": env.knows,
+                                "source_text": title,
+                                "target_text": "HR-12",
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+
+        assert outcome.accepted == 1
+        assert outcome.report is not None
+        assert outcome.report.relations_saved == 1
+        rows = await env.store.execute_read(
+            f"MATCH (source:{env.person})-[relation:{env.knows}]->"
+            f"(target:{env.person}) WHERE source.name = $title "
+            "RETURN target.name AS target, relation.source_chunk_ids AS chunks",
+            {"title": title},
+        )
+        assert len(rows) == 1
+        assert rows[0]["target"] == "HR-12"
+        assert [str(chunk_id) for chunk_id in rows[0]["chunks"]] == [item.item_id]
+
+    async def test_unverified_source_document_entities_are_counted_as_not_in_text(
+        self, env: _Env, policy_graph: Graph
+    ) -> None:
+        """Unverified, unmarked, or ambiguous title entities are discarded."""
+        graph = policy_graph
+        marked = {"label": env.person, "text": "HR-56", "is_source_document": True}
+        cases = [
+            ("HR-57", [marked]),
+            ("HR-56", [{"label": env.person, "text": "HR-56"}]),
+            ("HR-56", [marked, {**marked, "text": "Policy 56"}]),
+            ("inline", [{**marked, "text": "inline"}]),
+            ("Handbook", [{**marked, "text": "Book"}]),
+        ]
+        documents = [
+            _document(
+                env.key(str(index)), f"This replaces HR-{index}. {env.run}"
+            ).model_copy(update={"title": title})
+            for index, (title, _) in enumerate(cases)
+        ]
+        await graph.add(documents=documents)
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        results = []
+        for document, (_, entities) in zip(documents, cases, strict=True):
+            item = _item_for(batch, document.text)
+            if document.title == "inline":
+                assert "BEGIN DOCUMENT TITLE" not in str(item.input["text"])
+            results.append(
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": entities},
+                )
+            )
+
+        outcome = await graph.submit_work_results(PendingWorkKind.EXTRACTION, results)
+        assert outcome.accepted == 5
+        assert outcome.report is not None
+        assert outcome.report.entities_removed == 6
+        assert outcome.report.removed_by_reason == {"not_in_text": 6}
+        assert await _names(env) == []
+
+    async def test_reingesting_applied_reply_without_source_flag_stays_current(
+        self, env: _Env, policy_graph: Graph
+    ) -> None:
+        """Re-ingestion retains applied relations between two located entities."""
+        graph = policy_graph
+        key = env.key("located-policies")
+        text = f"HR-56 replaces HR-12. {env.run}"
+        await graph.add(
+            documents=[_document(key, text).model_copy(update={"title": "HR-56"})]
+        )
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        item = _item_for(batch, text)
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [
+                            {"label": env.person, "text": "HR-56"},
+                            {"label": env.person, "text": "HR-12"},
+                        ],
+                        "relations": [
+                            {
+                                "label": env.knows,
+                                "source_text": "HR-56",
+                                "target_text": "HR-12",
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        before_names = await _names(env)
+        before_relations = await env.store.execute_read(
+            f"MATCH (source:{env.person})-[relation:{env.knows}]->"
+            f"(target:{env.person}) RETURN source.name AS source, "
+            "target.name AS target, relation.source_chunk_ids AS chunks"
+        )
+
+        assert before_names == ["HR-12", "HR-56"]
+        assert len(before_relations) == 1
+        await graph.update(key, text=text, force=True)
+
+        assert await _names(env) == before_names
+        assert not (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        ).items
+        after_relations = await env.store.execute_read(
+            f"MATCH (source:{env.person})-[relation:{env.knows}]->"
+            f"(target:{env.person}) RETURN source.name AS source, "
+            "target.name AS target, relation.source_chunk_ids AS chunks"
+        )
+        assert after_relations == before_relations
 
     async def test_unknown_label_and_text_outside_chunk_are_dropped(
         self, env: _Env

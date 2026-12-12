@@ -35,7 +35,6 @@ from agrag.common.data_models.extraction import (
     ExtractedRelation,
     ExtractionResult,
 )
-from agrag.common.data_models.extraction_reply import ExtractionReply
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.stage_failure import StageFailure, cap_failures
@@ -88,7 +87,10 @@ from agrag.ingestion._ingest_pipeline import (
 )
 from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
-from agrag.ingestion.client_work.extraction import attach_llm_work
+from agrag.ingestion.client_work.extraction import (
+    attach_llm_work,
+    validate_extraction_reply,
+)
 from agrag.ingestion.extract import Extractor, LLMExtractor, convert_reply
 from agrag.ingestion.reports import AddResult, EscalationReport, UpdateResult
 from agrag.ingestion.resolved_entities import MatchComponent
@@ -1398,6 +1400,9 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 error_policy=error_policy,
                 settings=extraction_settings,
                 llm_extractor=llm_extractor,
+                document_titles={
+                    document.id: document.title for document in stamped_documents
+                },
                 tracer=tracer,
             )
             escalation_reports.append(extracted_new.report)
@@ -1566,6 +1571,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         header_title = None if document.loader_name == "inline" else document.title
 
         found = await find_document(graph_store, document_key=document_key)
+        extraction_document_title = (
+            found.current_title
+            if found is not None and header_title is None
+            else document.title
+        )
         decision = (
             UpdateDecision.NEW_VERSION
             if found is None
@@ -1668,10 +1678,18 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 chunk_id = UUID(str(row["chunk_id"]))
                 chunk = next((item for item in chunks if item.id == chunk_id), None)
                 if chunk is not None and row["content_hash"] == chunk.content_hash:
-                    reply = ExtractionReply.model_validate(
-                        json.loads(row["client_result"])
+                    stored_reply = json.loads(row["client_result"])
+                    reply, reply_errors = validate_extraction_reply(stored_reply)
+                    if reply is None:
+                        raise ValueError(
+                            f"stored extraction reply is invalid: {reply_errors}"
+                        )
+                    client_results[chunk_id] = convert_reply(
+                        reply,
+                        chunk,
+                        schema,
+                        document_title=extraction_document_title,
                     )
-                    client_results[chunk_id] = convert_reply(reply, chunk, schema)
                     client_work[chunk_id] = ChunkLlmWork(
                         chunk_id=chunk_id,
                         state="applied",
@@ -1715,6 +1733,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     error_policy=error_policy,
                     settings=extraction_settings,
                     llm_extractor=llm_extractor,
+                    document_titles={document.id: extraction_document_title},
                     tracer=tracer,
                 )
 
@@ -1744,6 +1763,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 llm_extractor=llm_extractor,
                 client_results=client_results,
                 client_work=client_work,
+                document_titles={document.id: extraction_document_title},
                 tracer=tracer,
             )
         entities = extracted.entities

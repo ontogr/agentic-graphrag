@@ -288,6 +288,7 @@ def _item_refusal(
         row["schema_fingerprint"],
         current_schema_fingerprint=current_schema_fingerprint,
         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+        document_title=row.get("title"),
     )
     if version != result.content_version:
         return WorkResultError(
@@ -1764,11 +1765,15 @@ class Graph:
                 if include_heading_path
                 else None
             )
+            document_title = row.get("title")
+            if not isinstance(document_title, str):
+                document_title = None
             system, user = await render_extraction_prompt(
                 str(row["text"]),
                 section,
                 local_result.entities if local_result is not None else None,
                 self._schema,
+                document_title=document_title,
             )
             items.append(
                 PendingWorkItem(
@@ -1782,6 +1787,7 @@ class Graph:
                             self._schema
                         ),
                         prompt_id=CLIENT_EXTRACTION_PROMPT_ID,
+                        document_title=document_title,
                     ),
                     input={
                         "text": user,
@@ -1972,8 +1978,17 @@ class Graph:
         primary = stored_local_result(
             local_result if isinstance(local_result, str) else None
         )
+        document_title = row.get("title")
+        if not isinstance(document_title, str):
+            document_title = None
         escalated = validate_extraction(
-            convert_reply(reply, chunk, self._schema), self._schema
+            convert_reply(
+                reply,
+                chunk,
+                self._schema,
+                document_title=document_title,
+            ),
+            self._schema,
         )
         if primary is not None and accept_escalated(primary, escalated):
             merged = validate_extraction(

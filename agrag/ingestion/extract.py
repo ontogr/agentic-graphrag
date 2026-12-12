@@ -5,6 +5,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
@@ -19,6 +20,7 @@ from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.document import extraction_title
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -180,6 +182,8 @@ async def render_extraction_prompt(
     section: str | None,
     candidates: Sequence[ExtractedEntity] | None,
     schema: GraphSchema,
+    *,
+    document_title: str | None = None,
 ) -> tuple[str, str]:
     """Render the extraction prompt without calling a model.
 
@@ -191,6 +195,7 @@ async def render_extraction_prompt(
         section: The heading path as one line, or None to leave it out.
         candidates: Entities an earlier extractor kept, or None.
         schema: The entity and relation types the prompt offers.
+        document_title: The source title for references to the document itself.
 
     Returns:
         The system message and the user message, as text.
@@ -204,6 +209,7 @@ async def render_extraction_prompt(
         _candidate_specs(candidates),
         entity_types,
         relation_types,
+        extraction_title(document_title),
         {"tb": _type_builder_for(schema)},
     )
     messages = request.body.json()["messages"]
@@ -260,7 +266,7 @@ def _log_missing_required_properties(
 def _first_pair_matching(
     relation: ReplyRelation,
     text_index: dict[str, list[int]],
-    located: list[tuple[ReplyEntity, int, int]],
+    located: list[tuple[ReplyEntity, int | None, int | None]],
     accept: Callable[[str, str], bool],
 ) -> tuple[int, int] | None:
     """Return the first non-self mention pair whose labels pass ``accept``.
@@ -550,6 +556,7 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
                 label=entity.label or "",
                 text=entity.text or "",
                 description=entity.description or "",
+                is_source_document=entity.is_source_document is True,
                 properties=_raw_properties(entity),
             )
             for entity in getattr(raw, "entities", []) or []
@@ -565,24 +572,42 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
     )
 
 
+def _matches_title(name: str, title: str | None) -> bool:
+    """Require a shared word or number and an exact match for each number."""
+    if not title:
+        return False
+    token = r"[^\W\d_]+|\d+"
+    title_tokens = set(re.findall(token, title.casefold()))
+    name_tokens = set(re.findall(token, name.casefold()))
+    return bool(name_tokens & title_tokens) and all(
+        number in title_tokens for number in name_tokens if number.isdigit()
+    )
+
+
 def convert_reply(  # noqa: PLR0912, PLR0915
-    reply: ExtractionReply, chunk: Chunk, schema: GraphSchema
+    reply: ExtractionReply,
+    chunk: Chunk,
+    schema: GraphSchema,
+    *,
+    document_title: str | None = None,
 ) -> ExtractionResult:
     """Turn one typed reply into an extraction result for a single chunk.
 
     An entity keeps the span ``locate_mentions`` finds in ``chunk.text``. An
     item with a blank name or endpoint is counted as ``missing_field``, and
     one with an undeclared or blank label as ``unknown_label``. An entity
-    whose text is not in the chunk is counted as ``not_in_text``. A relation
-    is kept when both endpoints name kept entities and the schema allows the
-    pair. A relation whose endpoint text is missing is counted as
-    ``not_in_text`` or ``unresolved_endpoint``, and a disallowed pair as
+    whose text is not in the chunk is counted as ``not_in_text``, unless it is
+    the single marked entity grounded in the document title. That entity has no
+    character span. A relation is kept when both endpoints name kept entities
+    and the schema allows the pair. A relation whose endpoint text is missing
+    is counted as ``not_in_text`` or ``unresolved_endpoint``, and a disallowed pair as
     ``off_pattern``. Every item not kept produces one counted drop.
 
     Args:
         reply: The model reply, already parsed into the shared reply model.
         chunk: The chunk the model read. Its id must be set.
         schema: The types extraction validates against.
+        document_title: The title that can ground one marked source entity.
 
     Returns:
         The entities, relations and drop counts for this chunk.
@@ -595,24 +620,41 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     chunk_id = chunk.id
     dropped: Counter[tuple[DroppedKind, str, DroppedReason]] = Counter()
     declared_entity_labels = {entity.label for entity in schema.entities}
-
+    title = extraction_title(document_title)
     spans = locate_mentions(
         [(entity.label, entity.text) for entity in reply.entities], chunk.text
     )
-    located: list[tuple[ReplyEntity, int, int]] = []
-    present: set[str] = set()
+    present = {
+        endpoint_key(entity.text)
+        for entity, span in zip(reply.entities, spans, strict=True)
+        if span is not None
+    }
+    absent_source_entities = [
+        entity
+        for entity, span in zip(reply.entities, spans, strict=True)
+        if entity.text.strip()
+        and entity.is_source_document
+        and span is None
+        and endpoint_key(entity.text) not in present
+    ]
+    source_entity = (
+        absent_source_entities[0] if len(absent_source_entities) == 1 else None
+    )
+    if source_entity is not None and not _matches_title(source_entity.text, title):
+        source_entity = None
+    located: list[tuple[ReplyEntity, int | None, int | None]] = []
     for entity, span in zip(reply.entities, spans, strict=True):
         if not entity.text.strip():
             dropped[("entity", entity.label, "missing_field")] += 1
             continue
-        if span is not None:
-            present.add(endpoint_key(entity.text))
         if not entity.label.strip() or entity.label not in declared_entity_labels:
             dropped[("entity", entity.label, "unknown_label")] += 1
-        elif span is None:
-            dropped[("entity", entity.label, "not_in_text")] += 1
-        else:
+        elif span is not None:
             located.append((entity, span[0], span[1]))
+        elif entity is source_entity:
+            located.append((entity, None, None))
+        else:
+            dropped[("entity", entity.label, "not_in_text")] += 1
     entities: list[ExtractedEntity] = []
     for entity, start, end in located:
         properties = dict(entity.properties)
@@ -622,7 +664,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             ExtractedEntity(
                 chunk_id=chunk_id,
                 label=entity.label,
-                text=chunk.text[start:end],
+                text=entity.text if start is None else chunk.text[start:end],
                 char_start=start,
                 char_end=end,
                 properties=properties,
@@ -791,6 +833,8 @@ class LLMExtractor(ABC):
         chunk: Chunk,
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         """Extract entities and relations from one chunk.
 
@@ -799,6 +843,7 @@ class LLMExtractor(ABC):
             schema: The entity and relation types to extract.
             candidates: Entities found by an earlier extractor. Escalation may
                 pass them for review; an implementation may ignore them.
+            document_title: The source title for references to the document itself.
 
         Returns:
             The entities and relations found in the chunk.
@@ -1153,6 +1198,8 @@ class BAMLExtractor(LLMExtractor):
         chunk: Chunk,
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         """Extract with an LLM call through the configured ClientRegistry.
 
@@ -1162,6 +1209,7 @@ class BAMLExtractor(LLMExtractor):
             candidates: Entities an earlier extractor found. They are listed in
                 the prompt for the model to check. None or empty gives the
                 prompt without that list.
+            document_title: The source title for references to the document itself.
 
         Returns:
             The entities and relations found in the chunk. An empty result means
@@ -1228,6 +1276,7 @@ class BAMLExtractor(LLMExtractor):
                     candidate_specs,
                     entity_types,
                     relation_types,
+                    extraction_title(document_title),
                     options,
                 )
 
@@ -1262,7 +1311,10 @@ class BAMLExtractor(LLMExtractor):
                 span.set_attribute("agrag.extraction.unparsable", True)
                 raise UnparsableExtractionError(chunk_id)
             result = validate_extraction(
-                convert_reply(typed_reply, chunk, schema), schema
+                convert_reply(
+                    typed_reply, chunk, schema, document_title=document_title
+                ),
+                schema,
             )
             span.set_attribute("agrag.entities_extracted", len(result.entities))
             span.set_attribute("agrag.relations_extracted", len(result.relations))

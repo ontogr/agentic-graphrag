@@ -35,13 +35,21 @@ In Python, the hybrid budget limits the language model calls. The MCP server que
 5. In hybrid mode, after the local model has read every chunk of a batch, the graph ranks eligible chunks. With default settings, a chunk is eligible when a kept entity scores below 0.75, when it has no kept entities and at least eight words, or when a kept entity's type has declared or inherited properties. Chunks with at least two kept entities and no relation come first, because a chunk with several entities and no relation is the likeliest to be missing links. The other chunks follow, weakest first, and chunks with no kept entities come last.
 6. An LLM reads the eligible chunks in that order, until the budget is used. The budget is 20% of the chunks in a batch by default. In hybrid mode, the local entities go to the LLM, and the LLM keeps, corrects, or adds to them. The schema is part of the prompt, and [BAML](https://boundaryml.com/) builds the allowed entity and relation labels from it at call time, so the reply can only use declared labels. The `relations` and `properties` fields are added only when the schema declares them. Its entities and the local entities combine into one result. An LLM entity with the name of a local entity keeps the local span and score. A local entity that the LLM did not return stays in the result. If the LLM call fails or gives no usable answer, the chunk keeps the local result.
 7. The pipeline validates the result of every extractor, including an extractor that you write. Validation removes every entity whose label the schema does not declare. It removes every relation whose label, or whose pair of entity types, the schema does not declare. A pattern that names a parent type also covers the child types of that type. It removes undeclared properties from entities. Cardinality and symmetry declarations are not enforced on extracted edges. The pipeline counts how many entities, relations and properties it removed.
-8. The result is a list of extracted entities and relations. An extracted entity is not a graph node yet. It keeps its chunk, label, text, and character span. An extracted entity from the local model also keeps a confidence score. One from an LLM has none.
+8. The result is a list of extracted entities and relations. An extracted entity is not a graph node yet. It keeps its chunk, label, text and, when the name appears in the chunk, its character span. An extracted entity from the local model also keeps a confidence score. One from an LLM has none.
 
 The graph's extraction mode and available LLM settings determine whether an LLM reads chunks. In `hybrid` or `llm` mode, omitting `llm_extractor` still lets the graph build its default BAML extractor from configured environment settings. If those settings are absent, Python graph construction raises an error. The MCP server calls no LLM: in `llm` mode it queues every chunk for the client, and in `hybrid` mode it queues eligible chunks. In `gliner` mode it queues no extraction work. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx) for the mode and model settings.
 
 :::note
 The local model reports spans and labels, but does not fill property values. A kept entity with declared or inherited properties makes its chunk eligible for LLM review, subject to the hybrid budget. Graph logs a warning when it runs in GLiNER-only mode with declared properties. The LLM reports labels, names, and property values; the extractor finds the names' spans in the text.
 :::
+
+## References to the source document
+
+A passage can say "This policy replaces HR-12" without naming the current policy. The LLM receives the document title as untrusted context before the section heading. Empty titles and the placeholder `inline` are omitted. The model can use the title to identify the document when the passage refers to it and a declared entity type fits.
+
+The extractor accepts one title-based name marked with `is_source_document`. At least one whole word or number must match the title, and every number in the name must occur in the title. If the model gives different names for the source document outside the passage, the extractor drops them all. The other endpoint must occur in the passage, and the schema must allow the pair.
+
+A name found in the passage keeps its normal offsets. A name found only through the title has `None` for both character offsets. The passage remains the evidence for the entity and relation.
 
 ## Example
 

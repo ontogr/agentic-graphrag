@@ -806,6 +806,8 @@ class _LlmExtractor(LLMExtractor):
         chunk: Chunk,
         schema: GraphSchema,
         candidates: Sequence[ExtractedEntity] | None = None,
+        *,
+        document_title: str | None = None,
     ) -> ExtractionResult:
         """Record the call, then raise, return no entities, or answer."""
         self.active += 1

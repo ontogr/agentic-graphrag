@@ -1,6 +1,7 @@
 """The Document model: one unit of source text, before chunking."""
 
 import json
+import re
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from uuid import NAMESPACE_OID, UUID, uuid5
@@ -23,6 +24,14 @@ from agrag.common.data_models.provenance import PageSpan, check_page_spans
 
 DOCUMENT_LABEL = "Document"
 _UNRESOLVED_DOCUMENT_ID = UUID(int=0)
+
+
+def extraction_title(title: str | None) -> str | None:
+    """Return a single prompt line without delimiters or the inline placeholder."""
+    if not title:
+        return None
+    line = re.sub(r"-{3,}", "-", " ".join(title.split()))
+    return None if line in ("", "inline") else line
 
 
 class DocumentSummary(BaseModel):

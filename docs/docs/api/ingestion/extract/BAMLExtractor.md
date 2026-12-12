@@ -53,7 +53,7 @@ entity. A reply that holds no JSON answer raises
 ## `extract` \{#agrag-ingestion-extract-BAMLExtractor-extract}
 
 ```python
-extract(chunk:Chunk, schema:GraphSchema, candidates:Sequence[ExtractedEntity] | None = None) -> ExtractionResult
+extract(chunk:Chunk, schema:GraphSchema, candidates:Sequence[ExtractedEntity] | None = None, *, document_title:str | None = None) -> ExtractionResult
 ```
 
 Extract with an LLM call through the configured ClientRegistry.
@@ -65,6 +65,7 @@ Extract with an LLM call through the configured ClientRegistry.
 - **candidates** (<code>Sequence\[[ExtractedEntity](../../common/data_models/extraction/ExtractedEntity.md)\] | None</code>) – Entities an earlier extractor found. They are listed in
   the prompt for the model to check. None or empty gives the
   prompt without that list.
+- **document_title** (<code>str | None</code>) – The source title for references to the document itself.
 
 **Returns:**
 

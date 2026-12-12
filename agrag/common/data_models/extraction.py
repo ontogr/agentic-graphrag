@@ -17,9 +17,11 @@ class ExtractedEntity(BaseModel):
         chunk_id: The id of the Chunk this mention came from.
         label: The EntityType label this mention was extracted as.
         text: The mention's surface text.
-        char_start: The start character offset within the chunk's text.
-        char_end: The end character offset within the chunk's text. The
-            offsets of a mention never include the whitespace around its text.
+        char_start: The start character offset within the chunk's text, or
+            ``None`` when the mention comes from the document title.
+        char_end: The end character offset within the chunk's text, or
+            ``None`` when the mention comes from the document title. The offsets
+            of a mention never include the whitespace around its text.
         confidence: The extractor's confidence in this mention, when the
             extractor reports one. The local extractor always sets it.
         properties: Property values this mention carries, keyed by property
@@ -31,14 +33,18 @@ class ExtractedEntity(BaseModel):
     chunk_id: UUID
     label: str
     text: str
-    char_start: int
-    char_end: int
+    char_start: int | None
+    char_end: int | None
     confidence: float | None = None
     properties: dict[str, object] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_span(self) -> "ExtractedEntity":
         """Reject negative offsets and reversed or zero-length spans."""
+        if (self.char_start is None) != (self.char_end is None):
+            raise ValueError("char_start and char_end must be set together")
+        if self.char_start is None or self.char_end is None:
+            return self
         if self.char_start < 0:
             raise ValueError(f"char_start must be >= 0, got {self.char_start}")
         if self.char_end <= self.char_start:
