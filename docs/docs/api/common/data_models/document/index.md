@@ -19,7 +19,7 @@ The Document model: one unit of source text, before chunking.
 
 **Functions:**
 
-- [**extraction_title**](extraction_title.md) – Return a single prompt line without delimiters or the inline placeholder.
+- [**extraction_title**](extraction_title.md) – Prepare the source document title for the extraction prompt.
 
 **Attributes:**
 

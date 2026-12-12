@@ -27,7 +27,17 @@ _UNRESOLVED_DOCUMENT_ID = UUID(int=0)
 
 
 def extraction_title(title: str | None) -> str | None:
-    """Return a single prompt line without delimiters or the inline placeholder."""
+    """Prepare the source document title for the extraction prompt.
+
+    Collapse whitespace and replace runs of three or more hyphens with one
+    hyphen so the title cannot insert a prompt delimiter.
+
+    Args:
+        title: The stored document title, if available.
+
+    Returns:
+        The title on one line, or ``None`` for a missing, blank or ``inline`` title.
+    """
     if not title:
         return None
     line = re.sub(r"-{3,}", "-", " ".join(title.split()))
