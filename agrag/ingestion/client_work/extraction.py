@@ -8,7 +8,6 @@ from uuid import UUID
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import ChunkLlmWork, WorkResultError
-from agrag.common.data_models.document import extraction_title
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.extraction_reply import (
     ExtractionReply,
@@ -16,6 +15,7 @@ from agrag.common.data_models.extraction_reply import (
     ReplyRelation,
 )
 from agrag.common.fingerprint import fingerprint_of
+from agrag.ingestion._mentions import extraction_title
 
 
 def _reply_text(item: Mapping[str, object], name: str) -> str:

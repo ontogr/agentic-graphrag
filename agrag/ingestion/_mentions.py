@@ -9,6 +9,24 @@ import re
 from collections.abc import Sequence
 
 
+def extraction_title(title: str | None) -> str | None:
+    """Prepare the source document title for the extraction prompt.
+
+    Collapse whitespace and replace runs of three or more hyphens with one
+    hyphen so the title cannot insert a prompt delimiter.
+
+    Args:
+        title: The stored document title, if available.
+
+    Returns:
+        The title on one line, or ``None`` for a missing, blank or ``inline`` title.
+    """
+    if not title:
+        return None
+    line = re.sub(r"-{3,}", "-", " ".join(title.split()))
+    return None if line in ("", "inline") else line
+
+
 def endpoint_key(text: str) -> str:
     """Return the key that matches two mentions of the same entity.
 

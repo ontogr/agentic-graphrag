@@ -20,7 +20,6 @@ from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.chunk import Chunk
-from agrag.common.data_models.document import extraction_title
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -37,7 +36,12 @@ from agrag.common.data_models.graph_schema import (
     PropertySpec,
 )
 from agrag.ingestion._gliner_decode import decode_gliner
-from agrag.ingestion._mentions import endpoint_key, locate_mentions, mention_key
+from agrag.ingestion._mentions import (
+    endpoint_key,
+    extraction_title,
+    locate_mentions,
+    mention_key,
+)
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm.client_config import LLMClientConfig, RetryConfig
 from agrag.llm.retry import NO_RETRY, call_with_retry
@@ -1258,6 +1262,7 @@ class BAMLExtractor(LLMExtractor):
                 "tb": _type_builder_for(schema),
             }
             candidate_specs = _candidate_specs(candidates)
+            title = extraction_title(document_title)
             entity_types, relation_types = _prompt_type_lists(schema)
             # The collector keeps the raw reply, which BAML does not return
             # when it parses the reply to an empty result. It is added even when
@@ -1276,7 +1281,7 @@ class BAMLExtractor(LLMExtractor):
                     candidate_specs,
                     entity_types,
                     relation_types,
-                    extraction_title(document_title),
+                    title,
                     options,
                 )
 

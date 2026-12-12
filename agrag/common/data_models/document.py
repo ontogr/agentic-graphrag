@@ -1,7 +1,6 @@
 """The Document model: one unit of source text, before chunking."""
 
 import json
-import re
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from uuid import NAMESPACE_OID, UUID, uuid5
@@ -24,24 +23,6 @@ from agrag.common.data_models.provenance import PageSpan, check_page_spans
 
 DOCUMENT_LABEL = "Document"
 _UNRESOLVED_DOCUMENT_ID = UUID(int=0)
-
-
-def extraction_title(title: str | None) -> str | None:
-    """Prepare the source document title for the extraction prompt.
-
-    Collapse whitespace and replace runs of three or more hyphens with one
-    hyphen so the title cannot insert a prompt delimiter.
-
-    Args:
-        title: The stored document title, if available.
-
-    Returns:
-        The title on one line, or ``None`` for a missing, blank or ``inline`` title.
-    """
-    if not title:
-        return None
-    line = re.sub(r"-{3,}", "-", " ".join(title.split()))
-    return None if line in ("", "inline") else line
 
 
 class DocumentSummary(BaseModel):

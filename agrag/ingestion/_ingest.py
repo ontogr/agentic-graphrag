@@ -85,6 +85,7 @@ from agrag.ingestion._ingest_pipeline import (
     extract_chunks,
     ingest_chunks,
 )
+from agrag.ingestion._mentions import extraction_title
 from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
 from agrag.ingestion.client_work.extraction import (
@@ -1567,14 +1568,15 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 }
             )
         document = run.stamp(document)
-        # Inline text has a placeholder title, so only a file's title is compared.
-        header_title = None if document.loader_name == "inline" else document.title
-
         found = await find_document(graph_store, document_key=document_key)
-        extraction_document_title = (
-            found.current_title
-            if found is not None and header_title is None
-            else document.title
+        if text is not None and found is not None and found.current_title is not None:
+            document = document.model_copy(update={"title": found.current_title})
+        header_title = None if text is not None else document.title
+        title_changed = (
+            found is not None
+            and extraction_settings.mode != "gliner"
+            and extraction_title(document.title)
+            != extraction_title(found.current_title)
         )
         decision = (
             UpdateDecision.NEW_VERSION
@@ -1584,7 +1586,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 version_id=version_id(document),
                 chunker_hash=chunker.fingerprint,
                 run=run,
-                force=force,
+                force=force or title_changed,
                 title=header_title,
                 metadata=document.metadata,
                 published_at=document.published_at,
@@ -1599,7 +1601,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 new_content_hash=document.content_hash,
                 decision=decision,
             )
-        if found is not None and decision is UpdateDecision.METADATA_ONLY:
+        review_header_changes = None
+        if found is not None and (
+            decision is UpdateDecision.METADATA_ONLY
+            or (decision is UpdateDecision.IN_PLACE and title_changed)
+        ):
             review_header_changes = SourceHeaderChanges(
                 document_key=document_key,
                 changes=found.header_changes(
@@ -1609,6 +1615,8 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     content_date=document.content_date,
                 ),
             ).model_dump_json()
+
+        if found is not None and decision is UpdateDecision.METADATA_ONLY:
 
             async def write_metadata(transaction: GraphStoreTransaction) -> None:
                 await transaction.execute_write(
@@ -1669,7 +1677,12 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         placements = _placements_of(chunked)
         client_results: dict[UUID, ExtractionResult] = {}
         client_work: dict[UUID, ChunkLlmWork] = {}
-        if in_place and found is not None and extraction_settings.client_work:
+        if (
+            in_place
+            and found is not None
+            and extraction_settings.client_work
+            and not title_changed
+        ):
             rows = await graph_store.execute_read(
                 chunk_client_results_query(),
                 {"document_node_id": str(found.document_node_id)},
@@ -1688,7 +1701,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                         reply,
                         chunk,
                         schema,
-                        document_title=extraction_document_title,
+                        document_title=document.title,
                     )
                     client_work[chunk_id] = ChunkLlmWork(
                         chunk_id=chunk_id,
@@ -1733,7 +1746,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     error_policy=error_policy,
                     settings=extraction_settings,
                     llm_extractor=llm_extractor,
-                    document_titles={document.id: extraction_document_title},
+                    document_titles={document.id: document.title},
                     tracer=tracer,
                 )
 
@@ -1763,7 +1776,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 llm_extractor=llm_extractor,
                 client_results=client_results,
                 client_work=client_work,
-                document_titles={document.id: extraction_document_title},
+                document_titles={document.id: document.title},
                 tracer=tracer,
             )
         entities = extracted.entities
@@ -1804,6 +1817,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     run.extraction_fingerprint if not failed_chunk_ids else None
                 ),
                 clear_missing_llm_work=extraction_settings.client_work,
+                review_header_changes=review_header_changes,
                 llm_work=(
                     list(extracted.llm_work.values())
                     if extraction_settings.client_work

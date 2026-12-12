@@ -17,10 +17,6 @@ The Document model: one unit of source text, before chunking.
 - [**Unit**](Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](UnitKind.md) – The kind of content in a unit.
 
-**Functions:**
-
-- [**extraction_title**](extraction_title.md) – Prepare the source document title for the extraction prompt.
-
 **Attributes:**
 
 - [**DOCUMENT_LABEL**](DOCUMENT_LABEL.md) –

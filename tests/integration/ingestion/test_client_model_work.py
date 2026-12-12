@@ -515,7 +515,9 @@ class TestClientModelWork:
         title = "HR-56"
         text = f"This policy replaces HR-12. {env.run}"
         source = tmp_path / "HR-56-policy.txt"
+        renamed_source = tmp_path / "HR-57-policy.txt"
         source.write_text(text)
+        renamed_source.write_text(text)
         await graph.add(sources=str(source))
 
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
@@ -560,6 +562,45 @@ class TestClientModelWork:
         assert len(rows) == 1
         assert rows[0]["target"] == "HR-12"
         assert [str(chunk_id) for chunk_id in rows[0]["chunks"]] == [item.item_id]
+        await graph.update(str(source), sources=str(renamed_source))
+
+        refreshed = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        renamed_item = _item_for(refreshed, text)
+        prompt = str(renamed_item.input["text"])
+        assert "HR-57" in prompt
+        assert "HR-56" not in prompt
+        active_relations = await env.store.execute_read(
+            f"MATCH (source:{env.person})-[relation:{env.knows}]->"
+            f"(target:{env.person}) WHERE source.name = $title "
+            "RETURN relation.source_chunk_ids AS chunks",
+            {"title": title},
+        )
+        assert all(not relation["chunks"] for relation in active_relations)
+
+    @pytest.mark.parametrize(
+        ("force", "change_content"), [(False, True), (True, False)]
+    )
+    async def test_refresh_keeps_stored_title_in_pending_prompt(
+        self, env: _Env, policy_graph: Graph, force: bool, change_content: bool
+    ) -> None:
+        """Content updates and forced refreshes keep the stored extraction title."""
+        graph = policy_graph
+        key = env.key("stored-title")
+        title = "HR-56"
+        text = f"This policy replaces HR-12. {env.run}"
+        await graph.add(
+            documents=[_document(key, text).model_copy(update={"title": title})]
+        )
+
+        refreshed_text = (
+            f"This policy replaces HR-13. {env.run}" if change_content else text
+        )
+        await graph.update(key, text=refreshed_text, force=force)
+
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        prompt = str(_item_for(batch, refreshed_text).input["text"])
+        assert title in prompt
+        assert "BEGIN DOCUMENT TITLE" in prompt
 
     async def test_unverified_source_document_entities_are_counted_as_not_in_text(
         self, env: _Env, policy_graph: Graph
