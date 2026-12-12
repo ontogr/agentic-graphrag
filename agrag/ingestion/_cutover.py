@@ -1320,25 +1320,22 @@ async def _run_leased(  # noqa: PLR0915
         stop_renewal.set()
         await renewal_stopped.wait()
         return pending_result, cleanup_result, parts_closed
-    if change is not None or in_place is not None:
-        try:
-            await recompute_derived_facts(
-                graph_store,
-                derived_facts,
-                activation_id=(
-                    activation_id_for_job(job_id) if change is not None else None
-                ),
-            )
-        except Exception:
-            stop_renewal.set()
-            await renewal_stopped.wait()
-            _ABANDONED_LEASE_TOKENS.setdefault(graph_store, set()).add(str(token))
-            logger.exception(
-                "Derived facts rebuild failed after Cutover Job %s committed; "
-                "the ingestion succeeded and recovery will retry the rebuild.",
-                job_id,
-            )
-            return pending_result, cleanup_result, parts_closed
+    try:
+        await recompute_derived_facts(
+            graph_store,
+            derived_facts,
+            activation_id=activation_id_for_job(job_id) if change is not None else None,
+        )
+    except Exception:
+        stop_renewal.set()
+        await renewal_stopped.wait()
+        _ABANDONED_LEASE_TOKENS.setdefault(graph_store, set()).add(str(token))
+        logger.exception(
+            "Derived facts rebuild failed after Cutover Job %s committed; "
+            "the ingestion succeeded and recovery will retry the rebuild.",
+            job_id,
+        )
+        return pending_result, cleanup_result, parts_closed
     stop_renewal.set()
     await renewal_stopped.wait()
     finished = await graph_store.execute_write(

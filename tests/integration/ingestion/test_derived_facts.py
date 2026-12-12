@@ -310,11 +310,12 @@ class TestDerivedFacts:
                 for edge in entity_hit.derived_relationships
             )
 
+            # C is visible through the C-D document, but the B-C premise is not.
             restricted_result = await entity_search(
                 store,
                 _Embedder(),
                 "A",
-                scope=frozenset({keys[0]}),
+                scope=frozenset({keys[0], keys[6]}),
                 labels=[a_label],
                 mode=EvidenceSearchMode.LEXICAL,
             )
