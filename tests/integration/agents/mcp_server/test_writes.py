@@ -7,6 +7,7 @@ through the same public client calls used by an MCP host.
 
 import asyncio
 import hashlib
+import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -18,10 +19,14 @@ from mcp.types import ElicitResult, TextContent
 
 import agrag.mcp_server.confirm as confirm_module
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
-from agrag.common.data_models.evidence import VersionStatus
+from agrag.common.data_models.decision import DocumentSupportInput
+from agrag.common.data_models.evidence import EvidenceSearchMode, VersionStatus
 from agrag.common.data_models.task import EventKind
 from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
+from agrag.decisions import DecisionTraces
+from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.falkordb import FalkorDBGraphStore
+from agrag.history.tasks import ConversationHistory
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import await_indexes
@@ -148,6 +153,91 @@ class TestMcpHistoryTools:
                 reviewed.structured_content["decision"]["review_reason"]
                 == "consulted_source_changed"
             )
+
+    async def test_decision_page_drops_passage_texts_before_the_limit_fails(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """A full page of passage-changed decisions is sent without its texts."""
+        project_id, agent_id = history_identity
+        scope = frozenset({evidence_env.harbor})
+        found = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            "gasket",
+            mode=EvidenceSearchMode.LEXICAL,
+            scope=scope,
+            limit=1,
+        )
+        evidence_id = found.hits[0].evidence_id
+        fetched = await fetch_evidence(
+            evidence_env.store, [evidence_id], scope=scope, max_chars=2000
+        )
+        tasks = ConversationHistory(
+            evidence_env.store, project_id=project_id, agent_id=agent_id
+        )
+        decisions = DecisionTraces(
+            evidence_env.store,
+            project_id=project_id,
+            agent_id=agent_id,
+            scope=scope,
+        )
+        for index in range(20):
+            name = f"page-{index}"
+            await tasks.create_task(name, "decide from the harbor log")
+            await tasks.record_event(name, EventKind.NOTE, payload="page fixture")
+            recorded = await decisions.record_decision(
+                name,
+                f"page-choice-{index}",
+                "keep the gasket record",
+                "page fixture",
+                supports=[DocumentSupportInput(evidence_id=evidence_id)],
+                fetched_evidence=fetched.outcomes,
+            )
+            assert recorded.recorded
+        await evidence_env.graph.add(
+            documents=[make_document(evidence_env.harbor, HARBOR_TEXT_V2)]
+        )
+        settings = McpServerSettings(
+            scope_document_keys=evidence_env.harbor,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=True,
+        )
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        ) as client:
+            reply = await client.call_tool(
+                "agrag_list_decisions_for_review", {"limit": 20}
+            )
+        assert not reply.is_error
+        full = reply.structured_content
+        full_staleness = full["decisions"][0]["supports"][0]["staleness"]
+        assert full_staleness["status"] == "passage_changed"
+        assert full_staleness["old_text"]
+        assert len(full["decisions"]) == 20
+
+        limit = len(json.dumps(full, separators=(",", ":"))) - 5000
+        settings = McpServerSettings(
+            scope_document_keys=evidence_env.harbor,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=True,
+            max_response_chars=limit,
+        )
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        ) as client:
+            reply = await client.call_tool(
+                "agrag_list_decisions_for_review", {"limit": 20}
+            )
+        assert not reply.is_error
+        slim = reply.structured_content
+        assert len(slim["decisions"]) == 20
+        slim_staleness = slim["decisions"][0]["supports"][0]["staleness"]
+        assert slim_staleness["status"] == "passage_changed"
+        assert slim_staleness["label"] == full_staleness["label"]
+        assert slim_staleness["old_text"] is None
+        assert slim_staleness["new_text"] is None
 
     async def test_tools_persist_scoped_events_and_gate_rejection(  # noqa: PLR0915
         self,

@@ -75,6 +75,8 @@ The staged commands print structured results as JSON. Entity extraction and agen
 
 When the source changes, `list_decisions_for_review` returns affected decisions with a review state and reason. `get_decision` reads a decision in its project. `list_support_history` reads its current and superseded support records. `supersede_decision` preserves the old decision and records a new revision after the caller fetches current evidence.
 
+Each current document support in a read carries a `staleness` value. The value is computed when the decision is read and is not stored. Its status is `current` when the cited version is still the stored version. It is `document_changed_passage_unchanged` when the document changed but the cited passage is still in it, and `passage_changed` when the cited passage changed. A passage change also returns the recorded text in `old_text` and the closest current passage with the same heading path in `new_text`. The status is `source_removed` when the document was deleted or purged, and such a support never returns text. When an MCP read is too large for the response limit, the texts are dropped first, and the status and label stay.
+
 The source-change example changes only a local derivative. It does not imply Boeing restated its filing. The restored report remains the pinned FY2022 source.
 
 ## Related

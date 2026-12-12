@@ -92,6 +92,7 @@ from agrag.cypher.history import (
     union_task_read_keys_query,
 )
 from agrag.cypher.scope import scope_parameters, visible_task_clause
+from agrag.decision_staleness import with_support_staleness
 from agrag.evidence._shared import lucene_terms
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
@@ -149,9 +150,26 @@ def _decision_from_row(row: dict[str, Any]) -> Decision:
 
 
 def decision_revision(lookup: DecisionLookup) -> str:
-    """Serialize a decision read so an approval can bind to its exact state."""
+    """Serialize a decision read so an approval can bind to its exact state.
+
+    Read-time support staleness is excluded because it is not stored. A
+    decision read with it and a decision read without it share one revision.
+    """
+    decision = lookup.decision
+    if decision is not None:
+        decision = decision.model_copy(
+            update={
+                "supports": [
+                    support.model_copy(update={"staleness": None})
+                    if isinstance(support, DocumentSupport)
+                    else support
+                    for support in decision.supports
+                ]
+            }
+        )
+    stored = DecisionLookup(found=lookup.found, decision=decision)
     return json.dumps(
-        lookup.model_dump(mode="json"),
+        stored.model_dump(mode="json"),
         sort_keys=True,
         separators=(",", ":"),
         default=str,
@@ -451,9 +469,12 @@ class DecisionTraces:
                 **scope_parameters(self._scope),
             },
         )
-        return DecisionLookup(
-            found=bool(rows), decision=_decision_from_row(rows[0]) if rows else None
+        decisions = await with_support_staleness(
+            self._store,
+            [_decision_from_row(row) for row in rows],
+            scope=self._scope,
         )
+        return DecisionLookup(found=bool(rows), decision=decisions[0] if rows else None)
 
     async def continue_decision_review(self, *, limit: int = 100) -> int:
         """Expand at most ``limit`` queued decisions by one dependency hop each."""
@@ -545,7 +566,11 @@ class DecisionTraces:
         )
         count = int(count_rows[0]["count"])
         truncated = len(rows) > size
-        decisions = [_decision_from_row(row) for row in rows[:size]]
+        decisions = await with_support_staleness(
+            self._store,
+            [_decision_from_row(row) for row in rows[:size]],
+            scope=self._scope,
+        )
         return DecisionReviewList(
             decisions=decisions,
             decision_count=count,
@@ -572,12 +597,16 @@ class DecisionTraces:
                 find_task_query(), {**scoped, "name": task_name}
             )
             return DecisionPageLookup(found=bool(task) and bool(task[0]["visible"]))
-        decisions = [_decision_from_row(row) for row in rows]
+        decisions = await with_support_staleness(
+            self._store,
+            [_decision_from_row(row) for row in rows[:DECISION_PAGE_LIMIT]],
+            scope=self._scope,
+        )
         count = int(count_rows[0]["count"])
         return DecisionPageLookup(
             found=True,
             page=DecisionPage(
-                decisions=decisions[:DECISION_PAGE_LIMIT],
+                decisions=decisions,
                 decision_count=count,
                 truncated=count > DECISION_PAGE_LIMIT,
             ),
@@ -612,9 +641,14 @@ class DecisionTraces:
                 **scope_parameters(self._scope),
             },
         )
+        decisions = await with_support_staleness(
+            self._store,
+            [_decision_from_row(row) for row in rows[:size]],
+            scope=self._scope,
+        )
         return [
-            DecisionHit(decision=_decision_from_row(row), task_goal=row["task_goal"])
-            for row in rows[:size]
+            DecisionHit(decision=decision, task_goal=row["task_goal"])
+            for decision, row in zip(decisions, rows[:size], strict=True)
         ]
 
     async def list_conflicts(
@@ -1174,7 +1208,7 @@ class DecisionTraces:
             char_end=ref.char_end,
             chunk_id=ref.chunk_id,
             recorded_activation_sequence=outcome.observed_activation_sequence,
-        ).model_dump(mode="json")
+        ).model_dump(mode="json", exclude={"staleness"})
         return support, changed
 
     async def _consulted_sources(

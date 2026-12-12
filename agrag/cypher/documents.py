@@ -64,11 +64,16 @@ def lock_current_document_query() -> str:
 
 
 def update_document_metadata_query() -> str:
-    """Build Cypher to replace the stored title, metadata and dates."""
+    """Build Cypher to replace the stored title, metadata and dates.
+
+    Also stamps ``header_changed_at`` with ``$updated_at``, so a read can tell
+    whether a header value changed after a decision cited the document.
+    """
     return (
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{id: $document_node_id}}) "
         "SET n.title = $title, n.metadata = $metadata, n.published_at = $published_at, "
-        "n.content_date = $content_date, n.updated_at = $updated_at "
+        "n.content_date = $content_date, n.updated_at = $updated_at, "
+        "n.header_changed_at = $updated_at "
         "RETURN n.id AS id"
     )
 
