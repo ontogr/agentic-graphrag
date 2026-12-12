@@ -7,24 +7,50 @@ so the code, not the model, sets the offsets.
 
 import re
 from collections.abc import Sequence
+from pathlib import PurePosixPath
+
+from agrag.common.data_models.document import SourceName, source_file_name
+from agrag.loaders.records import CsvLoader, JsonlLoader, JsonLoader
 
 
-def extraction_title(title: str | None) -> str | None:
-    """Prepare the source document title for the extraction prompt.
+_RECORD_EXTENSIONS = (
+    CsvLoader.extensions | JsonlLoader.extensions | JsonLoader.extensions
+)
 
-    Collapse whitespace and replace runs of three or more hyphens with one
-    hyphen so the title cannot insert a prompt delimiter.
+
+def source_name(
+    title: str | None, uri: str | None, document_key: str | None
+) -> SourceName | None:
+    """Identify one document without exposing its directory or a shared file name.
 
     Args:
-        title: The stored document title, if available.
+        title: The loader's title, if available.
+        uri: The source location.
+        document_key: The stable key, with a record suffix for multi-record files.
 
     Returns:
-        The title on one line, or ``None`` for a missing, blank or ``inline`` title.
+        The cleaned name, or None when neither field identifies this document.
     """
-    if not title:
-        return None
-    line = re.sub(r"-{3,}", "-", " ".join(title.split()))
-    return None if line in ("", "inline") else line
+    if title and title.strip() == "inline":
+        title = None
+    if uri and (
+        uri.startswith("inline://")
+        or (document_key and document_key.startswith(f"{uri}:"))
+    ):
+        uri = None
+    if uri and title == PurePosixPath(uri).name:
+        title = source_file_name(uri)
+    name = SourceName(title=title, file_name=uri)
+    # A custom key can hide the record suffix. Whole-file reads of these
+    # formats use the file name itself as the title.
+    if (
+        name.file_name
+        and name.title
+        and name.title != name.file_name
+        and PurePosixPath(name.file_name).suffix.lower() in _RECORD_EXTENSIONS
+    ):
+        return SourceName(title=name.title, file_name=None)
+    return name if name.title or name.file_name else None
 
 
 def endpoint_key(text: str) -> str:

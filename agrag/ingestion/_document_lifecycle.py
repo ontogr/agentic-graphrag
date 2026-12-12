@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.decision import HeaderChange
+from agrag.common.data_models.document import source_file_name
 from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.schema_fingerprint import RunRecord
 from agrag.cypher.documents import current_run_record_query, find_document_query
@@ -75,6 +76,7 @@ class DocumentLookup(BaseModel):
         current_extraction_fingerprint: The extraction fingerprint recorded on
             that chunk, or ``None`` when it records none.
         current_title: The stored title.
+        current_uri: The stored source URI.
         current_metadata: The stored source metadata.
         current_published_at: The stored publication date.
         current_content_date: The stored content date.
@@ -88,6 +90,7 @@ class DocumentLookup(BaseModel):
     current_schema_fingerprint: str | None = None
     current_extraction_fingerprint: str | None = None
     current_title: str | None = None
+    current_uri: str | None = None
     current_metadata: dict[str, str] = Field(default_factory=dict)
     current_published_at: date | None = None
     current_content_date: date | None = None
@@ -99,6 +102,7 @@ class DocumentLookup(BaseModel):
         metadata: dict[str, str] | None,
         published_at: date | None,
         content_date: date | None,
+        file_name: str | None = None,
     ) -> dict[str, HeaderChange]:
         """Compare the stored header values with the new ones.
 
@@ -108,6 +112,8 @@ class DocumentLookup(BaseModel):
             metadata: The new source metadata, empty when omitted.
             published_at: The new publication date, if known.
             content_date: The new content date, if known.
+            file_name: The new file name, or ``None`` when the source has no
+                file that identifies it.
 
         Returns:
             The header keys that changed, mapped to their stored and new values.
@@ -120,6 +126,11 @@ class DocumentLookup(BaseModel):
         changes: dict[str, HeaderChange] = {}
         if title is not None and title != self.current_title:
             changes["title"] = HeaderChange(old=self.current_title, new=title)
+        current_file_name = (
+            source_file_name(self.current_uri) if self.current_uri else None
+        )
+        if file_name is not None and file_name != current_file_name:
+            changes["file_name"] = HeaderChange(old=current_file_name, new=file_name)
         if published_at != self.current_published_at:
             changes["published_at"] = HeaderChange(
                 old=_optional_str(self.current_published_at),
@@ -162,8 +173,8 @@ class DocumentLookup(BaseModel):
         A document without an open chunk is always written as a new version.
         So is any change to the content, the section structure, the chunking or
         the schema. When those match, the chunks are kept and re-extracted if
-        forced or if the extraction stamp differs or is missing. A change to the
-        title, the metadata or the dates is written without extraction.
+        forced or if the extraction stamp differs or is missing. A change to
+        the title, metadata or dates is written without extraction.
 
         Args:
             content_hash: The content hash of the new input.
@@ -233,6 +244,7 @@ async def find_document(
     current_published_at = row.get("published_at")
     current_content_date = row.get("content_date")
     current_title = _optional_str(row.get("title"))
+    current_uri = _optional_str(row.get("uri"))
     run_rows = await graph_store.execute_read(
         current_run_record_query(), {"document_key": document_key}
     )
@@ -241,6 +253,7 @@ async def find_document(
             document_node_id=document_node_id,
             current_content_hash=current_content_hash,
             current_title=current_title,
+            current_uri=current_uri,
             current_metadata=current_metadata,
             current_published_at=current_published_at,
             current_content_date=current_content_date,
@@ -250,6 +263,7 @@ async def find_document(
         document_node_id=document_node_id,
         current_content_hash=current_content_hash,
         current_title=current_title,
+        current_uri=current_uri,
         current_metadata=current_metadata,
         current_published_at=current_published_at,
         current_content_date=current_content_date,

@@ -3,7 +3,6 @@
 import hashlib
 import re
 from datetime import date, datetime
-from pathlib import PurePosixPath
 from typing import BinaryIO
 
 from pydantic import JsonValue
@@ -15,6 +14,7 @@ from agrag.common.data_models.document import (
     SourceFormat,
     Unit,
     UnitKind,
+    source_file_name,
 )
 from agrag.loaders.errors import DocumentTooLargeError, MalformedRecordError
 from agrag.loaders.types import DecodedText, ReadOptions, SourceRef
@@ -206,7 +206,7 @@ def source_title(source: SourceRef) -> str:
     Returns:
         The file name of the uri.
     """
-    return PurePosixPath(source.uri).name
+    return source_file_name(source.uri)
 
 
 def raw_source_hash(raw: bytes) -> str:
