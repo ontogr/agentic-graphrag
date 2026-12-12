@@ -33,6 +33,7 @@ A write whose fingerprint check detects a replacement raises
 - [**list_pending_work**](#agrag-ingestion-graph-Graph-list_pending_work) – Return one page of pending work for a client model to perform.
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
+- [**recompute_derived_facts**](#agrag-ingestion-graph-Graph-recompute_derived_facts) – Reload the rules file and rebuild derived relationships.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Reevaluate matches among the given entities.
 - [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent nodes.
 - [**resume_document_runs**](#agrag-ingestion-graph-Graph-resume_document_runs) – Continue the saved runs of unfinished documents.
@@ -604,6 +605,33 @@ starting the cutover job.
 **Raises:**
 
 - <code>ValueError</code> – The document exceeds a purge preflight record limit.
+
+## `recompute_derived_facts` \{#agrag-ingestion-graph-Graph-recompute_derived_facts}
+
+```python
+recompute_derived_facts() -> list[DerivedRuleCount]
+```
+
+Reload the rules file and rebuild derived relationships.
+
+The run uses current asserted relationship evidence and records its
+counts on the latest activation. With no rules file configured or no
+recorded activation, it returns an empty list.
+
+**Returns:**
+
+- <code>list\[[DerivedRuleCount](../../common/data_models/derived_facts/DerivedRuleCount.md)\]</code> – Per-rule edge and skipped cycle counts.
+
+**Raises:**
+
+- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – Another handle stored a schema that does not
+  match this graph's schema.
+- <code>ValueError</code> – A rules file is configured but no schema is stored,
+  the file is invalid, or a rule names a relation type absent
+  from the stored schema.
+- <code>FileNotFoundError</code> – A configured rules file does not exist.
+- <code>GraphStoreWriteConflictError</code> – Source evidence changed while the
+  rebuild was running.
 
 ## `reevaluate` \{#agrag-ingestion-graph-Graph-reevaluate}
 

@@ -18,6 +18,7 @@ Shared data models used by agrag components.
 - [**data_point**](data_point/index.md) – The base class for a graph node.
 - [**decision**](decision/index.md) – Models for decision records: choices, their evidence supports and reads.
 - [**default_schema**](default_schema/index.md) – The default schema: fourteen entity types and twenty-one typed relations.
+- [**derived_facts**](derived_facts/index.md) – Models for deterministic derived relationship rules and their proofs.
 - [**document**](document/index.md) – The Document model: one unit of source text, before chunking.
 - [**document_run**](document_run/index.md) – Names, states and status of the run that saves one document chunk by chunk.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
@@ -55,6 +56,9 @@ Shared data models used by agrag components.
 - [**Chunk**](chunk/Chunk-ref.md) – One retrieval-sized piece of a Document.
 - [**CollectionInfo**](vector_record/CollectionInfo.md) – The dimensions, distance metric and record count of a collection.
 - [**Community**](community/Community-ref.md) – A cluster of entities detected by hierarchical Leiden, with an LLM report.
+- [**DerivedFact**](derived_facts/DerivedFact.md) – A relationship inferred from source relationship premises.
+- [**DerivedRule**](derived_facts/DerivedRule.md) – A transitive or supersession rule loaded from YAML.
+- [**DerivedRuleCount**](derived_facts/DerivedRuleCount.md) – Counts of derived edges and skipped cycle entities for one rule.
 - [**Distance**](vector_record/Distance.md) – A distance metric a vector index compares embeddings with.
 - [**Document**](document/Document-ref.md) – One unit of source text, before chunking.
 - [**DocumentFamily**](document/DocumentFamily.md) – The shape of a document's source.
@@ -69,6 +73,7 @@ Shared data models used by agrag components.
 - [**Preset**](presets/Preset.md) – A curated set of entity types to add to a base schema.
 - [**PropertySpec**](graph_schema/PropertySpec.md) – The declaration of one property on an entity type.
 - [**Relation**](relation/Relation-ref.md) – A resolved relationship between two Entity nodes.
+- [**RelationPremise**](derived_facts/RelationPremise.md) – A source relationship used to prove a derived fact.
 - [**RelationRecord**](graph_record/RelationRecord.md) – One graph relationship, ready to write.
 - [**RelationType**](graph_schema/RelationType.md) – One kind of relation a schema recognizes.
 - [**ResolvedEntity**](resolved_entity/ResolvedEntity.md) – A cluster of entities that refer to the same thing.

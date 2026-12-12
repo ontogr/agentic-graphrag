@@ -289,6 +289,7 @@ def make_core_tools(  # noqa: PLR0915
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
         attribute_to_task: str | None = None,
         *,
+        include_derived: bool = True,
         callbacks: Any = None,
     ) -> str:
         """Find entities whose names match the query and show source support."""
@@ -303,6 +304,7 @@ def make_core_tools(  # noqa: PLR0915
                     mode=mode,
                     limit=limit,
                     support_limit=support_limit,
+                    include_derived=include_derived,
                     vector_store=vector_store,
                     settings=retrieval_settings,
                     timeout=timeout,
@@ -315,10 +317,12 @@ def make_core_tools(  # noqa: PLR0915
             )
             _note_read_keys(
                 run_state,
-                [
+                [passage.document_key for hit in result.hits for passage in hit.support]
+                + [
                     passage.document_key
                     for hit in result.hits
-                    for passage in hit.support
+                    for edge in hit.derived_relationships
+                    for passage in edge.evidence
                 ],
             )
             return result.model_dump_json()
@@ -334,6 +338,7 @@ def make_core_tools(  # noqa: PLR0915
         max_edges: ExploreBound = DEFAULT_MAX_EDGES,
         attribute_to_task: str | None = None,
         *,
+        include_derived: bool = True,
         callbacks: Any = None,
     ) -> str:
         """Explore supported relations around an entity within fixed bounds."""
@@ -347,6 +352,7 @@ def make_core_tools(  # noqa: PLR0915
                     depth=depth,
                     max_nodes=max_nodes,
                     max_edges=max_edges,
+                    include_derived=include_derived,
                     timeout=timeout,
                 )
             except UnknownSchemaNameError as exc:

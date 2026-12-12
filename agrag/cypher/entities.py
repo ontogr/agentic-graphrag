@@ -428,7 +428,7 @@ def fetch_all_by_label_query(label: str) -> str:
 
 
 def fetch_relations_between_query(rel_type: str, *, job_id: str | None = None) -> str:
-    """Build Cypher for batched lookup of existing relations by endpoints.
+    """Build Cypher for batched lookup of existing asserted relations by endpoints.
 
     Args:
         rel_type: The relationship type. Must already be validated.
@@ -445,7 +445,7 @@ def fetch_relations_between_query(rel_type: str, *, job_id: str | None = None) -
         f"UNWIND $pairs AS pair "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair.source_id}})"
         f"-[r:{safe_type}]->(b:{NODE_IDENTITY_LABEL} {{id: pair.target_id}}) "
-        f"WHERE {pending} "
+        f"WHERE {pending} AND NOT coalesce(r.derived, false) "
         f"RETURN pair.source_id AS source_id, pair.target_id AS target_id, "
         f"r.id AS id, r.source_chunk_ids AS source_chunk_ids"
     )

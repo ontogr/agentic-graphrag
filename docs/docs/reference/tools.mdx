@@ -201,8 +201,9 @@ Finds entities by name or meaning, each with up to three mentioning passages. [E
 | `labels` | list of strings | all entity labels | MCP accepts up to 20 labels. |
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | As in passage search. |
 | `limit` | integer | 10 | 1 to 50. MCP also caps it at `MCP_MAX_HITS`. |
+| `include_derived` | boolean | true | Include derived relationships adjacent to each hit. |
 
-Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `properties`, `kind`, `score`, `legs`, and `support`.
+Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `properties`, `kind`, `score`, `legs`, `support`, and `derived_relationships`. The result sets `derived_relationships_failed` if it could not read the derived relationships.
 
 ### Relationship exploration
 
@@ -215,8 +216,11 @@ Follows the relations around one entity. [Explore relationships](../tools/explor
 | `relation_types` | list of strings | all schema relation types | MCP accepts up to 20 types. |
 | `max_nodes` | integer | 25 | 1 to 200. |
 | `max_edges` | integer | 50 | 1 to 200. |
+| `include_derived` | boolean | true | Include derived relationships in the traversal and result. |
 
-Returns an `ExplorationResult` with `status`, `nodes`, `edges`, `truncated`, `truncated_by`, and `detail`. An edge has `source_id`, `target_id`, `relation_type`, `kind`, and `evidence`.
+Returns an `ExplorationResult` with `status`, `nodes`, `edges`, `truncated`, `truncated_by`, and `detail`. An edge has `source_id`, `target_id`, `relation_type`, `kind`, `evidence`, `derived`, `rule_id`, and `premises`.
+
+A derived relationship has `derived=true` and lists the asserted relationships used to infer it. Each premise identifies its source entity, relationship type, and target entity. Cite the evidence passages supplied for the premises. A derived relationship is visible only when every premise has current evidence in the caller's document scope.
 
 ### Theme search
 

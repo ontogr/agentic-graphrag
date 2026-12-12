@@ -635,7 +635,12 @@ class TestSharedEvidenceTools:
         async with Client(_server(env.store, env)) as client:
             entities = await client.call_tool(
                 "agrag_entity_search",
-                {"query": "activity", "mode": "lexical", "limit": 5},
+                {
+                    "query": "activity",
+                    "mode": "lexical",
+                    "limit": 5,
+                    "include_derived": False,
+                },
             )
             assert not entities.is_error, entities.content
             entity_result = entities.structured_content
@@ -653,7 +658,8 @@ class TestSharedEvidenceTools:
             assert navigation.structured_content["status"] == "unavailable"
 
             exploration = await client.call_tool(
-                "agrag_explore_relationships", {"entity_id": "not-an-entity-id"}
+                "agrag_explore_relationships",
+                {"entity_id": "not-an-entity-id", "include_derived": False},
             )
             assert not exploration.is_error, exploration.content
             assert exploration.structured_content["status"] == "malformed"

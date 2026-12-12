@@ -16,8 +16,15 @@ Configuration for the Cutover Job crash-recovery machine.
 - [**document_run_backoff_seconds**](#agrag-ingestion-settings-CutoverJobSettings-document_run_backoff_seconds) (<code>float</code>) – The wait before the second attempt to
   resume a document run in one call. Each later attempt waits twice
   as long. Env: CUTOVER_JOB_DOCUMENT_RUN_BACKOFF_SECONDS.
+- [**derived_facts**](#agrag-ingestion-settings-CutoverJobSettings-derived_facts) (<code>[DerivedFactsSettings](../../common/data_models/derived_facts/DerivedFactsSettings.md)</code>) – Rule file settings for post-cutover recomputation.
 
 Env prefix: `CUTOVER_JOB_`.
+
+## `derived_facts` \{#agrag-ingestion-settings-CutoverJobSettings-derived_facts}
+
+```python
+derived_facts: DerivedFactsSettings = Field(default_factory=DerivedFactsSettings)
+```
 
 ## `document_run_backoff_seconds` \{#agrag-ingestion-settings-CutoverJobSettings-document_run_backoff_seconds}
 

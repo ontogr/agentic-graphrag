@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from agrag.common.data_models.derived_facts import RelationPremise
 from agrag.common.data_models.evidence import (
     EvidenceLocation,
     EvidenceSearchLeg,
@@ -65,6 +66,8 @@ class EntityHit(BaseModel):
         legs: The search legs that found the entity.
         support: Visible passages that mention the entity, up to the support
             limit of the call. Empty for an unsupported entity.
+        derived_relationships: Derived relations around the entity, with their
+            rule ids, premises and in-scope source evidence.
     """
 
     entity_id: str
@@ -75,6 +78,7 @@ class EntityHit(BaseModel):
     score: float
     legs: list[EvidenceSearchLeg]
     support: list[SupportingPassage] = Field(default_factory=list)
+    derived_relationships: list["ExplorationEdge"] = Field(default_factory=list)
 
 
 class EntityResult(BaseModel):
@@ -84,10 +88,12 @@ class EntityResult(BaseModel):
         status: The overall outcome. A failed leg never shows as NO_MATCH.
         hits: The entities, best first.
         truncated: True when a search leg reached its candidate ceiling and
-            fewer than ``limit`` entities were returned.
+            returned fewer than ``limit`` entities, or derived relationships
+            reached their candidate or result limit.
         index_state: Whether the needed indexes were ready. None when no index
             was checked.
         failures: The legs that failed. Empty when every leg ran.
+        derived_relationships_failed: Whether the derived relationship read failed.
         unmatched_scope: Scope keys and prefixes that matched no stored
             document.
     """
@@ -97,6 +103,7 @@ class EntityResult(BaseModel):
     truncated: bool = False
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
+    derived_relationships_failed: bool = False
     unmatched_scope: list[str] = Field(default_factory=list)
 
 
@@ -176,6 +183,9 @@ class ExplorationEdge(BaseModel):
         relation_type: The relation type.
         kind: Whether the edge is an assertion or a path.
         evidence: The visible supporting passages. Empty for a path.
+        derived: Whether the relation was inferred by a deterministic rule.
+        rule_id: The rule that created a derived relation.
+        premises: The source relations used to infer a derived relation.
     """
 
     source_id: str
@@ -183,6 +193,9 @@ class ExplorationEdge(BaseModel):
     relation_type: str
     kind: EdgeKind
     evidence: list[SupportingPassage] = Field(default_factory=list)
+    derived: bool = False
+    rule_id: str | None = None
+    premises: list[RelationPremise] = Field(default_factory=list)
 
 
 class ExplorationResult(BaseModel):

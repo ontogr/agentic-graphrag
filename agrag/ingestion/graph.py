@@ -31,6 +31,7 @@ from agrag.common.data_models.client_work import (
     WorkResultError,
 )
 from agrag.common.data_models.community import COMMUNITY_LABEL
+from agrag.common.data_models.derived_facts import DerivedRuleCount
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document, DocumentSummary
 from agrag.common.data_models.document_run import DocumentRunState, DocumentRunStatus
 from agrag.common.data_models.evidence import SourceStatus
@@ -81,7 +82,14 @@ from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName, build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.relate import RelateGraphStore
-from agrag.ingestion._cutover import InPlaceRefresh, run_cutover_job
+from agrag.ingestion._cutover import (
+    InPlaceRefresh,
+    activation_id_for_job,
+    run_cutover_job,
+)
+from agrag.ingestion._derived_facts import (
+    recompute_derived_facts,
+)
 from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
 from agrag.ingestion._document_runs import (
     read_run,
@@ -865,6 +873,7 @@ class Graph:
                     max_llm_pairs=max_llm_pairs,
                     llm_concurrency=llm_concurrency,
                 )
+
                 # Crash recovery, last: every index and collection the
                 # recovery paths rely on now exists. A pending job (its worker
                 # died pre-commit) rolls back; a committed or cleaning job
@@ -874,6 +883,13 @@ class Graph:
                 # leftover job could not be finished, and the pending filters
                 # keep any tagged writes invisible to retrieval until a later
                 # open succeeds.
+                async def rebuild_derived_facts(job_id: str) -> None:
+                    await recompute_derived_facts(
+                        graph_store,
+                        graph._cutover_settings.derived_facts,
+                        activation_id=activation_id_for_job(job_id),
+                    )
+
                 with contextlib.suppress(Exception):
                     await resume_incomplete_jobs(
                         graph_store,
@@ -881,6 +897,7 @@ class Graph:
                         roll_forward=graph._cleanup(),
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
+                        after_cleanup=rebuild_derived_facts,
                     )
                 await graph.resume_document_runs()
             except (asyncio.CancelledError, Exception):
@@ -1336,6 +1353,34 @@ class Graph:
             cleanup=self._cleanup(),
             tracer=self._tracer,
         )
+
+    async def recompute_derived_facts(self) -> list[DerivedRuleCount]:
+        """Reload the rules file and rebuild derived relationships.
+
+        The run uses current asserted relationship evidence and records its
+        counts on the latest activation. With no rules file configured or no
+        recorded activation, it returns an empty list.
+
+        Returns:
+            Per-rule edge and skipped cycle counts.
+
+        Raises:
+            StaleSchemaError: Another handle stored a schema that does not
+                match this graph's schema.
+            ValueError: A rules file is configured but no schema is stored,
+                the file is invalid, or a rule names a relation type absent
+                from the stored schema.
+            FileNotFoundError: A configured rules file does not exist.
+            GraphStoreWriteConflictError: Source evidence changed while the
+                rebuild was running.
+        """
+        with self._tracer.start_as_current_span(
+            "agrag.ingestion.recompute_derived_facts"
+        ):
+            await self._require_current_schema()
+            return await recompute_derived_facts(
+                self._graph_store, self._cutover_settings.derived_facts
+            )
 
     async def source_status(self, document_key: str) -> SourceStatus:
         """Read a source's version, job lease and search index state."""

@@ -22,6 +22,14 @@ One entity found by entity search.
 - [**legs**](#agrag-common-data_models-entity_search-EntityHit-legs) (<code>list\[[EvidenceSearchLeg](../evidence/EvidenceSearchLeg.md)\]</code>) – The search legs that found the entity.
 - [**support**](#agrag-common-data_models-entity_search-EntityHit-support) (<code>list\[[SupportingPassage](SupportingPassage.md)\]</code>) – Visible passages that mention the entity, up to the support
   limit of the call. Empty for an unsupported entity.
+- [**derived_relationships**](#agrag-common-data_models-entity_search-EntityHit-derived_relationships) (<code>list\[[ExplorationEdge](ExplorationEdge.md)\]</code>) – Derived relations around the entity, with their
+  rule ids, premises and in-scope source evidence.
+
+## `derived_relationships` \{#agrag-common-data_models-entity_search-EntityHit-derived_relationships}
+
+```python
+derived_relationships: list[ExplorationEdge] = Field(default_factory=list)
+```
 
 ## `entity_id` \{#agrag-common-data_models-entity_search-EntityHit-entity_id}
 

@@ -6,7 +6,7 @@ Run against the Docker Compose Neo4j instance from
 tests expect a reachable Neo4j at the default ``NEO4J_URI``.
 
 Covers the real Cypher builder's filtering: system edges (MENTIONED_IN),
-and Chunk endpoints are excluded.
+Chunk endpoints, and derived edges are excluded.
 """
 
 import hashlib
@@ -57,12 +57,11 @@ class TestFetchAllRelationsQueryIntegration:
         await self.store.execute_write(f"MATCH (n:{self.entity_label}) DETACH DELETE n")
         await self.store.close()
 
-    async def test_excludes_mentioned_in_and_chunk_edges(self) -> None:
+    async def test_excludes_mentions_chunks_and_derived_edges(self) -> None:
         """Only domain relations survive the filter.
 
-        Writes 1 KNOWS (kept), 1 MENTIONED_IN (excluded), and 1 Chunk
-        endpoint (excluded).
-        Asserts only the KNOWS row remains among the seeded ids.
+        An asserted edge stays visible when a derived edge has the same type
+        and endpoints.
         """
         # Unique ids for deterministic filtering.
         good_a = uuid4()
@@ -130,6 +129,13 @@ class TestFetchAllRelationsQueryIntegration:
                         start_id=good_a,
                         end_id=good_b,
                         properties={"source_chunk_ids": []},
+                    ),
+                    RelationRecord(
+                        id=uuid4(),
+                        type="KNOWS",
+                        start_id=good_a,
+                        end_id=good_b,
+                        properties={"derived": True},
                     ),
                     RelationRecord(
                         id=uuid4(),
