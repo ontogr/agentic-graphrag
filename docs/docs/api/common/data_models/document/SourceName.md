@@ -16,7 +16,7 @@ The source of a passage, as identified by the document loader.
 
 **Functions:**
 
-- [**prompt_text**](#agrag-common-data_models-document-SourceName-prompt_text) – Return one labelled line for each distinct part of the source name.
+- [**prompt_text**](#agrag-common-data_models-document-SourceName-prompt_text) – Format the source name for the extraction prompt.
 
 ## `file_name` \{#agrag-common-data_models-document-SourceName-file_name}
 
@@ -30,7 +30,13 @@ file_name: str | None
 prompt_text() -> str
 ```
 
-Return one labelled line for each distinct part of the source name.
+Format the source name for the extraction prompt.
+
+**Returns:**
+
+- <code>str</code> – The title and file name on separate labelled lines. Missing fields
+- <code>str</code> – and a file name identical to the title are omitted. If both fields
+- <code>str</code> – are absent, the result is an empty string.
 
 ## `title` \{#agrag-common-data_models-document-SourceName-title}
 

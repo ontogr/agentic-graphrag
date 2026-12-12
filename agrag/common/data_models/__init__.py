@@ -15,6 +15,7 @@ from agrag.common.data_models.document import (
     DocumentFamily,
     DocumentSection,
     SourceFormat,
+    SourceName,
     Unit,
     UnitKind,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "SearchResult",
     "SourceFormat",
     "SourceHeaderChanges",
+    "SourceName",
     "TextProvenance",
     "Unit",
     "UnitKind",

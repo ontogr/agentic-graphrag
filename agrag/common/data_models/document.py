@@ -38,7 +38,13 @@ class SourceName(NamedTuple):
     file_name: str | None
 
     def prompt_text(self) -> str:
-        """Return one labelled line for each distinct part of the source name."""
+        """Format the source name for the extraction prompt.
+
+        Returns:
+            The title and file name on separate labelled lines. Missing fields
+            and a file name identical to the title are omitted. If both fields
+            are absent, the result is an empty string.
+        """
         lines = []
         if self.title:
             lines.append(f"Title: {self.title}")

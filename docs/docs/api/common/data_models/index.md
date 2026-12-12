@@ -80,6 +80,7 @@ Shared data models used by agrag components.
 - [**SearchResult**](search_result/SearchResult.md) – One retrieved item, tagged with where it came from.
 - [**SourceFormat**](document/SourceFormat.md) – A source format that a loader can read.
 - [**SourceHeaderChanges**](decision/SourceHeaderChanges.md) – The header values that changed in the last metadata-only re-ingest.
+- [**SourceName**](document/SourceName.md) – The source of a passage, as identified by the document loader.
 - [**TextProvenance**](provenance/TextProvenance.md) – The location of a chunk inside flattened document text.
 - [**Unit**](document/Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](document/UnitKind.md) – The kind of content in a unit.
