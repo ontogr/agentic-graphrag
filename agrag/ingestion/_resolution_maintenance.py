@@ -16,7 +16,10 @@ from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.text import normalize_text
 from agrag.cypher.entities import fetch_all_by_label_query
-from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
+from agrag.cypher.resolution_read import (
+    fetch_active_matches_among_ids_query,
+    load_failed_resolved_entities_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
@@ -39,7 +42,7 @@ from agrag.ingestion.resolved_entities import (
     match_id_for,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.vector_sync import VectorSync
+from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import record_stage_failure
 from agrag.vectordb.base import VectorStore
@@ -455,6 +458,23 @@ async def consolidate(
             for entity_type in schema.entities
             for entity in await all_entities_by_label(graph_store, entity_type.label)
         ]
+        # A group whose embedding failed earlier gets no new match to rebuild it.
+        retry_failures: list[StageFailure] = []
+        if apply:
+            rows = await graph_store.execute_read(
+                load_failed_resolved_entities_query(), {}
+            )
+            retry_failures = await embed_resolved_entities(
+                [
+                    group
+                    for row in rows
+                    if (group := parse_resolved_entity(row.get("resolved"))) is not None
+                ],
+                embedder=embedder,
+                graph_store=graph_store,
+                error_policy=ErrorPolicy.SKIP,
+                vector_sync=vector_sync,
+            )
         run = await ask_about_entities(
             entities,
             schema=schema,
@@ -470,7 +490,7 @@ async def consolidate(
         return ConsolidationReport(
             would_match=run.matches,
             applied=run.applied,
-            failures=run.failures,
+            failures=[*retry_failures, *run.failures],
             questions_asked=run.asked,
             questions_answered=run.answered,
             questions_pending=run.asked - run.answered,
