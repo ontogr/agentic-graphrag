@@ -532,6 +532,7 @@ async def _leg_outcome(
                     _Candidate(groups[candidate.entity_id].entity_id, candidate.score)
                     for candidate in ranked.candidates
                     if candidate.entity_id in groups
+                    and candidate.entity_id in groups[candidate.entity_id].member_ids
                 ],
                 hit_search_limit=ranked.hit_search_limit,
             )
@@ -840,6 +841,14 @@ async def explore_relationships(  # noqa: PLR0911
         )
     return ExplorationResult(
         status=ExplorationStatus.OK,
+        root=ExplorationNode(
+            entity_id=start.entity_id,
+            label=start.label,
+            name=start.name,
+            other_names=start.other_names,
+            depth=0,
+            properties=start.properties,
+        ),
         nodes=nodes,
         edges=edges,
         truncated=bool(bounds),
@@ -1070,12 +1079,15 @@ async def _visible_groups(
         support_limit: The most passages listed for the group.
         schema: The schema the entities belong to.
         allowed: The labels that may show, or None for every declared type.
-        timeout: Server-side transaction timeout in seconds for each store read.
+        timeout: Timeout in seconds for each store read.
 
     Returns:
         The group by requested id.
     """
-    groups = await read_entity_groups(store, [UUID(item) for item in entity_ids])
+    groups = await run_with_timeout(
+        lambda: read_entity_groups(store, [UUID(item) for item in entity_ids]),
+        timeout,
+    )
     member_ids = sorted(
         {str(member.id) for group in groups.values() for member in group.members}
     )
@@ -1191,7 +1203,7 @@ async def _load_derived_relationships(
             "all_documents": resolved.all_documents,
             "support_limit": support_limit,
             "row_limit": row_limit,
-            "total_limit": len(node_ids) * row_limit,
+            "total_limit": min(len(node_ids) * row_limit, _EXPLORE_ROW_LIMIT + 1),
             "include_derived": True,
             "derived_only": True,
         },
@@ -1200,7 +1212,10 @@ async def _load_derived_relationships(
     candidate_counts: dict[str, int] = defaultdict(int)
     for row in rows:
         candidate_counts[str(row["origin_id"])] += 1
-    truncated = any(count > per_origin_limit for count in candidate_counts.values())
+    truncated = len(rows) > _EXPLORE_ROW_LIMIT or any(
+        count > per_origin_limit for count in candidate_counts.values()
+    )
+    rows = rows[:_EXPLORE_ROW_LIMIT]
     rows = await _derived_evidence(
         store,
         rows,
@@ -1332,7 +1347,7 @@ async def _walk(  # noqa: PLR0912, PLR0915
                 "all_documents": all_documents,
                 "support_limit": _EDGE_SUPPORT_LIMIT,
                 "row_limit": row_limit,
-                "total_limit": len(frontier) * row_limit,
+                "total_limit": min(len(frontier) * row_limit, _EXPLORE_ROW_LIMIT + 1),
                 "include_derived": include_derived,
                 "derived_only": False,
             },
@@ -1341,8 +1356,11 @@ async def _walk(  # noqa: PLR0912, PLR0915
         candidate_counts: dict[str, int] = defaultdict(int)
         for row in rows:
             candidate_counts[str(row["origin_id"])] += 1
-        if any(count > per_origin_limit for count in candidate_counts.values()):
+        if len(rows) > _EXPLORE_ROW_LIMIT or any(
+            count > per_origin_limit for count in candidate_counts.values()
+        ):
             bounds.add(ExplorationBound.CANDIDATES)
+        rows = rows[:_EXPLORE_ROW_LIMIT]
         rows = await _derived_evidence(
             store,
             rows,
@@ -1363,8 +1381,9 @@ async def _walk(  # noqa: PLR0912, PLR0915
         next_frontier: list[str] = []
         for row in rows:
             kind = _edge_kind(row)
-            other = groups_by_member.get(str(row["entity_id"]))
-            if kind is None or other is None:
+            other_id = str(row["entity_id"])
+            other = groups_by_member.get(other_id)
+            if kind is None or other is None or other_id not in other.member_ids:
                 continue
             relation_type = str(row["relation_type"])
             source_type = schema.visible_type(
@@ -1426,6 +1445,17 @@ async def _walk(  # noqa: PLR0912, PLR0915
     return nodes, edges, _ordered(bounds)
 
 
+def _proof_key(edge: ExplorationEdge) -> tuple[str, tuple[tuple[str, str, str], ...]]:
+    """Return a derived edge's rule and premises as comparable strings."""
+    return (
+        edge.rule_id or "",
+        tuple(
+            (premise.source_id, premise.relation_type, premise.target_id)
+            for premise in edge.premises
+        ),
+    )
+
+
 def _merge_edges(existing: ExplorationEdge, new: ExplorationEdge) -> ExplorationEdge:
     """Combine two edges with the same ends, type and direction.
 
@@ -1437,6 +1467,8 @@ def _merge_edges(existing: ExplorationEdge, new: ExplorationEdge) -> Exploration
     if existing.derived != new.derived:
         stated, derived = (new, existing) if existing.derived else (existing, new)
         return stated if stated.kind is EdgeKind.ASSERTION else derived
+    if existing.derived and _proof_key(existing) != _proof_key(new):
+        return min(existing, new, key=_proof_key)
     evidence = list(existing.evidence)
     known = {passage.evidence_id for passage in evidence}
     for passage in new.evidence:

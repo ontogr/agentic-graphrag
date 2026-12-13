@@ -161,7 +161,7 @@ class EdgeKind(StrEnum):
 
 
 class ExplorationNode(BaseModel):
-    """An entity reached by exploration.
+    """An entity shown in an exploration, including its starting entity.
 
     Attributes:
         entity_id: The id of the member that shows the group, which is the member
@@ -169,7 +169,8 @@ class ExplorationNode(BaseModel):
         label: The entity's effective schema type.
         name: The name the group is shown by.
         other_names: The other names of the matched entities in the group.
-        depth: The number of relations from the start entity, at least one.
+        depth: The number of relations from the start entity. The root has depth
+            zero, and reached entities have depth one or greater.
         properties: The shown entity's declared properties, without internal fields.
     """
 
@@ -210,6 +211,9 @@ class ExplorationResult(BaseModel):
 
     Attributes:
         status: The overall outcome.
+        root: The starting entity, using its canonical matched-group identity.
+            None when the start entity is unavailable or the call did not reach
+            the walk.
         nodes: The entities reached, in the order they were found.
         edges: The edges followed, in the order they were found.
         truncated: True when a bound cut the exploration.
@@ -218,6 +222,7 @@ class ExplorationResult(BaseModel):
     """
 
     status: ExplorationStatus
+    root: ExplorationNode | None = None
     nodes: list[ExplorationNode] = Field(default_factory=list)
     edges: list[ExplorationEdge] = Field(default_factory=list)
     truncated: bool = False

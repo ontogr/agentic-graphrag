@@ -14,7 +14,7 @@ Explore relationships follows the stored relations around one entity and marks e
 | MCP tool | `agrag_explore_relationships` |
 | Required inputs | `entity_id`. Python also needs `store` and `scope`. |
 | Optional inputs | `depth` (default 1), `relation_types`, `max_nodes` (default 25), `max_edges` (default 50). An unknown or graph-owned `relation_types` value returns an error that lists the declared types. |
-| Returns | An `ExplorationResult` with `nodes` and `edges` |
+| Returns | An `ExplorationResult` with the canonical `root`, `nodes`, and `edges` |
 | Needs | An `entity_id` from [entity search](./entity-search.mdx) |
 | Reads | Relations between entities, and the passages in scope that state them |
 | API reference | [`agrag.evidence.explore_relationships`](../api/evidence/entities/explore_relationships.md) |
@@ -28,7 +28,9 @@ Each edge is one of two kinds.
 - An `assertion` has at least one visible passage in scope attached to the relation. The edge lists up to three of those passages as evidence ids. [Fetch evidence](./fetch-evidence.mdx) reads them.
 - A `path` means two entities are connected in the graph and no passage in scope states the relation. A conclusion drawn from a path needs its own support.
 
-An edge has `source_id` and `target_id`, so the direction is the direction of the stored relation. Each end is the `entity_id` of the node that shows its matched group. A node has `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. `depth` is the number of relations from the start entity. `other_names` lists the other names of a matched group, up to ten. `properties` holds the shown entity's schema properties without internal fields or the embedding.
+The result's `root` identifies the starting entity's matched group, with its canonical `entity_id`, name, label, other names, and properties. Its depth is zero. Use `root.entity_id` when displaying an edge that starts at the root; the input `entity_id` can be a different member of the same group. `root` is `None` when the start is unavailable or the call does not reach the walk.
+
+An edge has `source_id` and `target_id`, so the direction is the direction of the stored relation. Each end is the `entity_id` of the node that shows its matched group. Reached nodes have `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. Their depth is the number of relations from the start entity. `other_names` lists the other names of a matched group, up to ten. `properties` holds the shown entity's schema properties without internal fields or the embedding.
 
 Matched entities are walked as one. Each reached group is one node, and the relations of every member in scope are shown on it. A relation between two members of one group is not an edge. Relations with the same two ends, type, and direction are one edge, and their passages are combined up to three. The bounds count what is shown after this grouping. The start can be any member of a group or the resolved entity, and each gives the same result. A member with no passage in scope adds no node, passage, or edge.
 
@@ -40,7 +42,7 @@ List what Maria Chen connects to, one step out:
 
 ```python notest
 view = await explore_relationships(store, maria_id, scope=scope, depth=1)
-names = {maria_id: "Maria Chen"} | {n.entity_id: n.name for n in view.nodes}
+names = {view.root.entity_id: view.root.name} | {n.entity_id: n.name for n in view.nodes}
 for edge in view.edges:
     print(
         f"{edge.kind.value}  {names[edge.source_id]} -[{edge.relation_type}]-> "
@@ -128,6 +130,14 @@ This is `view.model_dump_json(indent=2)` for the first example.
 ```json
 {
   "status": "ok",
+  "root": {
+    "entity_id": "a0083936-0bf3-5836-9ebf-95cf350434ec",
+    "label": "Person",
+    "name": "Maria Chen",
+    "other_names": [],
+    "depth": 0,
+    "properties": {}
+  },
   "nodes": [
     {
       "entity_id": "adaafece-3687-5c94-800c-cd95c34c3eda",

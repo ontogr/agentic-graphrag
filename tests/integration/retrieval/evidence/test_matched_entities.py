@@ -32,6 +32,7 @@ from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
+    PropertySpec,
     RelationType,
 )
 from agrag.cypher.entities import validate_identifier
@@ -242,7 +243,11 @@ async def matched_env() -> AsyncGenerator[MatchedEnv, None]:
         name="matched",
         version="1",
         entities=[
-            EntityType(label=drug, description="A medicine."),
+            EntityType(
+                label=drug,
+                description="A medicine.",
+                properties={"member_ids": PropertySpec(type="string")},
+            ),
             EntityType(label=condition, description="A health problem."),
         ],
         relations=[
@@ -432,6 +437,21 @@ class TestMatchedEntitySearch:
             matched_env.aspirin_note
         }
 
+    async def test_out_of_scope_alias_cannot_return_its_visible_group(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """An alias without scoped support cannot rank its group's search hit."""
+        result = await entity_search(
+            matched_env.store,
+            _FixedEmbedder(),
+            "ASA",
+            scope=frozenset({matched_env.aspirin_note}),
+            labels=[matched_env.drug],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+
+        assert result.hits == []
+
 
 class TestMatchedExploration:
     """Exploration treats a matched group as one entity."""
@@ -454,6 +474,56 @@ class TestMatchedExploration:
 
         assert from_aspirin.status is ExplorationStatus.OK
         assert from_aspirin == from_asa == from_resolved
+
+    async def test_unrelated_node_ids_are_unavailable(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """Documents and communities are not interpreted as matched entities."""
+        [document] = await matched_env.store.execute_read(
+            "MATCH (node:Document {document_key: $key}) RETURN node.id AS id",
+            {"key": matched_env.aspirin_note},
+        )
+        community_id = str(uuid4())
+        await matched_env.store.execute_write(
+            "CREATE (node:_Node:Community {id: $id, member_ids: $members})",
+            {
+                "id": community_id,
+                "members": [matched_env.aspirin_id, matched_env.asa_id],
+            },
+        )
+        try:
+            document_result = await explore_relationships(
+                matched_env.store, str(document["id"]), scope=matched_env.scope
+            )
+            community_result = await explore_relationships(
+                matched_env.store, community_id, scope=matched_env.scope
+            )
+        finally:
+            await matched_env.store.execute_write(
+                "MATCH (node:_Node {id: $id}) DETACH DELETE node",
+                {"id": community_id},
+            )
+
+        assert document_result.status is ExplorationStatus.UNAVAILABLE
+        assert community_result.status is ExplorationStatus.UNAVAILABLE
+
+    async def test_string_member_ids_entity_property_is_not_group_membership(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """A declared string property named member_ids stays an entity property."""
+        await matched_env.store.execute_write(
+            "MATCH (entity:_Node {id: $id}) SET entity.member_ids = 'ordinary text'",
+            {"id": matched_env.aspirin_id},
+        )
+
+        result = await explore_relationships(
+            matched_env.store,
+            matched_env.aspirin_id,
+            scope=frozenset({matched_env.aspirin_note}),
+        )
+
+        assert result.status is ExplorationStatus.OK
+        assert {node.name for node in result.nodes} == {"Headache"}
 
     async def test_relations_of_every_member_are_shown_from_one_member(
         self, matched_env: MatchedEnv
@@ -602,3 +672,33 @@ class TestMatchedExploration:
         )
 
         assert await _graph_size(matched_env.store) == before
+
+    async def test_root_identifies_the_matched_start_entity(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """Exploring from either member returns the same canonical root."""
+        from_aspirin = await explore_relationships(
+            matched_env.store,
+            matched_env.aspirin_id,
+            scope=matched_env.scope,
+        )
+        from_asa = await explore_relationships(
+            matched_env.store,
+            matched_env.asa_id,
+            scope=matched_env.scope,
+        )
+
+        assert from_aspirin.status is ExplorationStatus.OK
+        assert from_aspirin == from_asa
+        assert from_aspirin.root is not None
+        assert from_aspirin.root.entity_id in {
+            matched_env.aspirin_id,
+            matched_env.asa_id,
+        }
+        assert from_aspirin.root.name in {"Aspirin", "ASA"}
+        assert from_aspirin.root.depth == 0
+        assert all(
+            edge.source_id == from_aspirin.root.entity_id
+            for edge in from_aspirin.edges
+            if edge.source_id in {matched_env.aspirin_id, matched_env.asa_id}
+        )
