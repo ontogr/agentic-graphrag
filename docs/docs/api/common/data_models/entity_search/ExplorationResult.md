@@ -12,6 +12,9 @@ The result of one exploration call.
 **Attributes:**
 
 - [**status**](#agrag-common-data_models-entity_search-ExplorationResult-status) (<code>[ExplorationStatus](ExplorationStatus.md)</code>) – The overall outcome.
+- [**root**](#agrag-common-data_models-entity_search-ExplorationResult-root) (<code>[ExplorationNode](ExplorationNode.md) | None</code>) – The starting entity, using its canonical matched-group identity.
+  None when the start entity is unavailable or the call did not reach
+  the walk.
 - [**nodes**](#agrag-common-data_models-entity_search-ExplorationResult-nodes) (<code>list\[[ExplorationNode](ExplorationNode.md)\]</code>) – The entities reached, in the order they were found.
 - [**edges**](#agrag-common-data_models-entity_search-ExplorationResult-edges) (<code>list\[[ExplorationEdge](ExplorationEdge.md)\]</code>) – The edges followed, in the order they were found.
 - [**truncated**](#agrag-common-data_models-entity_search-ExplorationResult-truncated) (<code>bool</code>) – True when a bound cut the exploration.
@@ -34,6 +37,12 @@ edges: list[ExplorationEdge] = Field(default_factory=list)
 
 ```python
 nodes: list[ExplorationNode] = Field(default_factory=list)
+```
+
+## `root` \{#agrag-common-data_models-entity_search-ExplorationResult-root}
+
+```python
+root: ExplorationNode | None = None
 ```
 
 ## `status` \{#agrag-common-data_models-entity_search-ExplorationResult-status}

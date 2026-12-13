@@ -20,7 +20,7 @@ that these calls exchange with callers.
 - [**EntityResult**](EntityResult.md) – The result of one entity search call.
 - [**ExplorationBound**](ExplorationBound.md) – A bound that cut an exploration.
 - [**ExplorationEdge**](ExplorationEdge.md) – One relation between two entities found by exploration.
-- [**ExplorationNode**](ExplorationNode.md) – An entity reached by exploration.
+- [**ExplorationNode**](ExplorationNode.md) – An entity shown in an exploration, including its starting entity.
 - [**ExplorationResult**](ExplorationResult.md) – The result of one exploration call.
 - [**ExplorationStatus**](ExplorationStatus.md) – The outcome of an exploration call.
 - [**SupportingPassage**](SupportingPassage.md) – A visible passage that supports an entity or a relation.

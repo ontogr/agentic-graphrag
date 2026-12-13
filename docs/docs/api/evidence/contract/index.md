@@ -42,6 +42,7 @@ bounds and description from here, so the three surfaces stay identical.
 - [**MAX_EXPLORE_BOUND**](MAX_EXPLORE_BOUND.md) –
 - [**MAX_LABELS**](MAX_LABELS.md) –
 - [**MAX_NAV_MAX_CHARS**](MAX_NAV_MAX_CHARS.md) –
+- [**MAX_OTHER_NAMES**](MAX_OTHER_NAMES.md) –
 - [**MAX_QUERY_CHARS**](MAX_QUERY_CHARS.md) –
 - [**MAX_RELATION_TYPES**](MAX_RELATION_TYPES.md) –
 - [**MAX_SEARCH_LIMIT**](MAX_SEARCH_LIMIT.md) –

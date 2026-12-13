@@ -290,7 +290,13 @@ async def _search_names(w: _World, query: str) -> list[dict[str, Any]]:
         labels=[w.org_label, w.person_label],
     )
     return [
-        {"kind": "Entity", "name": hit.name, "id": hit.entity_id, "result": hit}
+        {
+            "kind": "Entity",
+            "name": hit.name,
+            "other_names": hit.other_names,
+            "id": hit.entity_id,
+            "result": hit,
+        }
         for hit in found.hits
     ]
 
@@ -780,7 +786,10 @@ class TestResolutionMerge:
         assert cluster["id"] not in vectors
         assert old_cluster["id"] not in vectors
         hidden = await _search_names(w, ORG_SURFACES[1])
-        assert ORG_SURFACES[1] in {hit["name"] for hit in hidden}
+        hidden_names = {
+            name for hit in hidden for name in (hit["name"], *hit["other_names"])
+        }
+        assert ORG_SURFACES[1] in hidden_names
 
         w.embedder.fail_containing = None
         retried = await w.graph.consolidate(apply=True)

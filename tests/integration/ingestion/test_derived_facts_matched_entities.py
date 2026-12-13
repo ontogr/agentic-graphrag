@@ -10,10 +10,11 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.embedding.base import Embedder
-from agrag.evidence import explore_relationships
+from agrag.evidence import entity_search, explore_relationships
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.resolved_entities import (
@@ -101,8 +102,8 @@ class TestDerivedFactsMatchedEntities:
                 "Beta",
             ),
             (
-                "Bee SUPERSEDES Gamma was recorded in this test source document.",
-                "Bee",
+                "Beta Two SUPERSEDES Gamma was recorded in this test source document.",
+                "Beta Two",
                 "Gamma",
             ),
         ]
@@ -156,7 +157,7 @@ class TestDerivedFactsMatchedEntities:
             )
             assert outcome.accepted == len(source_rows)
 
-            names = ["Alpha", "Beta", "Bee", "Gamma"]
+            names = ["Alpha", "Beta", "Beta Two", "Gamma"]
             rows = await store.execute_read(
                 "MATCH (entity) WHERE entity.name IN $names "
                 "AND $label IN labels(entity) "
@@ -178,12 +179,12 @@ class TestDerivedFactsMatchedEntities:
                 for edge in chain_before.edges
             )
 
-            beta_bee = match_id_for(UUID(ids["Beta"]), UUID(ids["Bee"]))
+            beta_match = match_id_for(UUID(ids["Beta"]), UUID(ids["Beta Two"]))
             await write_matches_and_rebuild(
                 [
                     MatchDecision(
                         entity_a_id=UUID(ids["Beta"]),
-                        entity_b_id=UUID(ids["Bee"]),
+                        entity_b_id=UUID(ids["Beta Two"]),
                         comparator="test",
                         decided_at=datetime.now(UTC),
                     )
@@ -192,10 +193,10 @@ class TestDerivedFactsMatchedEntities:
                 schema=schema,
                 members=[
                     Entity(id=UUID(ids["Beta"]), label=label, name="Beta"),
-                    Entity(id=UUID(ids["Bee"]), label=label, name="Bee"),
+                    Entity(id=UUID(ids["Beta Two"]), label=label, name="Beta Two"),
                 ],
             )
-            await graph.reevaluate([UUID(ids["Beta"]), UUID(ids["Bee"])])
+            await graph.reevaluate([UUID(ids["Beta"]), UUID(ids["Beta Two"])])
 
             matched = await explore_relationships(
                 store,
@@ -217,10 +218,23 @@ class TestDerivedFactsMatchedEntities:
                 for premise in derived.premises
             ] == [
                 (ids["Alpha"], "SUPERSEDES", ids["Beta"]),
-                (ids["Beta"], "RESOLVED_AS", ids["Bee"]),
-                (ids["Bee"], "SUPERSEDES", ids["Gamma"]),
+                (ids["Beta"], "RESOLVED_AS", ids["Beta Two"]),
+                (ids["Beta Two"], "SUPERSEDES", ids["Gamma"]),
             ]
             assert {passage.document_key for passage in derived.evidence} == set(keys)
+
+            found = await entity_search(
+                store,
+                _Embedder(),
+                "Beta",
+                scope=scope,
+                labels=[label],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+            hit = next(hit for hit in found.hits if hit.name == "Beta Two")
+            assert [
+                (edge.source_id, edge.target_id) for edge in hit.derived_relationships
+            ] == [(ids["Beta Two"], ids["Alpha"])]
 
             # A cutover leaves the old group beside the new one until its cleanup.
             await store.execute_write(
@@ -235,7 +249,7 @@ class TestDerivedFactsMatchedEntities:
             )
             await graph.recompute_derived_facts()
 
-            await graph.deactivate_match(beta_bee)
+            await graph.deactivate_match(beta_match)
             separated = await explore_relationships(
                 store,
                 ids["Gamma"],
