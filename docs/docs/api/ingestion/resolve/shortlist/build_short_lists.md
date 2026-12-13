@@ -13,8 +13,9 @@ List the similar entities of the same type for each entity.
 
 A search list holds the first three full-text hits on the name and the first
 three by name similarity, after leaving out entities of the same group, pairs
-stopped by the name gate or a keep apart block, and pairs already asked. A
-pair is listed once, for the entity that comes first.
+stopped by the name gate or a keep apart block, and pairs already answered. A
+pair with a pending question is listed again. A pair is listed once, for the
+entity that comes first.
 
 **Parameters:**
 
@@ -23,7 +24,7 @@ pair is listed once, for the entity that comes first.
 - **embedder** (<code>[Embedder](../../../embedding/base/Embedder.md)</code>) – Embeds names.
 - **vector_store** (<code>[VectorStore](../../../vectordb/base/VectorStore.md) | None</code>) – External dense index. None uses the graph's index.
 - **pool** (<code>Sequence\[[Entity](../../../common/data_models/entity/Entity-ref.md)\] | None</code>) – When set, candidates come only from these entities, and pairs that
-  are matched or already asked are listed again.
+  are matched or already answered are listed again.
 
 **Returns:**
 

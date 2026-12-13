@@ -219,8 +219,9 @@ Ask about every persisted entity and optionally apply the matches.
 Near-identical names match without a question. For every other entity
 that has similar entities of its type, one question is built and asked
 of the server LLM when LLM settings exist. Questions without an answer
-stay pending for client work. Pairs that already have a question are
-not asked again. Pairs blocked by a keep apart block are never applied.
+stay pending for client work. Pairs with a pending question are asked
+again, and answered pairs are not. Pairs blocked by a keep apart block
+are never applied.
 With apply=True, resolved entities whose embedding failed earlier are
 embedded again.
 
@@ -722,14 +723,12 @@ Extraction results are judged one by one. Each valid result is applied
 separately, and each invalid result is returned in `errors` with its
 reason. Conflicting results for one item id refuse that item only. A
 result that becomes stale can be refused after earlier results are saved.
-An identical repeat changes nothing. Enrichment results are checked as a
-batch, so one invalid output refuses every result. Enrichment items are
-then applied one at a time; earlier results may be committed if a later
-item raises. Match verdict changes refresh derived facts once after the
-batch, including when a later item raises. If that refresh fails, the
-match changes remain committed; retry with
-:meth:`recompute_derived_facts`. Check
-`accepted` and `errors` and resubmit refused items.
+An identical repeat changes nothing. Enrichment items are applied one at
+a time; earlier results may be committed if a later item raises. Match
+verdict changes refresh derived facts once after the batch, including
+when a later item raises. If that refresh fails, the match changes remain
+committed; retry with :meth:`recompute_derived_facts`. Check `accepted`
+and `errors` and resubmit refused items.
 
 **Parameters:**
 

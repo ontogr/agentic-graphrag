@@ -48,6 +48,8 @@ Each question asks one thing: which of the listed entities are the same thing, o
 - A server LLM answers when LLM settings are configured and the graph is not in client mode. The LLM names the entities that are the same as the entity. Each named entity is stored as a match.
 - A client answers when the server does not answer. The question stays pending when no LLM settings are configured, when the LLM call fails, or when the graph runs under the MCP server. The MCP server gives pending questions to the connected agent. See [Run the MCP server](../guides/run-the-mcp-server.mdx).
 
+`consolidate` asks again about a pair whose question is pending.
+
 An answer of none leaves the entities separate. The graph writes no keep apart block for the pair, and `consolidate` and ingestion do not ask about the pair again. `reevaluate` can ask about it again. A later new form of the name is a new entity, so it gets its own question.
 
 Without an LLM or a client, similar names stay separate, and their questions stay pending.

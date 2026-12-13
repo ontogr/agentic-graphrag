@@ -64,8 +64,9 @@ async def build_short_lists(
 
     A search list holds the first three full-text hits on the name and the first
     three by name similarity, after leaving out entities of the same group, pairs
-    stopped by the name gate or a keep apart block, and pairs already asked. A
-    pair is listed once, for the entity that comes first.
+    stopped by the name gate or a keep apart block, and pairs already answered. A
+    pair with a pending question is listed again. A pair is listed once, for the
+    entity that comes first.
 
     Args:
         entities: The entities that ask.
@@ -73,7 +74,7 @@ async def build_short_lists(
         embedder: Embeds names.
         vector_store: External dense index. None uses the graph's index.
         pool: When set, candidates come only from these entities, and pairs that
-            are matched or already asked are listed again.
+            are matched or already answered are listed again.
 
     Returns:
         The questions, the near-identical matches and the failed searches.
@@ -165,11 +166,16 @@ async def _add_question(
         rows = await graph_store.execute_read(
             match_question_edges_query(), {"ids": [str(item) for item in own]}
         )
-        asked = {
-            UUID(str(row[key])) for row in rows for key in ("entity_id", "candidate_id")
+        answered = {
+            UUID(str(row[key]))
+            for row in rows
+            if row["state"] == "answered"
+            for key in ("entity_id", "candidate_id")
         } - own
         refused |= {
-            item for item in found if asked & _member_ids(groups, item) or item in own
+            item
+            for item in found
+            if answered & _member_ids(groups, item) or item in own
         }
     similarity = await _similarities(embedder, vectors, entity, list(found.values()))
     open_ids = [item for item in found if item not in refused]

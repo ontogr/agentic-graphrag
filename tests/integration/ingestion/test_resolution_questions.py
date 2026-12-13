@@ -138,6 +138,15 @@ def _item_for(items: list[PendingWorkItem], entity_name: str) -> PendingWorkItem
     return next(item for item in items if _asking_name(item) == entity_name)
 
 
+def _asked_pairs(items: list[PendingWorkItem]) -> set[frozenset[str]]:
+    """Return the name pairs of the pending questions, whichever side asks."""
+    return {
+        frozenset((_asking_name(item), name))
+        for item in items
+        for name in _candidate_names(item)
+    }
+
+
 def _number_of(item: PendingWorkItem, candidate_name: str) -> int:
     """Return the list number that one candidate has on a question."""
     candidates = cast(list[dict[str, object]], item.input["candidates"])
@@ -300,7 +309,7 @@ class TestResolutionQuestions:
             assert await _pending(graph) == []
 
     async def test_unknown_list_number_is_refused_and_others_are_saved(self) -> None:
-        """One bad number refuses only its own question in a submission."""
+        """A bad number or a malformed answer refuses only its own question."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
             names = [
@@ -308,6 +317,7 @@ class TestResolutionQuestions:
                 "Dr. Ada Lovelace",
                 "Grace Hopper",
                 "Dr. Grace Hopper",
+                "Lady Ada Lovelace",
             ]
             graph = await _open(store, label, names, client_work=True)
 
@@ -342,6 +352,31 @@ class TestResolutionQuestions:
                 await _active_matches(store, label, "Grace Hopper", "Dr. Grace Hopper")
                 == 1
             )
+            assert [item.item_id for item in await _pending(graph)] == [ada.item_id]
+
+            await _ingest(graph, "doc-lady-ada", "k4")
+            lady = _item_for(await _pending(graph), "Lady Ada Lovelace")
+
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=ada.item_id,
+                        content_version=ada.content_version,
+                        output={"same": "1"},
+                    ),
+                    WorkResult(
+                        item_id=lady.item_id,
+                        content_version=lady.content_version,
+                        output={"same": []},
+                    ),
+                ],
+            )
+
+            assert outcome.accepted == 1
+            assert [(error.item_id, error.path) for error in outcome.errors] == [
+                (ada.item_id, "output")
+            ]
             assert [item.item_id for item in await _pending(graph)] == [ada.item_id]
 
     async def test_server_llm_answers_and_failure_leaves_question_pending(
@@ -390,3 +425,13 @@ class TestResolutionQuestions:
             status = await graph.document_run_status("doc-dr-grace")
             assert status is not None
             assert status.state is DocumentRunState.COMPLETE
+
+            await graph.consolidate(apply=True)
+
+            assert _asked_pairs(await _pending(graph)) == _asked_pairs(items)
+
+            fake.fail = False
+            await graph.consolidate(apply=True)
+
+            assert await _active_matches(store, label, *names[2:]) == 1
+            assert await _pending(graph) == []

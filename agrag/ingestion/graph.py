@@ -1579,8 +1579,9 @@ class Graph:
         Near-identical names match without a question. For every other entity
         that has similar entities of its type, one question is built and asked
         of the server LLM when LLM settings exist. Questions without an answer
-        stay pending for client work. Pairs that already have a question are
-        not asked again. Pairs blocked by a keep apart block are never applied.
+        stay pending for client work. Pairs with a pending question are asked
+        again, and answered pairs are not. Pairs blocked by a keep apart block
+        are never applied.
         With apply=True, resolved entities whose embedding failed earlier are
         embedded again.
 
@@ -1800,14 +1801,12 @@ class Graph:
         separately, and each invalid result is returned in ``errors`` with its
         reason. Conflicting results for one item id refuse that item only. A
         result that becomes stale can be refused after earlier results are saved.
-        An identical repeat changes nothing. Enrichment results are checked as a
-        batch, so one invalid output refuses every result. Enrichment items are
-        then applied one at a time; earlier results may be committed if a later
-        item raises. Match verdict changes refresh derived facts once after the
-        batch, including when a later item raises. If that refresh fails, the
-        match changes remain committed; retry with
-        :meth:`recompute_derived_facts`. Check
-        ``accepted`` and ``errors`` and resubmit refused items.
+        An identical repeat changes nothing. Enrichment items are applied one at
+        a time; earlier results may be committed if a later item raises. Match
+        verdict changes refresh derived facts once after the batch, including
+        when a later item raises. If that refresh fails, the match changes remain
+        committed; retry with :meth:`recompute_derived_facts`. Check ``accepted``
+        and ``errors`` and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.
@@ -1818,9 +1817,10 @@ class Graph:
         """
         results, submission_errors = _collapse_submission(results)
         if kind is not PendingWorkKind.EXTRACTION:
-            if submission_errors:
-                return SubmitOutcome(errors=submission_errors)
-            return await self._submit_enrichment_work(kind, results)
+            outcome = await self._submit_enrichment_work(kind, results)
+            return outcome.model_copy(
+                update={"errors": [*submission_errors, *outcome.errors]}
+            )
         if not results:
             return SubmitOutcome(errors=submission_errors, report=report_for([]))
         rows = await self._graph_store.execute_read(
@@ -1904,29 +1904,28 @@ class Graph:
     async def _submit_enrichment_work(
         self, kind: PendingWorkKind, results: Sequence[WorkResult]
     ) -> SubmitOutcome:
-        """Check every output, then apply each match or community result.
+        """Apply each match or community result on its own.
 
-        Outputs are checked against their kind before the first write, so one
-        invalid output refuses the batch. Each applied item then runs its own
-        guarded write, and its outcome becomes a count or a refusal.
+        An output that does not fit its kind is refused without a write. Each
+        other item runs its own guarded write, and its outcome becomes a count or
+        a refusal.
         """
         enrichment = EnrichmentKind(kind.value)
         errors: list[WorkResultError] = []
+        valid: list[WorkResult] = []
         for result in results:
             reason = validate_enrichment_output(enrichment, result.output)
-            if reason is not None:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id, path="output", message=reason
-                    )
-                )
-        if errors:
-            return SubmitOutcome(errors=errors)
+            if reason is None:
+                valid.append(result)
+                continue
+            errors.append(
+                WorkResultError(item_id=result.item_id, path="output", message=reason)
+            )
         await self._require_current_schema()
         accepted = 0
         match_changed = False
         try:
-            for result in results:
+            for result in valid:
                 outcome = await apply_enrichment_item(
                     enrichment.value,
                     self._graph_store,

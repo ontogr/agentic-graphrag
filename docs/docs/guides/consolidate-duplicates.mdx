@@ -12,7 +12,7 @@ Ask the match questions for every entity in the graph, review the matches that t
 
 `Graph.add` already asks about the entities that each job creates. Run `Graph.consolidate` when you want to ask about every entity in the graph at once.
 
-`consolidate` does not ask again about pairs that already have a question, whether the answer is pending or none. To ask about those pairs again, for example after you add an LLM, pass their entities to `Graph.reevaluate`.
+`consolidate` asks again about pairs whose question is pending, so a run after you add an LLM, or after failed LLM requests, answers them. It does not ask again about an answered pair. To ask about an answered pair again, pass its entities to `Graph.reevaluate`.
 
 ## Before you start
 

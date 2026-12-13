@@ -152,9 +152,9 @@ A source with a missing loader extra follows your error policy. With `SKIP`, Age
 `questions_pending` is above zero in a `consolidate` or `reevaluate` report, or `agrag_list_pending_work` returns `match_verification` items. The questions have no answer yet, so the similar entities stay separate. Two causes are common:
 
 - No LLM settings are configured. Set `EXTRACTION_LLM_CLIENTS`, or set `LLM_BASE_URL` and `LLM_MODEL_NAME`.
-- The LLM call failed. `failed_llm_requests` is above zero in the report. Check the logs for the error, then run `reevaluate()` again.
+- The LLM call failed. `failed_llm_requests` is above zero in the report. Check the logs for the error, then run `consolidate(apply=True)`.
 
-After you configure an LLM, pass the entities of the pending pairs to `Graph.reevaluate()`. `consolidate` does not ask again about a pair that already has a question. A client can answer pending questions through the MCP server instead. See [Run the MCP server](./run-the-mcp-server.mdx).
+After you configure an LLM, run `Graph.consolidate(apply=True)`, which asks again about pending pairs. A client can answer pending questions through the MCP server instead. See [Run the MCP server](./run-the-mcp-server.mdx).
 
 ## The schema is rejected
 

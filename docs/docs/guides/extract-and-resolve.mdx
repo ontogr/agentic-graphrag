@@ -253,11 +253,11 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Resolution uses the schema, the embedder, and the extractor that you pass to it. The resolution stats on the returned `AddResult` hold two counts. `exact_match_hits` counts mentions that matched a stored entity by equal name. `in_batch_groups` counts groups of at least two mentions from this batch. A pair that gets no answer stays separate, and an existing match on that pair stays in place. To ask again about a pending question, pass both entities to `reevaluate()`, or answer it through the MCP server.
+Resolution uses the schema, the embedder, and the extractor that you pass to it. The resolution stats on the returned `AddResult` hold two counts. `exact_match_hits` counts mentions that matched a stored entity by equal name. `in_batch_groups` counts groups of at least two mentions from this batch. A pair that gets no answer stays separate, and an existing match on that pair stays in place. To ask again about a pending question, run `consolidate(apply=True)` or pass both entities to `reevaluate()`. You can also answer it through the MCP server.
 
 ## Consolidate the whole graph
 
-`consolidate()` asks the match questions over every persisted entity of each type. Near-identical names match without a question. Pairs that already have a question are not asked again. Pairs blocked by a keep apart block are never applied, and the report counts them in `refused_matches`. Run a dry run first, then apply:
+`consolidate()` asks the match questions over every persisted entity of each type. Near-identical names match without a question. Pairs with a pending question are asked again, and answered pairs are not. Pairs blocked by a keep apart block are never applied, and the report counts them in `refused_matches`. Run a dry run first, then apply:
 
 ```python
 import asyncio
