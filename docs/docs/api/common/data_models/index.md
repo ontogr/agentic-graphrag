@@ -23,6 +23,7 @@ Shared data models used by agrag components.
 - [**document_run**](document_run/index.md) – Names, states and status of the run that saves one document chunk by chunk.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
 - [**entity**](entity/index.md) – A permanent mention-level graph node, accumulated by exact-name matching.
+- [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
 - [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
 - [**extraction**](extraction/index.md) – Pre-resolution entity and relation mentions produced by an Extractor.

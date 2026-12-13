@@ -13,6 +13,7 @@ Graph storage backends and the build shortcut.
 - [**base**](base/index.md) – The GraphStore abstraction and its build shortcut helpers.
 - [**cypher_store**](cypher_store/index.md) – Write and bookkeeping logic shared by graph stores that speak Cypher.
 - [**entities**](entities/index.md) – Load persisted entities by id.
+- [**entity_groups**](entity_groups/index.md) – Read the groups that entity matches form.
 - [**errors**](errors/index.md) – Errors that the graph-store layer raises.
 - [**falkordb**](falkordb/index.md) – FalkorDB graph-store backend.
 - [**location**](location/index.md) – Resolve the project directory used by an embedded graph.

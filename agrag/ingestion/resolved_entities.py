@@ -10,6 +10,7 @@ from opentelemetry.trace import Tracer
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.entity_group import EntityGroup, GroupMember
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
     RelationRecord,
@@ -309,6 +310,16 @@ async def compute_resolved_entity(
         mentions=[],
         schema=schema,
     )
+    group = EntityGroup(
+        members=[
+            GroupMember(
+                id=member.id,
+                name=member.name,
+                passage_count=len(member.source_chunk_ids),
+            )
+            for member in members
+        ]
+    )
     return ResolvedEntity(
         id=uuid5(
             NAMESPACE_OID,
@@ -318,7 +329,7 @@ async def compute_resolved_entity(
             + ":".join(sorted(str(member.id) for member in members)),
         ),
         label=plan.survivor.label,
-        name=plan.survivor.name,
+        name=group.shown_name,
         properties=plan.survivor.properties,
         member_ids=sorted((member.id for member in members), key=str),
     )

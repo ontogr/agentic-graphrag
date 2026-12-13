@@ -28,7 +28,9 @@ Each edge is one of two kinds.
 - An `assertion` has at least one visible passage in scope attached to the relation. The edge lists up to three of those passages as evidence ids. [Fetch evidence](./fetch-evidence.mdx) reads them.
 - A `path` means two entities are connected in the graph and no passage in scope states the relation. A conclusion drawn from a path needs its own support.
 
-An edge has `source_id` and `target_id` as stored, so the direction is the direction of the stored relation. A node has `entity_id`, `label`, `name`, `depth`, and `properties`. `depth` is the number of relations from the start entity. `properties` holds the entity's schema properties without internal fields or the embedding.
+An edge has `source_id` and `target_id`, so the direction is the direction of the stored relation. Each end is the `entity_id` of the node that shows its matched group. A node has `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. `depth` is the number of relations from the start entity. `other_names` lists the other names of a matched group, up to ten. `properties` holds the shown entity's schema properties without internal fields or the embedding.
+
+Matched entities are walked as one. Each reached group is one node, and the relations of every member in scope are shown on it. A relation between two members of one group is not an edge. Relations with the same two ends, type, and direction are one edge, and their passages are combined up to three. The bounds count what is shown after this grouping. The start can be any member of a group or the resolved entity, and each gives the same result. A member with no passage in scope adds no node, passage, or edge.
 
 ## Example
 

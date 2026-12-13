@@ -29,11 +29,13 @@ Exact matches are the one exception. Two extracted entities with the same label 
 3. The connected group is collected. If A matches B and B matches C, then A, B, and C are one group.
 4. One `ResolvedEntity` is computed for the group. The next section explains how.
 5. The `ResolvedEntity` node is written, with one `RESOLVED_AS` edge from each member to it.
-6. Retrieval can search resolved entities. The relations of a member do not move; they stay on the member.
+6. Entity search and exploration read each group through its members. A group appears once, and the relations of every member are shown on it. The relations of a member do not move; they stay on the member.
 
 ## How the group gets its name and properties
 
-Agentic GraphRAG reads members in an order based on their ids and keeps the first value it sees for each property, including the name. This rule makes recomputation from the same stored members repeatable, but it does not select the clearest name. Separate ingests can produce different names because their entity ids can differ.
+The name is the name of the member with the most passages. Ties go to the longer name, and then to the lower entity id, so the same members always give the same name. Other properties keep the first value that Agentic GraphRAG sees when the members are read in id order.
+
+Search and exploration show the same name, and list the other member names in `other_names`.
 
 For the description, Agentic GraphRAG asks an LLM to write one summary of all different descriptions. If no LLM is available, or the call fails, Agentic GraphRAG joins the descriptions with " | ". No description is dropped.
 
@@ -50,7 +52,7 @@ Three entities come from three documents: "Babbage Charles", "Charles Babbage", 
 | Babbage Charles and Charles Babbage | Fuzzy, score 1.0 |
 | C. Babbage and the other two | LLM |
 
-The result is one `ResolvedEntity` with three `RESOLVED_AS` edges. In one test run its name was "Babbage Charles". In another run over the same text it was "Charles Babbage", because entity ids differ between ingests.
+The result is one `ResolvedEntity` with three `RESOLVED_AS` edges. Its name is the name of the member with the most passages. If two names have the same passage count, the longer name is used.
 
 <details>
 <summary>Design choices</summary>
@@ -61,7 +63,7 @@ The node is derived rather than picked as a winner, because no member is the tru
 
 Each `MATCHES` link keeps its tier, score, and reason, so you can audit a match.
 
-The name comes from a fixed order, so the same members give the same name each time the node is recomputed. It is not chosen as the best name. If a name matters to you, read the members and choose one in your own code.
+The name comes from a fixed order, so the same members give the same name each time the node is recomputed. It is not chosen as the best name. Search and exploration use the same order, so a reader sees the name that the node carries. If a name matters to you, read the members and choose one in your own code.
 
 Extracted entities with equal normalized text share one node because there is nothing to judge, and nothing to undo.
 

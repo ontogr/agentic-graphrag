@@ -22,6 +22,10 @@ An entity is returned only when a passage in `scope` mentions it. Its
 An entity with passages in scope and no visible passage is returned with kind
 `unsupported` and an empty support list.
 
+Matched entities are returned as one hit per group, shown by the member with
+the most passages in scope. The hit has the passages of all its members and
+takes the best rank of them. `limit` counts hits, so it counts groups.
+
 **Parameters:**
 
 - **store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – The graph store to search.

@@ -420,6 +420,36 @@ def entity_mentions_query() -> str:
     )
 
 
+def entity_scope_passage_counts_query() -> str:
+    """Build the query that counts the passages in scope that mention entities.
+
+    A passage counts when its document is in ``$scope_ids`` or every document is
+    in scope, and it is committed and not pending. Superseded passages count too,
+    so an entity with a passage in scope is never left out for its version.
+
+    Returns:
+        Parameterized Cypher expecting $entity_ids, $scope_ids and
+        $all_documents. Each row holds ``entity_id`` and ``passage_count``. An
+        entity with no passage in scope has a count of 0.
+    """
+    return (
+        "UNWIND $entity_ids AS entity_id "
+        f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
+        f"WHERE {pending_filter_clause('entity')} "
+        "CALL { WITH entity "
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
+        f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
+        "-[mention:MENTIONED_IN]->(entity) "
+        "WHERE ($all_documents OR document.id IN $scope_ids) "
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('chunk')} "
+        f"AND {pending_filter_clause('mention')} "
+        "RETURN count(DISTINCT chunk) AS passage_count } "
+        "RETURN entity.id AS entity_id, passage_count"
+    )
+
+
 def explore_edges_query() -> str:
     """Build the query that returns the entity relations of a frontier.
 

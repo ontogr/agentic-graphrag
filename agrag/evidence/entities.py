@@ -22,6 +22,7 @@ from pydantic import TypeAdapter
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.derived_facts import RelationPremise
 from agrag.common.data_models.entity import leaf_label_of_merge_key
+from agrag.common.data_models.entity_group import EntityGroup, GroupMember
 from agrag.common.data_models.entity_search import (
     EdgeKind,
     EntityHit,
@@ -50,6 +51,7 @@ from agrag.cypher.evidence import (
     entity_candidates_from_rows_query,
     entity_candidates_query,
     entity_mentions_query,
+    entity_scope_passage_counts_query,
     explore_edges_query,
 )
 from agrag.cypher.schema import vector_index_name
@@ -75,10 +77,12 @@ from agrag.evidence.contract import (
     DEFAULT_SUPPORT_LIMIT,
     MAX_DEPTH,
     MAX_EXPLORE_BOUND,
+    MAX_OTHER_NAMES,
 )
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.search import reciprocal_rank_fusion
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.stored import require_stored_schema
@@ -130,6 +134,34 @@ class _VisibleEntity:
     @property
     def kind(self) -> EntityKind:
         """Return SUPPORTED when a visible passage mentions the entity."""
+        return EntityKind.SUPPORTED if self.supports else EntityKind.UNSUPPORTED
+
+
+@dataclass(frozen=True)
+class _VisibleGroup:
+    """A matched group, with the members that have a passage in scope.
+
+    Attributes:
+        entity_id: The id of the member that shows the group.
+        name: The name the group is shown by.
+        other_names: The other names of the group, up to the reply cap.
+        label: The effective type of the shown member.
+        properties: The schema properties of the shown member.
+        member_ids: The members with a passage in scope, the shown one first.
+        supports: Visible passages of the members, up to the support limit.
+    """
+
+    entity_id: str
+    name: str
+    other_names: list[str]
+    label: str
+    properties: dict[str, object]
+    member_ids: list[str]
+    supports: list[SupportingPassage] = field(default_factory=list)
+
+    @property
+    def kind(self) -> EntityKind:
+        """Return SUPPORTED when a visible passage mentions the group."""
         return EntityKind.SUPPORTED if self.supports else EntityKind.UNSUPPORTED
 
 
@@ -222,6 +254,10 @@ async def entity_search(  # noqa: PLR0911, PLR0912
     ``support`` lists up to ``support_limit`` visible passages, as evidence ids.
     An entity with passages in scope and no visible passage is returned with kind
     ``unsupported`` and an empty support list.
+
+    Matched entities are returned as one hit per group, shown by the member with
+    the most passages in scope. The hit has the passages of all its members and
+    takes the best rank of them. ``limit`` counts hits, so it counts groups.
 
     Args:
         store: The graph store to search.
@@ -351,7 +387,10 @@ async def entity_search(  # noqa: PLR0911, PLR0912
                 was_derived_truncated,
             ) = await _load_derived_relationships(
                 store,
-                hits,
+                {
+                    hit.entity_id: outcome.visible[hit.entity_id].member_ids
+                    for hit in hits
+                },
                 schema=schema,
                 resolved=resolved,
                 relation_types=_relation_types(schema, None),
@@ -389,16 +428,17 @@ class _LegOutcome:
     """What one entity search collected from its legs.
 
     Attributes:
-        rankings: The candidates of each completed leg.
+        rankings: The groups of each completed leg, keyed by the shown member.
         leg_failures: The legs that failed.
-        visible: The candidates that have a passage in scope, with their support.
+        visible: The groups that have a passage in scope, keyed by the shown
+            member.
         store_failed: True when the support read failed, so the search failed
             no matter what the legs returned.
     """
 
     rankings: dict[EvidenceSearchLeg, _Ranked]
     leg_failures: list[LegFailure]
-    visible: dict[str, _VisibleEntity]
+    visible: dict[str, _VisibleGroup]
     store_failed: bool
 
 
@@ -462,9 +502,9 @@ async def _leg_outcome(
             for candidate in ranked.candidates
         }
         try:
-            visible = await _load_visible(
+            groups = await _visible_groups(
                 store,
-                candidate_ids,
+                sorted(candidate_ids),
                 resolved,
                 support_limit,
                 schema=schema,
@@ -486,14 +526,21 @@ async def _leg_outcome(
                 store_failed=True,
             )
 
-        external_ranking = rankings.get(EvidenceSearchLeg.SEMANTIC)
-        visible_count = (
-            sum(
-                candidate.entity_id in visible
-                for candidate in external_ranking.candidates
+        grouped = {
+            leg: _ranked(
+                [
+                    _Candidate(groups[candidate.entity_id].entity_id, candidate.score)
+                    for candidate in ranked.candidates
+                    if candidate.entity_id in groups
+                ],
+                hit_search_limit=ranked.hit_search_limit,
             )
-            if external_ranking is not None
-            else 0
+            for leg, ranked in rankings.items()
+        }
+        visible = {group.entity_id: group for group in groups.values()}
+        external_ranking = grouped.get(EvidenceSearchLeg.SEMANTIC)
+        visible_count = (
+            len(external_ranking.candidates) if external_ranking is not None else 0
         )
         if (
             vector_store is None
@@ -503,7 +550,7 @@ async def _leg_outcome(
             or candidate_count >= candidate_cap
         ):
             return _LegOutcome(
-                rankings=rankings,
+                rankings=grouped,
                 leg_failures=leg_failures,
                 visible=visible,
                 store_failed=False,
@@ -694,6 +741,12 @@ async def explore_relationships(  # noqa: PLR0911
     are listed in the edge. A relation without any passage is a path. A relation
     whose passages are all superseded or out of scope is dropped.
 
+    Matched entities are walked as groups. The start may be a member or the
+    resolved entity, and both give the same result. A group is one node and
+    shows its members' other names. A relation between two members of one
+    group is left out. Relations with the same ends, type and direction are one
+    edge, with their passages combined.
+
     The walk stops at the bound it hits first in each step, and ``truncated_by``
     names every bound that cut the walk. ``depth`` reports the bound when an
     entity at the last depth has a connection to an entity that was not reached.
@@ -755,21 +808,22 @@ async def explore_relationships(  # noqa: PLR0911
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
     try:
-        visible = await _load_visible(
-            store, {entity_id}, resolved, 1, schema=schema, timeout=timeout
+        groups = await _visible_groups(
+            store, [entity_id], resolved, 1, schema=schema, timeout=timeout
         )
     except Exception:
         _LOGGER.exception("Entity support query failed for an exploration")
         return ExplorationResult(
             status=ExplorationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
         )
-    if entity_id not in visible:
+    start = groups.get(entity_id)
+    if start is None:
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
     try:
         nodes, edges, bounds = await _walk(
             store,
-            entity_id,
+            start,
             schema=schema,
             resolved=resolved,
             relation_types=followed_types,
@@ -953,8 +1007,7 @@ async def _load_visible(
     An entity with no passage in scope is left out. An entity whose leaf label
     has no declared type or retained ancestor is hidden entirely, so none of
     its rows contribute support. With ``allowed``, an entity that shows as any
-    other type is hidden too. A resolved entity has no merge key: its stored
-    type is used instead and its members' passages provide the support.
+    other type is hidden too.
     """
     ids = sorted(set(entity_ids))
     if not ids:
@@ -976,13 +1029,9 @@ async def _load_visible(
         if entry is None:
             entity = row["entity"]
             merge_key = entity.get("merge_key")
-            if merge_key:
-                leaf = leaf_label_of_merge_key(str(merge_key))
-            elif entity.get("label"):
-                leaf = str(entity["label"])
-            else:
+            if not merge_key:
                 continue
-            label = schema.visible_type(leaf)
+            label = schema.visible_type(leaf_label_of_merge_key(str(merge_key)))
             if label is None or (allowed is not None and label not in allowed):
                 continue
             entry = _VisibleEntity(
@@ -995,6 +1044,90 @@ async def _load_visible(
             stored = stored_chunk(row)
             entry.supports.append(_passage(stored.chunk, stored.document_key))
     return visible
+
+
+async def _visible_groups(
+    store: GraphStore,
+    entity_ids: Sequence[str],
+    resolved: ResolvedScope,
+    support_limit: int,
+    *,
+    schema: GraphSchema,
+    allowed: frozenset[str] | None = None,
+    timeout: float | None = None,
+) -> dict[str, _VisibleGroup]:
+    """Return the matched group of each id, with the members that are in scope.
+
+    A member joins the group only when a passage in scope mentions it, so a
+    member outside the scope adds no name, passage or edge. The group is shown
+    by its member with the most passages in scope. An id with no member in
+    scope is left out of the result.
+
+    Args:
+        store: The graph store to read.
+        entity_ids: Entity ids or resolved entity ids.
+        resolved: The document scope the passages must belong to.
+        support_limit: The most passages listed for the group.
+        schema: The schema the entities belong to.
+        allowed: The labels that may show, or None for every declared type.
+        timeout: Server-side transaction timeout in seconds for each store read.
+
+    Returns:
+        The group by requested id.
+    """
+    groups = await read_entity_groups(store, [UUID(item) for item in entity_ids])
+    member_ids = sorted(
+        {str(member.id) for group in groups.values() for member in group.members}
+    )
+    if not member_ids:
+        return {}
+    visible = await _load_visible(
+        store,
+        member_ids,
+        resolved,
+        support_limit,
+        schema=schema,
+        allowed=allowed,
+        timeout=timeout,
+    )
+    count_rows = await store.execute_read(
+        entity_scope_passage_counts_query(),
+        {
+            "entity_ids": member_ids,
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": resolved.all_documents,
+        },
+        timeout=timeout,
+    )
+    counts = {str(row["entity_id"]): int(row["passage_count"]) for row in count_rows}
+    result: dict[str, _VisibleGroup] = {}
+    for requested, group in groups.items():
+        members = [
+            GroupMember(
+                id=member.id,
+                name=member.name,
+                passage_count=counts.get(str(member.id), 0),
+            )
+            for member in group.members
+            if str(member.id) in visible
+        ]
+        members = [member for member in members if member.passage_count > 0]
+        if not members:
+            continue
+        scoped = EntityGroup(members=members)
+        shown = visible[str(scoped.shown_id)]
+        member_keys = [str(member_id) for member_id in scoped.member_ids]
+        supports = [support for key in member_keys for support in visible[key].supports]
+        result[str(requested)] = _VisibleGroup(
+            entity_id=str(scoped.shown_id),
+            name=scoped.shown_name,
+            other_names=scoped.other_names[:MAX_OTHER_NAMES],
+            label=shown.label,
+            properties=shown.properties,
+            member_ids=member_keys,
+            supports=supports[:support_limit],
+        )
+    return result
 
 
 def _properties(entity: Mapping[str, Any]) -> dict[str, object]:
@@ -1018,7 +1151,7 @@ def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
 
 async def _load_derived_relationships(
     store: GraphStore,
-    hits: Sequence[EntityHit],
+    members_by_hit: Mapping[str, Sequence[str]],
     *,
     schema: GraphSchema,
     resolved: ResolvedScope,
@@ -1026,11 +1159,20 @@ async def _load_derived_relationships(
     support_limit: int,
     timeout: float | None,
 ) -> tuple[dict[str, list[ExplorationEdge]], bool]:
-    """Read bounded derived relations adjacent to entity hits."""
-    if not hits:
+    """Read bounded derived relations adjacent to the members of each hit.
+
+    The rows are grouped under the hit, and an end that is a member of its group
+    is reported as the hit's id.
+    """
+    if not members_by_hit:
         return {}, False
     scope_ids = sorted(resolved.node_ids)
-    node_ids = [hit.entity_id for hit in hits]
+    hit_by_member = {
+        member_id: hit_id
+        for hit_id, member_ids in members_by_hit.items()
+        for member_id in member_ids
+    }
+    node_ids = list(hit_by_member)
     per_origin_limit = max(1, _EXPLORE_ROW_LIMIT // len(node_ids))
     row_limit = per_origin_limit + 1
     rows = await store.execute_read(
@@ -1071,9 +1213,15 @@ async def _load_derived_relationships(
         )
         if kind is None or source_type is None or target_type is None:
             continue
-        origin_id = str(row["origin_id"])
-        if len(grouped[origin_id]) < _DERIVED_EDGE_LIMIT:
-            grouped[origin_id].append(_edge(row, kind))
+        hit_id = hit_by_member[str(row["origin_id"])]
+        if len(grouped[hit_id]) < _DERIVED_EDGE_LIMIT:
+            edge = _edge(row, kind)
+            ends = {
+                end: hit_id
+                for end in ("source_id", "target_id")
+                if hit_by_member.get(getattr(edge, end)) == hit_id
+            }
+            grouped[hit_id].append(edge.model_copy(update=ends))
         else:
             truncated = True
     return dict(grouped), truncated
@@ -1081,7 +1229,7 @@ async def _load_derived_relationships(
 
 def _combine(
     rankings: Mapping[EvidenceSearchLeg, _Ranked],
-    visible: Mapping[str, _VisibleEntity],
+    visible: Mapping[str, _VisibleGroup],
     *,
     mode: EvidenceSearchMode,
     limit: int,
@@ -1120,6 +1268,7 @@ def _combine(
             entity_id=entity_id,
             label=visible[entity_id].label,
             name=visible[entity_id].name,
+            other_names=visible[entity_id].other_names,
             properties=visible[entity_id].properties,
             kind=visible[entity_id].kind,
             score=scores[entity_id],
@@ -1130,9 +1279,9 @@ def _combine(
     ]
 
 
-async def _walk(
+async def _walk(  # noqa: PLR0912, PLR0915
     store: GraphStore,
-    start: str,
+    start: _VisibleGroup,
     *,
     schema: GraphSchema,
     resolved: ResolvedScope,
@@ -1145,15 +1294,19 @@ async def _walk(
 ) -> tuple[list[ExplorationNode], list[ExplorationEdge], list[ExplorationBound]]:
     """Walk the entity relations breadth first and return the bounded result.
 
-    One extra step after ``depth`` looks for connections from the last entities
-    to entities not yet reached. It only sets the depth bound, and it adds nothing.
+    The walk starts from every member of the start group and reads each reached
+    group through all of its members. Groups are counted before the bounds apply,
+    so ``max_nodes`` and ``max_edges`` limit what is shown. One extra step after
+    ``depth`` looks for connections from the last entities to entities not yet
+    reached. It only sets the depth bound, and it adds nothing.
     """
     scope_ids = sorted(resolved.node_ids)
     all_documents = resolved.all_documents
     followed_types = list(relation_types)
-    visited = {start}
-    frontier = [start]
-    seen_relations: set[str] = set()
+    groups_by_member: dict[str, _VisibleGroup] = dict.fromkeys(start.member_ids, start)
+    visited = {start.entity_id}
+    frontier = list(start.member_ids)
+    edge_index: dict[tuple[str, str, str], int] = {}
     nodes: list[ExplorationNode] = []
     edges: list[ExplorationEdge] = []
     bounds: set[ExplorationBound] = set()
@@ -1180,7 +1333,6 @@ async def _walk(
             candidate_counts[str(row["origin_id"])] += 1
         if any(count > per_origin_limit for count in candidate_counts.values()):
             bounds.add(ExplorationBound.CANDIDATES)
-        next_frontier: list[str] = []
         rows = await _derived_evidence(
             store,
             rows,
@@ -1189,10 +1341,20 @@ async def _walk(
             support_limit=_EDGE_SUPPORT_LIMIT,
             timeout=timeout,
         )
+        unknown = sorted(
+            {str(row["entity_id"]) for row in rows} - groups_by_member.keys()
+        )
+        if unknown:
+            groups_by_member.update(
+                await _visible_groups(
+                    store, unknown, resolved, 1, schema=schema, timeout=timeout
+                )
+            )
+        next_frontier: list[str] = []
         for row in rows:
-            relation_id = str(row["relation_id"])
             kind = _edge_kind(row)
-            if relation_id in seen_relations or kind is None:
+            other = groups_by_member.get(str(row["entity_id"]))
+            if kind is None or other is None:
                 continue
             relation_type = str(row["relation_type"])
             source_type = schema.visible_type(
@@ -1210,38 +1372,75 @@ async def _walk(
                 )
             ):
                 continue
-            seen_relations.add(relation_id)
-            other_id = str(row["entity_id"])
-            other_type = (
-                source_type if other_id == str(row["source_id"]) else target_type
-            )
+            source = groups_by_member[str(row["source_id"])].entity_id
+            target = groups_by_member[str(row["target_id"])].entity_id
+            if source == target:
+                continue
             if level > depth:
-                if other_id not in visited:
+                if other.entity_id not in visited:
                     bounds.add(ExplorationBound.DEPTH)
                 continue
-            if other_id not in visited:
+            if other.entity_id not in visited:
                 if len(nodes) >= max_nodes:
                     bounds.add(ExplorationBound.NODES)
                     continue
-                visited.add(other_id)
-                next_frontier.append(other_id)
+                visited.add(other.entity_id)
+                next_frontier.extend(other.member_ids)
+                groups_by_member.update(dict.fromkeys(other.member_ids, other))
                 nodes.append(
                     ExplorationNode(
-                        entity_id=other_id,
-                        label=other_type,
-                        name=str(row["name"]),
+                        entity_id=other.entity_id,
+                        label=other.label,
+                        name=other.name,
+                        other_names=other.other_names,
                         depth=level,
-                        properties=_properties(row["entity"]),
+                        properties=other.properties,
                     )
                 )
+            edge = _edge(row, kind).model_copy(
+                update={"source_id": source, "target_id": target}
+            )
+            edge_key = (source, target, relation_type)
+            if edge_key in edge_index:
+                index = edge_index[edge_key]
+                edges[index] = _merge_edges(edges[index], edge)
+                continue
             if len(edges) >= max_edges:
                 bounds.add(ExplorationBound.EDGES)
                 return nodes, edges, _ordered(bounds)
-            edges.append(_edge(row, kind))
+            edge_index[edge_key] = len(edges)
+            edges.append(edge)
         if level > depth or not next_frontier:
             break
         frontier = next_frontier
     return nodes, edges, _ordered(bounds)
+
+
+def _merge_edges(existing: ExplorationEdge, new: ExplorationEdge) -> ExplorationEdge:
+    """Combine two edges with the same ends, type and direction.
+
+    The passages of both are kept once each, up to the per-edge support limit.
+    The edge is an assertion when either edge is one. When only one edge is
+    derived, the stated edge is returned alone if it is an assertion, because the
+    premise passages of a derived edge do not state the relation.
+    """
+    if existing.derived != new.derived:
+        stated, derived = (new, existing) if existing.derived else (existing, new)
+        return stated if stated.kind is EdgeKind.ASSERTION else derived
+    evidence = list(existing.evidence)
+    known = {passage.evidence_id for passage in evidence}
+    for passage in new.evidence:
+        if len(evidence) >= _EDGE_SUPPORT_LIMIT:
+            break
+        if passage.evidence_id not in known:
+            evidence.append(passage)
+            known.add(passage.evidence_id)
+    kind = (
+        EdgeKind.ASSERTION
+        if EdgeKind.ASSERTION in (existing.kind, new.kind)
+        else EdgeKind.PATH
+    )
+    return existing.model_copy(update={"kind": kind, "evidence": evidence})
 
 
 async def _derived_evidence(

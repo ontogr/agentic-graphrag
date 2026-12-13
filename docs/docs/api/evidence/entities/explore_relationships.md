@@ -23,6 +23,12 @@ A relation with a visible passage in scope is an assertion, and its passages
 are listed in the edge. A relation without any passage is a path. A relation
 whose passages are all superseded or out of scope is dropped.
 
+Matched entities are walked as groups. The start may be a member or the
+resolved entity, and both give the same result. A group is one node and
+shows its members' other names. A relation between two members of one
+group is left out. Relations with the same ends, type and direction are one
+edge, with their passages combined.
+
 The walk stops at the bound it hits first in each step, and `truncated_by`
 names every bound that cut the walk. `depth` reports the bound when an
 entity at the last depth has a connection to an entity that was not reached.

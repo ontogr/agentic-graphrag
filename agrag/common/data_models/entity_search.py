@@ -55,11 +55,14 @@ class EntityHit(BaseModel):
     """One entity found by entity search.
 
     Attributes:
-        entity_id: The id of the entity node.
+        entity_id: The id of the member that shows the group, which is the member
+            with the most passages in scope.
         label: The entity label the node was found under.
-        name: The entity name.
-        properties: The schema properties of the entity. Internal fields, the
-            embedding and the source chunk list are left out.
+        name: The name the group is shown by.
+        other_names: The other names of the matched entities in the group, up to
+            the reply cap. Empty for an entity that no match joins.
+        properties: The schema properties of the shown entity. Internal fields,
+            the embedding and the source chunk list are left out.
         kind: Whether the entity has a visible supporting passage.
         score: An ordering value. Higher scores rank first. It is not a
             confidence, and it is not a probability that the entity is correct.
@@ -73,6 +76,7 @@ class EntityHit(BaseModel):
     entity_id: str
     label: str
     name: str
+    other_names: list[str] = Field(default_factory=list)
     properties: dict[str, Any] = Field(default_factory=dict)
     kind: EntityKind
     score: float
@@ -160,16 +164,19 @@ class ExplorationNode(BaseModel):
     """An entity reached by exploration.
 
     Attributes:
-        entity_id: The id of the entity node.
+        entity_id: The id of the member that shows the group, which is the member
+            with the most passages in scope.
         label: The entity's effective schema type.
-        name: The entity name.
+        name: The name the group is shown by.
+        other_names: The other names of the matched entities in the group.
         depth: The number of relations from the start entity, at least one.
-        properties: The entity's declared properties, without internal fields.
+        properties: The shown entity's declared properties, without internal fields.
     """
 
     entity_id: str
     label: str
     name: str
+    other_names: list[str] = Field(default_factory=list)
     depth: int
     properties: dict[str, object] = Field(default_factory=dict)
 

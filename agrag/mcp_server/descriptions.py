@@ -25,11 +25,14 @@ CHECK_CITATIONS = (
 )
 ENTITY_SEARCH = (
     "Find agrag entities whose names or meanings match the query. Each hit "
-    "can include supporting passages. Scores order hits. "
+    "can include supporting passages. Entities joined by a match come back as "
+    "one hit, with their other names. Scores order hits. "
     "Next: agrag_explore_relationships to read the relations around an entity."
 )
 EXPLORE_RELATIONSHIPS = (
-    "Read agrag relations around one entity. The default depth is one step. "
+    "Read agrag relations around one entity. Matched entities are read as one, "
+    "so a member id and the resolved entity give the same result. The default "
+    "depth is one step. "
     "Set depth to two to include relations one step farther away. A relation "
     "with supporting passages is an assertion. A path without passages is a "
     "connection. Next: agrag_fetch_evidence for passages on assertions you use."

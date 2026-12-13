@@ -11,11 +11,13 @@ An entity reached by exploration.
 
 **Attributes:**
 
-- [**entity_id**](#agrag-common-data_models-entity_search-ExplorationNode-entity_id) (<code>str</code>) – The id of the entity node.
+- [**entity_id**](#agrag-common-data_models-entity_search-ExplorationNode-entity_id) (<code>str</code>) – The id of the member that shows the group, which is the member
+  with the most passages in scope.
 - [**label**](#agrag-common-data_models-entity_search-ExplorationNode-label) (<code>str</code>) – The entity's effective schema type.
-- [**name**](#agrag-common-data_models-entity_search-ExplorationNode-name) (<code>str</code>) – The entity name.
+- [**name**](#agrag-common-data_models-entity_search-ExplorationNode-name) (<code>str</code>) – The name the group is shown by.
+- [**other_names**](#agrag-common-data_models-entity_search-ExplorationNode-other_names) (<code>list\[str\]</code>) – The other names of the matched entities in the group.
 - [**depth**](#agrag-common-data_models-entity_search-ExplorationNode-depth) (<code>int</code>) – The number of relations from the start entity, at least one.
-- [**properties**](#agrag-common-data_models-entity_search-ExplorationNode-properties) (<code>dict\[str, object\]</code>) – The entity's declared properties, without internal fields.
+- [**properties**](#agrag-common-data_models-entity_search-ExplorationNode-properties) (<code>dict\[str, object\]</code>) – The shown entity's declared properties, without internal fields.
 
 ## `depth` \{#agrag-common-data_models-entity_search-ExplorationNode-depth}
 
@@ -39,6 +41,12 @@ label: str
 
 ```python
 name: str
+```
+
+## `other_names` \{#agrag-common-data_models-entity_search-ExplorationNode-other_names}
+
+```python
+other_names: list[str] = Field(default_factory=list)
 ```
 
 ## `properties` \{#agrag-common-data_models-entity_search-ExplorationNode-properties}

@@ -32,6 +32,7 @@ DEFAULT_NAV_LIMIT = 10
 DEFAULT_NAV_MAX_CHARS = 12000
 MAX_NAV_MAX_CHARS = 20000
 MAX_EVIDENCE_IDS = 20
+MAX_OTHER_NAMES = 10
 
 
 Query = Annotated[str, Field(min_length=1, max_length=MAX_QUERY_CHARS)]
@@ -64,14 +65,16 @@ SEARCH_EVIDENCE = (
 ENTITY_SEARCH = (
     "Find entities in the configured documents whose name or meaning matches "
     "a query, each with up to a few passages that mention it. A score orders "
-    "hits and is not a confidence. An entity without passages is not stated "
+    "hits and is not a confidence. Entities joined by a match come back as one "
+    "hit, with their other names. An entity without passages is not stated "
     "by the current text. Use this tool when the question names a thing; use "
     "search_evidence for passages and search_themes for broad questions. "
     "Pass the evidence ids in a hit's support to fetch_evidence."
 )
 EXPLORE_RELATIONSHIPS = (
     "Explore the relations around one entity within fixed bounds, up to two "
-    "steps from the start. The entity id comes from entity_search. A relation "
+    "steps from the start. The entity id comes from entity_search. Matched "
+    "entities are read as one node. A relation "
     "with passages is an assertion; a connection with no passage is a path, "
     "and a path is not a fact. Use this tool to learn how things connect; use "
     "search_evidence for passages. Pass the evidence ids of the assertions "
