@@ -222,6 +222,19 @@ class TestDerivedFactsMatchedEntities:
             ]
             assert {passage.document_key for passage in derived.evidence} == set(keys)
 
+            # A cutover leaves the old group beside the new one until its cleanup.
+            await store.execute_write(
+                "MATCH (entity:_Node {id: $id}) "
+                "CREATE (entity)-[:RESOLVED_AS {id: $edge_id}]->"
+                "(:_Node:ResolvedEntity {id: $group_id})",
+                {
+                    "id": ids["Beta"],
+                    "edge_id": str(uuid4()),
+                    "group_id": str(uuid4()),
+                },
+            )
+            await graph.recompute_derived_facts()
+
             await graph.deactivate_match(beta_bee)
             separated = await explore_relationships(
                 store,

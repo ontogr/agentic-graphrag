@@ -97,7 +97,12 @@ async def recompute_derived_facts(
         group_rows = await transaction.execute_read(
             read_derived_fact_groups_query(), {"entity_ids": entity_ids}
         )
-        groups = {str(row["entity_id"]): str(row["group_id"]) for row in group_rows}
+        # An entity can have two groups until a cutover's cleanup drops the old
+        # one, so the publish check compares every membership.
+        memberships = sorted(
+            {(str(row["entity_id"]), str(row["group_id"])) for row in group_rows}
+        )
+        groups = dict(memberships)
         facts, counts = derive_facts(rules, premises, groups)
         batches: dict[str, list[dict[str, str]]] = {}
         for fact in facts:
@@ -123,10 +128,7 @@ async def recompute_derived_facts(
                 },
                 "premise_relation_types": relation_types,
                 "entity_ids": entity_ids,
-                "expected_groups": [
-                    [entity_id, group_id]
-                    for entity_id, group_id in sorted(groups.items())
-                ],
+                "expected_groups": [list(pair) for pair in memberships],
                 "expected_premises": [
                     list(triple)
                     for triple in sorted(
