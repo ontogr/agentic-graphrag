@@ -338,6 +338,36 @@ async def _graph_size(store: GraphStore) -> tuple[int, int]:
 class TestMatchedEntitySearch:
     """Entity search returns one hit per matched group."""
 
+    async def test_passage_shared_by_two_members_is_listed_once(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """A passage that mentions both members is one support of the hit."""
+        await matched_env.store.execute_write(
+            "MATCH (chunk)-[:MENTIONED_IN]->(:_Node {id: $asa}) "
+            "WITH chunk ORDER BY chunk.id LIMIT 1 "
+            "MATCH (entity:_Node {id: $aspirin}) "
+            "CREATE (chunk)-[:MENTIONED_IN {id: $id}]->(entity)",
+            {
+                "asa": matched_env.asa_id,
+                "aspirin": matched_env.aspirin_id,
+                "id": str(uuid4()),
+            },
+        )
+
+        result = await entity_search(
+            matched_env.store,
+            _FixedEmbedder(),
+            "Aspirin",
+            scope=matched_env.scope,
+            labels=[matched_env.drug],
+            mode=EvidenceSearchMode.LEXICAL,
+            support_limit=10,
+        )
+
+        [hit] = result.hits
+        evidence_ids = [passage.evidence_id for passage in hit.support]
+        assert len(evidence_ids) == len(set(evidence_ids))
+
     async def test_group_is_one_hit_shown_by_its_member_with_most_passages(
         self, matched_env: MatchedEnv
     ) -> None:

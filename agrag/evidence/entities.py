@@ -1117,7 +1117,14 @@ async def _visible_groups(
         scoped = EntityGroup(members=members)
         shown = visible[str(scoped.shown_id)]
         member_keys = [str(member_id) for member_id in scoped.member_ids]
-        supports = [support for key in member_keys for support in visible[key].supports]
+        # One passage can mention several members of a group.
+        supports = list(
+            {
+                support.evidence_id: support
+                for key in member_keys
+                for support in visible[key].supports
+            }.values()
+        )
         result[str(requested)] = _VisibleGroup(
             entity_id=str(scoped.shown_id),
             name=scoped.shown_name,
@@ -1218,8 +1225,11 @@ async def _load_derived_relationships(
             edge = _edge(row, kind)
             ends = {
                 end: hit_id
-                for end in ("source_id", "target_id")
-                if hit_by_member.get(getattr(edge, end)) == hit_id
+                for end, member_id in (
+                    ("source_id", edge.source_id),
+                    ("target_id", edge.target_id),
+                )
+                if hit_by_member.get(member_id) == hit_id
             }
             grouped[hit_id].append(edge.model_copy(update=ends))
         else:
