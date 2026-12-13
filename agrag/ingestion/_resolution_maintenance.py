@@ -330,8 +330,19 @@ async def ask_about_entities(
     )
     run.applied = bool(rebuilt)
     run.failures.extend(write_failures)
+    # A match that was not written is not stored as answered, so consolidate
+    # asks about its pair again.
+    unwritten = [set(failure.item_id.split(",")) for failure in write_failures]
+    rows = [
+        row
+        for row in run.rows
+        if row["verdict"] != "match"
+        or not any(
+            {row["entity_id"], row["candidate_id"]} <= members for members in unwritten
+        )
+    ]
     await graph_store.run_in_transaction(
-        lambda transaction: save_questions(transaction, run.rows)
+        lambda transaction: save_questions(transaction, rows)
     )
     return run
 
@@ -344,6 +355,7 @@ async def write_matches(
     embedder: Embedder,
     tracer: Tracer,
     vector_sync: VectorSync | None = None,
+    error_policy: ErrorPolicy = ErrorPolicy.SKIP,
 ) -> tuple[list[ResolvedEntity], list[StageFailure], list[MatchDecision]]:
     """Write match decisions, one component at a time.
 
@@ -369,7 +381,7 @@ async def write_matches(
         graph_store=graph_store,
         embedder=embedder,
         tracer=tracer,
-        error_policy=ErrorPolicy.SKIP,
+        error_policy=error_policy,
         vector_sync=vector_sync,
     )
 
@@ -566,6 +578,7 @@ async def reevaluate(
             embedder=embedder,
             tracer=tracer,
             vector_sync=vector_sync,
+            error_policy=ErrorPolicy.RAISE,
         )
         refused_pairs = {frozenset((d.entity_a_id, d.entity_b_id)) for d in refused}
         matches_added = [

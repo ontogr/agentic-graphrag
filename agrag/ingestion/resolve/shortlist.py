@@ -281,24 +281,24 @@ async def _blocked(
     found: dict[UUID, Entity],
 ) -> set[UUID]:
     """Return the candidates that a keep apart block separates from the group."""
-    candidate_of: dict[tuple[str, str], UUID] = {}
+    candidates_of: dict[tuple[str, str], set[UUID]] = {}
     for item in found:
         for left in own:
             for right in _member_ids(groups, item):
                 if left != right:
-                    candidate_of[_ordered(left, right)] = item
-    if not candidate_of:
+                    candidates_of.setdefault(_ordered(left, right), set()).add(item)
+    if not candidates_of:
         return set()
     rows = await graph_store.execute_read(
         fetch_decided_pairs_query(),
-        {"pairs": [list(pair) for pair in sorted(candidate_of)], "job_id": None},
+        {"pairs": [list(pair) for pair in sorted(candidates_of)], "job_id": None},
     )
     blocked_pairs = (
         _ordered(row["entity_a_id"], row["entity_b_id"])
         for row in rows
         if row.get("kind") == "block"
     )
-    return {candidate_of[pair] for pair in blocked_pairs if pair in candidate_of}
+    return {item for pair in blocked_pairs for item in candidates_of.get(pair, ())}
 
 
 async def _similarities(

@@ -18,6 +18,8 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema, Relat
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion import _resolution_maintenance
+from agrag.ingestion.client_work.enrichment import source_document_keys
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm import baml_client
@@ -93,6 +95,11 @@ class _FakeSelectSameEntities:
         return [
             _Reply(question_id=str(item["question_id"]), same=[1]) for item in inputs
         ]
+
+
+async def _fail_write(*args: object, **kwargs: object) -> None:
+    """Stand in for a match write that the store rejects."""
+    raise RuntimeError("write failed")
 
 
 async def _open(
@@ -229,6 +236,9 @@ class TestResolutionQuestions:
             assert len(items) == 1
             assert _asking_name(items[0]) == "Dr. Ada Lovelace"
             assert _candidate_names(items[0]) == {"Ada Lovelace"}
+            assert await source_document_keys(
+                "match_verification", store, {"item_id": items[0].item_id}
+            ) == {"doc-plain", "doc-prefixed"}
 
             await _answer(graph, items[0], [1])
 
@@ -431,6 +441,17 @@ class TestResolutionQuestions:
             assert _asked_pairs(await _pending(graph)) == _asked_pairs(items)
 
             fake.fail = False
+            with monkeypatch.context() as broken:
+                broken.setattr(
+                    _resolution_maintenance,
+                    "write_matches_and_rebuild",
+                    _fail_write,
+                )
+                report = await graph.consolidate(apply=True)
+
+            assert report.failures
+            assert await _active_matches(store, label, *names[2:]) == 0
+
             await graph.consolidate(apply=True)
 
             assert await _active_matches(store, label, *names[2:]) == 1

@@ -22,7 +22,10 @@ from agrag.cypher.client_enrichment import (
     count_pending_communities_query,
     entity_source_document_keys_query,
 )
-from agrag.cypher.match_questions import count_pending_match_questions_query
+from agrag.cypher.match_questions import (
+    count_pending_match_questions_query,
+    match_question_edges_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.client_work.communities import (
@@ -240,9 +243,15 @@ async def source_document_keys(
         ids = [str(item["item_id"])]
     else:
         query = entity_source_document_keys_query()
-        raw_input = item.get("input")
-        pair = raw_input.get("pair") if isinstance(raw_input, Mapping) else None
-        ids = [str(entity_id) for entity_id in pair] if isinstance(pair, list) else []
+        asking = str(item["item_id"])
+        edges = await graph_store.execute_read(
+            match_question_edges_query(), {"ids": [asking]}
+        )
+        ids = [
+            str(row["candidate_id"]) for row in edges if str(row["entity_id"]) == asking
+        ]
+        if ids:
+            ids.append(asking)
     if not ids:
         return frozenset()
     rows = await graph_store.execute_read(query, {"ids": ids})

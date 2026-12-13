@@ -1937,8 +1937,10 @@ class Graph:
                     vector_sync=self._vector_sync,
                 )
                 status = outcome["status"]
+                # A refused answer can still have written its other matches.
                 if (
-                    status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
+                    status
+                    in (ItemStatus.APPLIED, ItemStatus.UNCHANGED, ItemStatus.FAILED)
                     and enrichment is EnrichmentKind.MATCH_VERIFICATION
                 ):
                     match_changed = True
