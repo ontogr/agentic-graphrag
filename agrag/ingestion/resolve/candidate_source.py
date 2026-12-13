@@ -2,123 +2,18 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from uuid import UUID
 
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
+from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.stage_failure import StageFailure
-from agrag.cypher.entities import fetch_entity_neighbors_query
 from agrag.embedding.base import Embedder
-from agrag.graphdb.base import GraphStore, GraphStoreTransaction
+from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import record_stage_failure
 from agrag.retrieval.filters import SearchFilters
 from agrag.retrieval.methods.vector import vector_search
 from agrag.vectordb.base import VectorStore
-
-
-MAX_NEIGHBORS_PER_ENTITY = 5
-
-
-def build_relation_neighbors(
-    entities: list[ExtractedEntity],
-    relations: Sequence[ExtractedRelation],
-    *,
-    max_neighbors: int = MAX_NEIGHBORS_PER_ENTITY,
-) -> dict[int, list[str]]:
-    """Build LLMVerify neighbor context from one batch's extracted relations.
-
-    Args:
-        entities: The batch's mentions, indexed as ``relations`` references
-            them.
-        relations: Relation mentions from the same extraction batch.
-        max_neighbors: Maximum neighbor strings kept per entity index.
-
-    Returns:
-        Entity index to a list of ``"{relation_label} {other_entity_text}"``
-        strings, each direction of a relation contributing one entry to
-        both endpoints, capped at ``max_neighbors`` per index. An index with no
-        relation names has no key at all.
-    """
-    neighbors: dict[int, list[str]] = {}
-    for relation in relations:
-        source_index, target_index = relation.source_index, relation.target_index
-        if source_index >= len(entities) or target_index >= len(entities):
-            continue
-        _append_neighbor(
-            neighbors,
-            source_index,
-            f"{relation.label} {entities[target_index].text}",
-            max_neighbors,
-        )
-        _append_neighbor(
-            neighbors,
-            target_index,
-            f"{relation.label} {entities[source_index].text}",
-            max_neighbors,
-        )
-    return neighbors
-
-
-def _append_neighbor(
-    neighbors: dict[int, list[str]], index: int, value: str, max_neighbors: int
-) -> None:
-    """Append one neighbor string to an index's bucket until it hits the cap."""
-    bucket = neighbors.setdefault(index, [])
-    if len(bucket) >= max_neighbors:
-        return
-    bucket.append(value)
-
-
-async def fetch_persisted_neighbors(
-    entity_ids: Sequence[UUID],
-    *,
-    graph_store: GraphStore | GraphStoreTransaction,
-    exclude_relation_types: Sequence[str],
-    max_neighbors: int = MAX_NEIGHBORS_PER_ENTITY,
-) -> dict[UUID, list[str]]:
-    """Fetch a bounded neighbor-relationship sample for persisted entities.
-
-    Args:
-        entity_ids: Persisted entity ids to fetch neighbors for.
-        graph_store: Store to read from.
-        exclude_relation_types: Relation types to omit, such as resolution's
-            own system relation types (``MATCHES``, ``RESOLVED_AS``, etc.) —
-            passed by the caller rather than imported here, since importing
-            ``BUILTIN_RELATION_TYPES`` from ``agrag.ingestion.resolve.resolution``
-            into this module would create an import cycle (that module already
-            imports from this one).
-        max_neighbors: Maximum neighbor strings kept per entity id.
-
-    Returns:
-        Entity id to a list of ``"{rel_type} {neighbor_name}"`` strings. An
-        id with no matching relations, and a malformed row, contribute
-        nothing, so that id is simply absent from the map — every caller
-        reads through ``.get(id, [])``.
-    """
-    if not entity_ids:
-        return {}
-    rows = await graph_store.execute_read(
-        fetch_entity_neighbors_query(),
-        {
-            "ids": [str(entity_id) for entity_id in entity_ids],
-            "exclude_types": list(exclude_relation_types),
-            "limit": max_neighbors,
-        },
-    )
-    neighbors: dict[UUID, list[str]] = {}
-    for row in rows:
-        try:
-            entity_id = UUID(str(row["entity_id"]))
-            rel_type = str(row["rel_type"])
-            neighbor_name = str(row["neighbor_name"])
-        except (KeyError, ValueError):
-            continue
-        bucket = neighbors.setdefault(entity_id, [])
-        if len(bucket) < max_neighbors:
-            bucket.append(f"{rel_type} {neighbor_name}")
-    return neighbors
 
 
 class CandidateSource(ABC):
@@ -257,86 +152,3 @@ class PersistedCandidateSource(CandidateSource):
     ) -> list[int]:
         """Return persisted candidates for a newly extracted mention."""
         return self.candidates_by_index.get(index, [])
-
-
-async def persisted_candidate_indices(
-    mentions: list[ExtractedEntity],
-    entities: list[Entity],
-    *,
-    source: GraphCandidateSource,
-    error_policy: ErrorPolicy,
-    fallback_limit: int = 128,
-) -> tuple[dict[int, list[int]], dict[tuple[int, int], float], list[StageFailure]]:
-    """Return ANN candidate indices, with a bounded exhaustive fallback.
-
-    The fallback only applies when no indexed candidates are available. It
-    keeps first-time and small-graph consolidation deterministic without
-    returning to an unbounded pairwise scan for established graphs.
-
-    Returns:
-        Mention index to its candidate entity indices, plus each compared
-        pair's real embedding cosine similarity keyed by ``(min, max)``
-        index order (matching how ``Resolver.resolve`` builds its own pair
-        keys), plus one StageFailure per mention whose candidate read
-        failed. The exhaustive-fallback branch reports no scores, so its
-        similarity map is empty. A mention whose read failed neither starts
-        nor joins a comparison, so it is not resolved in this call.
-
-    Raises:
-        Exception: A candidate read failed and ``error_policy`` is RAISE.
-    """
-    index_by_id = {entity.id: index for index, entity in enumerate(entities)}
-    candidates_by_index: dict[int, list[int]] = {}
-    similarity_by_pair: dict[tuple[int, int], float] = {}
-    failures: list[StageFailure] = []
-    failed_indices: set[int] = set()
-    for index, mention in enumerate(mentions):
-        candidates, failure = await read_candidates(
-            source, mention, error_policy=error_policy
-        )
-        if failure is not None:
-            failures.append(failure)
-            failed_indices.add(index)
-            continue
-        candidate_indices: set[int] = set()
-        for candidate, score in candidates:
-            candidate_index = index_by_id.get(candidate.id)
-            if (
-                candidate_index is None
-                or candidate_index == index
-                or entities[candidate_index].label != mention.label
-            ):
-                continue
-            candidate_indices.add(candidate_index)
-            pair = (min(index, candidate_index), max(index, candidate_index))
-            similarity_by_pair[pair] = score
-        if candidate_indices:
-            candidates_by_index[index] = sorted(candidate_indices)
-    if failed_indices:
-        candidates_by_index = {
-            index: kept
-            for index, indices in candidates_by_index.items()
-            if (kept := [other for other in indices if other not in failed_indices])
-        }
-        similarity_by_pair = {
-            pair: score
-            for pair, score in similarity_by_pair.items()
-            if failed_indices.isdisjoint(pair)
-        }
-    if candidates_by_index or len(entities) > fallback_limit:
-        return candidates_by_index, similarity_by_pair, failures
-    return (
-        {
-            index: [
-                candidate_index
-                for candidate_index, entity in enumerate(entities)
-                if candidate_index != index
-                and candidate_index not in failed_indices
-                and entity.label == mention.label
-            ]
-            for index, mention in enumerate(mentions)
-            if index not in failed_indices
-        },
-        {},
-        failures,
-    )

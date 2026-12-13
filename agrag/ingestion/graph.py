@@ -152,6 +152,7 @@ from agrag.ingestion.extract import (
     validate_extraction,
 )
 from agrag.ingestion.match_blocks import lift_keep_apart
+from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.reports import (
     AddResult,
     CommunityDetectionReport,
@@ -162,10 +163,6 @@ from agrag.ingestion.reports import (
 )
 from agrag.ingestion.reports.add_result import report_for
 from agrag.ingestion.resolve import BUILTIN_RELATION_TYPES
-from agrag.ingestion.resolve.zone_classifier import (
-    DEFAULT_LLM_CONCURRENCY,
-    MAX_LLM_PAIRS,
-)
 from agrag.ingestion.resolved_entities import (
     MatchComponent,
     list_match_blocks,
@@ -524,7 +521,6 @@ class Graph:
         llm_extractor: LLMExtractor | None = None,
         chunker: Chunker | None = None,
         embed_heading_path: bool = True,
-        max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     ) -> None:
         """Create a graph bound to a schema, store, embedder, and extractor.
@@ -557,11 +553,7 @@ class Graph:
                 heading path above its text. The stored text does not change.
                 Existing embeddings stay until a document is re-chunked with
                 ``update()``.
-            max_llm_pairs: The most ambiguous entity pairs that resolution sends
-                to the LLM for each label. A lower value bounds the number of
-                verification calls and leaves more pairs undecided. Zero sends
-                no pairs to the LLM.
-            llm_concurrency: Maximum concurrent LLM verification requests per
+            llm_concurrency: Maximum concurrent server LLM calls per
                 resolution call. Concurrent operations have separate limits.
 
         Raises:
@@ -614,7 +606,6 @@ class Graph:
         self._registry = _corpus_registry
         self._chunker = chunker or Chunker()
         self._embed_heading_path = embed_heading_path
-        self._max_llm_pairs = max_llm_pairs
         self._llm_concurrency = llm_concurrency
         self._cutover_settings = cutover_settings or CutoverJobSettings()
 
@@ -633,7 +624,6 @@ class Graph:
         llm_extractor: LLMExtractor | None = None,
         chunker: Chunker | None = None,
         embed_heading_path: bool = True,
-        max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
         replace_schema: bool = False,
         require_no_stored_schema: bool = False,
@@ -687,9 +677,7 @@ class Graph:
             chunker: The chunker that splits every document; see __init__.
             embed_heading_path: Whether chunk embeddings include the heading path;
                 see __init__.
-            max_llm_pairs: The most ambiguous entity pairs sent to the LLM for each
-                label during resolution; see __init__.
-            llm_concurrency: Maximum concurrent LLM verification requests per
+            llm_concurrency: Maximum concurrent server LLM calls per
                 resolution call. Concurrent operations have separate limits.
             replace_schema: Accept changes that remove or tighten the stored
                 schema. False raises ``SchemaChangeError`` for such changes.
@@ -889,7 +877,6 @@ class Graph:
                     llm_extractor=llm_extractor,
                     chunker=chunker,
                     embed_heading_path=embed_heading_path,
-                    max_llm_pairs=max_llm_pairs,
                     llm_concurrency=llm_concurrency,
                 )
 
@@ -1079,13 +1066,10 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
-            llm_enabled=self._llm_enabled,
         )
         self._log_escalation(result.escalation)
         return result
@@ -1217,13 +1201,10 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
-            llm_enabled=self._llm_enabled,
         )
         if result.add_result is not None:
             self._log_escalation(result.add_result.escalation)
@@ -1300,14 +1281,10 @@ class Graph:
             error_policy=ErrorPolicy.RAISE,
             return_chunks=False,
             embed_heading_path=self._embed_heading_path,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
             cleanup=self._cleanup(),
             tracer=self._tracer,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
-            llm_enabled=self._llm_enabled,
-            on_progress=None,
         )
 
     async def _resume_update(self, document: Document) -> UpdateResult:
@@ -1332,13 +1309,10 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(),
             tracer=self._tracer,
-            llm_enabled=self._llm_enabled,
         )
 
     async def delete_document(self, document_key: str) -> UpdateResult:
@@ -1516,7 +1490,6 @@ class Graph:
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             tracer=self._tracer,
-            max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
             error_policy=error_policy,
             llm_enabled=self._llm_enabled,
@@ -1647,7 +1620,6 @@ class Graph:
             vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             tracer=self._tracer,
-            max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
@@ -1699,7 +1671,6 @@ class Graph:
             embedder=self._embedder,
             vector_sync=self._vector_sync,
             tracer=self._tracer,
-            max_llm_pairs=self._max_llm_pairs,
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
@@ -2093,7 +2064,6 @@ class Graph:
                 dropped=merged.dropped,
                 rebuilt_components=components,
                 reuse_chunks=True,
-                llm_enabled=False,
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )

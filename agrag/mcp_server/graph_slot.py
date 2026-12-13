@@ -190,7 +190,6 @@ class GraphSlot:
             vector_store=self._vector_store,
             extractor=self._extractor,
             extraction_settings=ExtractionSettings(client_work=True),
-            max_llm_pairs=0,
         )
         return await action(graph)
 
@@ -214,7 +213,6 @@ class GraphSlot:
             vector_store=self._vector_store,
             extractor=self._extractor,
             extraction_settings=ExtractionSettings(client_work=True),
-            max_llm_pairs=0,
             replace_schema=replace_schema,
             expected_fingerprint=expected_fingerprint,
             require_no_stored_schema=require_no_stored_schema,

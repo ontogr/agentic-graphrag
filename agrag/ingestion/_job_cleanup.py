@@ -20,7 +20,7 @@ from agrag.common.data_models.vector_record import (
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._resolution_maintenance import reconcile_created_entities
-from agrag.ingestion.resolve.zone_classifier import DEFAULT_LLM_CONCURRENCY
+from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     prune_orphaned_entities,
@@ -42,7 +42,6 @@ async def finish_job(
     schema: GraphSchema,
     embedder: Embedder,
     tracer: Tracer,
-    max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     error_policy: ErrorPolicy = ErrorPolicy.RAISE,
     vector_store: VectorStore | None = None,
@@ -69,8 +68,7 @@ async def finish_job(
         schema: The graph schema.
         embedder: Embeds rebuilt resolved entities.
         tracer: A tracer to record spans.
-        max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
-        llm_concurrency: Maximum concurrent LLM verification requests.
+        llm_concurrency: Maximum concurrent server LLM calls.
         error_policy: RAISE propagates the first failure; any other
             policy records it and continues. Recovery uses RAISE, so a
             failure leaves the job in ``cleaning`` for a later open.
@@ -98,7 +96,6 @@ async def finish_job(
             graph_store=graph_store,
             embedder=embedder,
             tracer=tracer,
-            max_llm_pairs=max_llm_pairs,
             llm_concurrency=llm_concurrency,
             vector_store=vector_store,
             vector_sync=vector_sync,

@@ -20,7 +20,7 @@ from .globals import DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIM
 class TypeBuilder(type_builder.TypeBuilder):
     def __init__(self):
         super().__init__(classes=set(
-          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityPairInput","MatchVerdict","SchemaTypeInput",]
+          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityAnswer","EntityCard","EntityQuestion","SchemaTypeInput",]
         ), enums=set(
           []
         ), runtime=DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIME)
@@ -31,7 +31,7 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
     # #########################################################################
-    # Generated classes 9
+    # Generated classes 10
     # #########################################################################
 
     @property
@@ -59,12 +59,16 @@ class TypeBuilder(type_builder.TypeBuilder):
         return CommunityReportViewer(self)
 
     @property
-    def EntityPairInput(self) -> "EntityPairInputViewer":
-        return EntityPairInputViewer(self)
+    def EntityAnswer(self) -> "EntityAnswerViewer":
+        return EntityAnswerViewer(self)
 
     @property
-    def MatchVerdict(self) -> "MatchVerdictViewer":
-        return MatchVerdictViewer(self)
+    def EntityCard(self) -> "EntityCardViewer":
+        return EntityCardViewer(self)
+
+    @property
+    def EntityQuestion(self) -> "EntityQuestionViewer":
+        return EntityQuestionViewer(self)
 
     @property
     def SchemaTypeInput(self) -> "SchemaTypeInputViewer":
@@ -78,7 +82,7 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
 # #########################################################################
-# Generated classes 9
+# Generated classes 10
 # #########################################################################
 
 class BAMLExtractedEntityAst:
@@ -384,22 +388,22 @@ class CommunityReportProperties:
     
 
 
-class EntityPairInputAst:
+class EntityAnswerAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.class_("EntityPairInput")
-        self._properties: typing.Set[str] = set([  "pair_id",  "entity_a",  "label_a",  "context_a",  "neighbors_a",  "entity_b",  "label_b",  "context_b",  "neighbors_b",  "similarity",  ])
-        self._props = EntityPairInputProperties(self._bldr, self._properties)
+        self._bldr = _tb.class_("EntityAnswer")
+        self._properties: typing.Set[str] = set([  "question_id",  "same",  ])
+        self._props = EntityAnswerProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
         return self._bldr.field()
 
     @property
-    def props(self) -> "EntityPairInputProperties":
+    def props(self) -> "EntityAnswerProperties":
         return self._props
 
 
-class EntityPairInputViewer(EntityPairInputAst):
+class EntityAnswerViewer(EntityAnswerAst):
     def __init__(self, tb: type_builder.TypeBuilder):
         super().__init__(tb)
 
@@ -409,7 +413,7 @@ class EntityPairInputViewer(EntityPairInputAst):
     
 
 
-class EntityPairInputProperties:
+class EntityAnswerProperties:
     def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
         self.__bldr = bldr
         self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
@@ -417,64 +421,32 @@ class EntityPairInputProperties:
     
     
     @property
-    def pair_id(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("pair_id"))
+    def question_id(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("question_id"))
     
     @property
-    def entity_a(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("entity_a"))
-    
-    @property
-    def label_a(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("label_a"))
-    
-    @property
-    def context_a(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("context_a"))
-    
-    @property
-    def neighbors_a(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("neighbors_a"))
-    
-    @property
-    def entity_b(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("entity_b"))
-    
-    @property
-    def label_b(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("label_b"))
-    
-    @property
-    def context_b(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("context_b"))
-    
-    @property
-    def neighbors_b(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("neighbors_b"))
-    
-    @property
-    def similarity(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("similarity"))
+    def same(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("same"))
     
     
 
 
-class MatchVerdictAst:
+class EntityCardAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
-        self._bldr = _tb.class_("MatchVerdict")
-        self._properties: typing.Set[str] = set([  "pair_id",  "reasoning",  "verdict",  ])
-        self._props = MatchVerdictProperties(self._bldr, self._properties)
+        self._bldr = _tb.class_("EntityCard")
+        self._properties: typing.Set[str] = set([  "number",  "name",  "other_names",  "description",  "passage",  ])
+        self._props = EntityCardProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
         return self._bldr.field()
 
     @property
-    def props(self) -> "MatchVerdictProperties":
+    def props(self) -> "EntityCardProperties":
         return self._props
 
 
-class MatchVerdictViewer(MatchVerdictAst):
+class EntityCardViewer(EntityCardAst):
     def __init__(self, tb: type_builder.TypeBuilder):
         super().__init__(tb)
 
@@ -484,7 +456,7 @@ class MatchVerdictViewer(MatchVerdictAst):
     
 
 
-class MatchVerdictProperties:
+class EntityCardProperties:
     def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
         self.__bldr = bldr
         self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
@@ -492,16 +464,75 @@ class MatchVerdictProperties:
     
     
     @property
-    def pair_id(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("pair_id"))
+    def number(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("number"))
     
     @property
-    def reasoning(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("reasoning"))
+    def name(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("name"))
     
     @property
-    def verdict(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("verdict"))
+    def other_names(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("other_names"))
+    
+    @property
+    def description(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("description"))
+    
+    @property
+    def passage(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("passage"))
+    
+    
+
+
+class EntityQuestionAst:
+    def __init__(self, tb: type_builder.TypeBuilder):
+        _tb = tb._tb # type: ignore (we know how to use this private attribute)
+        self._bldr = _tb.class_("EntityQuestion")
+        self._properties: typing.Set[str] = set([  "question_id",  "type",  "entity",  "candidates",  ])
+        self._props = EntityQuestionProperties(self._bldr, self._properties)
+
+    def type(self) -> baml_py.FieldType:
+        return self._bldr.field()
+
+    @property
+    def props(self) -> "EntityQuestionProperties":
+        return self._props
+
+
+class EntityQuestionViewer(EntityQuestionAst):
+    def __init__(self, tb: type_builder.TypeBuilder):
+        super().__init__(tb)
+
+    
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
+    
+
+
+class EntityQuestionProperties:
+    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
+        self.__bldr = bldr
+        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
+
+    
+    
+    @property
+    def question_id(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("question_id"))
+    
+    @property
+    def type(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("type"))
+    
+    @property
+    def entity(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("entity"))
+    
+    @property
+    def candidates(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("candidates"))
     
     
 

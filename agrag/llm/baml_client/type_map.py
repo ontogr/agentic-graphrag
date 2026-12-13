@@ -34,11 +34,14 @@ type_map = {
     "types.CommunityReport": types.CommunityReport,
     "stream_types.CommunityReport": stream_types.CommunityReport,
 
-    "types.EntityPairInput": types.EntityPairInput,
-    "stream_types.EntityPairInput": stream_types.EntityPairInput,
+    "types.EntityAnswer": types.EntityAnswer,
+    "stream_types.EntityAnswer": stream_types.EntityAnswer,
 
-    "types.MatchVerdict": types.MatchVerdict,
-    "stream_types.MatchVerdict": stream_types.MatchVerdict,
+    "types.EntityCard": types.EntityCard,
+    "stream_types.EntityCard": stream_types.EntityCard,
+
+    "types.EntityQuestion": types.EntityQuestion,
+    "stream_types.EntityQuestion": stream_types.EntityQuestion,
 
     "types.SchemaTypeInput": types.SchemaTypeInput,
     "stream_types.SchemaTypeInput": stream_types.SchemaTypeInput,

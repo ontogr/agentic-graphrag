@@ -509,23 +509,6 @@ def _merge_add_results(
             in_batch_groups=sum(
                 result.resolution.in_batch_groups for result in results
             ),
-            ambiguous_count=sum(
-                result.resolution.ambiguous_count for result in results
-            ),
-            failed_llm_requests=sum(
-                result.resolution.failed_llm_requests for result in results
-            ),
-            cap_truncated_pairs=sum(
-                result.resolution.cap_truncated_pairs for result in results
-            ),
-            llm_unavailable_pairs=sum(
-                result.resolution.llm_unavailable_pairs for result in results
-            ),
-            batches_done=sum(result.resolution.batches_done for result in results),
-            batches_total=sum(result.resolution.batches_total for result in results),
-            elapsed_seconds=sum(
-                result.resolution.elapsed_seconds for result in results
-            ),
         ),
         merge=MergeStats(
             nodes_created=sum(result.merge.nodes_created for result in results),
@@ -598,15 +581,11 @@ async def _commit_batch(  # noqa: PLR0913
     placements_by_id: dict[UUID, ChunkPlacement],
     tracer: Tracer,
     embed_heading_path: bool,
-    max_llm_pairs: int,
-    llm_concurrency: int,
-    on_progress: Callable[[AddResult], None] | None,
     cleanup: CleanupStep,
     previous_hashes: Mapping[str, str | None],
     first_unit: bool,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
     previous_chunk: Chunk | None = None,
     next_chunk: Chunk | None = None,
 ) -> list[AddResult]:
@@ -626,11 +605,7 @@ async def _commit_batch(  # noqa: PLR0913
         placements_by_id: The chunk placements, keyed by chunk id.
         tracer: The tracer for the write spans.
         embed_heading_path: Whether chunk vectors include the heading path.
-        max_llm_pairs: The cap on LLM-judged entity pairs per document.
-        llm_concurrency: Maximum concurrent LLM verification requests.
-        on_progress: Receives resolver progress as partial AddResults.
         cleanup: The post-commit cleanup step of each Cutover Job.
-        llm_enabled: Whether resolution may call a server-side LLM.
         previous_hashes: The content hash each key held before this call, for
             keys that have a stored Document node. Keys missing from the
             mapping are first adds.
@@ -690,14 +665,10 @@ async def _commit_batch(  # noqa: PLR0913
                 placements=placements_by_id,
                 tracer=tracer,
                 embed_heading_path=embed_heading_path,
-                max_llm_pairs=max_llm_pairs,
-                llm_concurrency=llm_concurrency,
-                on_progress=on_progress,
                 dropped=slice_dropped,
                 deferred=deferred,
                 vector_store=vector_store,
                 vector_sync=vector_sync,
-                llm_enabled=llm_enabled,
                 previous_chunk=previous_chunk,
                 next_chunk=next_chunk,
             )
@@ -801,14 +772,10 @@ class SaveContext:
         error_policy: How a failed extraction or write is reported.
         return_chunks: Whether each unit result carries its chunks.
         embed_heading_path: Whether chunk vectors include the heading path.
-        max_llm_pairs: The cap on LLM-judged entity pairs per document.
-        llm_concurrency: Maximum concurrent LLM verification requests.
         cleanup: The post-commit cleanup step of each Cutover Job.
         tracer: The tracer for the write spans.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
-        llm_enabled: Whether resolution may call a server-side LLM.
-        on_progress: Receives resolver progress, or None.
     """
 
     schema: GraphSchema
@@ -821,14 +788,10 @@ class SaveContext:
     error_policy: ErrorPolicy
     return_chunks: bool
     embed_heading_path: bool
-    max_llm_pairs: int
-    llm_concurrency: int
     cleanup: CleanupStep
     tracer: Tracer
     vector_store: VectorStore | None
     vector_sync: VectorSync | None
-    llm_enabled: bool
-    on_progress: Callable[[AddResult], None] | None
 
 
 def _is_unsaved(unit_result: AddResult) -> bool:
@@ -1083,15 +1046,11 @@ async def _publish_unit(
         placements_by_id=dict(placements),
         tracer=context.tracer,
         embed_heading_path=context.embed_heading_path,
-        max_llm_pairs=context.max_llm_pairs,
-        llm_concurrency=context.llm_concurrency,
-        on_progress=context.on_progress,
         cleanup=context.cleanup,
         previous_hashes={document_key: expected_hash},
         first_unit=first_unit,
         vector_store=context.vector_store,
         vector_sync=context.vector_sync,
-        llm_enabled=context.llm_enabled,
         previous_chunk=previous_chunk,
         next_chunk=next_chunk,
     )
@@ -1227,13 +1186,10 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
     chunker: Chunker,
     registry: LoaderRegistry,
     embed_heading_path: bool,
-    max_llm_pairs: int,
-    llm_concurrency: int,
     cleanup: CleanupStep,
     tracer: Tracer,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
 ) -> AddResult:
     """Add content to the graph. ``Graph.add`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.add"):
@@ -1284,14 +1240,10 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             error_policy=error_policy,
             return_chunks=return_chunks,
             embed_heading_path=embed_heading_path,
-            max_llm_pairs=max_llm_pairs,
-            llm_concurrency=llm_concurrency,
             cleanup=cleanup,
             tracer=tracer,
             vector_store=vector_store,
             vector_sync=vector_sync,
-            llm_enabled=llm_enabled,
-            on_progress=on_progress,
         )
 
         # For ingestion stats accumulation
@@ -1365,8 +1317,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     chunker=chunker,
                     registry=registry,
                     embed_heading_path=embed_heading_path,
-                    max_llm_pairs=max_llm_pairs,
-                    llm_concurrency=llm_concurrency,
                     cleanup=cleanup,
                     tracer=tracer,
                     vector_sync=vector_sync,
@@ -1513,13 +1463,10 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
     chunker: Chunker,
     registry: LoaderRegistry,
     embed_heading_path: bool,
-    max_llm_pairs: int,
-    llm_concurrency: int,
     cleanup: CleanupStep,
     tracer: Tracer,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
 ) -> UpdateResult:
     """Replace one document version. ``Graph.update`` documents the arguments."""
     with tracer.start_as_current_span("agrag.ingestion.update"):
@@ -1742,14 +1689,10 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             error_policy=error_policy,
             return_chunks=False,
             embed_heading_path=embed_heading_path,
-            max_llm_pairs=max_llm_pairs,
-            llm_concurrency=llm_concurrency,
             cleanup=cleanup,
             tracer=tracer,
             vector_store=vector_store,
             vector_sync=vector_sync,
-            llm_enabled=llm_enabled,
-            on_progress=None,
         )
         staging: StoredRun | None = None
         if found is not None and not in_place:
@@ -1873,14 +1816,11 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     placements=placements,
                     tracer=tracer,
                     embed_heading_path=embed_heading_path,
-                    max_llm_pairs=max_llm_pairs,
-                    llm_concurrency=llm_concurrency,
                     dropped=extracted.dropped,
                     deferred=deferred,
                     reuse_chunks=in_place,
                     vector_store=vector_store,
                     vector_sync=vector_sync,
-                    llm_enabled=llm_enabled,
                 )
                 keep_node_ids.extend(ingested.structure_node_ids)
                 return ingested.add_result

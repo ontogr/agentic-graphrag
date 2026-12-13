@@ -1,68 +1,12 @@
-"""Cypher builders for client match and report work.
+"""Cypher builders for client report work.
 
 Every statement is parameterized. Multi-line Cypher stays here so callers
 pass typed values instead of assembling query text.
 """
 
 from agrag.common.data_models.community import COMMUNITY_LABEL
-from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-
-
-def write_unverified_matches_query() -> str:
-    """Build Cypher storing undecided entity pairs for client verification.
-
-    Expects ``$pairs`` with ``id``, ``entity_a_id``, ``entity_b_id``, ``similarity``,
-    ``comparator`` and ``created_at``, plus an optional ``$job_id``. An existing
-    edge keeps its state, so a later ingestion run cannot reset a verdict.
-    When ``$reopen_uncertain`` is true, an explicit reevaluation reopens an
-    uncertain answer and clears its client result.
-    """
-    return (
-        "UNWIND $pairs AS pair "
-        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair.entity_a_id}}), "
-        f"(b:{NODE_IDENTITY_LABEL} {{id: pair.entity_b_id}}) "
-        "MERGE (a)-[u:UNVERIFIED_MATCH {id: pair.id}]->(b) "
-        "ON CREATE SET u.state = 'pending', u.similarity = pair.similarity, "
-        "u.comparator = pair.comparator, u.created_at = pair.created_at, "
-        f"u.{PENDING_JOB_ID_PROPERTY} = $job_id "
-        "ON MATCH SET u += CASE WHEN $reopen_uncertain AND u.state = 'checked' "
-        "AND u.verdict = 'uncertain' THEN {state: 'pending', verdict: null, "
-        "reasoning: null, checked_at: null} ELSE {} END "
-        "RETURN count(u) AS written"
-    )
-
-
-def pending_match_pairs_query() -> str:
-    """Build Cypher listing pending pairs, highest similarity first.
-
-    Expects ``$limit``. Returns ``pair_id``, ``entity_a_id``, ``entity_b_id`` and
-    ``similarity``.
-    """
-    return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[u:UNVERIFIED_MATCH]->"
-        f"(b:{NODE_IDENTITY_LABEL}) "
-        f"WHERE u.state = 'pending' AND {pending_filter_clause('u')} "
-        f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
-        "WITH a, b, u ORDER BY u.similarity DESC LIMIT $limit "
-        "RETURN u.id AS pair_id, a.id AS entity_a_id, b.id AS entity_b_id, "
-        "u.similarity AS similarity"
-    )
-
-
-def count_pending_match_pairs_query() -> str:
-    """Build Cypher counting pending pairs a client has not yet checked.
-
-    Returns ``remaining``.
-    """
-    return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[u:UNVERIFIED_MATCH]->"
-        f"(b:{NODE_IDENTITY_LABEL}) "
-        f"WHERE u.state = 'pending' AND {pending_filter_clause('u')} "
-        f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
-        "RETURN count(u) AS remaining"
-    )
 
 
 def count_pending_communities_query() -> str:
@@ -74,39 +18,6 @@ def count_pending_communities_query() -> str:
         f"MATCH (c:{COMMUNITY_LABEL}) "
         "WHERE c.report_source = 'pending' "
         "RETURN count(c) AS remaining"
-    )
-
-
-def unverified_match_by_id_query() -> str:
-    """Build Cypher reading one pair's current state and endpoints.
-
-    Expects ``$pair_id``. Returns no row when either endpoint no longer
-    exists, which makes the item stale.
-    """
-    return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})"
-        "-[u:UNVERIFIED_MATCH {id: $pair_id}]->"
-        f"(b:{NODE_IDENTITY_LABEL}) "
-        f"WHERE {pending_filter_clause('u')} "
-        f"AND {pending_filter_clause('a')} AND {pending_filter_clause('b')} "
-        "RETURN u.id AS pair_id, u.state AS state, u.similarity AS similarity, "
-        "u.verdict AS verdict, u.reasoning AS reasoning, "
-        "a.id AS entity_a_id, b.id AS entity_b_id"
-    )
-
-
-def set_unverified_match_state_query() -> str:
-    """Build Cypher closing one pending pair with a client verdict.
-
-    Expects ``$pair_id``, ``$verdict``, ``$reasoning`` and ``$checked_at``.
-    Returns ``updated``, which is zero when the pair is already checked.
-    """
-    return (
-        "MATCH ()-[u:UNVERIFIED_MATCH {id: $pair_id}]->() "
-        f"WHERE u.state = 'pending' AND {pending_filter_clause('u')} "
-        "SET u.state = 'checked', u.verdict = $verdict, "
-        "u.reasoning = $reasoning, u.checked_at = $checked_at "
-        "RETURN count(u) AS updated"
     )
 
 
@@ -205,14 +116,3 @@ def lock_community_report_inputs_query() -> str:
     SET n.id = n.id
     RETURN c.id AS id
     """
-
-
-def lock_pair_inputs_query() -> str:
-    """Build Cypher locking the two entities a match verdict is about.
-
-    Expects ``$ids``. Returns ``locked``, the number of entities found.
-    """
-    return (
-        f"MATCH (n:{NODE_IDENTITY_LABEL}) WHERE n.id IN $ids "
-        "SET n.id = n.id RETURN count(n) AS locked"
-    )

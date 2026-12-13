@@ -1,11 +1,7 @@
 """Models shared by the client match and report work kinds."""
 
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TypedDict
-from uuid import UUID
-
-from pydantic import BaseModel, Field
 
 
 class EnrichmentKind(StrEnum):
@@ -39,13 +35,3 @@ class ItemOutcome(TypedDict):
     item_id: str
     status: ItemStatus
     error: str
-
-
-class UnverifiedPair(BaseModel):
-    """An entity pair resolution left undecided, stored for client review."""
-
-    entity_a_id: UUID
-    entity_b_id: UUID
-    similarity: float
-    comparator: str = "EmbeddingCosine"
-    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
