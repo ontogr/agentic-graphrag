@@ -1652,7 +1652,7 @@ class TestClientEnrichmentWork:
         second = Entity(
             id=uuid4(),
             label="Person",
-            name="Acme Industry",
+            name="Industries Acme",
             properties={"description": "second"},
             embedding=[0.25] * FAKE_EMBEDDING_DIMENSIONS,
         )
@@ -1701,7 +1701,7 @@ class TestClientEnrichmentWork:
         second = Entity(
             id=uuid4(),
             label="Person",
-            name="Acme Industry",
+            name="Industries Acme",
             properties={"description": "second"},
         )
         try:

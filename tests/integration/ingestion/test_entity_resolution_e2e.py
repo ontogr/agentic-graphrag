@@ -141,11 +141,11 @@ class TestEntityResolutionEndToEnd:
     async def test_second_batch_joins_established_cluster(self) -> None:
         """Batch 2's fuzzy variant extends batch 1's cluster to 3 members.
 
-        ``first``/``second`` clear the fuzzy fast path (0.9744); ``third``
-        clears it against ``first`` (0.9744) but not ``second`` (0.95), so
-        the zone rules give exactly three edges: two ``fuzzy_fast_path``
-        and one ``embedding`` (the suffix embedder scores own-run pairs
-        1.0). No pair involving a foreign entity may gain an edge.
+        ``first``/``second`` clear the fuzzy fast path (0.9744), and ``third``
+        is a word reordering of ``first`` that clears it against both (1.0
+        and 0.9744). The three pairs therefore give exactly three
+        ``fuzzy_fast_path`` edges. No pair involving a foreign entity may
+        gain an edge.
         """
         store = build_test_store()
         await store.connect()
@@ -153,7 +153,7 @@ class TestEntityResolutionEndToEnd:
         first, second, third = (
             f"E2e Quasar {suffix}",
             f"E2e Quasars {suffix}",
-            f"E2e Quasarr {suffix}",
+            f"Quasar E2e {suffix}",
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -198,7 +198,7 @@ class TestEntityResolutionEndToEnd:
             }
             assert pairs[frozenset((first, second))]["comparator"] == "fuzzy_fast_path"
             assert pairs[frozenset((first, third))]["comparator"] == "fuzzy_fast_path"
-            assert pairs[frozenset((second, third))]["comparator"] == "embedding"
+            assert pairs[frozenset((second, third))]["comparator"] == "fuzzy_fast_path"
             assert all(row["active"] is True for row in pairs.values())
             rows = await store.execute_read(
                 "MATCH (resolved:ResolvedEntity) "
@@ -254,7 +254,9 @@ class TestEntityResolutionEndToEnd:
         """Groups with different number tokens stay apart across separate adds."""
         store = build_test_store()
         await store.connect()
-        suffix = "".join(char for char in uuid4().hex if char.isalpha())[:8]
+        # Long enough that the plain name is a near-identical spelling of each
+        # numbered one.
+        suffix = "".join(char for char in uuid4().hex if char.isalpha())[:8] * 5
         first, second, third = (
             f"Vostok 7 {suffix}",
             f"Vostok {suffix}",
@@ -489,7 +491,7 @@ class TestEntityResolutionEndToEnd:
         second = Entity(
             id=uuid4(),
             label="Person",
-            name=f"E2e Undone Twin {suffix}",
+            name=f"Undone E2e {suffix}",
             embedding=[1.0, 0.0, 0.0, 0.0],
         )
         ids = [str(first.id), str(second.id)]

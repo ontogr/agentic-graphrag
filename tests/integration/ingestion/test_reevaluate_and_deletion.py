@@ -213,7 +213,7 @@ class TestReevaluateIntegration:
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         suffix = uuid4().hex[:8]
-        first_name, second_name = f"Reeval Quasar {suffix}", f"Reeval Nebula {suffix}"
+        first_name, second_name = f"Reeval Quasar {suffix}", f"Quasar Reeval {suffix}"
         first = Entity(id=uuid4(), label="Person", name=first_name)
         second = Entity(id=uuid4(), label="Person", name=second_name)
         try:

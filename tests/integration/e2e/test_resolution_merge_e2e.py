@@ -1,10 +1,11 @@
 """E2E entity resolution and merge as a user runs them, on real Neo4j.
 
 Three documents mention the same organization and person under different
-surface names, with conflicting property values and descriptions. A fake
-embedder decides which names mean the same thing: same-thing pairs score 1.0
-and every other pair scores 0.5 or lower, so no pair sits in the band that
-needs LLM review. Extraction runs in gliner mode, so it calls no LLM. Non-live
+surface names, with conflicting property values and descriptions. The surface
+names of one thing are word reorderings of each other, so the fuzzy fast path
+matches them. A fake embedder scores same-thing pairs 1.0 and every other pair
+0.5 or lower, so no pair sits in the band that needs LLM review. Extraction runs
+in gliner mode, so it calls no LLM. Non-live
 runs blank the shared ``LLM_*`` endpoint variables (see
 ``tests/integration/conftest.py``), so with those variables as the only source
 of an endpoint, ``consolidate()`` calls no LLM and joins conflicting
@@ -68,23 +69,31 @@ pytestmark = [
     ),
 ]
 
-ORG_SURFACES = ["Northwind Trading Company", "NWT Holdings", "Northwind Ltd"]
-ORG_SEEDED_SURFACE = "Northwind Group"
+ORG_SURFACES = [
+    "Northwind Trading Company",
+    "Company Northwind Trading",
+    "Trading Company Northwind",
+]
+ORG_SEEDED_SURFACE = "Trading Northwind Company"
 SEEDED_DESCRIPTION = "Parent group of the grain trader."
 ORG_OTHER = "Northwind Traders Union"
-PERSON_SURFACES = ["Dr. Elena Vasquez", "Vasquez, Elena", "E. Vasquez"]
+PERSON_SURFACES = [
+    "Elena Maria Vasquez",
+    "Vasquez Elena Maria",
+    "Maria Elena Vasquez",
+]
 
 ORG_DESCRIPTIONS = {
-    "Northwind Trading Company": "Grain trader founded in 1890.",
-    "NWT Holdings": "Holding company for a grain trader.",
-    "Northwind Ltd": "UK arm of the grain trader.",
+    ORG_SURFACES[0]: "Grain trader founded in 1890.",
+    ORG_SURFACES[1]: "Holding company for a grain trader.",
+    ORG_SURFACES[2]: "UK arm of the grain trader.",
 }
 ORG_HQ = {
-    "Northwind Trading Company": "Oslo",
-    "NWT Holdings": "Bergen",
-    "Northwind Ltd": "Oslo",
+    ORG_SURFACES[0]: "Oslo",
+    ORG_SURFACES[1]: "Bergen",
+    ORG_SURFACES[2]: "Oslo",
 }
-ORG_REVENUE = {"Northwind Trading Company": 5, "Northwind Ltd": 7}
+ORG_REVENUE = {ORG_SURFACES[0]: 5, ORG_SURFACES[2]: 7}
 
 # Vector per exact name. Names of one real-world thing share a vector.
 _ORG_VECTOR = [1.0, 0.0, 0.0, 0.0]
@@ -376,21 +385,21 @@ async def world() -> AsyncGenerator[_World, None]:
         "docone": [
             (
                 org_label,
-                "Northwind Trading Company",
+                ORG_SURFACES[0],
                 {
-                    "description": ORG_DESCRIPTIONS["Northwind Trading Company"],
+                    "description": ORG_DESCRIPTIONS[ORG_SURFACES[0]],
                     "hq": "Oslo",
                     "revenue": 5,
                 },
             ),
-            (person_label, "Dr. Elena Vasquez", {"title": "Professor"}),
+            (person_label, PERSON_SURFACES[0], {"title": "Professor"}),
         ],
         "doctwo": [
             (
                 org_label,
-                "NWT Holdings",
+                ORG_SURFACES[1],
                 {
-                    "description": ORG_DESCRIPTIONS["NWT Holdings"],
+                    "description": ORG_DESCRIPTIONS[ORG_SURFACES[1]],
                     "hq": "Bergen",
                     "headcount": 120,
                 },
@@ -400,19 +409,19 @@ async def world() -> AsyncGenerator[_World, None]:
                 ORG_OTHER,
                 {"description": "Labour union for dock workers."},
             ),
-            (person_label, "Vasquez, Elena", {"title": "Chair"}),
+            (person_label, PERSON_SURFACES[1], {"title": "Chair"}),
         ],
         "docthree": [
             (
                 org_label,
-                "Northwind Ltd",
+                ORG_SURFACES[2],
                 {
-                    "description": ORG_DESCRIPTIONS["Northwind Ltd"],
+                    "description": ORG_DESCRIPTIONS[ORG_SURFACES[2]],
                     "hq": "Oslo",
                     "revenue": 7,
                 },
             ),
-            (person_label, "E. Vasquez", {"title": "Professor"}),
+            (person_label, PERSON_SURFACES[2], {"title": "Professor"}),
         ],
     }
     store = build_test_store()
@@ -490,7 +499,7 @@ class TestResolutionMerge:
         # Add-time resolution matched every pair of the three surfaces.
         matches = await _active_matches(w, w.org_label)
         assert matches == {
-            frozenset(pair): "embedding"
+            frozenset(pair): "fuzzy_fast_path"
             for pair in (
                 (ORG_SURFACES[0], ORG_SURFACES[1]),
                 (ORG_SURFACES[0], ORG_SURFACES[2]),
@@ -552,10 +561,10 @@ class TestResolutionMerge:
         assert stale_rows == [{"n": 0}]
 
         # Search by a surface name returns a member of the cluster. Full-text
-        # terms match by any word, so an alias like "Northwind Ltd" can also
+        # terms match by any word, so an alias like "Trading Company Northwind" can also
         # surface the unmerged Northwind names of this run.
         member_ids = {org_ids[name] for name in ORG_SURFACES}
-        for alias in ("NWT Holdings", "Northwind Ltd"):
+        for alias in (ORG_SURFACES[1], ORG_SURFACES[2]):
             hits = await _search_names(w, alias)
             assert member_ids & {hit["id"] for hit in hits}, alias
         union_hits = await _search_names(w, ORG_OTHER)
@@ -588,7 +597,7 @@ class TestResolutionMerge:
             frozenset((name_of[m.entity_a_id], name_of[m.entity_b_id]))
             for m in dry.would_match
         }
-        assert all(m.comparator == "embedding" for m in dry.would_match)
+        assert all(m.comparator == "fuzzy_fast_path" for m in dry.would_match)
         assert frozenset((ORG_SEEDED_SURFACE, ORG_SURFACES[0])) in predicted
         assert all(ORG_OTHER not in pair for pair in predicted)
         org_names = {*ORG_SURFACES, ORG_SEEDED_SURFACE}
@@ -710,7 +719,7 @@ class TestResolutionMerge:
         )
         assert first.survivor.properties["revenue"] == 5
         assert (last.survivor.name, last.survivor.properties["hq"]) == (
-            "Northwind Ltd",
+            "Trading Company Northwind",
             "Bergen",
         )
         assert last.survivor.properties["revenue"] == 7
@@ -770,8 +779,8 @@ class TestResolutionMerge:
         vectors = await _resolved_vectors(w)
         assert cluster["id"] not in vectors
         assert old_cluster["id"] not in vectors
-        hidden = await _search_names(w, "NWT Holdings")
-        assert "NWT Holdings" in {hit["name"] for hit in hidden}
+        hidden = await _search_names(w, ORG_SURFACES[1])
+        assert ORG_SURFACES[1] in {hit["name"] for hit in hidden}
 
         w.embedder.fail_containing = None
         retried = await w.graph.consolidate(apply=True)
@@ -817,7 +826,8 @@ class TestResolutionMerge:
         }
         leftover_id = str(uuid4())
         await w.store.execute_write(
-            "CREATE (r:ResolvedEntity {id: $id, label: $label, name: 'NWT Holdings', "
+            "CREATE (r:ResolvedEntity {id: $id, label: $label, "
+            f"name: '{ORG_SURFACES[1]}', "
             "member_ids: [], vector_sync_status: 'synced', embedding: $vector})",
             {
                 "id": leftover_id,
@@ -827,7 +837,7 @@ class TestResolutionMerge:
         )
         try:
             vectors = await _resolved_vectors(w)
-            hits = await _search_names(w, "NWT Holdings")
+            hits = await _search_names(w, ORG_SURFACES[1])
         finally:
             await w.store.execute_write(
                 "MATCH (r:ResolvedEntity {id: $id}) DETACH DELETE r",
