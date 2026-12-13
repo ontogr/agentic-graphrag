@@ -3,20 +3,16 @@
 import hashlib
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 from agrag.common.data_models.chunk import Chunk
-from agrag.common.data_models.client_enrichment import UnverifiedPair
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.embedding.base import Embedder
 from agrag.evidence import explore_relationships
-from agrag.ingestion.client_work.matches import (
-    store_unverified_matches,
-    unverified_pair_id,
-)
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
@@ -161,22 +157,41 @@ class TestClientMatchDerivedRefresh:
                 {"names": ["Alpha", "Beta", "Bee", "Gamma"], "label": label},
             )
             ids = {str(row["name"]): str(row["id"]) for row in rows}
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=UUID(ids["Beta"]),
-                        entity_b_id=UUID(ids["Bee"]),
-                        similarity=0.99,
-                    )
-                ],
-            )
+            await graph.consolidate(apply=True)
             match_batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=10
             )
-            pair_id = str(unverified_pair_id(UUID(ids["Beta"]), UUID(ids["Bee"])))
+            pair = {"Beta", "Bee"}
             match_item = next(
-                item for item in match_batch.items if item.item_id == pair_id
+                (
+                    item
+                    for item in match_batch.items
+                    if (
+                        (entity_name := str(
+                            cast(dict[str, object], item.input["entity"])["name"]
+                        ))
+                        in pair
+                        and pair - {entity_name}
+                        <= {
+                            str(candidate["name"])
+                            for candidate in cast(
+                                list[dict[str, object]], item.input["candidates"]
+                            )
+                        }
+                    )
+                ),
+                None,
+            )
+            assert match_item is not None
+            candidates = cast(list[dict[str, object]], match_item.input["candidates"])
+            asking_name = str(
+                cast(dict[str, object], match_item.input["entity"])["name"]
+            )
+            candidate_name = next(iter(pair - {asking_name}))
+            candidate_number = next(
+                cast(int, candidate["number"])
+                for candidate in candidates
+                if str(candidate["name"]) == candidate_name
             )
             outcome = await graph.submit_work_results(
                 PendingWorkKind.MATCH_VERIFICATION,
@@ -184,7 +199,7 @@ class TestClientMatchDerivedRefresh:
                     WorkResult(
                         item_id=match_item.item_id,
                         content_version=match_item.content_version,
-                        output={"verdict": "match", "reasoning": "same item"},
+                        output={"same": [candidate_number]},
                     )
                 ],
             )
