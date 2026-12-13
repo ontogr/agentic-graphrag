@@ -2020,6 +2020,7 @@ class Graph:
         affected = [UUID(str(item["entity_id"])) for item in affected_rows]
         deferred = DeferredWrites()
         components: list[MatchComponent] = []
+        created_entity_ids: list[UUID] = []
 
         async def pending_write(job_id: UUID) -> AddResult:
             current_rows = await self._graph_store.execute_read(
@@ -2053,6 +2054,7 @@ class Graph:
                 vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )
+            created_entity_ids.extend(batch_result.created_entity_ids)
             return batch_result.add_result
 
         add_result, _, _ = await run_cutover_job(
@@ -2073,6 +2075,7 @@ class Graph:
                 llm_work=[applied],
             ),
             keep_node_ids=[chunk.id],
+            created_entity_ids=created_entity_ids,
             change=None,
             tracer=self._tracer,
             vector_sync=self._vector_sync,

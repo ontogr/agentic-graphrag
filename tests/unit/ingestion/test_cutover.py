@@ -402,6 +402,7 @@ def _write_job(pending_write, cleanup=_noop_cleanup, **kwargs) -> dict[str, Any]
         "pending_write": pending_write,
         "cleanup": cleanup,
         "deferred": kwargs.pop("deferred", DeferredWrites()),
+        "created_entity_ids": [],
         **kwargs,
     }
 

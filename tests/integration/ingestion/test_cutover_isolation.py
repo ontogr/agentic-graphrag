@@ -181,6 +181,7 @@ def _job_args(
         "pending_write": pending_write,
         "cleanup": cleanup,
         "deferred": deferred,
+        "created_entity_ids": [],
     }
 
 

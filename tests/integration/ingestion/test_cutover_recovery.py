@@ -175,6 +175,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="update",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -327,6 +328,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -524,6 +526,7 @@ class TestCutoverRecovery:
 
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -596,6 +599,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -704,6 +708,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="update",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -807,6 +812,7 @@ class TestCutoverRecovery:
 
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -853,6 +859,7 @@ class TestCutoverRecovery:
         try:
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -872,6 +879,7 @@ class TestCutoverRecovery:
             )
             second = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,

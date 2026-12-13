@@ -157,7 +157,6 @@ class TestClientMatchDerivedRefresh:
                 {"names": ["Alpha", "Beta", "Bee", "Gamma"], "label": label},
             )
             ids = {str(row["name"]): str(row["id"]) for row in rows}
-            await graph.consolidate(apply=True)
             match_batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=10
             )
