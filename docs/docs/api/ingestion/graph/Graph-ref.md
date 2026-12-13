@@ -746,9 +746,10 @@ result that becomes stale can be refused after earlier results are saved.
 An identical repeat changes nothing. Enrichment results are checked as a
 batch, so one invalid output refuses every result. Enrichment items are
 then applied one at a time; earlier results may be committed if a later
-item raises. Match verdict changes refresh derived facts after each
-committed item. If that refresh fails, the match change remains
-committed; retry with :meth:`recompute_derived_facts`. Check
+item raises. Match verdict changes refresh derived facts once after the
+batch, including when a later item raises. If that refresh fails, the
+match changes remain committed; retry with
+:meth:`recompute_derived_facts`. Check
 `accepted` and `errors` and resubmit refused items.
 
 **Parameters:**
