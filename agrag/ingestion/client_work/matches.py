@@ -72,15 +72,12 @@ def unverified_pair_id(a_id: UUID, b_id: UUID) -> UUID:
 def pairs_from_resolution(
     batch: object,
     mention_to_entity: Mapping[int, UUID],
-    *,
-    similarity_by_pair: Mapping[tuple[int, int], float] | None = None,
 ) -> list[UnverifiedPair]:
     """Map a resolution batch's undecided pairs to stable entity ids.
 
     Args:
         batch: A ``BatchResolution`` holding ``result`` and ``persisted_ids``.
         mention_to_entity: Final entity id for each mention index.
-        similarity_by_pair: Candidate similarity keyed by sorted index pair.
 
     Returns:
         Pairs with distinct endpoints, in the resolver's index order.
@@ -92,7 +89,7 @@ def pairs_from_resolution(
     entity_id_by_index.update(getattr(batch, "persisted_ids", {}) or {})
     pairs: list[UnverifiedPair] = []
     seen: set[UUID] = set()
-    for left, right in getattr(result, "unresolved_pairs", []):
+    for (left, right), similarity in getattr(result, "unresolved_pairs", {}).items():
         a_id, b_id = entity_id_by_index.get(left), entity_id_by_index.get(right)
         if a_id is None or b_id is None or a_id == b_id:
             continue
@@ -100,13 +97,8 @@ def pairs_from_resolution(
         if pair_id in seen:
             continue
         seen.add(pair_id)
-        key = (min(left, right), max(left, right))
         pairs.append(
-            UnverifiedPair(
-                entity_a_id=a_id,
-                entity_b_id=b_id,
-                similarity=(similarity_by_pair or {}).get(key, 0.0),
-            )
+            UnverifiedPair(entity_a_id=a_id, entity_b_id=b_id, similarity=similarity)
         )
     return pairs
 

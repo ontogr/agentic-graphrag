@@ -65,7 +65,7 @@ See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/
 
 ## Entity resolution
 
-<Diagram name="entity-resolution" ext="svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, clustering, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." />
+<Diagram name="entity-resolution" ext="svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." />
 
 - Entities with the same label and text are deduplicated into one entity, which records how often and where it appears.
 - A name gate blocks pairs whose names carry different numbers, such as "Apollo 11" and "Apollo 13", and names that are very long.

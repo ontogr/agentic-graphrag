@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 440" width="880" height="440" role="img" aria-labelledby="resolve-dark-title resolve-dark-desc">
 <title id="resolve-dark-title">Entity resolution</title>
-<desc id="resolve-dark-desc">Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, clustering and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity.</desc>
+<desc id="resolve-dark-desc">Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity.</desc>
 <style>
 .panel{fill:#17181c;stroke:#2a2d33}
 .stage{font:600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;letter-spacing:.08em;fill:#a8a29e}
@@ -42,7 +42,6 @@
 .y-tier2{animation:y-tier2 26.0s ease-out infinite}
 .y-tier3{animation:y-tier3 26.0s ease-out infinite}
 .y-tier4{animation:y-tier4 26.0s ease-out infinite}
-.y-tier5{animation:y-tier5 26.0s ease-out infinite}
 .y-out{animation:y-out 26.0s ease-out infinite}
 .y-n1{animation:y-n1 26.0s ease-out infinite}
 .y-n2{animation:y-n2 26.0s ease-out infinite}
@@ -63,7 +62,6 @@
 @keyframes y-tier2{0%,11.54%{opacity:0;transform:translateY(10px)}13.46%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
 @keyframes y-tier3{0%,13.08%{opacity:0;transform:translateY(10px)}15.00%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
 @keyframes y-tier4{0%,14.62%{opacity:0;transform:translateY(10px)}16.54%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
-@keyframes y-tier5{0%,16.15%{opacity:0;transform:translateY(10px)}18.08%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
 @keyframes y-out{0%,18.46%{opacity:0}20.38%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0}}
 @keyframes y-n1{0%,19.62%{opacity:0;transform:translateY(10px)}21.54%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
 @keyframes y-n2{0%,20.38%{opacity:0;transform:translateY(10px)}22.31%,95.38%{opacity:1;transform:none}99.23%,100%{opacity:0;transform:translateY(10px)}}
@@ -88,7 +86,7 @@
 <text class="stage" x="544" y="62">LINKS, NOT MERGES</text>
 <g class="y-chip0"><rect class="chip" x="28" y="96" width="160" height="30" rx="5"/><text class="chip-name" x="40" y="115">Charles Babbage</text><text class="chip-tag" x="180" y="115" text-anchor="end">x2</text></g><g class="y-chip1"><rect class="chip" x="28" y="148" width="160" height="30" rx="5"/><text class="chip-name" x="40" y="167">Babbage Charles</text></g><g class="y-chip2"><rect class="chip" x="28" y="200" width="160" height="30" rx="5"/><text class="chip-name" x="40" y="219">C. Babbage</text></g>
 <path class="edge y-in" d="M192 160H232" marker-end="url(#ah-resolve-dark)"/>
-<g class="y-tier0"><rect class="box" x="236" y="84" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="105">Exact</text><text class="box-sub" x="330" y="105">dedupe: same label and text</text></g><g class="y-tier1"><rect class="bar" x="236" y="124" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="145">Name gate</text><text class="box-sub" x="330" y="145">different numbers: never</text></g><g class="y-tier2"><rect class="box" x="236" y="164" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="185">Fuzzy</text><text class="box-sub" x="330" y="185">close spellings</text></g><g class="y-tier3"><rect class="box" x="236" y="204" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="225">Embedding</text><text class="box-sub" x="330" y="225">similar names</text></g><g class="y-tier4"><rect class="box" x="236" y="244" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="265">Cluster</text><text class="box-sub" x="330" y="265">tight groups</text></g><g class="y-tier5"><rect class="box" x="236" y="284" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="305">LLM</text><text class="box-sub" x="330" y="305">only the unclear pairs</text></g>
+<g class="y-tier0"><rect class="box" x="236" y="84" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="105">Exact</text><text class="box-sub" x="330" y="105">dedupe: same label and text</text></g><g class="y-tier1"><rect class="bar" x="236" y="124" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="145">Name gate</text><text class="box-sub" x="330" y="145">different numbers: never</text></g><g class="y-tier2"><rect class="box" x="236" y="164" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="185">Fuzzy</text><text class="box-sub" x="330" y="185">close spellings</text></g><g class="y-tier3"><rect class="box" x="236" y="204" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="225">Embedding</text><text class="box-sub" x="330" y="225">similar names</text></g><g class="y-tier4"><rect class="box" x="236" y="244" width="284" height="34" rx="6"/><text class="chip-name" x="248" y="265">LLM</text><text class="box-sub" x="330" y="265">only the unclear pairs</text></g>
 <path class="edge y-out" d="M524 200H540" marker-end="url(#ah-resolve-dark)"/>
 
 <path class="edge-dash y-m1" d="M603 130V156" marker-end="url(#ahb-resolve-dark)"/>

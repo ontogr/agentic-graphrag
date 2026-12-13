@@ -5,7 +5,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from time import monotonic
@@ -28,10 +28,8 @@ from agrag.ingestion.resolve.candidate_source import CandidateSource
 from agrag.ingestion.resolve.zone_classifier import (
     DEFAULT_LLM_CONCURRENCY,
     DISCARD_THRESHOLD,
-    HARD_MERGE_THRESHOLD,
     MAX_LLM_PAIRS,
     name_pair_gate,
-    precluster_ambiguous,
     select_llm_pairs,
 )
 from agrag.llm.retry import NO_RETRY, call_with_retry
@@ -88,8 +86,10 @@ class ResolutionResult(BaseModel):
             because of the per-label pair cap. They are undecided.
         llm_unavailable_pairs: Boundary pairs skipped because no LLM
             settings were found or the resolver has no LLM comparator.
-        unresolved_pairs: Every pair the resolver could not decide, sorted as
-            ``(left_index, right_index)`` with the lower index first.
+        unresolved_pairs: The resolver's name similarity for every pair it
+            could not decide, keyed by ``(left_index, right_index)`` with the
+            lower index first. Pairs ruled out by the name gate or a keep
+            apart block are not included.
         no_match_pairs: Pairs the resolver explicitly rejected, with the lower
             index first. A caller can record these as keep apart blocks.
     """
@@ -100,7 +100,7 @@ class ResolutionResult(BaseModel):
     failed_llm_requests: int = 0
     cap_truncated_pairs: int = 0
     llm_unavailable_pairs: int = 0
-    unresolved_pairs: list[tuple[int, int]] = Field(default_factory=list)
+    unresolved_pairs: dict[tuple[int, int], float] = Field(default_factory=dict)
     no_match_pairs: list[tuple[int, int]] = Field(default_factory=list)
 
 
@@ -599,7 +599,7 @@ class _LlmTier:
     cap_truncated_pairs: int = 0
     unavailable_pairs: int = 0
     unavailable_reason: str | None = None
-    unresolved_pairs: tuple[tuple[int, int], ...] = ()
+    unresolved_pairs: dict[tuple[int, int], float] = field(default_factory=dict)
     cannot_link: frozenset[tuple[int, int]] = frozenset()
     no_match_pairs: tuple[tuple[int, int], ...] = ()
     pairs_sent_to_model: int = 0
@@ -610,10 +610,9 @@ class Resolver:
 
     Exact identity groups mentions without evidence. A near-identical
     fuzzy score merges on the fast path. Every other pair consults its
-    embedding cosine similarity: at or above the hard-merge threshold it
-    merges, below the discard threshold it drops, and inside the band it
-    needs LLM review, capped per label, most similar first. Tight sub-clusters
-    merge without spending LLM calls.
+    embedding cosine similarity: below the discard threshold it drops, and
+    otherwise it needs LLM review, capped per label, most similar first.
+    Similarity alone never merges a pair.
     """
 
     def __init__(
@@ -622,7 +621,6 @@ class Resolver:
         comparators: list[Comparator],
         candidate_source: CandidateSource,
         embedder: Embedder | None = None,
-        hard_merge_threshold: float = HARD_MERGE_THRESHOLD,
         discard_threshold: float = DISCARD_THRESHOLD,
         max_llm_pairs: int = MAX_LLM_PAIRS,
         llm_batch_size: int = 10,
@@ -641,8 +639,6 @@ class Resolver:
             embedder: Embeds mention texts for the similarity tier. None
                 skips that tier: every fuzzy-uncertain pair counts as
                 ambiguous, ranked by its fuzzy score.
-            hard_merge_threshold: Embedding similarity at or above which
-                a pair merges without LLM review.
             discard_threshold: Embedding similarity below which a pair
                 drops without LLM review.
             max_llm_pairs: Maximum ambiguous pairs sent to the LLM per label,
@@ -665,7 +661,6 @@ class Resolver:
         self.comparators = comparators
         self.candidate_source = candidate_source
         self.embedder = embedder
-        self.hard_merge_threshold = hard_merge_threshold
         self.discard_threshold = discard_threshold
         self.max_llm_pairs = max_llm_pairs
         self.llm_batch_size = llm_batch_size
@@ -796,7 +791,7 @@ class Resolver:
                 failed_llm_requests=tier.failed_requests,
                 cap_truncated_pairs=tier.cap_truncated_pairs,
                 llm_unavailable_pairs=tier.unavailable_pairs,
-                unresolved_pairs=sorted(set(tier.unresolved_pairs) | gated | rejected),
+                unresolved_pairs=dict(sorted(tier.unresolved_pairs.items())),
                 no_match_pairs=sorted(tier.no_match_pairs),
             )
             if (
@@ -875,10 +870,7 @@ class Resolver:
             span.set_attribute("agrag.fuzzy_fast_path_count", len(matches))
             span.set_attribute("agrag.fuzzy_uncertain_count", len(fuzzy_uncertain))
 
-        ambiguous, scored = await self._embedding_tier(
-            fuzzy_uncertain, entities, edges, matches
-        )
-        boundary = self._precluster_tier(ambiguous, scored, edges, matches)
+        boundary = await self._embedding_tier(fuzzy_uncertain, entities)
         tier = await self._llm_tier(
             boundary,
             entities,
@@ -893,40 +885,25 @@ class Resolver:
         self,
         fuzzy_uncertain: list[tuple[int, int, float]],
         entities: list[ExtractedEntity],
-        edges: list[tuple[int, int]],
-        matches: list[ResolvedMatch],
-    ) -> tuple[
-        dict[str, list[tuple[int, int, float]]],
-        dict[str, dict[tuple[int, int], float]],
-    ]:
-        """Sort fuzzy-uncertain pairs into merge, drop, or ambiguous by zone.
+    ) -> list[tuple[int, int, float]]:
+        """Drop fuzzy-uncertain pairs whose names are not similar enough.
 
         Embeds each unique mention text once. Without an embedder every
-        pair counts as ambiguous, ranked by its fuzzy score.
+        pair is kept, ranked by its fuzzy score.
 
         Returns:
-            Ambiguous ``(left, right, similarity)`` triples grouped by
-            label, and every scored pair's similarity by label for the
-            precluster tier.
+            The ``(left, right, similarity)`` triples that need LLM review.
         """
-        ambiguous: dict[str, list[tuple[int, int, float]]] = {}
-        scored: dict[str, dict[tuple[int, int], float]] = {}
+        ambiguous: list[tuple[int, int, float]] = []
         with self._tracer.start_as_current_span(
             "agrag.resolution.embedding_tier",
             attributes={"agrag.fuzzy_uncertain_count": len(fuzzy_uncertain)},
         ) as span:
             if not fuzzy_uncertain:
-                return ambiguous, scored
+                return ambiguous
             if self.embedder is None:
-                for left, right, fuzzy_score in fuzzy_uncertain:
-                    ambiguous.setdefault(entities[left].label, []).append(
-                        (left, right, fuzzy_score)
-                    )
-                span.set_attribute(
-                    "agrag.ambiguous_count",
-                    sum(len(v) for v in ambiguous.values()),
-                )
-                return ambiguous, scored
+                span.set_attribute("agrag.ambiguous_count", len(fuzzy_uncertain))
+                return fuzzy_uncertain
             texts = list(
                 dict.fromkeys(
                     entities[index].text
@@ -935,113 +912,14 @@ class Resolver:
                 )
             )
             vectors = dict(zip(texts, await self.embedder.embed(texts), strict=True))
-            hard_merges = 0
             for left, right, _ in fuzzy_uncertain:
                 similarity = _cosine_similarity(
                     vectors[entities[left].text], vectors[entities[right].text]
                 )
-                label = entities[left].label
-                scored.setdefault(label, {})[(min(left, right), max(left, right))] = (
-                    similarity
-                )
-                if similarity >= self.hard_merge_threshold:
-                    edges.append((left, right))
-                    matches.append(
-                        _match_record(
-                            left,
-                            right,
-                            comparator="embedding",
-                            score=similarity,
-                            similarity=similarity,
-                        )
-                    )
-                    hard_merges += 1
-                elif similarity >= self.discard_threshold:
-                    ambiguous.setdefault(label, []).append((left, right, similarity))
-            span.set_attribute("agrag.hard_merge_count", hard_merges)
-            span.set_attribute(
-                "agrag.ambiguous_count", sum(len(v) for v in ambiguous.values())
-            )
-            return ambiguous, scored
-
-    def _precluster_tier(
-        self,
-        ambiguous: dict[str, list[tuple[int, int, float]]],
-        scored: dict[str, dict[tuple[int, int], float]],
-        edges: list[tuple[int, int]],
-        matches: list[ResolvedMatch],
-    ) -> list[tuple[int, int, float]]:
-        """Auto-merge ambiguous pairs inside tight scored sub-clusters.
-
-        Clusters over every scored pair so an ambiguous pair riding with
-        hard-merge neighbors skips LLM review. Pairs the embedding tier
-        already confirmed keep their edge; discarded pairs stay dropped.
-
-        Without an embedder there are no embedding similarities to
-        cluster on, so every ambiguous pair stays on the boundary.
-
-        Returns:
-            The boundary pairs still needing LLM review.
-        """
-        if self.embedder is None:
-            return [pair for pairs in ambiguous.values() for pair in pairs]
-        boundary: list[tuple[int, int, float]] = []
-        with self._tracer.start_as_current_span(
-            "agrag.resolution.precluster_tier",
-            attributes={
-                "agrag.boundary_pairs_before": sum(len(v) for v in ambiguous.values())
-            },
-        ) as span:
-            auto_merged_total = 0
-            for label, similarities_by_pair in scored.items():
-                position_of: dict[int, int] = {}
-                members: list[int] = []
-                for left, right in similarities_by_pair:
-                    for index in (left, right):
-                        if index not in position_of:
-                            position_of[index] = len(members)
-                            members.append(index)
-                similarities = {
-                    (position_of[left], position_of[right]): similarity
-                    for (left, right), similarity in similarities_by_pair.items()
-                }
-                ids = [uuid4() for _ in members]
-                member_of = dict(zip(ids, members, strict=True))
-                ambiguous_keys = {
-                    (min(left, right), max(left, right))
-                    for left, right, _ in ambiguous.get(label, [])
-                }
-                auto_merged: set[tuple[int, int]] = set()
-                for cluster in precluster_ambiguous(
-                    ids,
-                    similarities,
-                    hard_merge_threshold=self.hard_merge_threshold,
-                ):
-                    ordered = sorted(member_of[member_id] for member_id in cluster)
-                    for first in range(len(ordered)):
-                        for second in range(first + 1, len(ordered)):
-                            left, right = ordered[first], ordered[second]
-                            pair = (min(left, right), max(left, right))
-                            if pair in auto_merged or pair not in ambiguous_keys:
-                                continue
-                            auto_merged.add(pair)
-                            edges.append(pair)
-                            matches.append(
-                                _match_record(
-                                    pair[0],
-                                    pair[1],
-                                    comparator="embedding",
-                                    score=similarities_by_pair[pair],
-                                    similarity=similarities_by_pair[pair],
-                                )
-                            )
-                auto_merged_total += len(auto_merged)
-                for left, right, similarity in ambiguous.get(label, []):
-                    if (min(left, right), max(left, right)) not in auto_merged:
-                        boundary.append((left, right, similarity))
-            span.set_attribute("agrag.auto_merged_count", auto_merged_total)
-            span.set_attribute("agrag.boundary_pairs_after", len(boundary))
-            return boundary
+                if similarity >= self.discard_threshold:
+                    ambiguous.append((left, right, similarity))
+            span.set_attribute("agrag.ambiguous_count", len(ambiguous))
+            return ambiguous
 
     async def _llm_tier(  # noqa: PLR0915
         self,
@@ -1065,7 +943,9 @@ class Resolver:
             return _LlmTier(
                 unavailable_pairs=len(boundary),
                 unavailable_reason="the resolver has no LLMVerify comparator",
-                unresolved_pairs=tuple((left, right) for left, right, _ in boundary),
+                unresolved_pairs={
+                    (left, right): score for left, right, score in boundary
+                },
             )
         with self._tracer.start_as_current_span(
             "agrag.resolution.llm_tier",
@@ -1077,14 +957,16 @@ class Resolver:
                     (left, right, similarity)
                 )
             selected: list[tuple[int, int]] = []
-            unresolved: list[tuple[int, int]] = []
+            unresolved: dict[tuple[int, int], float] = {}
             for candidates in by_label.values():
                 chosen = select_llm_pairs(candidates, max_pairs=self.max_llm_pairs)
                 chosen_set = set(chosen)
-                unresolved.extend(
-                    (left, right)
-                    for left, right, _ in candidates
-                    if (left, right) not in chosen_set
+                unresolved.update(
+                    {
+                        (left, right): score
+                        for left, right, score in candidates
+                        if (left, right) not in chosen_set
+                    }
                 )
                 selected.extend(chosen)
             cap_truncated_pairs = len(unresolved)
@@ -1103,9 +985,12 @@ class Resolver:
             started = monotonic()
             done = 0
             verifier = self._llm
+            name_similarities = {
+                (left, right): score for left, right, score in boundary
+            }
             similarities = {
-                (left, right): similarity_by_pair.get((left, right), score)
-                for left, right, score in boundary
+                pair: similarity_by_pair.get(pair, score)
+                for pair, score in name_similarities.items()
             }
             if self.on_progress is not None:
                 self.on_progress(0, len(batches), 0.0)
@@ -1167,7 +1052,7 @@ class Resolver:
                         cannot_link.add((left, right))
                         no_match_pairs.add((left, right))
                     elif comparison.verdict is ComparisonVerdict.UNCERTAIN:
-                        unresolved.append((left, right))
+                        unresolved[(left, right)] = name_similarities[(left, right)]
             failed_llm_requests = self._llm.failed_requests - failed_before
             unavailable_pairs = self._llm.unavailable_pairs - unavailable_before
             span.set_attribute("agrag.ambiguous_count", ambiguous_count)
@@ -1179,7 +1064,7 @@ class Resolver:
             cap_truncated_pairs=cap_truncated_pairs,
             unavailable_pairs=unavailable_pairs,
             unavailable_reason=self._llm.unavailable_reason,
-            unresolved_pairs=tuple(unresolved),
+            unresolved_pairs=unresolved,
             cannot_link=frozenset(cannot_link),
             no_match_pairs=tuple(sorted(no_match_pairs)),
             pairs_sent_to_model=len(selected),

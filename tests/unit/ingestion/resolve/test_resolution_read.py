@@ -132,7 +132,7 @@ class TestResolveBatchTelemetryRead:
             )
 
         assert batch.result is not None
-        assert {0, 1} in [set(group.entity_indices) for group in batch.result.groups]
+        assert list(batch.result.unresolved_pairs) == [(0, 1)]
         assert batch.unresolved_indices == set()
         assert batch.failures == []
         assert store.execute_read.await_count == 2

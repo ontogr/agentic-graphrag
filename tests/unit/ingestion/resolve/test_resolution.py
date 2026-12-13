@@ -322,7 +322,7 @@ class TestBoundedVerification:
         )
         result = await resolver.resolve(entities)
         assert result.failed_llm_requests == 1
-        assert result.unresolved_pairs == [(0, 2)]
+        assert list(result.unresolved_pairs) == [(0, 2)]
         assert [(m.left_index, m.right_index) for m in result.matches] == [(0, 1)]
 
     async def test_rejected_pair_cannot_join_through_weaker_match(self) -> None:
@@ -363,18 +363,19 @@ class TestBoundedVerification:
 
     async def test_name_gates_apply_before_fuzzy_and_embedding(self) -> None:
         """Near-identical sentences and conflicting numbers cannot merge."""
-        for first, second, allowed in (
+        for first, second, merged, undecided in (
             (
                 "must return " + "all records " * 20,
                 "must retain " + "all records " * 20,
                 False,
+                False,
             ),
-            ("clause 4.1", "clause 4.2", False),
-            ("three (3) years", "2 years", False),
-            ("3 years", "three (3) years", True),
-            ("x" * 79 + "a", "x" * 79 + "b", True),
-            ("x" * 80 + "a", "x" * 80 + "b", False),
-            ("x" * 200, "x" * 200, True),
+            ("clause 4.1", "clause 4.2", False, False),
+            ("three (3) years", "2 years", False, False),
+            ("3 years", "three (3) years", False, True),
+            ("x" * 79 + "a", "x" * 79 + "b", True, False),
+            ("x" * 80 + "a", "x" * 80 + "b", False, False),
+            ("x" * 200, "x" * 200, True, False),
         ):
             resolver = Resolver(
                 comparators=[],
@@ -383,6 +384,6 @@ class TestBoundedVerification:
             )
             result = await resolver.resolve([_mention(first), _mention(second)])
             assert [g.entity_indices for g in result.groups] == (
-                [[0, 1]] if allowed else [[0], [1]]
+                [[0, 1]] if merged else [[0], [1]]
             )
-            assert result.unresolved_pairs == ([] if allowed else [(0, 1)])
+            assert list(result.unresolved_pairs) == ([(0, 1)] if undecided else [])

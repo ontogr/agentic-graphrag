@@ -1037,7 +1037,10 @@ class TestClientModelWork:
             env,
             _RecordingEmbedder(),
             _KeywordExtractor(
-                {"first": (env.person, "Quasar"), "second": (env.person, "Quasars")},
+                {
+                    "first": (env.person, "Nova Quasar Prime"),
+                    "second": (env.person, "Prime Nova Quasar"),
+                },
                 confidence=0.5,
             ),
             settings=ExtractionSettings(mode="gliner", client_work=False),
@@ -1052,7 +1055,9 @@ class TestClientModelWork:
             _KeywordExtractor({"bob": (env.person, "Bob")}, confidence=0.5),
         )
         await graph.add(
-            documents=[_document(env.key("extend"), f"Bob met Quasarr. {env.run}")]
+            documents=[
+                _document(env.key("extend"), f"Bob met Quasar Prime Nova. {env.run}")
+            ]
         )
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         item = batch.items[0]
@@ -1062,7 +1067,9 @@ class TestClientModelWork:
                 WorkResult(
                     item_id=item.item_id,
                     content_version=item.content_version,
-                    output={"entities": [{"label": env.person, "text": "Quasarr"}]},
+                    output={
+                        "entities": [{"label": env.person, "text": "Quasar Prime Nova"}]
+                    },
                 )
             ],
         )
@@ -1072,10 +1079,14 @@ class TestClientModelWork:
             "WHERE e.name IN $names "
             "RETURN collect(DISTINCT e.name) AS names, "
             "collect(DISTINCT e.id) AS entity_ids",
-            {"names": ["Quasar", "Quasars", "Quasarr"]},
+            {"names": ["Nova Quasar Prime", "Prime Nova Quasar", "Quasar Prime Nova"]},
         )
         assert len(rows) == 1
-        assert set(rows[0]["names"]) == {"Quasar", "Quasars", "Quasarr"}
+        assert set(rows[0]["names"]) == {
+            "Nova Quasar Prime",
+            "Prime Nova Quasar",
+            "Quasar Prime Nova",
+        }
         resolved = await env.store.execute_read(
             "MATCH (r:ResolvedEntity) "
             "WHERE any(id IN r.member_ids WHERE id IN $entity_ids) "

@@ -6,17 +6,16 @@ sidebar_label: Resolver
 # `agrag.ingestion.resolve.resolver.Resolver` \{#agrag-ingestion-resolve-resolver-Resolver}
 
 ```python
-Resolver(*, comparators:list[Comparator], candidate_source:CandidateSource, embedder:Embedder | None = None, hard_merge_threshold:float = HARD_MERGE_THRESHOLD, discard_threshold:float = DISCARD_THRESHOLD, max_llm_pairs:int = MAX_LLM_PAIRS, llm_batch_size:int = 10, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, on_progress:Callable[[int, int, float], None] | None = None, tracer:Tracer | None = None) -> None
+Resolver(*, comparators:list[Comparator], candidate_source:CandidateSource, embedder:Embedder | None = None, discard_threshold:float = DISCARD_THRESHOLD, max_llm_pairs:int = MAX_LLM_PAIRS, llm_batch_size:int = 10, llm_concurrency:int = DEFAULT_LLM_CONCURRENCY, on_progress:Callable[[int, int, float], None] | None = None, tracer:Tracer | None = None) -> None
 ```
 
 Routes blocked candidate pairs through exact, fuzzy, embedding, and LLM zones.
 
 Exact identity groups mentions without evidence. A near-identical
 fuzzy score merges on the fast path. Every other pair consults its
-embedding cosine similarity: at or above the hard-merge threshold it
-merges, below the discard threshold it drops, and inside the band it
-needs LLM review, capped per label, most similar first. Tight sub-clusters
-merge without spending LLM calls.
+embedding cosine similarity: below the discard threshold it drops, and
+otherwise it needs LLM review, capped per label, most similar first.
+Similarity alone never merges a pair.
 
 **Functions:**
 
@@ -28,7 +27,6 @@ merge without spending LLM calls.
 - [**comparators**](#agrag-ingestion-resolve-resolver-Resolver-comparators) –
 - [**discard_threshold**](#agrag-ingestion-resolve-resolver-Resolver-discard_threshold) –
 - [**embedder**](#agrag-ingestion-resolve-resolver-Resolver-embedder) –
-- [**hard_merge_threshold**](#agrag-ingestion-resolve-resolver-Resolver-hard_merge_threshold) –
 - [**llm_batch_size**](#agrag-ingestion-resolve-resolver-Resolver-llm_batch_size) –
 - [**llm_concurrency**](#agrag-ingestion-resolve-resolver-Resolver-llm_concurrency) –
 - [**max_llm_pairs**](#agrag-ingestion-resolve-resolver-Resolver-max_llm_pairs) –
@@ -44,8 +42,6 @@ merge without spending LLM calls.
 - **embedder** (<code>[Embedder](../../../embedding/base/Embedder.md) | None</code>) – Embeds mention texts for the similarity tier. None
   skips that tier: every fuzzy-uncertain pair counts as
   ambiguous, ranked by its fuzzy score.
-- **hard_merge_threshold** (<code>float</code>) – Embedding similarity at or above which
-  a pair merges without LLM review.
 - **discard_threshold** (<code>float</code>) – Embedding similarity below which a pair
   drops without LLM review.
 - **max_llm_pairs** (<code>int</code>) – Maximum ambiguous pairs sent to the LLM per label,
@@ -84,12 +80,6 @@ discard_threshold = discard_threshold
 
 ```python
 embedder = embedder
-```
-
-## `hard_merge_threshold` \{#agrag-ingestion-resolve-resolver-Resolver-hard_merge_threshold}
-
-```python
-hard_merge_threshold = hard_merge_threshold
 ```
 
 ## `llm_batch_size` \{#agrag-ingestion-resolve-resolver-Resolver-llm_batch_size}

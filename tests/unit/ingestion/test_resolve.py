@@ -553,20 +553,6 @@ class TestZoneRouting:
         assert result.matches == []
         assert result.ambiguous_count == 0
 
-    async def test_embedding_hard_merge_records_evidence(self) -> None:
-        """A high cosine similarity merges with embedding evidence."""
-        resolver = Resolver(
-            comparators=[ExactMatch(), FuzzyMatch()],
-            candidate_source=_candidate_source(),
-            embedder=_ScriptedEmbedder({"Apple": [1.0, 0.0], "Banana": [1.0, 0.0]}),
-        )
-        result = await resolver.resolve([_entity("Apple"), _entity("Banana")])
-
-        assert sorted(group.entity_indices for group in result.groups) == [[0, 1]]
-        assert len(result.matches) == 1
-        assert result.matches[0].comparator == "embedding"
-        assert result.matches[0].score == pytest.approx(1.0)
-
     async def test_embedding_discard_drops_without_llm(self) -> None:
         """A low cosine similarity drops the pair before any LLM call."""
         client = _CountingClient("no_match")
@@ -634,36 +620,7 @@ class TestZoneRouting:
         assert sorted(group.entity_indices for group in result.groups) == [[0], [1]]
         assert result.matches == []
         assert result.ambiguous_count == 1
-        assert result.unresolved_pairs == [(0, 1)]
-
-    async def test_precluster_auto_merges_without_llm(self) -> None:
-        """An ambiguous pair inside a tight cluster merges with no LLM call."""
-        vectors = {
-            "Alpha": [1.0, 0.0],
-            "Beta": [0.99, 0.141067],
-            "Gamma": [0.94, 0.34117],
-        }
-        assert _cosine(vectors["Alpha"], vectors["Beta"]) >= 0.95
-        assert _cosine(vectors["Beta"], vectors["Gamma"]) >= 0.95
-        assert 0.80 <= _cosine(vectors["Alpha"], vectors["Gamma"]) < 0.95
-        chunk = _llm_chunk()
-        client = _CountingClient("match")
-        resolver = Resolver(
-            comparators=[
-                ExactMatch(),
-                FuzzyMatch(),
-                LLMVerify(chunks_by_id={chunk.id: chunk}, client=client),
-            ],
-            candidate_source=_candidate_source(),
-            embedder=_ScriptedEmbedder(vectors),
-        )
-        result = await resolver.resolve([_llm_entity(text, chunk) for text in vectors])
-
-        assert sorted(group.entity_indices for group in result.groups) == [[0, 1, 2]]
-        assert {match.comparator for match in result.matches} == {"embedding"}
-        assert len(result.matches) == 3
-        assert client.calls == 0
-        assert result.ambiguous_count == 0
+        assert list(result.unresolved_pairs) == [(0, 1)]
 
     async def test_missing_llm_tier_drops_boundary_pairs(self) -> None:
         """Without an LLMVerify comparator, boundary pairs never merge."""
@@ -680,7 +637,7 @@ class TestZoneRouting:
         assert result.matches == []
         assert result.ambiguous_count == 0
         assert result.llm_unavailable_pairs == 1
-        assert result.unresolved_pairs == [(0, 1)]
+        assert list(result.unresolved_pairs) == [(0, 1)]
 
     async def test_llm_calls_stay_within_budget(self) -> None:
         """LLM requests never exceed ceil(L * max_llm_pairs / llm_batch_size)."""
@@ -735,7 +692,7 @@ class TestZoneRouting:
         assert result.matches == []
         assert result.failed_llm_requests == 1
         assert result.cap_truncated_pairs == 0
-        assert result.unresolved_pairs == [(0, 1)]
+        assert list(result.unresolved_pairs) == [(0, 1)]
 
     async def test_pairs_over_cap_count_truncated(self) -> None:
         """Boundary pairs past max_llm_pairs never reach the LLM."""
@@ -757,7 +714,7 @@ class TestZoneRouting:
         assert client.calls == 1
         assert result.cap_truncated_pairs == 5
         assert result.failed_llm_requests == 0
-        assert result.unresolved_pairs == [
+        assert list(result.unresolved_pairs) == [
             (0, 2),
             (0, 3),
             (1, 2),

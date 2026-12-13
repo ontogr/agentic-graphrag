@@ -99,7 +99,6 @@ agrag.ingestion.add
       agrag.resolution.resolve
         agrag.resolution.exact_fuzzy_pass
         agrag.resolution.embedding_tier
-        agrag.resolution.precluster_tier
         agrag.resolution.llm_tier         only with boundary pairs
           agrag.resolution.llm_batch
       agrag.merge.merge_group             one per entity group
@@ -122,8 +121,7 @@ agrag.ingestion.add
 | `agrag.resolution.decided_pairs` | none; diagnostic read failures are recorded as exception events |
 | `agrag.resolution.resolve` | `agrag.entity_count`, `agrag.pair_count`, `agrag.ambiguous_count`, `agrag.failed_llm_requests`, `agrag.cap_truncated_pairs`, `agrag.llm_unavailable_pairs`, `agrag.already_decided_pairs` |
 | `agrag.resolution.exact_fuzzy_pass` | `agrag.pair_count`, `agrag.exact_match_count`, `agrag.fuzzy_fast_path_count`, `agrag.fuzzy_uncertain_count` |
-| `agrag.resolution.embedding_tier` | `agrag.fuzzy_uncertain_count`, `agrag.hard_merge_count`, `agrag.ambiguous_count` |
-| `agrag.resolution.precluster_tier` | `agrag.boundary_pairs_before`, `agrag.auto_merged_count`, `agrag.boundary_pairs_after` |
+| `agrag.resolution.embedding_tier` | `agrag.fuzzy_uncertain_count`, `agrag.ambiguous_count` |
 | `agrag.resolution.llm_tier` | `agrag.boundary_pair_count`, `agrag.selected_pair_count`, `agrag.cap_truncated_pairs`, `agrag.ambiguous_count`, `agrag.failed_llm_requests`, `agrag.llm_unavailable_pairs` |
 | `agrag.resolution.llm_batch` | `agrag.batch_size`, `agrag.uncertain_count` |
 | `agrag.merge.merge_group` | `agrag.mention_count`, `agrag.conflicts_resolved` |

@@ -21,8 +21,10 @@ The groups, non-exact evidence, and failure counts of one pass.
   because of the per-label pair cap. They are undecided.
 - [**llm_unavailable_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-llm_unavailable_pairs) (<code>int</code>) – Boundary pairs skipped because no LLM
   settings were found or the resolver has no LLM comparator.
-- [**unresolved_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-unresolved_pairs) (<code>list\[tuple\[int, int\]\]</code>) – Every pair the resolver could not decide, sorted as
-  `(left_index, right_index)` with the lower index first.
+- [**unresolved_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-unresolved_pairs) (<code>dict\[tuple\[int, int\], float\]</code>) – The resolver's name similarity for every pair it
+  could not decide, keyed by `(left_index, right_index)` with the
+  lower index first. Pairs ruled out by the name gate or a keep
+  apart block are not included.
 - [**no_match_pairs**](#agrag-ingestion-resolve-resolver-ResolutionResult-no_match_pairs) (<code>list\[tuple\[int, int\]\]</code>) – Pairs the resolver explicitly rejected, with the lower
   index first. A caller can record these as keep apart blocks.
 
@@ -71,5 +73,5 @@ no_match_pairs: list[tuple[int, int]] = Field(default_factory=list)
 ## `unresolved_pairs` \{#agrag-ingestion-resolve-resolver-ResolutionResult-unresolved_pairs}
 
 ```python
-unresolved_pairs: list[tuple[int, int]] = Field(default_factory=list)
+unresolved_pairs: dict[tuple[int, int], float] = Field(default_factory=dict)
 ```
