@@ -409,10 +409,12 @@ asyncio.run(main())
    ```
 
 2. Set `DERIVED_FACTS_RULES_FILE` to the file path before opening the graph. Without a configured file, ingestion skips recomputation.
-3. Ingest the documents that supply the asserted relationships. After a cutover commits, the job rebuilds derived relationships from current source evidence. Header-only changes leave derived relationships as they are.
+3. Ingest the documents that supply the asserted relationships. After a cutover commits, the job rebuilds derived relationships from current source evidence. Header-only changes leave derived relationships as they are. Deactivating a match, applying consolidation, and re-evaluating entities also rebuild them.
 4. After editing the file, call `await graph.recompute_derived_facts()` to apply the new rules immediately. Use `rules: []` to clear the derived relationships.
 
-A transitive rule adds a relationship of the same type when two entities connect through a chain within `max_hops` and have no direct asserted relationship of that type. A supersession rule adds `SUPERSEDED_BY` from a superseded entity to each reachable head of the chain. A head has no incoming relationship of the configured type. The rule skips entities in a cycle and records their count on the activation.
+A transitive rule adds a relationship of the same type when two entities connect through a chain within `max_hops` and have no direct asserted relationship of that type. A supersession rule adds `SUPERSEDED_BY` from a superseded entity to each reachable head of the chain. A head has no incoming relationship of the configured type. The rule skips a group in a cycle and records the count on the activation.
+
+Rules run on matched groups, so matched entities act as one node in a chain. Entities that are not matched are their own group. A relationship between two members of one group is not a chain step. If two members of one group supersede each other, the group is a cycle and the rule skips it. A derived relationship connects one fixed member of each group. Its `premises` keep the asserted relationships used in the chain. Where the chain moves from one member of a group to another, the premises include a `RESOLVED_AS` step between those two members. See [Matching and resolved entities](../concepts/resolved-entities.mdx).
 
 ## Supported formats
 

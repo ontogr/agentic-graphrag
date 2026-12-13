@@ -1543,7 +1543,7 @@ class Graph:
                 committed it.
         """
         await self._require_current_schema()
-        return await deactivate_match(
+        resolved_entities = await deactivate_match(
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1551,6 +1551,8 @@ class Graph:
             vector_sync=self._vector_sync,
             tracer=self._tracer,
         )
+        await self.recompute_derived_facts()
+        return resolved_entities
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
@@ -1633,7 +1635,7 @@ class Graph:
                 settings were missing, and every other failure.
         """
         await self._require_current_schema()
-        return await consolidate(
+        report = await consolidate(
             apply=apply,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1645,6 +1647,9 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        if apply:
+            await self.recompute_derived_facts()
+        return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Reevaluate matches among the given entities.
@@ -1682,7 +1687,7 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        return await reevaluate(
+        report = await reevaluate(
             entity_ids,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1693,6 +1698,8 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        await self.recompute_derived_facts()
+        return report
 
     async def detect_communities(
         self,

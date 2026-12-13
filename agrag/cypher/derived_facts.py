@@ -1,5 +1,9 @@
 """Cypher for reading premises and replacing derived relationships."""
 
+from agrag.common.data_models.resolved_entity import (
+    RESOLVED_AS,
+    RESOLVED_ENTITY_LABEL,
+)
 from agrag.common.data_models.structure import DOCUMENT_ACTIVATION_LABEL, HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
@@ -37,21 +41,55 @@ def _derived_fact_premises_match() -> str:
     )
 
 
+def read_derived_fact_groups_query() -> str:
+    """Read the resolved group of each listed entity that belongs to one.
+
+    Returns one row per entity with a committed group membership, as
+    ``entity_id`` and ``group_id``. Entities without a group are absent.
+    """
+    return _derived_fact_groups_match() + (
+        "RETURN entity.id AS entity_id, resolved.id AS group_id"
+    )
+
+
+def _derived_fact_groups_match() -> str:
+    """Return the shared match clauses for groups of the listed entities."""
+    return (
+        "UNWIND $entity_ids AS entity_id "
+        f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
+        f"-[membership:{RESOLVED_AS}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
+        f"WHERE {pending_filter_clause('entity')} "
+        f"AND {pending_filter_clause('membership')} "
+        f"AND {pending_filter_clause('resolved')} "
+    )
+
+
 def replace_derived_facts_query(relation_types: list[str]) -> str:
-    """Build a guarded, atomic replacement of derived edges and counts."""
+    """Build a guarded, atomic replacement of derived edges and counts.
+
+    The write is skipped unless the premises and the groups of their endpoints
+    still match ``$expected_premises`` and ``$expected_groups``, so a rebuild
+    that read older evidence or older matches publishes nothing.
+    """
     clauses = [
         "CALL { "
         f"{_derived_fact_premises_match()}"
         "RETURN collect(DISTINCT [source.id, type(r), target.id]) "
         "AS current_premises } "
         "WITH current_premises "
+        "CALL { "
+        f"{_derived_fact_groups_match()}"
+        "RETURN collect(DISTINCT [entity.id, resolved.id]) AS current_groups } "
+        "WITH current_premises, current_groups "
         "WHERE size(current_premises) = size($expected_premises) "
         "AND all(premise IN current_premises WHERE premise IN $expected_premises) "
+        "AND size(current_groups) = size($expected_groups) "
+        "AND all(pair IN current_groups WHERE pair IN $expected_groups) "
         f"OPTIONAL MATCH (old_source:{NODE_IDENTITY_LABEL})-[r]->"
         f"(:{NODE_IDENTITY_LABEL}) WHERE r.derived = true ",
-        "WITH current_premises, collect(r) AS old_edges ",
+        "WITH current_premises, current_groups, collect(r) AS old_edges ",
         "FOREACH (edge IN old_edges | DELETE edge) ",
-        "WITH current_premises ",
+        "WITH current_premises, current_groups ",
     ]
     for index, relation_type in enumerate(relation_types):
         relation = validate_identifier(relation_type)
@@ -63,7 +101,7 @@ def replace_derived_facts_query(relation_types: list[str]) -> str:
                 f"CREATE (source)-[:{relation} {{id: fact.id, derived: true, ",
                 "rule_id: fact.rule_id, premises: fact.premises, ",
                 "computed_at_activation: $activation_id}]->(target) ",
-                "WITH current_premises, count(*) AS written ",
+                "WITH current_premises, current_groups, count(*) AS written ",
             ]
         )
     clauses.extend(

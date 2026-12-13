@@ -386,6 +386,8 @@ class TestDerivedFacts:
                 {
                     "premise_relation_types": ["PART_OF"],
                     "expected_premises": [],
+                    "entity_ids": [],
+                    "expected_groups": [],
                     "activation_id": activation[0]["id"],
                     "counts": "[]",
                 },
