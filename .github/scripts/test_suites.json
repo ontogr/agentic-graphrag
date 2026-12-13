@@ -487,7 +487,7 @@
       "id": "regression-falkordb-mcp",
       "name": "regression-falkordb-mcp",
       "backend": "falkordb",
-      "paths": "tests/integration/agents/mcp_server/test_server.py::TestScopeDiagnostics::test_startup_warns_about_a_scope_key_that_matches_no_document tests/integration/agents/mcp_server/test_schema_preview.py::TestMcpSchemaPreview::test_preview_accepts_shipped_names_and_inline_json tests/integration/agents/mcp_server/test_graph_operations.py::TestMcpGraphOperations::test_consolidation_preview_leaves_a_stale_cutover_job_alone tests/integration/agents/mcp_server/test_graph_destructive.py::TestMcpDestructiveGraphTools::test_token_applies_after_the_live_job_renews_its_lease tests/integration/agents/test_tool_parity.py::TestParity::test_agent_and_mcp_argument_schemas_are_identical",
+      "paths": "tests/integration/agents/mcp_server/test_server.py::TestScopeDiagnostics::test_startup_warns_about_a_scope_key_that_matches_no_document tests/integration/agents/mcp_server/test_schema_preview.py::TestMcpSchemaPreview::test_preview_accepts_shipped_names_and_inline_json tests/integration/agents/mcp_server/test_graph_operations.py::TestMcpGraphOperations::test_consolidation_preview_leaves_a_stale_cutover_job_alone tests/integration/agents/mcp_server/test_graph_destructive.py::TestMcpDestructiveGraphTools::test_token_applies_after_the_live_job_renews_its_lease tests/integration/agents/test_tool_parity.py::TestParity::test_agent_and_mcp_argument_schemas_share_evidence_inputs",
       "workers": 2,
       "dist": "loadscope",
       "services": "",
