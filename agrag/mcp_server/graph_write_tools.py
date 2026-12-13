@@ -26,7 +26,7 @@ from agrag.common.data_models.mcp_waiting_work import (
 )
 from agrag.common.data_models.presets import ShippedSchemaName
 from agrag.loaders import registry
-from agrag.loaders.common import build_prose_document, text_sections
+from agrag.loaders.common import build_prose_document, source_title, text_sections
 from agrag.loaders.docling import DoclingLoader, DoclingPdfLoader
 from agrag.loaders.errors import MissingExtraError
 from agrag.loaders.types import ReadOptions, SourceRef
@@ -99,21 +99,26 @@ async def execute_graph_write(
         )
         options = ReadOptions()
         normalized, normalization = normalize_inline_text(text, options)
-        document = build_prose_document(
-            source=SourceRef(
-                uri=(
-                    document_key
-                    if isinstance(operation, McpFileSnapshot)
-                    else f"inline://{document_key}"
-                ),
-                extension=".txt",
+        source = SourceRef(
+            uri=(
+                document_key
+                if isinstance(operation, McpFileSnapshot)
+                else f"inline://{document_key}"
             ),
+            extension=".txt",
+        )
+        document = build_prose_document(
+            source=source,
             text=normalized,
             encoding="utf-8",
             source_format=SourceFormat.TXT,
             loader_name="inline",
             read_options=options,
-            title=document_key,
+            title=(
+                source_title(source)
+                if isinstance(operation, McpFileSnapshot)
+                else document_key
+            ),
             sections=text_sections(normalized),
         ).model_copy(
             update={

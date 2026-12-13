@@ -9,7 +9,7 @@ import re
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
-from agrag.common.data_models.document import SourceName, source_file_name
+from agrag.common.data_models.document import SourceName
 from agrag.loaders.records import CsvLoader, JsonlLoader, JsonLoader
 
 
@@ -38,8 +38,6 @@ def source_name(
         or (document_key and document_key.startswith(f"{uri}:"))
     ):
         uri = None
-    if uri and title == PurePosixPath(uri).name:
-        title = source_file_name(uri)
     name = SourceName(title=title, file_name=uri)
     # A custom key can hide the record suffix. Whole-file reads of these
     # formats use the file name itself as the title.
