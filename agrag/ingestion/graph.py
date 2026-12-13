@@ -1404,19 +1404,6 @@ class Graph:
                 self._graph_store, self._cutover_settings.derived_facts
             )
 
-    async def _refresh_derived_facts_preserving_error(
-        self, error: BaseException
-    ) -> None:
-        """Refresh derived facts after a failed operation without masking it."""
-        try:
-            await self.recompute_derived_facts()
-        except Exception as refresh_error:
-            error.add_note(
-                "Derived facts could not be refreshed after the operation failed. "
-                "Retry with graph.recompute_derived_facts(). "
-                f"Refresh error: {refresh_error}"
-            )
-
     async def source_status(self, document_key: str) -> SourceStatus:
         """Read a source's version, job lease and search index state."""
         return await read_source_status(
@@ -1558,18 +1545,14 @@ class Graph:
                 committed it.
         """
         await self._require_current_schema()
-        try:
-            resolved_entities = await deactivate_match(
-                match_id,
-                schema=self._schema,
-                graph_store=self._graph_store,
-                embedder=self._embedder,
-                vector_sync=self._vector_sync,
-                tracer=self._tracer,
-            )
-        except (Exception, asyncio.CancelledError) as error:
-            await self._refresh_derived_facts_preserving_error(error)
-            raise
+        resolved_entities = await deactivate_match(
+            match_id,
+            schema=self._schema,
+            graph_store=self._graph_store,
+            embedder=self._embedder,
+            vector_sync=self._vector_sync,
+            tracer=self._tracer,
+        )
         await self.recompute_derived_facts()
         return resolved_entities
 
@@ -1656,23 +1639,18 @@ class Graph:
                 settings were missing, and every other failure.
         """
         await self._require_current_schema()
-        try:
-            report = await consolidate(
-                apply=apply,
-                schema=self._schema,
-                graph_store=self._graph_store,
-                embedder=self._embedder,
-                vector_store=self._vector_store,
-                vector_sync=self._vector_sync,
-                tracer=self._tracer,
-                max_llm_pairs=self._max_llm_pairs,
-                llm_concurrency=self._llm_concurrency,
-                llm_enabled=self._llm_enabled,
-            )
-        except (Exception, asyncio.CancelledError) as error:
-            if apply:
-                await self._refresh_derived_facts_preserving_error(error)
-            raise
+        report = await consolidate(
+            apply=apply,
+            schema=self._schema,
+            graph_store=self._graph_store,
+            embedder=self._embedder,
+            vector_store=self._vector_store,
+            vector_sync=self._vector_sync,
+            tracer=self._tracer,
+            max_llm_pairs=self._max_llm_pairs,
+            llm_concurrency=self._llm_concurrency,
+            llm_enabled=self._llm_enabled,
+        )
         if apply:
             await self.recompute_derived_facts()
         return report
@@ -1714,21 +1692,17 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        try:
-            report = await reevaluate(
-                entity_ids,
-                schema=self._schema,
-                graph_store=self._graph_store,
-                embedder=self._embedder,
-                vector_sync=self._vector_sync,
-                tracer=self._tracer,
-                max_llm_pairs=self._max_llm_pairs,
-                llm_concurrency=self._llm_concurrency,
-                llm_enabled=self._llm_enabled,
-            )
-        except (Exception, asyncio.CancelledError) as error:
-            await self._refresh_derived_facts_preserving_error(error)
-            raise
+        report = await reevaluate(
+            entity_ids,
+            schema=self._schema,
+            graph_store=self._graph_store,
+            embedder=self._embedder,
+            vector_sync=self._vector_sync,
+            tracer=self._tracer,
+            max_llm_pairs=self._max_llm_pairs,
+            llm_concurrency=self._llm_concurrency,
+            llm_enabled=self._llm_enabled,
+        )
         await self.recompute_derived_facts()
         return report
 
@@ -1873,9 +1847,10 @@ class Graph:
         An identical repeat changes nothing. Enrichment results are checked as a
         batch, so one invalid output refuses every result. Enrichment items are
         then applied one at a time; earlier results may be committed if a later
-        item raises. Match verdict changes refresh derived facts after each
-        committed item. If that refresh fails, the match change remains
-        committed; retry with :meth:`recompute_derived_facts`. Check
+        item raises. Match verdict changes refresh derived facts once after the
+        batch, including when a later item raises. If that refresh fails, the
+        match changes remain committed; retry with
+        :meth:`recompute_derived_facts`. Check
         ``accepted`` and ``errors`` and resubmit refused items.
 
         Args:
@@ -1993,8 +1968,9 @@ class Graph:
             return SubmitOutcome(errors=errors)
         await self._require_current_schema()
         accepted = 0
-        for result in results:
-            try:
+        match_changed = False
+        try:
+            for result in results:
                 outcome = await apply_enrichment_item(
                     enrichment.value,
                     self._graph_store,
@@ -2005,26 +1981,25 @@ class Graph:
                     embedder=self._embedder,
                     vector_sync=self._vector_sync,
                 )
-            except (Exception, asyncio.CancelledError) as error:
-                if enrichment is EnrichmentKind.MATCH_VERIFICATION:
-                    await self._refresh_derived_facts_preserving_error(error)
-                raise
-            status = outcome["status"]
-            if (
-                status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
-                and enrichment is EnrichmentKind.MATCH_VERIFICATION
-            ):
-                await self.recompute_derived_facts()
-            if status is ItemStatus.APPLIED:
-                accepted += 1
-            elif status is not ItemStatus.UNCHANGED:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path=_REFUSAL_PATHS[status],
-                        message=outcome["error"],
+                status = outcome["status"]
+                if (
+                    status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
+                    and enrichment is EnrichmentKind.MATCH_VERIFICATION
+                ):
+                    match_changed = True
+                if status is ItemStatus.APPLIED:
+                    accepted += 1
+                elif status is not ItemStatus.UNCHANGED:
+                    errors.append(
+                        WorkResultError(
+                            item_id=result.item_id,
+                            path=_REFUSAL_PATHS[status],
+                            message=outcome["error"],
+                        )
                     )
-                )
+        finally:
+            if match_changed:
+                await self.recompute_derived_facts()
         return SubmitOutcome(accepted=accepted, errors=errors)
 
     async def _apply_extraction_result(
