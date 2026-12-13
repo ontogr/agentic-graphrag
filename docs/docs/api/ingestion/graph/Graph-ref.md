@@ -221,6 +221,8 @@ that has similar entities of its type, one question is built and asked
 of the server LLM when LLM settings exist. Questions without an answer
 stay pending for client work. Pairs that already have a question are
 not asked again. Pairs blocked by a keep apart block are never applied.
+With apply=True, resolved entities whose embedding failed earlier are
+embedded again.
 
 Dry-run by default: writes no matches and no questions. The server LLM
 is still called in a dry run when LLM settings exist. Pass apply=True
