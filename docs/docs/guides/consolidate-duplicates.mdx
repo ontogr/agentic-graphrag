@@ -23,7 +23,7 @@ uv pip install "agentic-graphrag[neo4j,extract]"
 
 - Optional: an LLM for the last tier. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME`. Without an LLM, that tier cannot decide any pair. Those pairs stay separate, the log shows one warning, and a later call can review them after you configure an LLM.
 
-The resolution LLM tier runs whenever LLM settings exist. It does not depend on `EXTRACTION_MODE`. The mode only controls extraction, so `EXTRACTION_MODE=gliner` still sends ambiguous pairs to the LLM during resolution. Pass `max_llm_pairs=0` to `Graph(...)` to send no pairs to the LLM. Ambiguous pairs that would go to the LLM then stay undecided and count as `cap_truncated_pairs`. Automatic exact, fuzzy, embedding, and precluster merges still run at zero.
+The resolution LLM tier runs whenever LLM settings exist. It does not depend on `EXTRACTION_MODE`. The mode only controls extraction, so `EXTRACTION_MODE=gliner` still sends ambiguous pairs to the LLM during resolution. Pass `max_llm_pairs=0` to `Graph(...)` to send no pairs to the LLM. Ambiguous pairs that would go to the LLM then stay undecided and count as `cap_truncated_pairs`. Exact and fuzzy matches still run at zero.
 
 ## 1. Add documents that name one person in three ways
 
@@ -65,7 +65,7 @@ Each `add` prints a resolution summary. `ambiguous_count` counts uncertain, miss
 
 ## 2. Preview and apply the matches
 
-`Graph.consolidate()` is a dry run. It writes nothing. `Graph.consolidate(apply=True)` writes the matches. The exact, fuzzy, embedding, and cluster tiers run first. The LLM then gets the most similar remaining pairs of each label, up to the cap. Entity indices break ties, so the order is repeatable. Pairs over the cap stay undecided. Pairs blocked by a keep apart block are never applied. The report counts them in `refused_matches`.
+`Graph.consolidate()` is a dry run. It writes nothing. `Graph.consolidate(apply=True)` writes the matches. The exact, fuzzy, and embedding tiers run first. The LLM then gets the most similar remaining pairs of each label, up to the cap. Entity indices break ties, so the order is repeatable. Pairs over the cap stay undecided. Pairs blocked by a keep apart block are never applied. The report counts them in `refused_matches`.
 
 ```python
 import asyncio
@@ -141,7 +141,7 @@ The order of the names, and the name of the group, can differ in your run.
 
 ## 3. Read the report
 
-- `would_match` lists every confirmed match. Each item has the two entity ids, the tier, a score when the tier has one, and the reason when an LLM decided. The tier is `fuzzy_fast_path`, `embedding`, or `llm`.
+- `would_match` lists every confirmed match. Each item has the two entity ids, the tier, a score when the tier has one, and the reason when an LLM decided. The tier is `fuzzy_fast_path` or `llm`.
 - `ambiguous_count` is the number of LLM answers that were uncertain, missing, or malformed. Those pairs never merge.
 - `failed_llm_requests` is the number of LLM requests that raised an error. The pairs of those requests stay undecided.
 - `cap_truncated_pairs` is the number of ambiguous pairs over the per-label cap. The cap keeps the most similar pairs. Raise `max_llm_pairs` in `Graph(...)` to review more.

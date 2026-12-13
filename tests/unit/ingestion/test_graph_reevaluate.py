@@ -1,10 +1,11 @@
 """Tests for Graph.reevaluate() over a scripted GraphStore.
 
 The real zone-routed Resolver runs against a one-hot fake embedder, so
-no LLM or network is involved: names sharing a vector merge in the
-embedding tier, orthogonal names are discarded, and identical names meet
-as exact-text pairs. Active MATCHES edges come from canned reads, and
-the real rebuild functions persist through the fake's transaction.
+no LLM or network is involved. Near-identical names merge on the fuzzy
+fast path, orthogonal names are discarded by the embedding tier, and
+identical names merge as exact-text pairs. Similarity alone never merges
+a pair. Active MATCHES edges come from canned reads, and the real rebuild
+functions persist through the fake's transaction.
 """
 
 import json
@@ -34,7 +35,7 @@ from tests.unit.ingestion._index_fake import NoIndexesMixin
 
 
 _A_NAME = "Alpha Meridian"
-_B_NAME = "Beta Meridian"
+_B_NAME = "Meridian Alpha"
 _C_NAME = "Gamma Delta"
 _D_NAME = "Epsilon Zeta"
 _E_NAME = "Theta Iota"
@@ -306,7 +307,7 @@ class TestGraphReevaluate:
         assert len(report.matches_added) == 1
         added = report.matches_added[0]
         assert {added.entity_a_id, added.entity_b_id} == {first, second}
-        assert added.comparator == "embedding"
+        assert added.comparator == "fuzzy_fast_path"
         assert report.matches_removed == [stale_match]
         assert report.unchanged_count == 3
         deactivated = [

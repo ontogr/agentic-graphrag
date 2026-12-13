@@ -15,7 +15,7 @@ Entity resolution public API.
 - [**exact_groups**](exact_groups/index.md) – Exact-name grouping for permanent raw entity records.
 - [**resolution**](resolution/index.md) – Resolve mentions and persisted entities against the graph.
 - [**resolver**](resolver/index.md) – Entity resolution: deciding which ExtractedEntity mentions are the same thing.
-- [**zone_classifier**](zone_classifier/index.md) – Pair selection and sub-clustering for entity-resolution LLM review.
+- [**zone_classifier**](zone_classifier/index.md) – The name gate and pair selection for entity-resolution LLM review.
 
 **Classes:**
 

@@ -30,7 +30,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Structure-aware chunking:** Docling parses Markdown, HTML, and Office files, and PDFs and images with the `docling` extra. Sections, tables, and figures become graph nodes, so an agent can move from a matching chunk to its section, its neighbors, or a whole table with its header row.
 - **Incremental updates and versioning:** Add, update, or delete one document without rebuilding the graph. Unchanged documents are skipped. A changed document gets a new version, and an old evidence id still returns the cited text, marked superseded.
 - **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
-- **Entity resolution and deduplication:** Exact, fuzzy, embedding, and clustering checks decide most duplicate pairs, and an LLM reviews only the unclear ones. Matches are stored as links, so you can preview, undo, or re-check them.
+- **Entity resolution and deduplication:** Exact and near-identical names are matched directly, and an LLM reviews the similar ones. Matches are stored as links, so you can preview, undo, or re-check them.
 - **Local-first, pluggable LLMs and databases:** Through the MCP server, Claude Code, Codex, or another MCP client does the model work. You can also use Anthropic, OpenAI, Google, or any OpenAI-compatible LLM, or extract on your machine with GLiNER and local embeddings. The graph lives in [Relate](https://github.com/relatedb/relate), an embedded database in your project folder with no server to run, or in [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can go to [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 - **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and the evaluation tools score answers, citations, and runs on your own questions.
 
@@ -239,7 +239,7 @@ Extraction reads each chunk and returns typed entities and the relationships bet
 *Cheap checks decide most pairs, and an LLM reviews only the unclear ones. A match links two entities and keeps both.*
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution.svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, clustering, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution.svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." width="860">
 </p>
 
 Resolution decides which extracted entities name the same real-world thing.

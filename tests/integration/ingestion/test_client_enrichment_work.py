@@ -94,6 +94,28 @@ class _BandEmbedder(Embedder):
         return [_BAND_VECTORS.get(text, [0.0, 0.0, 0.0, 1.0]) for text in texts]
 
 
+_NAME_VECTORS: dict[str, list[float]] = {
+    "Falcon 9": [0.0, 0.0, 1.0, 0.0],
+    "Falcon 11": [0.0, 0.0, 1.0, 0.0],
+    "agrag_get_task": [1.0, 0.0, 0.0, 0.0],
+    "agrag_create_task": [0.96, 0.28, 0.0, 0.0],
+}
+
+
+class _NameEmbedder(Embedder):
+    """Embedder with fixed name vectors."""
+
+    model = "names"
+
+    async def dimensions(self) -> int:
+        """Return the fixed test dimension."""
+        return FAKE_EMBEDDING_DIMENSIONS
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return the fixed vectors, and an unrelated vector for any other text."""
+        return [_NAME_VECTORS.get(text, [0.0, 0.0, 0.0, 1.0]) for text in texts]
+
+
 def _schema(label: str) -> GraphSchema:
     """Build the schema used by one isolated test graph."""
     return GraphSchema(
@@ -113,6 +135,47 @@ def _schema(label: str) -> GraphSchema:
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestClientEnrichmentWork:
     """Client work is stored, listed, applied and guarded on a real store."""
+
+    async def test_similar_names_become_questions_and_never_match_alone(
+        self,
+    ) -> None:
+        """Only names that are not ruled out are asked, with their similarity."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Falcon 9", "Falcon 11", "agrag_get_task", "agrag_create_task"]
+            graph = await Graph.open(
+                schema=_schema(label),
+                graph_store=store,
+                embedder=_NameEmbedder(),
+                extractor=_KeywordExtractor(
+                    {f"k{index}": (label, name) for index, name in enumerate(names)}
+                ),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            )
+
+            await graph.add(documents=[_document("names", "k0 k1 k2 k3")])
+
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=10
+            )
+            assert [
+                (
+                    sorted(
+                        str(entity["name"])
+                        for entity in cast(
+                            list[dict[str, object]], item.input["entities"]
+                        )
+                    ),
+                    item.input["similarity"],
+                )
+                for item in batch.items
+            ] == [(["agrag_create_task", "agrag_get_task"], pytest.approx(0.96))]
+            rows = await store.execute_read(
+                f"MATCH (a:{label})-[m:MATCHES]->(b:{label}) "
+                "RETURN count(m) AS matches",
+                {},
+            )
+            assert rows[0]["matches"] == 0
 
     async def test_undecided_pair_listed_and_match_verdict_merges(self) -> None:
         """A client match writes one MATCHES edge and closes the pending pair."""

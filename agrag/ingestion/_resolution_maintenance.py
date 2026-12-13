@@ -381,9 +381,11 @@ async def consolidate(
                     UnverifiedPair(
                         entity_a_id=all_entities[left].id,
                         entity_b_id=all_entities[right].id,
-                        similarity=0.0,
+                        similarity=similarity,
                     )
-                    for left, right in resolution_result.unresolved_pairs
+                    for (left, right), similarity in (
+                        resolution_result.unresolved_pairs.items()
+                    )
                     if left < len(all_entities) and right < len(all_entities)
                 )
             for match in resolution_result.matches:
@@ -514,9 +516,9 @@ async def reevaluate(  # noqa: PLR0915
                     UnverifiedPair(
                         entity_a_id=unique_ids[left],
                         entity_b_id=unique_ids[right],
-                        similarity=0.0,
+                        similarity=similarity,
                     )
-                    for left, right in resolution.unresolved_pairs
+                    for (left, right), similarity in resolution.unresolved_pairs.items()
                     if left < len(unique_ids) and right < len(unique_ids)
                 ],
                 reopen_uncertain=True,
