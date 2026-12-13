@@ -330,7 +330,9 @@ async def ask_about_entities(
     )
     run.applied = bool(rebuilt)
     run.failures.extend(write_failures)
-    await save_questions(graph_store, run.rows)
+    await graph_store.run_in_transaction(
+        lambda transaction: save_questions(transaction, run.rows)
+    )
     return run
 
 
@@ -603,7 +605,9 @@ async def reevaluate(
             error_policy=ErrorPolicy.SKIP,
             vector_sync=vector_sync,
         )
-        await save_questions(graph_store, run.rows)
+        await graph_store.run_in_transaction(
+            lambda transaction: save_questions(transaction, run.rows)
+        )
         touched = {e for d in matches_added for e in (d.entity_a_id, d.entity_b_id)}
         touched |= {e for pair in removed_pairs for e in pair}
         return ReevaluationReport(
