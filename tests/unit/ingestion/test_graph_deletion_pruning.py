@@ -187,6 +187,23 @@ class TestPruneOrphanedEntities:
                 [],
                 [_membership(first, cluster, members)],
                 [
+                    {"id": str(second), "member": _node(second, "Beta")},
+                    {"id": str(third), "member": _node(third, "Gamma")},
+                ],
+                [
+                    {
+                        "id": str(second),
+                        "neighbor_id": str(third),
+                        "member": _node(third, "Gamma"),
+                    },
+                    {
+                        "id": str(third),
+                        "neighbor_id": str(second),
+                        "member": _node(second, "Beta"),
+                    },
+                ],
+                [],
+                [
                     {"n": _node(second, "Beta")},
                     {"n": _node(third, "Gamma")},
                 ],
