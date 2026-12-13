@@ -51,7 +51,7 @@
 <text x="481" y="298" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >GLiNER runs locally.</text>
 <text x="481" y="317" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >An LLM (BAML) runs only for weak chunks.</text>
 <text x="481" y="336" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >Output is checked against your schema.</text>
-<text x="851" y="298" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >Exact, fuzzy, embedding and LLM-checked tiers.</text>
+<text x="851" y="298" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >Equal names merge. Near-identical names link.</text>
 <text x="851" y="317" font-size="14" font-weight="400" fill="#334155" text-anchor="middle" >It never merges on a guess.</text>
 <rect x="1040" y="216" width="340" height="150" rx="12" fill="#f0fdfa" stroke="#0b7285" stroke-width="1.8" stroke-dasharray="7 5"/>
 <text x="1210" y="238" font-size="15" font-weight="700" fill="#0b7285" text-anchor="middle" >On demand</text>

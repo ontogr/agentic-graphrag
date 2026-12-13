@@ -31,7 +31,6 @@ from agrag.common.data_models.task import (
 from agrag.cypher.decision_review import expand_review_unit_query
 from agrag.cypher.entities import (
     NODE_IDENTITY_LABEL,
-    fetch_entity_neighbors_query,
     load_chunks_by_id_query,
 )
 from agrag.cypher.history import create_decision_query
@@ -45,14 +44,6 @@ pytestmark = pytest.mark.neo4j_only
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 
-# Query text before the rewrite, kept verbatim for comparison.
-OLD_FETCH_ENTITY_NEIGHBORS = (
-    "UNWIND $ids AS entity_id CALL (entity_id) { MATCH (n:_Node {id: "
-    "entity_id})-[r]-(m:_Node) WHERE NOT type(r) IN $exclude_types AND "
-    "n._pending_job_id IS NULL AND r._pending_job_id IS NULL AND "
-    "m._pending_job_id IS NULL RETURN type(r) AS rel_type, m.name AS "
-    "neighbor_name LIMIT $limit } RETURN entity_id, rel_type, neighbor_name"
-)
 OLD_LOAD_CHUNKS = (
     "UNWIND $ids AS id MATCH (n:_Node:Chunk {id: id}) WHERE (NOT EXISTS { "
     "MATCH (d:_Node:Document)-[p:HAS_PART]->(n) WHERE (p._pending_job_id IS "
@@ -162,60 +153,6 @@ class TestEntitiesHistoryBuilderEquivalence:
             {"tag": self.tag},
         )
         await self.store.close()
-
-    async def test_neighbor_sample_matches_original_rows(self) -> None:
-        """Neighbor rows match the original query for each id and filter.
-
-        The sample excludes relation types in ``$exclude_types`` and pending
-        relations. An entity with no neighbors and an unknown id contribute no
-        rows, and the sample is capped by ``$limit``.
-        """
-        tag = self.tag
-        for name in ("a", "b", "c", "d", "e"):
-            await _seed_entity(self.store, f"{tag}-{name}")
-        await self.store.execute_write(
-            f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: $a}}), "
-            f"(b:{NODE_IDENTITY_LABEL} {{id: $b}}), "
-            f"(c:{NODE_IDENTITY_LABEL} {{id: $c}}), "
-            f"(e:{NODE_IDENTITY_LABEL} {{id: $e}}) "
-            "CREATE (a)-[:KNOWS]->(b) "
-            "CREATE (a)-[:KNOWS]->(e) "
-            "CREATE (a)-[:EXCLUDED_REL]->(b) "
-            f"CREATE (a)-[:WORKS_AT {{{PENDING_JOB_ID_PROPERTY}: 'other-job'}}]->(c)",
-            {
-                "a": f"{tag}-a",
-                "b": f"{tag}-b",
-                "c": f"{tag}-c",
-                "e": f"{tag}-e",
-            },
-        )
-        ids = [f"{tag}-a", f"{tag}-d", f"{tag}-missing"]
-        cases = [
-            {"ids": ids, "exclude_types": ["EXCLUDED_REL"], "limit": 10},
-            {"ids": ids, "exclude_types": [], "limit": 1},
-        ]
-        sample_old = await self.store.execute_read(OLD_FETCH_ENTITY_NEIGHBORS, cases[0])
-        sample_new = await self.store.execute_read(
-            fetch_entity_neighbors_query(), cases[0]
-        )
-        as_tuples = sorted(
-            (row["entity_id"], row["rel_type"], row["neighbor_name"])
-            for row in sample_new
-        )
-        assert as_tuples == sorted(
-            (row["entity_id"], row["rel_type"], row["neighbor_name"])
-            for row in sample_old
-        )
-        assert as_tuples == [
-            (f"{tag}-a", "KNOWS", f"{tag}-b"),
-            (f"{tag}-a", "KNOWS", f"{tag}-e"),
-        ]
-
-        capped_old = await self.store.execute_read(OLD_FETCH_ENTITY_NEIGHBORS, cases[1])
-        capped_new = await self.store.execute_read(
-            fetch_entity_neighbors_query(), cases[1]
-        )
-        assert len(capped_new) == len(capped_old) == 1
 
     @pytest.mark.parametrize(
         ("job_id", "expected"),

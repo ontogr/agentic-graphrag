@@ -30,7 +30,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Structure-aware chunking:** Docling parses Markdown, HTML, and Office files, and PDFs and images with the `docling` extra. Sections, tables, and figures become graph nodes, so an agent can move from a matching chunk to its section, its neighbors, or a whole table with its header row.
 - **Incremental updates and versioning:** Add, update, or delete one document without rebuilding the graph. Unchanged documents are skipped. A changed document gets a new version, and an old evidence id still returns the cited text, marked superseded.
 - **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
-- **Entity resolution and deduplication:** Exact and near-identical names are matched directly, and an LLM reviews the similar ones. Matches are stored as links, so you can preview, undo, or re-check them.
+- **Entity resolution and deduplication:** Equal names become one entity, near-identical names are linked, and an LLM or a client answers one question about each similar name. Matches are stored as links, so you can preview, undo, or re-check them.
 - **Local-first, pluggable LLMs and databases:** Through the MCP server, Claude Code, Codex, or another MCP client does the model work. You can also use Anthropic, OpenAI, Google, or any OpenAI-compatible LLM, or extract on your machine with GLiNER and local embeddings. The graph lives in [Relate](https://github.com/relatedb/relate), an embedded database in your project folder with no server to run, or in [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can go to [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 - **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and the evaluation tools score answers, citations, and runs on your own questions.
 
@@ -128,14 +128,13 @@ async def main() -> None:
     embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
     try:
         # Read the document into the graph. This step runs on your machine.
-        # "operations" is a preset schema, and max_llm_pairs=0 sends no
-        # duplicate-matching pairs to an LLM.
+        # "operations" is a preset schema. Without an LLM, similar entity
+        # names stay separate and their questions stay pending.
         graph = await Graph.open(
             schema="operations",
             graph_store=store,
             embedder=embedder,
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=0,
         )
         await graph.add(DOCUMENT)
 
@@ -236,30 +235,20 @@ Extraction reads each chunk and returns typed entities and the relationships bet
 
 ### Entity resolution
 
-*Cheap checks decide most pairs, and an LLM reviews only the unclear ones. A match links two entities and keeps both.*
+*Equal names merge during ingestion, near-identical names are linked, and a model or a client answers a question about each similar name. A match links two entities and keeps both.*
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution.svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution-questions.svg" alt="Extracted entities with the same label and equal names collapse into one entity. Near-identical names are stored as links between entities. Other similar entities are sent as one question after the commit, and a model or a client answers it. A match is stored as a link, and linked entities are grouped under one resolved entity." width="860">
 </p>
 
 Resolution decides which extracted entities name the same real-world thing.
 
-- **Deduplicate:** Entities with the same label and the same text collapse into one entity as they are ingested.
-- **Link:** Any other match becomes a link between two entities. The entities stay separate, so every match can be previewed, undone, or re-checked.
+- **Equal names:** Entities with the same label and the same name, ignoring case and surrounding spaces, become one entity as they are ingested.
+- **Near-identical names:** Names with a similarity of 0.97 or more, ignoring word order, are stored as a link during ingestion. The entities stay separate, so every match can be previewed, undone, or re-checked.
+- **Similar names:** After a job commits, each new entity gets a short list of similar entities and one question: which are the same thing, or none. A server LLM answers it, or a client answers it through `agrag_list_pending_work` and `agrag_submit_work_results`.
+- **Name gate:** A pair whose names carry different numbers, or a name longer than 80 characters, never matches.
 - **Group:** Linked entities are grouped under one resolved entity.
-- **Undecided:** A pair that no step can decide stays undecided. It is never treated as a rejection.
-- **Cheapest first:** Each pair goes down the steps below, and the first step that is sure decides. Only unclear pairs reach the LLM.
-- **Whole graph:** The same steps run over the whole graph on demand, for example after you add an LLM, with a preview before you apply the matches.
-
-The steps, in order:
-
-1. **Same label:** Only entities with the same label are compared.
-2. **Exact:** Identical names collapse into one entity, with no judgment needed.
-3. **Name gate:** A pair whose names carry different numbers, or a name that is very long, is blocked from matching.
-4. **Fuzzy:** Names that differ only in spelling or word order match.
-5. **Embedding:** Names with close embeddings match, clearly different names are dropped, and the rest are ambiguous.
-6. **Cluster:** Ambiguous pairs are grouped, and a tight group matches without an LLM call.
-7. **LLM:** Only the pairs that are still unclear. It answers match, no match, or uncertain, and only a match counts.
+- **Whole graph:** `consolidate` asks the same questions about every entity and previews its matches before you apply them. `reevaluate` asks them again for the entities you name.
 
 ### Communities
 
@@ -325,7 +314,7 @@ The same records are available from Python without the built-in agent. The [deci
 - **Choose your model:** Use Anthropic, OpenAI, Google, or any OpenAI-compatible model, alone, in a fallback chain, or in rotation.
 - **Connect your own agent:** One command registers the MCP server with Claude Code or Codex, and a plugin is available for both. The server gives the agent the evidence tools, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
 - **One graph per project:** Every agent session in a project shares one graph. The first session starts a background owner process, and later sessions attach to it, so two agent windows can search and write at the same time.
-- **Your agent does the LLM work:** The connected agent reads the work that the graph left pending, such as extraction, match checks, merged descriptions, and community reports, and returns its own results. The server checks the results before it saves them, and an extraction result must use declared types and text copied from its chunk.
+- **Your agent does the LLM work:** The connected agent reads the work that the graph left pending, such as extraction, match questions, merged descriptions, and community reports, and returns its own results. The server checks the results before it saves them, and an extraction result must use declared types and text copied from its chunk.
 - **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
 
 ### Tracing

@@ -121,18 +121,18 @@ class TestResolveBatchTelemetryRead:
         ):
             batch = await resolve_batch(
                 [_mention("Ada"), _mention("Ada Lovelace")],
-                [],
-                {},
                 graph_store=store,
                 embedder=_StableVectorEmbedder(),
                 entity_labels=["Person"],
                 tracer=provider.get_tracer(__name__),
-                max_llm_pairs=0,
                 error_policy=error_policy,
             )
 
         assert batch.result is not None
-        assert list(batch.result.unresolved_pairs) == [(0, 1)]
+        assert sorted(sorted(g.entity_indices) for g in batch.result.groups) == [
+            [0],
+            [1],
+        ]
         assert batch.unresolved_indices == set()
         assert batch.failures == []
         assert store.execute_read.await_count == 2

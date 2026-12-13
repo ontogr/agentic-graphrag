@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any
+from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -225,36 +226,6 @@ def _graph(store: _ScriptedStore) -> Graph:
 class TestGraphReevaluate:
     """Graph.reevaluate() adds, removes, and leaves edges alone."""
 
-    @staticmethod
-    async def test_reports_resolution_failure_counts() -> None:
-        """The public report includes counts from the resolver pass."""
-        first, second = uuid4(), uuid4()
-        store = _ScriptedStore(
-            reads=[_load_rows({first: _A_NAME, second: _C_NAME}), []]
-        )
-        resolution = ResolutionResult(
-            groups=[
-                ResolutionGroup(entity_indices=[0]),
-                ResolutionGroup(entity_indices=[1]),
-            ],
-            matches=[],
-            failed_llm_requests=1,
-            cap_truncated_pairs=2,
-            llm_unavailable_pairs=3,
-        )
-
-        with pytest.MonkeyPatch.context() as monkeypatch:
-            monkeypatch.setattr(
-                _resolution_maintenance,
-                "resolve_among",
-                AsyncMock(return_value=resolution),
-            )
-            report = await _graph(store).reevaluate([first, second])
-
-        assert report.failed_llm_requests == 1
-        assert report.cap_truncated_pairs == 2
-        assert report.llm_unavailable_pairs == 3
-
     async def test_adds_confirmed_removes_stale_and_counts_unchanged(self) -> None:
         """One batch reports an addition, a removal, and three unchanged."""
         first, second, third, fourth, fifth, sixth, seventh = (
@@ -271,29 +242,57 @@ class TestGraphReevaluate:
             sixth: _F_NAME,
             seventh: _F_NAME,
         }
-        store = _ScriptedStore(
-            reads=[
-                _load_rows(names),
-                [],
-                [
-                    _edge_row(stale_match, third, fourth),
-                    _edge_row(kept_match, sixth, seventh),
-                ],
-                [],
-                [],
-                [{"a": _node(third, _C_NAME), "b": _node(fourth, _D_NAME)}],
-                [
+        load_rows = _load_rows(names)
+        edge_rows = [
+            _edge_row(stale_match, third, fourth),
+            _edge_row(kept_match, sixth, seventh),
+        ]
+        store = _ScriptedStore(reads=[])
+
+        async def read(query: str, parameters: Any = None, **_kwargs: Any) -> Any:
+            """Answer each read by the query it runs, not by call order."""
+            if "StoredSchema" in query:
+                return [{"schema_json": json.dumps(dump_schema(DEFAULT_SCHEMA))}]
+            if "RESOLVED_AS" in query or "$pairs" in query or "MENTIONED_IN" in query:
+                return []
+            if "RETURN a, b" in query:
+                return [
+                    {"a": _node(third, _C_NAME), "b": _node(fourth, _D_NAME)},
+                ]
+            if "RETURN id, n AS member" in query:
+                return [
                     {"id": str(third), "member": _node(third, _C_NAME)},
                     {"id": str(fourth), "member": _node(fourth, _D_NAME)},
-                ],
-                [],
-                [],
-            ]
-        )
+                ]
+            if "RETURN DISTINCT id, b.id AS neighbor_id" in query:
+                return [
+                    {
+                        "id": str(third),
+                        "neighbor_id": str(fourth),
+                        "member": _node(fourth, _D_NAME),
+                    },
+                    {
+                        "id": str(fourth),
+                        "neighbor_id": str(third),
+                        "member": _node(third, _C_NAME),
+                    },
+                ]
+            if "match.active = true" in query:
+                return edge_rows
+            return load_rows
 
-        report = await _graph(store).reevaluate(
-            [first, second, third, fourth, fifth, sixth, seventh]
-        )
+        store.execute_read = read
+        answers = {third: [], sixth: [1]}
+
+        with mock.patch.object(
+            _resolution_maintenance,
+            "ask_llm",
+            new_callable=AsyncMock,
+            return_value=(answers, 0),
+        ):
+            report = await _graph(store).reevaluate(
+                [first, second, third, fourth, fifth, sixth, seventh]
+            )
 
         assert report.entities_reevaluated == [
             first,

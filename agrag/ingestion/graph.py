@@ -639,7 +639,7 @@ class Graph:
         indexes for every schema entity label, then the full-text index on chunk
         text. A brand-new database is fully ready,
         including the merge_key uniqueness constraints the global exact-match
-        tier relies on, the embedding vector indexes native search needs, the
+        lookup relies on, the embedding vector indexes native search needs, the
         entity name indexes that entity search reads, and the chunk full-text
         index that evidence search reads, before this call returns. The
         ``StoredSchema`` label is registered before constraints are set up, so
@@ -998,10 +998,9 @@ class Graph:
                 raises an error.
             error_policy: The action to take on a per-source error.
             on_progress: A callback the call runs after each batch and once more
-                at the end with the fully-populated result. During entity
-                resolution it also receives progress snapshots with resolver
-                batch counts and elapsed time. A document that is retried after
-                an alias conflict reports its progress again from the start.
+                at the end with the fully-populated result. A document that is
+                retried after an alias conflict reports its progress again from
+                the start.
             return_chunks: Whether to include the produced chunks in the
                 returned AddResult. False by default to avoid holding full text
                 for a large corpus when not needed. Chunks of a document that
@@ -1011,20 +1010,16 @@ class Graph:
 
         Returns:
             A summary of what was added per pipeline stage. Resolution runs
-                automatically: exact identity plus fuzzy, embedding, and
-                capped LLM zones over one combined mention list, with
-                confirmed matches persisted as MATCHES edges and derived
-                ResolvedEntity nodes. LLM verification calls stay bounded
-                at ceil(L * MAX_LLM_PAIRS / 10) requests for L labels;
-                within each label, the highest-similarity pairs are verified
-                first. Inspect result.resolution.ambiguous_count for uncertain
-                model verdicts. ``failed_llm_requests`` counts requests that
-                raised, ``cap_truncated_pairs`` counts ambiguous pairs over
-                the per-label cap, and ``llm_unavailable_pairs`` counts
-                ambiguous pairs skipped because LLM settings or a comparator
-                were unavailable.
-                These pairs stay undecided. ``in_batch_groups`` counts only
-                groups with at least two mentions from this batch.
+                automatically during ingestion. Equal names become one entity,
+                and near-identical names are persisted as MATCHES edges with
+                derived ResolvedEntity nodes. ``resolution.exact_match_hits``
+                counts mentions that matched a stored entity by equal name, and
+                ``resolution.in_batch_groups`` counts groups of at least two
+                mentions from this batch. After the job commits, each entity it
+                created is checked against similar entities of its type. The
+                server LLM answers those questions when LLM settings exist.
+                Questions without an answer, including those whose LLM call
+                failed, stay pending for client work.
                 ``escalation`` counts the chunks the LLM extractor read in this
                 call. The call logs that report at INFO when an LLM extractor
                 is set.
@@ -1579,37 +1574,31 @@ class Graph:
         )
 
     async def consolidate(self, *, apply: bool = False) -> ConsolidationReport:
-        """Run non-destructive resolution against every persisted raw entity.
+        """Ask about every persisted entity and optionally apply the matches.
 
-        Dry-run by default: produces matches before any node is touched. Pass
-        apply=True to write MATCHES edges and derived ResolvedEntity nodes.
+        Near-identical names match without a question. For every other entity
+        that has similar entities of its type, one question is built and asked
+        of the server LLM when LLM settings exist. Questions without an answer
+        stay pending for client work. Pairs that already have a question are
+        not asked again. Pairs blocked by a keep apart block are never applied.
+
+        Dry-run by default: writes no matches and no questions. The server LLM
+        is still called in a dry run when LLM settings exist. Pass apply=True
+        to write MATCHES edges, derived ResolvedEntity nodes, and the answers.
         If an applied write commits before derived-fact refresh fails, retry
         with :meth:`recompute_derived_facts`.
-
-        For each EntityType label in self._schema, fetches every persisted
-        entity with that label, bounds the pairs actually compared with
-        GraphCandidateSource's ANN-backed persisted_candidate_indices, and
-        runs the same zone-routed resolution add() uses (exact, fuzzy
-        fast-path, embedding similarity, capped LLM review) over those
-        candidate pairs. Confirmed non-exact matches preserve both raw
-        Entity nodes and their relationships.
-
-        LLM verification calls stay bounded: at most
-        ceil(L * MAX_LLM_PAIRS / 10) requests for L labels, as in Graph.add.
-        Within a label, the highest-similarity pairs are verified first.
-
-        Args:
-            apply: Write the confirmed matches and rebuild resolved entities.
-                False produces a report only.
 
         A failed read of an entity's candidates does not stop the pass. That
         entity is not compared in this call and the report lists the failure.
 
+        Args:
+            apply: Write the confirmed matches, the answers, and the rebuilt
+                resolved entities. False produces a report only.
+
         Returns:
-            A report of every confirmed non-exact match, applied or not,
-                plus the count of uncertain LLM verdicts, failed LLM requests,
-                pairs over the per-label cap, pairs skipped because LLM
-                settings were missing, and every other failure.
+            The confirmed matches, whether applied or not, the question counts,
+                the failed LLM requests, the refused matches, and every other
+                failure.
         """
         await self._require_current_schema()
         report = await consolidate(
@@ -1628,37 +1617,30 @@ class Graph:
         return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
-        """Reevaluate matches among the given entities.
+        """Ask again about the given entities and update their matches.
 
-        Fetches exactly the supplied entities, compares same-label pairs
-        only among this set through one zone-routed Resolver pass, writes
-        confirmed matches that lack an active edge, and deactivates active
-        edges only when the resolver rejects their pair. Exact-text pairs
-        never gain or lose edges. An active edge is deactivated only when the
-        resolver rejects its pair: an embedding score under the discard
-        threshold, or an explicit LLM "no match". When the resolver cannot
-        decide the pair (the LLM request failed, the pair was over the
-        per-label cap, no LLM settings were found, or the model answered
-        uncertain), the edge stays active and its id appears in
+        Only pairs among the supplied entities are considered. Near-identical
+        names match without a question, and every other entity with similar
+        entities of this set gets one question, answered as in
+        ``consolidate``. Pairs that already have a question are asked again.
+
+        A confirmed pair without an active edge gets a MATCHES edge. An active
+        edge is deactivated when the answers do not confirm its pair, unless the
+        pair still has a pending question or one of its entities failed to
+        search. Such an edge stays active and its id appears in
         ``matches_unverified``. Nothing outside the input set is compared or
         touched, and nothing calls this automatically. If a write commits before
         derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
-
-        LLM verification calls stay bounded at ceil(L * MAX_LLM_PAIRS / 10)
-        requests for L labels, as in Graph.add. Within a label, the
-        highest-similarity pairs are verified first.
 
         Args:
             entity_ids: The persisted entities to reevaluate, deduped with
                 input order preserved.
 
         Returns:
-            Which entities were reevaluated, which matches were added,
-                which match edges were deactivated, which were left
-                unverified, how many inputs had no incident added or removed
-                edge, and the counts of failed LLM requests, pairs over the
-                per-label cap, and pairs skipped because LLM settings were
-                missing.
+            Which entities were reevaluated, which matches were added, which
+                match edges were deactivated, which were left unverified, the
+                question counts, the failed LLM requests, how many inputs had
+                no incident added or removed edge, and the refused matches.
 
         Raises:
             ValueError: An id has no live persisted entity.

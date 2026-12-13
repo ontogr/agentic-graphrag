@@ -582,7 +582,6 @@ class TestResolutionMerge:
         before_noop = await _snapshot(w)
         noop = await w.graph.consolidate(apply=True)
         assert noop.failures == []
-        assert noop.ambiguous_count == 0
         after_noop = await _snapshot(w)
         assert after_noop == before_noop
 
@@ -593,7 +592,6 @@ class TestResolutionMerge:
         dry = await w.graph.consolidate()
         assert dry.applied is False
         assert dry.failures == []
-        assert dry.ambiguous_count == 0
         assert await _snapshot(w) == before_dry
 
         name_of = {UUID(v): k for k, v in {**org_ids, **person_ids}.items()} | {

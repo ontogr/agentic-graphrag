@@ -16,14 +16,11 @@ class ReevaluationReport(BaseModel):
         entities_reevaluated: Input entity ids reevaluated, deduped with
             input order preserved.
         matches_added: Confirmed matches with no active edge, now written.
-        matches_removed: Ids of active match edges the resolver rejected, now
-            deactivated. A rejection is an embedding score under the discard
-            threshold or an explicit LLM "no match".
-        matches_unverified: Ids of active match edges the resolver could not
-            re-check, left active. The LLM request failed, the pair was over
-            the per-label cap, no LLM settings were found, or the model
-            answered uncertain.
-        failed_llm_requests: LLM verification requests that raised.
+        matches_removed: Ids of active match edges that asking again did not
+            confirm, now deactivated.
+        matches_unverified: Ids of active match edges whose question has no
+            answer yet, left active.
+        failed_llm_requests: Server LLM requests that raised.
         questions_asked: Questions built, one per entity with similar entities.
         questions_answered: Questions the server LLM answered.
         questions_pending: Questions with no answer yet.

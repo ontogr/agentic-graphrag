@@ -1331,7 +1331,6 @@ class TestGraphAddPipeline:
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         import agrag.ingestion.resolve.candidate_source as source_module  # noqa: PLC0415
-        from agrag.ingestion.resolve import ResolutionResult  # noqa: PLC0415
 
         async def candidates(_self, mention):
             raise RuntimeError("candidate read failed")
@@ -1340,15 +1339,11 @@ class TestGraphAddPipeline:
             mock.patch.object(
                 maintenance_module, "all_entities_by_label", new_callable=mock.AsyncMock
             ) as mock_all,
-            mock.patch("agrag.ingestion.resolve.resolution.Resolver") as mock_resolver,
             mock.patch.object(
                 source_module.GraphCandidateSource, "global_candidates_for", candidates
             ),
         ):
             mock_all.return_value = [e1, e2]
-            mock_resolver.return_value.resolve = mock.AsyncMock(
-                return_value=ResolutionResult(groups=[], matches=[])
-            )
 
             report = await graph.consolidate(apply=False)
 
@@ -1356,9 +1351,7 @@ class TestGraphAddPipeline:
             "candidate read failed",
             "candidate read failed",
         ]
-        compared = mock_resolver.call_args.kwargs["candidate_source"]
-        assert await compared.candidates_for(0, []) == []
-        assert await compared.candidates_for(1, []) == []
+        assert report.would_match == []
 
     async def test_consolidate_reports_rebuild_failure(self) -> None:
         """A failed rebuild keeps raw entities intact and reports the error."""
@@ -1366,14 +1359,14 @@ class TestGraphAddPipeline:
         e1 = Entity(
             id=uuid4(),
             label="Person",
-            name="Alice",
+            name="Christopher Johnson",
             properties={},
             source_chunk_ids=[uuid4()],
         )
         e2 = Entity(
             id=uuid4(),
             label="Person",
-            name="alice",
+            name="Christopher Jonson",
             properties={},
             source_chunk_ids=[uuid4()],
         )
@@ -1391,39 +1384,28 @@ class TestGraphAddPipeline:
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
 
-        with mock.patch.object(
-            maintenance_module, "all_entities_by_label", new_callable=mock.AsyncMock
-        ) as mock_all:
+        import agrag.ingestion.resolve.candidate_source as source_module  # noqa: PLC0415
+
+        async def candidates(_self, mention):
+            """Return the other mention as the only persisted candidate."""
+            return [(e2 if mention.text == e1.name else e1, 0.9)]
+
+        with (
+            mock.patch.object(
+                maintenance_module, "all_entities_by_label", new_callable=mock.AsyncMock
+            ) as mock_all,
+            mock.patch.object(
+                source_module.GraphCandidateSource, "global_candidates_for", candidates
+            ),
+            mock.patch.object(
+                maintenance_module,
+                "write_matches_and_rebuild",
+                new_callable=mock.AsyncMock,
+                side_effect=RuntimeError("database unavailable"),
+            ),
+        ):
             mock_all.return_value = [e1, e2]
-
-            with mock.patch(
-                "agrag.ingestion.resolve.resolution.Resolver"
-            ) as mock_resolver:
-                mock_instance = mock.AsyncMock()
-                from agrag.ingestion.resolve import (  # noqa: PLC0415
-                    ResolutionResult,
-                    ResolvedMatch,
-                )
-
-                mock_instance.resolve.return_value = ResolutionResult(
-                    groups=[],
-                    matches=[
-                        ResolvedMatch(
-                            left_index=0,
-                            right_index=1,
-                            comparator="FuzzyMatch",
-                            decided_at=datetime.now(UTC),
-                        )
-                    ],
-                )
-                mock_resolver.return_value = mock_instance
-                with mock.patch.object(
-                    maintenance_module,
-                    "write_matches_and_rebuild",
-                    new_callable=mock.AsyncMock,
-                    side_effect=RuntimeError("database unavailable"),
-                ):
-                    report = await graph.consolidate(apply=True)
+            report = await graph.consolidate(apply=True)
 
         assert len(report.failures) == 1
         assert report.failures[0].error_message == "database unavailable"

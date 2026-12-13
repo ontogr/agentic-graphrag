@@ -13,6 +13,8 @@ import importlib.util
 import unicodedata
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from unittest import mock
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -25,10 +27,9 @@ from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResul
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion import _resolution_maintenance
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
-from agrag.ingestion.resolve import LLMVerify
-from agrag.ingestion.resolve import resolution as resolution_module
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     match_id_for,
@@ -73,24 +74,6 @@ class _BandEmbedder(Embedder):
             else [3.0, 1.0, 0.0, 0.0]
             for text in texts
         ]
-
-
-class _CannedVerifier:
-    """BAML stand-in returning a verdict, invalid output, or a failed request."""
-
-    def __init__(self, answer: str) -> None:
-        """Set the response for every requested pair."""
-        self.answer = answer
-
-    async def VerifyEntityMatches(self, pairs, type_descriptions, options):  # noqa: N802
-        """Return the configured answer or raise for an unavailable endpoint."""
-        if self.answer == "failure":
-            raise RuntimeError("LLM endpoint unavailable")
-        if self.answer == "non_iterable":
-            return None
-        if self.answer == "missing":
-            return []
-        return [{"pair_id": pair["pair_id"], "verdict": self.answer} for pair in pairs]
 
 
 class _KeywordEmbedder(Embedder):
@@ -213,7 +196,7 @@ class TestReevaluateIntegration:
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         suffix = uuid4().hex[:8]
-        first_name, second_name = f"Reeval Quasar {suffix}", f"Quasar Reeval {suffix}"
+        first_name, second_name = f"Reeval Quasar {suffix}", f"Reeval Quasars {suffix}"
         first = Entity(id=uuid4(), label="Person", name=first_name)
         second = Entity(id=uuid4(), label="Person", name=second_name)
         try:
@@ -253,81 +236,16 @@ class TestReevaluateIntegration:
             )
             await store.close()
 
-    async def test_llm_no_match_blocks_the_pair_in_a_later_reevaluation(
-        self, monkeypatch
-    ) -> None:
-        """A model rejection keeps the pair apart when a later verdict would join it."""
-        store = build_test_store()
-        await store.connect()
-        monkeypatch.setattr(
-            resolution_module,
-            "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_CannedVerifier("no_match"), **kwargs),
-        )
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_BandEmbedder(),
-            extractor=_NoopExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        suffix = uuid4().hex[:8]
-        first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
-        second = Entity(id=uuid4(), label="Person", name=f"Reeval B {suffix}")
-        ids = [str(first.id), str(second.id)]
-        try:
-            await store.upsert_nodes(
-                "Person", [first.to_node_record(), second.to_node_record()]
-            )
-            await graph.reevaluate([first.id, second.id])
-            monkeypatch.setattr(
-                resolution_module,
-                "LLMVerify",
-                lambda **kwargs: LLMVerify(client=_CannedVerifier("match"), **kwargs),
-            )
-
-            await graph.reevaluate([first.id, second.id])
-
-            blocks = await graph.list_match_blocks()
-            assert [block.source for block in blocks] == ["model"]
-            rows = await store.execute_read(
-                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
-                "WHERE a.id IN $ids AND b.id IN $ids "
-                "RETURN match.active AS active",
-                {"ids": ids},
-            )
-            assert not any(row["active"] for row in rows)
-        finally:
-            await store.execute_write(
-                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
-                {"ids": ids},
-            )
-            await store.execute_write(
-                "MATCH (node:ResolvedEntity) "
-                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
-                "DETACH DELETE node",
-                {"ids": ids},
-            )
-            await store.close()
-
-    async def test_reevaluate_does_not_restore_an_undone_match(
-        self, monkeypatch
-    ) -> None:
+    async def test_reevaluate_does_not_restore_an_undone_match(self) -> None:
         """A user block survives re-evaluation that would confirm the pair."""
         store = build_test_store()
         await store.connect()
-        monkeypatch.setattr(
-            resolution_module,
-            "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_CannedVerifier("match"), **kwargs),
-        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
             embedder=_BandEmbedder(),
             extractor=_NoopExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=500,
         )
         suffix = uuid4().hex[:8]
         first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
@@ -351,7 +269,13 @@ class TestReevaluateIntegration:
             )
             await graph.deactivate_match(match_id_for(first.id, second.id))
 
-            report = await graph.reevaluate([first.id, second.id])
+            with mock.patch.object(
+                _resolution_maintenance,
+                "ask_llm",
+                new_callable=AsyncMock,
+                return_value=({first.id: [1], second.id: [1]}, 0),
+            ):
+                report = await graph.reevaluate([first.id, second.id])
 
             assert report.matches_added == []
             edges = await store.execute_read(
@@ -380,35 +304,21 @@ class TestReevaluateIntegration:
             await store.close()
 
     @pytest.mark.parametrize(
-        ("answer", "max_pairs", "expected_active"),
-        [
-            ("failure", 500, True),
-            ("uncertain", 500, True),
-            ("missing", 500, True),
-            ("non_iterable", 500, True),
-            ("invalid", 500, True),
-            ("no_match", 0, True),
-            ("no_match", 500, False),
-        ],
+        ("answer", "expected_active"),
+        [("failure", True), ("no_match", False)],
     )
     async def test_reevaluate_removes_only_rejected_matches(
-        self, monkeypatch, answer: str, max_pairs: int, expected_active: bool
+        self, answer: str, expected_active: bool
     ) -> None:
         """Undecided pairs retain committed edges, but explicit rejections do not."""
         store = build_test_store()
         await store.connect()
-        monkeypatch.setattr(
-            resolution_module,
-            "LLMVerify",
-            lambda **kwargs: LLMVerify(client=_CannedVerifier(answer), **kwargs),
-        )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
             embedder=_BandEmbedder(),
             extractor=_NoopExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=max_pairs,
         )
         suffix = uuid4().hex[:8]
         first = Entity(id=uuid4(), label="Person", name=f"Reeval A {suffix}")
@@ -431,12 +341,17 @@ class TestReevaluateIntegration:
                 members=[first, second],
             )
 
-            report = await graph.reevaluate([first.id, second.id])
+            answers = ({}, 1) if answer == "failure" else ({first.id: [], second.id: []}, 0)
+            with mock.patch.object(
+                _resolution_maintenance,
+                "ask_llm",
+                new_callable=AsyncMock,
+                return_value=answers,
+            ):
+                report = await graph.reevaluate([first.id, second.id])
 
             assert report.matches_added == []
             assert report.failed_llm_requests == int(answer == "failure")
-            assert report.cap_truncated_pairs == int(max_pairs == 0)
-            assert report.llm_unavailable_pairs == 0
             if expected_active:
                 assert report.matches_removed == []
                 assert len(report.matches_unverified) == 1

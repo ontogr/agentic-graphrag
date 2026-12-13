@@ -12,7 +12,8 @@ class ConsolidationReport(BaseModel):
     """Report from Graph.consolidate().
 
     Attributes:
-        would_match: Confirmed non-exact matches found, whether applied or not.
+        would_match: Non-exact matches from near-identical names and server LLM
+            answers, whether applied or not.
         applied: Whether the matches were applied.
         failures: Failures reading the candidates of an entity, which that
             entity then skips, and failures writing a match graph or
@@ -21,8 +22,8 @@ class ConsolidationReport(BaseModel):
         questions_asked: Questions built, one per entity with similar entities.
         questions_answered: Questions the server LLM answered.
         questions_pending: Questions with no answer yet.
-        failed_llm_requests: LLM verification requests that raised, summed
-            over all labels. Their pairs are undecided and not merged.
+        failed_llm_requests: Server LLM requests that raised. Their questions
+            stay pending and nothing is merged for them.
         refused_matches: Confirmed matches the admission check refused.
     """
 

@@ -14,7 +14,7 @@ title: Run statistics
 | `chunking` | `ChunkingStats` | `chunks`, `sections`, `tables`, and `figures` counts. |
 | `extraction` | `ExtractionStats` | The counts in [Extraction statistics](#extraction-statistics). |
 | `escalation` | `EscalationReport` | How many chunks the LLM extractor read and how many it left to the first extractor. See [Escalation report](#escalation-report). |
-| `resolution` | `ResolutionStats` | `exact_match_hits`, `in_batch_groups`, `ambiguous_count`, `failed_llm_requests`, `cap_truncated_pairs`, and `llm_unavailable_pairs`. |
+| `resolution` | `ResolutionStats` | `exact_match_hits`, the mentions that matched a stored entity by equal name, and `in_batch_groups`, the groups of at least two mentions from this batch. |
 | `merge` | `MergeStats` | `nodes_created`, `nodes_updated`, `conflicts_resolved`, `dropped`, and the failure fields. |
 | `report` | `ExtractionReport` | The counts in [Extraction report](#extraction-report). |
 | `storage` | `StorageStats` | `nodes_written`, `relationships_written`, and the failure fields. |
