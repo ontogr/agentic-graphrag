@@ -114,6 +114,30 @@ async def fetch_active_component_members(
     ]
 
 
+async def _fetch_active_component_ids(
+    graph_store: GraphStore,
+    seed_ids: Sequence[str],
+    seen_components: set[tuple[str, ...]],
+) -> set[tuple[str, ...]]:
+    """Return distinct active components reached from the seed entities."""
+
+    async def read_components(
+        transaction: GraphStoreTransaction,
+    ) -> list[dict[str, Any]]:
+        return await fetch_active_component_members(transaction, seed_ids, job_id=None)
+
+    rows = await graph_store.run_in_transaction(read_components)
+    members_by_seed: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        members_by_seed[str(row["seed_id"])].add(str(row["member"]["id"]))
+    components = {tuple(sorted(members)) for members in members_by_seed.values()}
+    if not components:
+        return {()}
+    components.difference_update(seen_components)
+    seen_components.update(components)
+    return components
+
+
 class ResolvedEntityWriteError(Exception):
     """A job wrote its match edges but not the resolved entity built from them.
 
@@ -981,88 +1005,100 @@ async def prune_orphaned_entities(
     removed_set = {str(entity_id) for entity_id in removed_entity_ids}
     removed_resolved_entity_ids: list[UUID] = []
     rebuilt_resolved: list[ResolvedEntity] = []
+    processed_components: set[tuple[str, ...]] = set()
     for resolved_id, member_ids in clusters.items():
         remaining_ids = [m for m in dict.fromkeys(member_ids) if m not in removed_set]
-        members = list(
-            (
-                await load_entities(
-                    graph_store, [UUID(m) for m in remaining_ids], tracer=tracer
-                )
-            ).values()
+
+        components = await _fetch_active_component_ids(
+            graph_store, remaining_ids, processed_components
         )
-        if len(members) >= 2:
 
-            async def rebuild_cluster(
-                transaction: GraphStoreTransaction,
-                cluster_members: tuple[Entity, ...] = tuple(members),
-            ) -> tuple[list[UUID], ResolvedEntity]:
-                member_list = list(cluster_members)
-                replacement_rows = await transaction.execute_write(
-                    replace_component_resolved_entities_query(),
-                    {
-                        "member_ids": [str(member.id) for member in member_list],
-                        "pending_job_id": None,
-                    },
-                )
-                removed_ids = _uuid_list(
-                    replacement_rows, "removed_resolved_entity_ids"
-                )
-                resolved = await compute_resolved_entity(member_list, schema)
-                _raise_for_write_failure(
-                    await transaction.upsert_nodes(
-                        RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
+        for component_ids in sorted(components):
+            members = list(
+                (
+                    await load_entities(
+                        graph_store,
+                        [UUID(member_id) for member_id in component_ids],
+                        tracer=tracer,
                     )
-                )
-                _raise_for_write_failure(
-                    await transaction.upsert_relations(
-                        [
-                            RelationRecord(
-                                id=uuid5(
-                                    NAMESPACE_OID,
-                                    f"RESOLVED_AS:{member.id}:{resolved.id}",
-                                ),
-                                type=RESOLVED_AS,
-                                start_id=member.id,
-                                end_id=resolved.id,
-                                properties={},
-                            )
-                            for member in sorted(
-                                member_list, key=lambda candidate: str(candidate.id)
-                            )
-                        ]
+                ).values()
+            )
+            if len(members) >= 2:
+
+                async def rebuild_cluster(
+                    transaction: GraphStoreTransaction,
+                    cluster_members: tuple[Entity, ...] = tuple(members),
+                ) -> tuple[list[UUID], ResolvedEntity]:
+                    member_list = list(cluster_members)
+                    replacement_rows = await transaction.execute_write(
+                        replace_component_resolved_entities_query(),
+                        {
+                            "member_ids": [str(member.id) for member in member_list],
+                            "pending_job_id": None,
+                        },
                     )
+                    removed_ids = _uuid_list(
+                        replacement_rows, "removed_resolved_entity_ids"
+                    )
+                    resolved = await compute_resolved_entity(member_list, schema)
+                    _raise_for_write_failure(
+                        await transaction.upsert_nodes(
+                            RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
+                        )
+                    )
+                    _raise_for_write_failure(
+                        await transaction.upsert_relations(
+                            [
+                                RelationRecord(
+                                    id=uuid5(
+                                        NAMESPACE_OID,
+                                        f"RESOLVED_AS:{member.id}:{resolved.id}",
+                                    ),
+                                    type=RESOLVED_AS,
+                                    start_id=member.id,
+                                    end_id=resolved.id,
+                                    properties={},
+                                )
+                                for member in sorted(
+                                    member_list,
+                                    key=lambda candidate: str(candidate.id),
+                                )
+                            ]
+                        )
+                    )
+                    return removed_ids, resolved
+
+                await graph_store.register_relation_types([RESOLVED_AS])
+                removed_ids, resolved = await graph_store.run_in_transaction(
+                    rebuild_cluster
                 )
-                return removed_ids, resolved
+                removed_resolved_entity_ids.extend(removed_ids)
+                rebuilt_resolved.append(resolved)
+            elif len(members) == 1:
 
-            await graph_store.register_relation_types([RESOLVED_AS])
-            removed_ids, resolved = await graph_store.run_in_transaction(
-                rebuild_cluster
-            )
-            removed_resolved_entity_ids.extend(removed_ids)
-            rebuilt_resolved.append(resolved)
-        elif len(members) == 1:
+                async def remove_singleton(
+                    transaction: GraphStoreTransaction,
+                    sole_member_id: UUID = members[0].id,
+                ) -> list[UUID]:
+                    replacement_rows = await transaction.execute_write(
+                        replace_component_resolved_entities_query(),
+                        {
+                            "member_ids": [str(sole_member_id)],
+                            "pending_job_id": None,
+                        },
+                    )
+                    return _uuid_list(replacement_rows, "removed_resolved_entity_ids")
 
-            async def remove_singleton(
-                transaction: GraphStoreTransaction,
-                sole_member_id: UUID = members[0].id,
-            ) -> list[UUID]:
-                replacement_rows = await transaction.execute_write(
-                    replace_component_resolved_entities_query(),
-                    {
-                        "member_ids": [str(sole_member_id)],
-                        "pending_job_id": None,
-                    },
+                removed_resolved_entity_ids.extend(
+                    await graph_store.run_in_transaction(remove_singleton)
                 )
-                return _uuid_list(replacement_rows, "removed_resolved_entity_ids")
-
-            removed_resolved_entity_ids.extend(
-                await graph_store.run_in_transaction(remove_singleton)
-            )
-        else:
-            pruned_rows = await graph_store.execute_write(
-                delete_resolved_entities_query(), {"ids": [resolved_id]}
-            )
-            removed_resolved_entity_ids.extend(_uuid_list(pruned_rows, "resolved_id"))
+            else:
+                pruned_rows = await graph_store.execute_write(
+                    delete_resolved_entities_query(), {"ids": [resolved_id]}
+                )
+                removed_resolved_entity_ids.extend(
+                    _uuid_list(pruned_rows, "resolved_id")
+                )
     result = PruningResult(
         removed_entity_ids=removed_entity_ids,
         removed_resolved_entity_ids=list(dict.fromkeys(removed_resolved_entity_ids)),

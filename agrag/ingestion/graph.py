@@ -1404,6 +1404,19 @@ class Graph:
                 self._graph_store, self._cutover_settings.derived_facts
             )
 
+    async def _refresh_derived_facts_preserving_error(
+        self, error: BaseException
+    ) -> None:
+        """Refresh derived facts after a failed operation without masking it."""
+        try:
+            await self.recompute_derived_facts()
+        except Exception as refresh_error:
+            error.add_note(
+                "Derived facts could not be refreshed after the operation failed. "
+                "Retry with graph.recompute_derived_facts(). "
+                f"Refresh error: {refresh_error}"
+            )
+
     async def source_status(self, document_key: str) -> SourceStatus:
         """Read a source's version, job lease and search index state."""
         return await read_source_status(
@@ -1537,20 +1550,26 @@ class Graph:
         """Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
         The pair stays apart until :meth:`lift_keep_apart` lifts its block.
+        A failure while rebuilding derived facts can occur after the match
+        change commits. Retry with :meth:`recompute_derived_facts`.
 
         Raises:
             ValueError: The match does not exist or an in-flight job has not
                 committed it.
         """
         await self._require_current_schema()
-        resolved_entities = await deactivate_match(
-            match_id,
-            schema=self._schema,
-            graph_store=self._graph_store,
-            embedder=self._embedder,
-            vector_sync=self._vector_sync,
-            tracer=self._tracer,
-        )
+        try:
+            resolved_entities = await deactivate_match(
+                match_id,
+                schema=self._schema,
+                graph_store=self._graph_store,
+                embedder=self._embedder,
+                vector_sync=self._vector_sync,
+                tracer=self._tracer,
+            )
+        except (Exception, asyncio.CancelledError) as error:
+            await self._refresh_derived_facts_preserving_error(error)
+            raise
         await self.recompute_derived_facts()
         return resolved_entities
 
@@ -1608,6 +1627,8 @@ class Graph:
 
         Dry-run by default: produces matches before any node is touched. Pass
         apply=True to write MATCHES edges and derived ResolvedEntity nodes.
+        If an applied write commits before derived-fact refresh fails, retry
+        with :meth:`recompute_derived_facts`.
 
         For each EntityType label in self._schema, fetches every persisted
         entity with that label, bounds the pairs actually compared with
@@ -1635,18 +1656,23 @@ class Graph:
                 settings were missing, and every other failure.
         """
         await self._require_current_schema()
-        report = await consolidate(
-            apply=apply,
-            schema=self._schema,
-            graph_store=self._graph_store,
-            embedder=self._embedder,
-            vector_store=self._vector_store,
-            vector_sync=self._vector_sync,
-            tracer=self._tracer,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
-            llm_enabled=self._llm_enabled,
-        )
+        try:
+            report = await consolidate(
+                apply=apply,
+                schema=self._schema,
+                graph_store=self._graph_store,
+                embedder=self._embedder,
+                vector_store=self._vector_store,
+                vector_sync=self._vector_sync,
+                tracer=self._tracer,
+                max_llm_pairs=self._max_llm_pairs,
+                llm_concurrency=self._llm_concurrency,
+                llm_enabled=self._llm_enabled,
+            )
+        except (Exception, asyncio.CancelledError) as error:
+            if apply:
+                await self._refresh_derived_facts_preserving_error(error)
+            raise
         if apply:
             await self.recompute_derived_facts()
         return report
@@ -1665,7 +1691,8 @@ class Graph:
         per-label cap, no LLM settings were found, or the model answered
         uncertain), the edge stays active and its id appears in
         ``matches_unverified``. Nothing outside the input set is compared or
-        touched, and nothing calls this automatically.
+        touched, and nothing calls this automatically. If a write commits before
+        derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
 
         LLM verification calls stay bounded at ceil(L * MAX_LLM_PAIRS / 10)
         requests for L labels, as in Graph.add. Within a label, the
@@ -1687,17 +1714,21 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        report = await reevaluate(
-            entity_ids,
-            schema=self._schema,
-            graph_store=self._graph_store,
-            embedder=self._embedder,
-            vector_sync=self._vector_sync,
-            tracer=self._tracer,
-            max_llm_pairs=self._max_llm_pairs,
-            llm_concurrency=self._llm_concurrency,
-            llm_enabled=self._llm_enabled,
-        )
+        try:
+            report = await reevaluate(
+                entity_ids,
+                schema=self._schema,
+                graph_store=self._graph_store,
+                embedder=self._embedder,
+                vector_sync=self._vector_sync,
+                tracer=self._tracer,
+                max_llm_pairs=self._max_llm_pairs,
+                llm_concurrency=self._llm_concurrency,
+                llm_enabled=self._llm_enabled,
+            )
+        except (Exception, asyncio.CancelledError) as error:
+            await self._refresh_derived_facts_preserving_error(error)
+            raise
         await self.recompute_derived_facts()
         return report
 
@@ -1840,8 +1871,12 @@ class Graph:
         reason. Conflicting results for one item id refuse that item only. A
         result that becomes stale can be refused after earlier results are saved.
         An identical repeat changes nothing. Enrichment results are checked as a
-        batch, so one invalid output refuses every result. Check ``accepted``
-        and ``errors`` and resubmit refused items.
+        batch, so one invalid output refuses every result. Enrichment items are
+        then applied one at a time; earlier results may be committed if a later
+        item raises. Match verdict changes refresh derived facts after each
+        committed item. If that refresh fails, the match change remains
+        committed; retry with :meth:`recompute_derived_facts`. Check
+        ``accepted`` and ``errors`` and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.
@@ -1959,17 +1994,27 @@ class Graph:
         await self._require_current_schema()
         accepted = 0
         for result in results:
-            outcome = await apply_enrichment_item(
-                enrichment.value,
-                self._graph_store,
-                item_id=result.item_id,
-                content_version=result.content_version,
-                output=result.output,
-                schema=self._schema,
-                embedder=self._embedder,
-                vector_sync=self._vector_sync,
-            )
+            try:
+                outcome = await apply_enrichment_item(
+                    enrichment.value,
+                    self._graph_store,
+                    item_id=result.item_id,
+                    content_version=result.content_version,
+                    output=result.output,
+                    schema=self._schema,
+                    embedder=self._embedder,
+                    vector_sync=self._vector_sync,
+                )
+            except (Exception, asyncio.CancelledError) as error:
+                if enrichment is EnrichmentKind.MATCH_VERIFICATION:
+                    await self._refresh_derived_facts_preserving_error(error)
+                raise
             status = outcome["status"]
+            if (
+                status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
+                and enrichment is EnrichmentKind.MATCH_VERIFICATION
+            ):
+                await self.recompute_derived_facts()
             if status is ItemStatus.APPLIED:
                 accepted += 1
             elif status is not ItemStatus.UNCHANGED:

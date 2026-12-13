@@ -227,6 +227,8 @@ Run non-destructive resolution against every persisted raw entity.
 
 Dry-run by default: produces matches before any node is touched. Pass
 apply=True to write MATCHES edges and derived ResolvedEntity nodes.
+If an applied write commits before derived-fact refresh fails, retry
+with :meth:`recompute_derived_facts`.
 
 For each EntityType label in self.\_schema, fetches every persisted
 entity with that label, bounds the pairs actually compared with
@@ -264,6 +266,8 @@ deactivate_match(match_id:UUID) -> list[ResolvedEntity]
 Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
 The pair stays apart until :meth:`lift_keep_apart` lifts its block.
+A failure while rebuilding derived facts can occur after the match
+change commits. Retry with :meth:`recompute_derived_facts`.
 
 **Raises:**
 
@@ -652,7 +656,8 @@ decide the pair (the LLM request failed, the pair was over the
 per-label cap, no LLM settings were found, or the model answered
 uncertain), the edge stays active and its id appears in
 `matches_unverified`. Nothing outside the input set is compared or
-touched, and nothing calls this automatically.
+touched, and nothing calls this automatically. If a write commits before
+derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
 
 LLM verification calls stay bounded at ceil(L * MAX_LLM_PAIRS / 10)
 requests for L labels, as in Graph.add. Within a label, the
@@ -739,8 +744,12 @@ separately, and each invalid result is returned in `errors` with its
 reason. Conflicting results for one item id refuse that item only. A
 result that becomes stale can be refused after earlier results are saved.
 An identical repeat changes nothing. Enrichment results are checked as a
-batch, so one invalid output refuses every result. Check `accepted`
-and `errors` and resubmit refused items.
+batch, so one invalid output refuses every result. Enrichment items are
+then applied one at a time; earlier results may be committed if a later
+item raises. Match verdict changes refresh derived facts after each
+committed item. If that refresh fails, the match change remains
+committed; retry with :meth:`recompute_derived_facts`. Check
+`accepted` and `errors` and resubmit refused items.
 
 **Parameters:**
 
