@@ -7,7 +7,7 @@ sidebar_label: ExplorationNode
 
 Bases: <code>BaseModel</code>
 
-An entity reached by exploration.
+An entity shown in an exploration, including its starting entity.
 
 **Attributes:**
 
@@ -16,7 +16,8 @@ An entity reached by exploration.
 - [**label**](#agrag-common-data_models-entity_search-ExplorationNode-label) (<code>str</code>) – The entity's effective schema type.
 - [**name**](#agrag-common-data_models-entity_search-ExplorationNode-name) (<code>str</code>) – The name the group is shown by.
 - [**other_names**](#agrag-common-data_models-entity_search-ExplorationNode-other_names) (<code>list\[str\]</code>) – The other names of the matched entities in the group.
-- [**depth**](#agrag-common-data_models-entity_search-ExplorationNode-depth) (<code>int</code>) – The number of relations from the start entity, at least one.
+- [**depth**](#agrag-common-data_models-entity_search-ExplorationNode-depth) (<code>int</code>) – The number of relations from the start entity. The root has depth
+  zero, and reached entities have depth one or greater.
 - [**properties**](#agrag-common-data_models-entity_search-ExplorationNode-properties) (<code>dict\[str, object\]</code>) – The shown entity's declared properties, without internal fields.
 
 ## `depth` \{#agrag-common-data_models-entity_search-ExplorationNode-depth}
