@@ -4,7 +4,7 @@ import hashlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
@@ -167,9 +167,11 @@ class TestClientMatchDerivedRefresh:
                     item
                     for item in match_batch.items
                     if (
-                        (entity_name := str(
-                            cast(dict[str, object], item.input["entity"])["name"]
-                        ))
+                        (
+                            entity_name := str(
+                                cast(dict[str, object], item.input["entity"])["name"]
+                            )
+                        )
                         in pair
                         and pair - {entity_name}
                         <= {

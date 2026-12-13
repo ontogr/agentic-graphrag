@@ -5,48 +5,43 @@ import importlib.util
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from agrag.common.data_models.client_enrichment import ItemOutcome, UnverifiedPair
+from agrag.common.data_models.client_enrichment import ItemOutcome
 from agrag.common.data_models.client_work import PendingWorkKind, WorkResult
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
-from agrag.common.data_models.vector_record import Distance, VectorKind, VectorRecord
+from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.ingestion import _resolution_maintenance as maintenance_module
+from agrag.graphdb.base import GraphStore
+from agrag.graphdb.entities import load_entities
 from agrag.ingestion import extract as extract_module
+from agrag.ingestion import match_questions as match_questions_module
 from agrag.ingestion.client_work import matches as matches_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
     list_pending_communities,
 )
 from agrag.ingestion.client_work.matches import (
-    apply_match_verdict,
+    apply_match_answer,
     list_pending_matches,
-    store_unverified_matches,
 )
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.match_blocks import write_model_blocks
-from agrag.ingestion.resolve import resolver as resolver_module
-from agrag.ingestion.resolve.resolver import (
-    ResolutionGroup,
-    ResolutionResult,
-)
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
-    match_id_for,
     write_matches_and_rebuild,
 )
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.schema.errors import StaleSchemaError
+from agrag.vectordb.base import VectorStore
 from tests.integration._backend import build_test_store, isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.ingestion.test_schema_change_update import (
@@ -77,6 +72,8 @@ class _FixedEmbedder(Embedder):
 _BAND_VECTORS: dict[str, list[float]] = {
     "Ada Lovelace": [1.0, 0.0, 0.0, 0.0],
     "Ada Byron": [0.9, 0.43588989, 0.0, 0.0],
+    "Grace Hopper": [0.0, 1.0, 0.0, 0.0],
+    "Grace Murray": [0.0, 0.9, 0.43588989, 0.0],
 }
 
 
@@ -132,6 +129,52 @@ def _schema(label: str) -> GraphSchema:
     )
 
 
+async def _open_band_graph(
+    store: GraphStore, label: str, *, vector_store: VectorStore | None = None
+) -> Graph:
+    """Open a client-mode graph whose keywords name two band pairs."""
+    return await Graph.open(
+        schema=_schema(label),
+        graph_store=store,
+        embedder=_BandEmbedder(),
+        vector_store=vector_store,
+        extractor=_KeywordExtractor(
+            {
+                "lovelace": (label, "Ada Lovelace"),
+                "byron": (label, "Ada Byron"),
+                "hopper": (label, "Grace Hopper"),
+                "murray": (label, "Grace Murray"),
+            }
+        ),
+        extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+    )
+
+
+async def _create_band_match(
+    store: GraphStore, label: str, schema: GraphSchema
+) -> None:
+    """Write an active match between the two Ada names of a band question."""
+    rows = await store.execute_read(
+        f"MATCH (n:{label}) RETURN n.id AS id ORDER BY n.name"
+    )
+    members = list(
+        (await load_entities(store, [UUID(str(row["id"])) for row in rows])).values()
+    )
+    await write_matches_and_rebuild(
+        [
+            MatchDecision(
+                entity_a_id=members[0].id,
+                entity_b_id=members[1].id,
+                comparator="test",
+                decided_at=datetime.now(UTC),
+            )
+        ],
+        graph_store=store,
+        schema=schema,
+        members=members,
+    )
+
+
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestClientEnrichmentWork:
     """Client work is stored, listed, applied and guarded on a real store."""
@@ -139,7 +182,7 @@ class TestClientEnrichmentWork:
     async def test_similar_names_become_questions_and_never_match_alone(
         self,
     ) -> None:
-        """Only names that are not ruled out are asked, with their similarity."""
+        """Only names that are not ruled out are asked, and none match alone."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
             names = ["Falcon 9", "Falcon 11", "agrag_get_task", "agrag_create_task"]
@@ -159,17 +202,19 @@ class TestClientEnrichmentWork:
                 PendingWorkKind.MATCH_VERIFICATION, limit=10
             )
             assert [
-                (
-                    sorted(
-                        str(entity["name"])
-                        for entity in cast(
-                            list[dict[str, object]], item.input["entities"]
-                        )
-                    ),
-                    item.input["similarity"],
+                sorted(
+                    [
+                        str(cast(dict[str, object], item.input["entity"])["name"]),
+                        *(
+                            str(candidate["name"])
+                            for candidate in cast(
+                                list[dict[str, object]], item.input["candidates"]
+                            )
+                        ),
+                    ]
                 )
                 for item in batch.items
-            ] == [(["agrag_create_task", "agrag_get_task"], pytest.approx(0.96))]
+            ] == [["agrag_create_task", "agrag_get_task"]]
             rows = await store.execute_read(
                 f"MATCH (a:{label})-[m:MATCHES]->(b:{label}) "
                 "RETURN count(m) AS matches",
@@ -269,108 +314,60 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
-    async def test_reversed_pair_keeps_one_unverified_edge(self) -> None:
-        """A pair stored in either order keeps a single unverified edge."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=second.id, entity_b_id=first.id, similarity=0.91
-                    )
-                ],
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
-                    )
-                ],
-            )
-            rows = await store.execute_read(
-                "MATCH (a)-[u:UNVERIFIED_MATCH]->(b) "
-                "WHERE a.id IN $ids AND b.id IN $ids RETURN count(u) AS edges",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            assert rows[0]["edges"] == 1
-            assert len(await list_pending_matches(store, limit=10)) == 1
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
-
-    @pytest.mark.parametrize("verdict", ["match", "no_match", "uncertain"])
-    async def test_verdict_is_stale_when_pair_changes_before_its_write(
-        self, verdict: str, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("same", [[1], []], ids=["match", "none"])
+    async def test_answer_is_stale_when_names_change_before_its_write(
+        self, same: list[int], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A pair that changes after the first check takes no verdict."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
-        reached = asyncio.Event()
-        release = asyncio.Event()
-        original_match_write = matches_module.write_matches_and_rebuild
-        original_run_in_transaction = store.run_in_transaction
+        """A question whose entity changes after it is listed takes no answer."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
+            item = (await list_pending_matches(store, limit=10, schema=_schema(label)))[
+                0
+            ]
+            reached = asyncio.Event()
+            release = asyncio.Event()
+            original_match_write = matches_module.write_matches_and_rebuild
+            original_run_in_transaction = store.run_in_transaction
 
-        async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
-            reached.set()
-            await release.wait()
-            return await original_match_write(*args, **kwargs)
+            async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
+                reached.set()
+                await release.wait()
+                return await original_match_write(*args, **kwargs)
 
-        async def pause_transaction(work: Any) -> Any:
-            reached.set()
-            await release.wait()
-            return await original_run_in_transaction(work)
+            async def pause_transaction(work: Any) -> Any:
+                reached.set()
+                await release.wait()
+                return await original_run_in_transaction(work)
 
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
-                    )
-                ],
-            )
-            item = (await list_pending_matches(store, limit=10))[0]
-            if verdict == "match":
+            if same:
                 monkeypatch.setattr(
                     matches_module, "write_matches_and_rebuild", pause_match_write
                 )
             else:
                 monkeypatch.setattr(store, "run_in_transaction", pause_transaction)
-
-            async with asyncio.timeout(20):
-                answer = asyncio.create_task(
-                    apply_match_verdict(
-                        store,
-                        item_id=item["item_id"],
-                        content_version=item["content_version"],
-                        output={"verdict": verdict, "reasoning": verdict},
-                        schema=_schema(label),
-                        embedder=_FixedEmbedder(),
+            try:
+                async with asyncio.timeout(20):
+                    answer = asyncio.create_task(
+                        apply_match_answer(
+                            store,
+                            item_id=item["item_id"],
+                            content_version_seen=item["content_version"],
+                            output={"same": same},
+                            schema=_schema(label),
+                            embedder=_FixedEmbedder(),
+                        )
                     )
-                )
-                await reached.wait()
-                await store.execute_write(
-                    f"MATCH (n:{label} {{id: $id}}) SET n.name = 'Grace Hopper'",
-                    {"id": str(first.id)},
-                )
+                    await reached.wait()
+                    await store.execute_write(
+                        f"MATCH (n:{label} {{name: 'Ada Lovelace'}}) "
+                        "SET n.name = 'Grace Hopper'"
+                    )
+                    release.set()
+                    outcome = await answer
+            finally:
                 release.set()
-                outcome = await answer
 
             assert outcome["status"].value == "stale"
             rows = await store.execute_read(
@@ -379,271 +376,153 @@ class TestClientEnrichmentWork:
                 "RETURN count(r) AS written"
             )
             assert rows[0]["written"] == 0
-            assert len(await list_pending_matches(store, limit=10)) == 1
-        finally:
-            release.set()
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
+            assert (
+                len(await list_pending_matches(store, limit=10, schema=_schema(label)))
+                == 1
+            )
 
-    @pytest.mark.parametrize("appears", [True, False], ids=["appears", "disappears"])
-    async def test_no_match_is_stale_when_active_match_changes(
-        self, appears: bool, monkeypatch: pytest.MonkeyPatch
+    async def test_none_answer_is_stale_when_a_match_appears_before_its_write(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A concurrent change to the active match leaves the pair pending."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Grace")
-        ids = [str(first.id), str(second.id)]
-        reached, release = asyncio.Event(), asyncio.Event()
-        original_transaction = store.run_in_transaction
-        original_deactivate = matches_module.deactivate_match_and_rebuild
+        """A match created while a none answer waits makes that answer stale."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            schema = _schema(label)
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
+            item = (await list_pending_matches(store, limit=10, schema=schema))[0]
+            reached, release = asyncio.Event(), asyncio.Event()
+            original_transaction = store.run_in_transaction
 
-        async def create_match() -> None:
-            await write_matches_and_rebuild(
-                [
-                    MatchDecision(
-                        entity_a_id=first.id,
-                        entity_b_id=second.id,
-                        comparator="test",
-                        decided_at=datetime.now(UTC),
-                    )
-                ],
-                graph_store=store,
-                schema=schema,
-                members=[first, second],
-            )
+            async def pause_close(work: Any) -> Any:
+                if work.__name__ == "close_alone":
+                    reached.set()
+                    await release.wait()
+                return await original_transaction(work)
 
-        async def pause_transaction(work: Any) -> Any:
-            if work.__name__ == "write_no_match":
-                reached.set()
-                await release.wait()
-            return await original_transaction(work)
-
-        async def pause_deactivate(*args: Any, **kwargs: Any) -> Any:
-            reached.set()
-            await release.wait()
-            return await original_deactivate(*args, **kwargs)
-
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            if not appears:
-                await create_match()
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.9
+            monkeypatch.setattr(store, "run_in_transaction", pause_close)
+            try:
+                async with asyncio.timeout(20):
+                    answer = asyncio.create_task(
+                        apply_match_answer(
+                            store,
+                            item_id=item["item_id"],
+                            content_version_seen=item["content_version"],
+                            output={"same": []},
+                            schema=schema,
+                            embedder=_FixedEmbedder(),
+                        )
                     )
-                ],
-            )
-            item = (await list_pending_matches(store, limit=10))[0]
-            if appears:
-                monkeypatch.setattr(store, "run_in_transaction", pause_transaction)
-            else:
-                monkeypatch.setattr(
-                    matches_module, "deactivate_match_and_rebuild", pause_deactivate
-                )
-            async with asyncio.timeout(20):
-                answer = asyncio.create_task(
-                    apply_match_verdict(
-                        store,
-                        item_id=item["item_id"],
-                        content_version=item["content_version"],
-                        output={"verdict": "no_match", "reasoning": "different"},
-                        schema=schema,
-                        embedder=_FixedEmbedder(),
-                    )
-                )
-                await reached.wait()
-                if appears:
-                    await create_match()
-                else:
-                    await original_deactivate(
-                        match_id_for(first.id, second.id),
-                        graph_store=store,
-                        schema=schema,
-                    )
+                    await reached.wait()
+                    await _create_band_match(store, label, schema)
+                    release.set()
+                    outcome = await answer
+            finally:
                 release.set()
-                outcome = await answer
+
             assert outcome["status"].value == "stale"
             rows = await store.execute_read(
-                "MATCH (a)-[r]->(b) WHERE a.id IN $ids AND b.id IN $ids "
-                "AND ((type(r) = 'MATCHES' AND r.active = true) "
-                "OR type(r) = 'KEEP_APART') "
-                "RETURN type(r) AS kind",
-                {"ids": ids},
+                f"MATCH (a:{label})-[r]->(b:{label}) "
+                "WHERE type(r) IN ['MATCHES', 'KEEP_APART'] "
+                "RETURN type(r) AS kind"
             )
-            assert [row["kind"] for row in rows] == (["MATCHES"] if appears else [])
-            assert len(await list_pending_matches(store, limit=10)) == 1
-        finally:
-            release.set()
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(id IN n.member_ids WHERE id IN $ids) DETACH DELETE n",
-                {"ids": ids},
-            )
-            await store.close()
+            assert [row["kind"] for row in rows] == ["MATCHES"]
+            assert len(await list_pending_matches(store, limit=10, schema=schema)) == 1
 
-    @pytest.mark.parametrize("first_answer", ["no_match", "match"])
-    async def test_concurrent_match_and_no_match_write_only_one_answer(  # noqa: PLR0915
-        self, first_answer: str, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "paused_same", [[1], []], ids=["match_paused", "none_paused"]
+    )
+    async def test_concurrent_match_and_none_write_only_one_answer(  # noqa: PLR0915
+        self, paused_same: list[int], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Concurrent answers serialize their graph write and pair close."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
-        schema = _schema(label)
-        entered_write = asyncio.Event()
-        release_write = asyncio.Event()
-        original_match_write = matches_module.write_matches_and_rebuild
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            schema = _schema(label)
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
+            item = (await list_pending_matches(store, limit=10, schema=schema))[0]
+            entered_write = asyncio.Event()
+            release_write = asyncio.Event()
+            original_match_write = matches_module.write_matches_and_rebuild
+            original_transaction = store.run_in_transaction
 
-        async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
-            entered_write.set()
-            await release_write.wait()
-            return await original_match_write(*args, **kwargs)
+            async def pause_match_write(*args: Any, **kwargs: Any) -> Any:
+                entered_write.set()
+                await release_write.wait()
+                return await original_match_write(*args, **kwargs)
 
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
-                    )
-                ],
-            )
-            items = await list_pending_matches(store, limit=10)
-            assert len(items) == 1
-            item = items[0]
-            if first_answer == "no_match":
+            async def pause_close(work: Any) -> Any:
+                if work.__name__ == "close_alone":
+                    entered_write.set()
+                    await release_write.wait()
+                return await original_transaction(work)
+
+            if paused_same:
                 monkeypatch.setattr(
                     matches_module, "write_matches_and_rebuild", pause_match_write
                 )
-                delayed_verdict = "match"
-                early_verdict = "no_match"
+                early_same: list[int] = []
             else:
-                original_run_in_transaction = store.run_in_transaction
+                monkeypatch.setattr(store, "run_in_transaction", pause_close)
+                early_same = [1]
 
-                async def pause_no_match_transaction(work: Any) -> Any:
-                    if work.__name__ == "write_no_match":
-                        entered_write.set()
-                        await release_write.wait()
-                    return await original_run_in_transaction(work)
-
-                monkeypatch.setattr(
-                    store, "run_in_transaction", pause_no_match_transaction
-                )
-                delayed_verdict = "no_match"
-                early_verdict = "match"
-
-            async def submit_verdict(verdict: str) -> ItemOutcome:
-                return await apply_match_verdict(
+            async def submit(same: list[int]) -> ItemOutcome:
+                return await apply_match_answer(
                     store,
                     item_id=item["item_id"],
-                    content_version=item["content_version"],
-                    output={"verdict": verdict, "reasoning": verdict},
+                    content_version_seen=item["content_version"],
+                    output={"same": same},
                     schema=schema,
                     embedder=_FixedEmbedder(),
                 )
 
-            async with asyncio.timeout(20):
-                delayed = asyncio.create_task(submit_verdict(delayed_verdict))
-                await entered_write.wait()
-                early = await submit_verdict(early_verdict)
+            try:
+                async with asyncio.timeout(20):
+                    delayed = asyncio.create_task(submit(paused_same))
+                    await entered_write.wait()
+                    early = await submit(early_same)
+                    release_write.set()
+                    late = await delayed
+            finally:
                 release_write.set()
-                late = await delayed
 
-            assert sorted([early["status"].value, late["status"].value]) == [
-                "applied",
-                "stale",
-            ]
-            assert (
-                sum(outcome["status"].value == "applied" for outcome in (early, late))
-                == 1
+            assert early["status"].value == "applied"
+            assert late["status"].value == "stale"
+            rows = await store.execute_read(
+                f"MATCH (a:{label})-[m:MATCHES]->(b:{label}) RETURN count(m) AS matches"
             )
-            match_rows = await store.execute_read(
-                "MATCH (a)-[m:MATCHES]->(b) "
-                "WHERE a.id IN $ids AND b.id IN $ids "
-                "RETURN count(m) AS matches",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            block_rows = await store.execute_read(
-                "MATCH (a)-[block:KEEP_APART]->(b) "
-                "WHERE a.id IN $ids AND b.id IN $ids "
-                "RETURN count(block) AS blocks",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            assert match_rows[0]["matches"] + block_rows[0]["blocks"] == 1
-        finally:
-            release_write.set()
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(member_id IN n.member_ids "
-                "WHERE member_id IN $ids) DETACH DELETE n",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
+            assert rows[0]["matches"] == len(early_same)
 
     async def test_refused_match_is_not_reported_as_applied(self) -> None:
         """A match that keep-apart rules refuse fails and writes no edge."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            schema = _schema(label)
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
+            ids = await store.execute_read(
+                f"MATCH (n:{label}) RETURN n.id AS id ORDER BY n.name"
             )
-            await write_model_blocks(store, [(first.id, second.id)])
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
-                    )
-                ],
+            await write_model_blocks(
+                store, [(UUID(str(ids[0]["id"])), UUID(str(ids[1]["id"])))]
             )
-            items = await list_pending_matches(store, limit=10)
-            outcome = await apply_match_verdict(
+            item = (await list_pending_matches(store, limit=10, schema=schema))[0]
+
+            outcome = await apply_match_answer(
                 store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={"verdict": "match", "reasoning": "same person"},
-                schema=_schema(label),
+                item_id=item["item_id"],
+                content_version_seen=item["content_version"],
+                output={"same": [1]},
+                schema=schema,
                 embedder=_FixedEmbedder(),
             )
+
             assert outcome["status"] == "failed"
             rows = await store.execute_read(
-                "MATCH (a)-[m:MATCHES]->(b) "
-                "WHERE a.id IN $ids AND b.id IN $ids RETURN count(m) AS matches",
-                {"ids": [str(first.id), str(second.id)]},
+                f"MATCH (a:{label})-[m:MATCHES]->(b:{label}) RETURN count(m) AS matches"
             )
             assert rows[0]["matches"] == 0
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(member_id IN n.member_ids "
-                "WHERE member_id IN $ids) DETACH DELETE n",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.execute_write("MATCH (n:MatchBlock) DETACH DELETE n")
-            await store.close()
 
     async def test_conflicting_report_after_client_write_is_refused(self) -> None:
         """A different report for a client-written community fails."""
@@ -694,38 +573,6 @@ class TestClientEnrichmentWork:
         finally:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_listed_match_carries_the_text_its_version_hashes(self) -> None:
-        """A listed pair includes the entity text used for its content version."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        first = Entity(id=uuid4(), label=label, name="Ada")
-        second = Entity(id=uuid4(), label=label, name="Ada Lovelace")
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=first.id, entity_b_id=second.id, similarity=0.91
-                    )
-                ],
-            )
-            items = await list_pending_matches(store, limit=10)
-            names = sorted(
-                str(entity["name"])
-                for entity in cast(
-                    list[dict[str, object]], items[0]["input"]["entities"]
-                )
-            )
-            assert names == ["Ada", "Ada Lovelace"]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.close()
 
     async def test_listed_community_carries_the_summaries_its_version_hashes(
@@ -940,72 +787,28 @@ class TestClientEnrichmentWork:
             await store.close()
 
     async def test_graph_lists_match_work_with_remaining_count(self) -> None:
-        """A pending batch lists one page of pairs and counts the rest."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        ada = Entity(id=uuid4(), label=label, name="Ada")
-        grace = Entity(id=uuid4(), label=label, name="Grace")
-        linus = Entity(id=uuid4(), label=label, name="Linus")
-        try:
-            await store.upsert_nodes(
-                label,
-                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
+        """A pending batch lists one page of questions and counts the rest."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open_band_graph(store, label)
+            await graph.add(
+                documents=[_document("bands", "lovelace byron hopper murray")]
             )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
-                    ),
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.8
-                    ),
-                ],
-            )
-            graph = Graph(
-                schema=schema,
-                graph_store=store,
-                embedder=_FixedEmbedder(),
-                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            )
+
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=1
             )
+
             assert len(batch.items) == 1
             assert batch.remaining == 1
             assert batch.instructions
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
 
-    async def test_stale_graph_refuses_client_match_verdict(self) -> None:
-        """A replaced schema prevents a client verdict from writing a match."""
+    async def test_stale_graph_refuses_client_match_answer(self) -> None:
+        """A replaced schema prevents a client answer from writing a match."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-            schema = _schema(label)
-            ada = Entity(id=uuid4(), label=label, name="Ada")
-            grace = Entity(id=uuid4(), label=label, name="Grace")
-            graph = await Graph.open(
-                schema=schema,
-                graph_store=store,
-                embedder=_FixedEmbedder(),
-                extractor=_KeywordExtractor({}),
-                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            )
-            await store.upsert_nodes(
-                label, [ada.to_node_record(), grace.to_node_record()]
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
-                    )
-                ],
-            )
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=5
             )
@@ -1013,7 +816,7 @@ class TestClientEnrichmentWork:
             await Graph.open(
                 schema=_schema(label + "_changed"),
                 graph_store=store,
-                embedder=_FixedEmbedder(),
+                embedder=_BandEmbedder(),
                 extractor=_KeywordExtractor({}),
                 extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
                 replace_schema=True,
@@ -1025,26 +828,17 @@ class TestClientEnrichmentWork:
                         WorkResult(
                             item_id=item.item_id,
                             content_version=item.content_version,
-                            output={"verdict": "match", "reasoning": "same person"},
+                            output={"same": [1]},
                         )
                     ],
                 )
             rows = await store.execute_read(
-                "MATCH (a)-[m:MATCHES]->(b) WHERE a.id IN $ids AND b.id IN $ids "
-                "RETURN count(m) AS matches",
-                {"ids": [str(ada.id), str(grace.id)]},
+                f"MATCH (a:{label})-[m:MATCHES]->(b:{label}) RETURN count(m) AS matches"
             )
             assert rows[0]["matches"] == 0
 
-    async def test_graph_applies_a_client_match_verdict(self) -> None:
-        """A submitted verdict is applied through the graph and counted once."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        ada = Entity(id=uuid4(), label=label, name="Ada")
-        grace = Entity(id=uuid4(), label=label, name="Grace")
-        linus = Entity(id=uuid4(), label=label, name="Linus")
+    async def test_graph_applies_a_client_match_answer(self) -> None:
+        """A submitted answer is applied through the graph and counted once."""
         vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
         await vector_store.initialize()
         await vector_store.ensure_collection(
@@ -1053,147 +847,42 @@ class TestClientEnrichmentWork:
             distance=Distance.COSINE,
         )
         try:
-            await store.upsert_nodes(
-                label,
-                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
-            )
-            previous = await write_matches_and_rebuild(
-                [
-                    MatchDecision(
-                        entity_a_id=ada.id,
-                        entity_b_id=grace.id,
-                        comparator="test",
-                        decided_at=datetime.now(UTC),
+            async with isolated_test_store() as (store, _):
+                label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+                graph = await _open_band_graph(store, label, vector_store=vector_store)
+                await graph.add(documents=[_document("band", "lovelace byron")])
+                item = (
+                    await graph.list_pending_work(
+                        PendingWorkKind.MATCH_VERIFICATION, limit=5
                     )
-                ],
-                graph_store=store,
-                schema=schema,
-                members=[ada, grace],
-            )
-            old_resolved = previous.resolved_entities[0]
-            await vector_store.upsert(
-                VectorKind.RESOLVED_ENTITY,
-                [
-                    VectorRecord(
-                        id=old_resolved.id,
-                        vector=[0.5] * FAKE_EMBEDDING_DIMENSIONS,
-                        labels=[RESOLVED_ENTITY_LABEL],
-                        text=old_resolved.name,
-                    )
-                ],
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.9
-                    )
-                ],
-            )
-            graph = Graph(
-                schema=schema,
-                graph_store=store,
-                embedder=_FixedEmbedder(),
-                vector_store=vector_store,
-                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            )
-            batch = await graph.list_pending_work(
-                PendingWorkKind.MATCH_VERIFICATION, limit=5
-            )
-            item = batch.items[0]
-            outcome = await graph.submit_work_results(
-                PendingWorkKind.MATCH_VERIFICATION,
-                [
-                    WorkResult(
-                        item_id=item.item_id,
-                        content_version=item.content_version,
-                        output={"verdict": "match", "reasoning": "same person"},
-                    )
-                ],
-            )
-            assert outcome.accepted == 1
-            assert outcome.errors == []
-            assert await list_pending_matches(store, limit=10) == []
-            rows = await store.execute_read(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(member_id IN n.member_ids WHERE member_id IN $ids) "
-                "RETURN n.id AS id",
-                {"ids": [str(ada.id), str(grace.id), str(linus.id)]},
-            )
-            assert len(rows) == 1
-            vector_ids = await vector_store.list_ids(VectorKind.RESOLVED_ENTITY)
-            assert old_resolved.id not in vector_ids
-            assert {str(vector_id) for vector_id in vector_ids} == {rows[0]["id"]}
+                ).items[0]
+
+                outcome = await graph.submit_work_results(
+                    PendingWorkKind.MATCH_VERIFICATION,
+                    [
+                        WorkResult(
+                            item_id=item.item_id,
+                            content_version=item.content_version,
+                            output={"same": [1]},
+                        )
+                    ],
+                )
+
+                assert outcome.accepted == 1
+                assert outcome.errors == []
+                assert (
+                    await list_pending_matches(store, limit=10, schema=_schema(label))
+                    == []
+                )
+                rows = await store.execute_read(
+                    "MATCH (n:ResolvedEntity) RETURN n.id AS id"
+                )
+                assert len(rows) == 1
+                vector_ids = await vector_store.list_ids(VectorKind.RESOLVED_ENTITY)
+                assert {str(vector_id) for vector_id in vector_ids} == {rows[0]["id"]}
         finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(member_id IN n.member_ids "
-                "WHERE member_id IN $ids) DETACH DELETE n",
-                {"ids": [str(ada.id), str(grace.id), str(linus.id)]},
-            )
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await vector_store.delete_collection(VectorKind.RESOLVED_ENTITY)
             await vector_store.close()
-            await store.close()
-
-    async def test_invalid_output_refuses_the_whole_match_batch(self) -> None:
-        """One invalid verdict refuses the batch, and no pair is checked."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        ada = Entity(id=uuid4(), label=label, name="Ada")
-        grace = Entity(id=uuid4(), label=label, name="Grace")
-        linus = Entity(id=uuid4(), label=label, name="Linus")
-        try:
-            await store.upsert_nodes(
-                label,
-                [ada.to_node_record(), grace.to_node_record(), linus.to_node_record()],
-            )
-            await store_unverified_matches(
-                store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=grace.id, similarity=0.9
-                    ),
-                    UnverifiedPair(
-                        entity_a_id=ada.id, entity_b_id=linus.id, similarity=0.8
-                    ),
-                ],
-            )
-            graph = Graph(
-                schema=schema,
-                graph_store=store,
-                embedder=_FixedEmbedder(),
-                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            )
-            batch = await graph.list_pending_work(
-                PendingWorkKind.MATCH_VERIFICATION, limit=5
-            )
-            valid, invalid = batch.items
-            outcome = await graph.submit_work_results(
-                PendingWorkKind.MATCH_VERIFICATION,
-                [
-                    WorkResult(
-                        item_id=valid.item_id,
-                        content_version=valid.content_version,
-                        output={"verdict": "no_match", "reasoning": "two people"},
-                    ),
-                    WorkResult(
-                        item_id=invalid.item_id,
-                        content_version=invalid.content_version,
-                        output={"verdict": "maybe"},
-                    ),
-                ],
-            )
-            assert outcome.accepted == 0
-            assert [error.item_id for error in outcome.errors] == [invalid.item_id]
-            assert len(await list_pending_matches(store, limit=10)) == 2
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.close()
 
     async def test_applied_report_reaches_the_external_vector_store(self) -> None:
         """A client report is also written to the external community vectors."""
@@ -1428,7 +1117,7 @@ class TestClientEnrichmentWork:
             raise RuntimeError("the server LLM must not be called in client mode")
 
         monkeypatch.setattr(
-            resolver_module, "load_extraction_llm_settings", _fail_if_called
+            match_questions_module, "load_extraction_llm_settings", _fail_if_called
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -1436,7 +1125,6 @@ class TestClientEnrichmentWork:
             embedder=_BandEmbedder(),
             extractor=_KeywordExtractor({}),
             extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            max_llm_pairs=5,
         )
         first = Entity(
             id=uuid4(),
@@ -1476,7 +1164,7 @@ class TestClientEnrichmentWork:
             raise RuntimeError("the server LLM must not be called in client mode")
 
         monkeypatch.setattr(
-            resolver_module, "load_extraction_llm_settings", _fail_if_called
+            match_questions_module, "load_extraction_llm_settings", _fail_if_called
         )
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
@@ -1484,7 +1172,6 @@ class TestClientEnrichmentWork:
             embedder=_BandEmbedder(),
             extractor=_KeywordExtractor({}),
             extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            max_llm_pairs=5,
         )
         first = Entity(id=uuid4(), label="Person", name="Ada Lovelace")
         second = Entity(id=uuid4(), label="Person", name="Ada Byron")
@@ -1514,7 +1201,7 @@ class TestClientEnrichmentWork:
             raise RuntimeError("the server LLM must not be called in client mode")
 
         monkeypatch.setattr(
-            resolver_module, "load_extraction_llm_settings", _fail_if_called
+            match_questions_module, "load_extraction_llm_settings", _fail_if_called
         )
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
         run = uuid4().hex[:8]
@@ -1527,7 +1214,6 @@ class TestClientEnrichmentWork:
                 {"lovelace": (label, "Ada Lovelace"), "byron": (label, "Ada Byron")}
             ),
             extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            max_llm_pairs=5,
         )
         try:
             await graph.add(
@@ -1537,16 +1223,16 @@ class TestClientEnrichmentWork:
             )
 
             assert llm_calls == []
-            pending = await list_pending_matches(store, limit=10)
+            pending = await list_pending_matches(store, limit=10, schema=_schema(label))
             assert len(pending) == 1
-            entities = cast(list[dict[str, str]], pending[0]["input"]["entities"])
-            assert sorted(entity["name"] for entity in entities) == [
+            entity = cast(dict[str, str], pending[0]["input"]["entity"])
+            candidates = cast(list[dict[str, str]], pending[0]["input"]["candidates"])
+            assert sorted([entity["name"], *(c["name"] for c in candidates)]) == [
                 "Ada Byron",
                 "Ada Lovelace",
             ]
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
             await store.execute_write(
                 "MATCH (c:Chunk) WHERE c.text CONTAINS $run DETACH DELETE c",
                 {"run": run},
@@ -1554,123 +1240,5 @@ class TestClientEnrichmentWork:
             await store.execute_write(
                 "MATCH (d:Document {document_key: $key}) DETACH DELETE d",
                 {"key": key},
-            )
-            await store.close()
-
-    async def test_client_mode_stores_a_review_band_pair_as_pending_work(self) -> None:
-        """Client-mode ingestion stores an undecided pair for a client to check."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        run = uuid4().hex[:8]
-        key = f"enrichment://{run}"
-        graph = await Graph.open(
-            schema=_schema(label),
-            graph_store=store,
-            embedder=_BandEmbedder(),
-            extractor=_KeywordExtractor(
-                {"lovelace": (label, "Ada Lovelace"), "byron": (label, "Ada Byron")}
-            ),
-            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            max_llm_pairs=0,
-        )
-        try:
-            await graph.add(
-                documents=[
-                    _document(key, f"Ada Lovelace met Ada Byron. Reference {run}.")
-                ]
-            )
-            pending = await list_pending_matches(store, limit=10)
-            assert len(pending) == 1
-            entities = cast(list[dict[str, str]], pending[0]["input"]["entities"])
-            names = sorted(entity["name"] for entity in entities)
-            assert names == ["Ada Byron", "Ada Lovelace"]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write("MATCH ()-[u:UNVERIFIED_MATCH]->() DELETE u")
-            await store.execute_write(
-                "MATCH (c:Chunk) WHERE c.text CONTAINS $run DETACH DELETE c",
-                {"run": run},
-            )
-            await store.execute_write(
-                "MATCH (d:Document {document_key: $key}) DETACH DELETE d",
-                {"key": key},
-            )
-            await store.close()
-
-    async def test_client_maintenance_stores_and_reopens_uncertain_pairs(self) -> None:
-        """Applied maintenance stores review pairs and reevaluation reopens them."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        first = Entity(
-            id=uuid4(),
-            label=label,
-            name="Ada Lovelace",
-            embedding=_BAND_VECTORS["Ada Lovelace"],
-        )
-        second = Entity(
-            id=uuid4(),
-            label=label,
-            name="Ada Byron",
-            embedding=_BAND_VECTORS["Ada Byron"],
-        )
-        graph = await Graph.open(
-            schema=schema,
-            graph_store=store,
-            embedder=_BandEmbedder(),
-            extractor=_KeywordExtractor({}),
-            extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            max_llm_pairs=0,
-        )
-        entity_ids = [str(first.id), str(second.id)]
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-
-            preview = await graph.consolidate()
-
-            assert preview.applied is False
-            assert await list_pending_matches(store, limit=10) == []
-
-            await graph.consolidate(apply=True)
-            pending = await list_pending_matches(store, limit=10)
-            assert len(pending) == 1
-            item = pending[0]
-            uncertain = await graph.submit_work_results(
-                PendingWorkKind.MATCH_VERIFICATION,
-                [
-                    WorkResult(
-                        item_id=item["item_id"],
-                        content_version=item["content_version"],
-                        output={
-                            "verdict": "uncertain",
-                            "reasoning": "not enough evidence",
-                        },
-                    )
-                ],
-            )
-            assert uncertain.accepted == 1
-            assert await list_pending_matches(store, limit=10) == []
-
-            await graph.reevaluate([first.id, second.id])
-
-            reopened = await list_pending_matches(store, limit=10)
-            assert len(reopened) == 1
-            assert reopened[0]["item_id"] == item["item_id"]
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.execute_write(
-                "MATCH (a)-[u:UNVERIFIED_MATCH]->(b) "
-                "WHERE a.id IN $ids OR b.id IN $ids DELETE u",
-                {"ids": entity_ids},
-            )
-            await store.execute_write(
-                "MATCH (n:ResolvedEntity) "
-                "WHERE any(member_id IN n.member_ids "
-                "WHERE member_id IN $ids) DETACH DELETE n",
-                {"ids": entity_ids},
             )
             await store.close()

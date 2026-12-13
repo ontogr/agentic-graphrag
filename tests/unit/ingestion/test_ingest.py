@@ -11,9 +11,7 @@ from agrag.common.data_models.document import Document, DocumentFamily, SourceFo
 from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
 from agrag.common.data_models.provenance import TextProvenance
-from agrag.ingestion._ingest import _group_by_document, _merge_add_results
-from agrag.ingestion.reports import AddResult, EscalationReport
-from agrag.ingestion.stats import ChunkingStats, IngestStats, ResolutionStats
+from agrag.ingestion._ingest import _group_by_document
 
 
 LOGGER_NAME = "agrag.ingestion._ingest"
@@ -158,5 +156,3 @@ class TestGroupByDocument:
 
         assert slices[0][-1] == []
         assert slices[1][-1] == dropped
-
-

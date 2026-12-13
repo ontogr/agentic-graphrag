@@ -86,6 +86,7 @@ async def build_short_lists(
         limit=_SEARCH_LIMIT,
     )
     seen: set[frozenset[UUID]] = set()
+    vectors: dict[str, list[float]] = {}
     for entity in entities:
         try:
             await _add_question(
@@ -96,6 +97,7 @@ async def build_short_lists(
                 embedder=embedder,
                 source=source,
                 pool=pool,
+                vectors=vectors,
             )
         except Exception as exc:  # noqa: BLE001
             trace_id, span_id = record_stage_failure(exc)
@@ -120,6 +122,7 @@ async def _add_question(
     embedder: Embedder,
     source: GraphCandidateSource,
     pool: Sequence[Entity] | None,
+    vectors: dict[str, list[float]],
 ) -> None:
     """Add one entity's question and near-identical matches to the result."""
     if pool is None:
@@ -168,7 +171,7 @@ async def _add_question(
         refused |= {
             item for item in found if asked & _member_ids(groups, item) or item in own
         }
-    similarity = await _similarities(embedder, entity, list(found.values()))
+    similarity = await _similarities(embedder, vectors, entity, list(found.values()))
     open_ids = [item for item in found if item not in refused]
 
     def first_per_group(ids: Sequence[UUID], limit: int) -> list[UUID]:
@@ -293,15 +296,22 @@ async def _blocked(
 
 
 async def _similarities(
-    embedder: Embedder, entity: Entity, candidates: list[Entity]
+    embedder: Embedder,
+    vectors: dict[str, list[float]],
+    entity: Entity,
+    candidates: list[Entity],
 ) -> dict[UUID, float]:
-    """Return the cosine similarity of each candidate's name with the entity's."""
-    vectors = await embedder.embed([entity.name, *(item.name for item in candidates)])
-    own = vectors[0]
-    return {
-        item.id: _cosine(own, vector)
-        for item, vector in zip(candidates, vectors[1:], strict=True)
-    }
+    """Return the cosine similarity of each candidate's name with the entity's.
+
+    Vectors are kept by name in ``vectors``, so a name embedded for one entity
+    is reused for every later entity in the same call.
+    """
+    names = list(dict.fromkeys([entity.name, *(item.name for item in candidates)]))
+    missing = [name for name in names if name not in vectors]
+    if missing:
+        vectors.update(zip(missing, await embedder.embed(missing), strict=True))
+    own = vectors[entity.name]
+    return {item.id: _cosine(own, vectors[item.name]) for item in candidates}
 
 
 def _cosine(left: Sequence[float], right: Sequence[float]) -> float:

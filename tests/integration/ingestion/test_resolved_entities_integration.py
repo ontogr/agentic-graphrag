@@ -2,16 +2,13 @@
 
 import asyncio
 import importlib.util
-import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.resolved_entity import BlockSource
@@ -21,24 +18,17 @@ from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStoreTransaction
-from agrag.ingestion._merge_stage import merge_stage
-from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion.match_blocks import (
     acquire_match_write_lock,
     lift_keep_apart,
     write_keep_apart_blocks,
 )
-from agrag.ingestion.resolve.resolution import BatchResolution
-from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
-    list_match_blocks,
     match_id_for,
     write_matches_and_rebuild,
 )
-from agrag.loaders.types import ErrorPolicy
-from agrag.observability import get_tracer
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
 
@@ -725,5 +715,3 @@ class TestMatchRebuildIntegration:
                 },
             )
             await store.close()
-
-

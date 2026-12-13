@@ -341,7 +341,9 @@ class TestReevaluateIntegration:
                 members=[first, second],
             )
 
-            answers = ({}, 1) if answer == "failure" else ({first.id: [], second.id: []}, 0)
+            answers = (
+                ({}, 1) if answer == "failure" else ({first.id: [], second.id: []}, 0)
+            )
             with mock.patch.object(
                 _resolution_maintenance,
                 "ask_llm",

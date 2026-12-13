@@ -220,6 +220,7 @@ class QuestionRun:
         answered: Questions the server LLM answered.
         failed_requests: Server LLM calls that failed.
         refused: Matches the admission check refused.
+        applied: Whether any resolved entity was written for the matches.
         failures: Search and write failures.
         rows: The stored form of the questions.
     """
@@ -231,6 +232,7 @@ class QuestionRun:
     answered: int = 0
     failed_requests: int = 0
     refused: list[MatchDecision] = field(default_factory=list)
+    applied: bool = False
     failures: list[StageFailure] = field(default_factory=list)
     rows: list[dict[str, object]] = field(default_factory=list)
 
@@ -315,7 +317,7 @@ async def ask_about_entities(
                 )
     if not apply:
         return run
-    _, write_failures, run.refused = await write_matches(
+    rebuilt, write_failures, run.refused = await write_matches(
         run.matches,
         schema=schema,
         graph_store=graph_store,
@@ -323,6 +325,7 @@ async def ask_about_entities(
         tracer=tracer,
         vector_sync=vector_sync,
     )
+    run.applied = bool(rebuilt)
     run.failures.extend(write_failures)
     await save_questions(graph_store, run.rows)
     return run
@@ -466,7 +469,7 @@ async def consolidate(
         )
         return ConsolidationReport(
             would_match=run.matches,
-            applied=apply and len(run.matches) > len(run.refused),
+            applied=run.applied,
             failures=run.failures,
             questions_asked=run.asked,
             questions_answered=run.answered,

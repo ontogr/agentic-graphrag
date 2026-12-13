@@ -1,3 +1,5 @@
+"""Tests for the resolution stage."""
+
 from unittest import mock
 from unittest.mock import AsyncMock
 from uuid import uuid4

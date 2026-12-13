@@ -29,7 +29,6 @@ from agrag.common.data_models.vector_record import Distance, VectorHit
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import Graph, _resolution_maintenance
-from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.canonical import dump_schema
 from tests.unit.ingestion._index_fake import NoIndexesMixin
@@ -277,9 +276,7 @@ class TestGraphReevaluate:
                         "member": _node(third, _C_NAME),
                     },
                 ]
-            if "match.active = true" in query:
-                return edge_rows
-            return load_rows
+            return edge_rows if "match.active = true" in query else load_rows
 
         store.execute_read = read
         answers = {third: [], sixth: [1]}
