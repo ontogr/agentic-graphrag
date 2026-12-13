@@ -1,6 +1,7 @@
 """Show match questions, ask a server LLM, and store what was asked."""
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -25,6 +26,8 @@ from agrag.ingestion.extract import load_extraction_llm_settings
 from agrag.llm.retry import call_with_retry
 from agrag.observability import get_tracer, record_swallowed_exception
 
+
+logger = logging.getLogger(__name__)
 
 QUESTIONS_PER_CALL = 20
 DEFAULT_LLM_CONCURRENCY = 2
@@ -161,10 +164,11 @@ async def ask_llm(
     )
     answers: dict[UUID, list[int]] = {}
     failed = 0
+    last_error: Exception | None = None
     limit = asyncio.Semaphore(concurrency)
 
     async def ask(batch: Sequence[QuestionView]) -> None:
-        nonlocal failed
+        nonlocal failed, last_error
         inputs = [
             {"question_id": str(question.entity_id), **view} for question, view in batch
         ]
@@ -187,6 +191,7 @@ async def ask_llm(
                 except Exception as exc:  # noqa: BLE001
                     record_swallowed_exception(exc)
                     failed += 1
+                    last_error = exc
                     return
         sizes = {
             str(question.entity_id): len(question.candidates) for question, _ in batch
@@ -202,6 +207,15 @@ async def ask_llm(
             for start in range(0, len(views), QUESTIONS_PER_CALL)
         )
     )
+    if failed:
+        logger.warning(
+            "Failed match question requests to the LLM: %d. Questions left pending: "
+            "%d. Run consolidate(apply=True) to ask again. Last error: %s: %s",
+            failed,
+            len(views) - len(answers),
+            type(last_error).__name__,
+            last_error,
+        )
     return answers, failed
 
 

@@ -20,3 +20,4 @@ Show match questions, ask a server LLM, and store what was asked.
 - [**DEFAULT_LLM_CONCURRENCY**](DEFAULT_LLM_CONCURRENCY.md) –
 - [**QUESTIONS_PER_CALL**](QUESTIONS_PER_CALL.md) –
 - [**QuestionView**](QuestionView.md) – A question with the candidates that still exist, and the input shown for it.
+- [**logger**](logger.md) –
