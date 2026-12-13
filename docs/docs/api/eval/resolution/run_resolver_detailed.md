@@ -11,10 +11,9 @@ run_resolver_detailed(resolver:Resolver, mentions:Sequence[str], *, label:str = 
 
 Resolve mention strings and return the clusters plus raw evidence.
 
-Each mention becomes one entity in its own chunk. The chunk holds only the
-mention text, and is registered with any `LLMVerify` comparator of the
-resolver so the comparator can look it up. Chunk ids come from the mention
-position, so runs are repeatable.
+Each mention becomes one entity in its own chunk, with the mention text as
+the entity text. Chunk ids come from the mention position, so runs are
+repeatable.
 
 **Parameters:**
 
@@ -24,6 +23,6 @@ position, so runs are repeatable.
 
 **Returns:**
 
-- <code>[ClusterAssignment](ClusterAssignment.md)</code> – The predicted clusters with the counts of matches per comparator and
-- <code>[ResolutionResult](../../ingestion/resolve/resolver/ResolutionResult.md)</code> – of failed LLM requests, and the raw `ResolutionResult` whose match
-- <code>tuple\[[ClusterAssignment](ClusterAssignment.md), [ResolutionResult](../../ingestion/resolve/resolver/ResolutionResult.md)\]</code> – records carry the comparator that confirmed each pair.
+- <code>[ClusterAssignment](ClusterAssignment.md)</code> – The predicted clusters with the counts of matches per comparator, and
+- <code>[ResolutionResult](../../ingestion/resolve/resolver/ResolutionResult.md)</code> – the raw `ResolutionResult` whose match records carry the comparator
+- <code>tuple\[[ClusterAssignment](ClusterAssignment.md), [ResolutionResult](../../ingestion/resolve/resolver/ResolutionResult.md)\]</code> – that confirmed each pair.

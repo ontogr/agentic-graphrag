@@ -13,8 +13,8 @@ Bases: <code>[Comparator](../resolver/Comparator.md)</code>
 
 Fast-path accepter for near-identical names. Never returns NO_MATCH.
 
-Rejection belongs to later tiers, which see embedding and LLM evidence
-this comparator lacks.
+Whether two similar names are the same thing is asked after the commit,
+where descriptions and passages are available.
 
 **Attributes:**
 

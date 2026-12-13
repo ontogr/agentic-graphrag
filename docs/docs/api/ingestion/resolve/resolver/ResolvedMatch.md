@@ -12,7 +12,7 @@ One confirmed non-exact match between two input entity indices.
 Exact-name identity matches group mentions but do not create a match-graph
 edge. Every other confirmed comparator decision creates one record.
 Similarity retains candidate evidence separately from the comparator score.
-A batch id identifies the model request; non-model matches have no batch id.
+A batch id identifies a model request, when one made the decision.
 
 **Attributes:**
 

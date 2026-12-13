@@ -22,5 +22,4 @@ when a caller also needs the raw `ResolutionResult` evidence.
 
 **Returns:**
 
-- <code>[ClusterAssignment](ClusterAssignment.md)</code> – The predicted clusters, the count of matches per comparator, and
-- <code>[ClusterAssignment](ClusterAssignment.md)</code> – the count of failed LLM requests.
+- <code>[ClusterAssignment](ClusterAssignment.md)</code> – The predicted clusters and the count of matches per comparator.

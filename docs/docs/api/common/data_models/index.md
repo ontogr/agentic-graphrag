@@ -31,6 +31,7 @@ Shared data models used by agrag components.
 - [**graph_record**](graph_record/index.md) – Graph storage record shapes for GraphStore.
 - [**graph_schema**](graph_schema/index.md) – The GraphSchema contract: entity and relation types extraction validates against.
 - [**index_record**](index_record/index.md) – Index descriptions that a graph store reports to retrieval and ingestion.
+- [**match_question**](match_question/index.md) – Questions that ask which similar entities are the same thing as one entity.
 - [**mcp_job**](mcp_job/index.md) – Models for long-running MCP operations.
 - [**mcp_waiting_work**](mcp_waiting_work/index.md) – Inputs saved while an MCP job waits for the embedding model.
 - [**navigation**](navigation/index.md) – Models for bounded navigation around one evidence passage.
