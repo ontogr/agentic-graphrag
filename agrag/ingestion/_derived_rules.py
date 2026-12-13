@@ -1,6 +1,7 @@
 """Load and evaluate deterministic derived relationship rules."""
 
 from collections import defaultdict, deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from agrag.common.data_models.derived_facts import (
     DerivedRuleCount,
     RelationPremise,
 )
+from agrag.common.data_models.resolved_entity import RESOLVED_AS
 from agrag.cypher.entities import validate_identifier
 
 
@@ -47,9 +49,17 @@ def load_rules(path: Path) -> list[DerivedRule]:
 
 
 def derive_facts(
-    rules: list[DerivedRule], edges: list[RelationPremise]
+    rules: list[DerivedRule],
+    edges: list[RelationPremise],
+    groups: Mapping[str, str],
 ) -> tuple[list[DerivedFact], list[DerivedRuleCount]]:
-    """Evaluate rules and return derived facts with deterministic proof paths."""
+    """Evaluate rules on matched groups and return facts with proof paths.
+
+    ``groups`` maps an entity id to its resolved group id. An entity absent
+    from it is its own group. A derived fact joins one fixed member of each
+    group, and its proof adds a ``RESOLVED_AS`` step wherever two chain steps
+    meet on different members of one group.
+    """
     facts: list[DerivedFact] = []
     counts: list[DerivedRuleCount] = []
     unique_edges = sorted(set(edges), key=_edge_key)
@@ -59,10 +69,10 @@ def derive_facts(
             edge for edge in unique_edges if edge.relation_type == rule.relation
         ]
         if rule.kind == "transitive":
-            added = _derive_transitive(rule, matching)
+            added = _derive_transitive(rule, matching, groups)
             cycles: set[str] = set()
         else:
-            added, cycles = _derive_supersession(rule, matching)
+            added, cycles = _derive_supersession(rule, matching, groups)
 
         facts.extend(added[key] for key in sorted(added))
         counts.append(
@@ -75,13 +85,40 @@ def derive_facts(
     return facts, counts
 
 
+def _group_of(groups: Mapping[str, str], entity_id: str) -> str:
+    return groups.get(entity_id, entity_id)
+
+
+def _with_joins(steps: list[RelationPremise]) -> list[RelationPremise]:
+    """Insert a join step wherever consecutive steps meet on different members."""
+    proof: list[RelationPremise] = []
+    previous: RelationPremise | None = None
+    for step in steps:
+        if previous is not None and previous.target_id != step.source_id:
+            proof.append(
+                RelationPremise(
+                    source_id=previous.target_id,
+                    relation_type=RESOLVED_AS,
+                    target_id=step.source_id,
+                )
+            )
+        proof.append(step)
+        previous = step
+    return proof
+
+
 def _derive_transitive(
-    rule: DerivedRule, edges: list[RelationPremise]
+    rule: DerivedRule, edges: list[RelationPremise], groups: Mapping[str, str]
 ) -> dict[tuple[str, str, str], DerivedFact]:
     adjacency: dict[str, list[RelationPremise]] = defaultdict(list)
-    direct = {(edge.source_id, edge.target_id) for edge in edges}
+    direct: set[tuple[str, str]] = set()
     for edge in edges:
-        adjacency[edge.source_id].append(edge)
+        source_group = _group_of(groups, edge.source_id)
+        target_group = _group_of(groups, edge.target_id)
+        if source_group == target_group:
+            continue
+        direct.add((source_group, target_group))
+        adjacency[source_group].append(edge)
     for outgoing in adjacency.values():
         outgoing.sort(key=lambda edge: edge.target_id)
 
@@ -94,37 +131,57 @@ def _derive_transitive(
             if len(proof) >= (rule.max_hops or 0):
                 continue
             for edge in adjacency.get(current, []):
-                target = edge.target_id
-                if target == start or target in visited:
+                target = _group_of(groups, edge.target_id)
+                if target in visited:
                     continue
                 visited.add(target)
                 next_proof = [*proof, edge]
                 if len(next_proof) >= 2 and (start, target) not in direct:
                     key = (start, target, rule.relation)
                     added[key] = DerivedFact(
-                        source_id=start,
-                        target_id=target,
+                        source_id=next_proof[0].source_id,
+                        target_id=edge.target_id,
                         relation_type=rule.relation,
                         rule_id=rule.id,
-                        premises=next_proof,
+                        premises=_with_joins(next_proof),
                     )
                 queue.append((target, next_proof))
     return added
 
 
 def _derive_supersession(
-    rule: DerivedRule, edges: list[RelationPremise]
+    rule: DerivedRule, edges: list[RelationPremise], groups: Mapping[str, str]
 ) -> tuple[dict[tuple[str, str, str], DerivedFact], set[str]]:
-    incoming: dict[str, list[RelationPremise]] = defaultdict(list)
+    chain_edges: list[RelationPremise] = []
+    intra_group_edges: list[RelationPremise] = []
     for edge in edges:
-        incoming[edge.target_id].append(edge)
+        if _group_of(groups, edge.source_id) == _group_of(groups, edge.target_id):
+            intra_group_edges.append(edge)
+        else:
+            chain_edges.append(edge)
+
+    group_edges = [
+        RelationPremise(
+            source_id=_group_of(groups, edge.source_id),
+            relation_type=edge.relation_type,
+            target_id=_group_of(groups, edge.target_id),
+        )
+        for edge in chain_edges
+    ]
+    cycles = _cycle_members(group_edges)
+    cycles.update(
+        _group_of(groups, member) for member in _cycle_members(intra_group_edges)
+    )
+
+    incoming: dict[str, list[RelationPremise]] = defaultdict(list)
+    for edge in chain_edges:
+        incoming[_group_of(groups, edge.target_id)].append(edge)
     for parents in incoming.values():
         parents.sort(key=lambda edge: edge.source_id)
 
     added: dict[tuple[str, str, str], DerivedFact] = {}
-    cycles = _cycle_members(edges)
-    entities = set(incoming)
-    entities.update(edge.source_id for edge in edges)
+    entities = {_group_of(groups, edge.target_id) for edge in chain_edges}
+    entities.update(_group_of(groups, edge.source_id) for edge in chain_edges)
     for start in sorted(entities - cycles):
         queue = deque([(start, [])])
         visited = {start}
@@ -134,14 +191,14 @@ def _derive_supersession(
             if not parents and reverse_proof:
                 key = (start, current, "SUPERSEDED_BY")
                 added[key] = DerivedFact(
-                    source_id=start,
-                    target_id=current,
+                    source_id=reverse_proof[0].target_id,
+                    target_id=reverse_proof[-1].source_id,
                     relation_type="SUPERSEDED_BY",
                     rule_id=rule.id,
-                    premises=list(reversed(reverse_proof)),
+                    premises=_with_joins(list(reversed(reverse_proof))),
                 )
             for edge in parents:
-                parent = edge.source_id
+                parent = _group_of(groups, edge.source_id)
                 if parent in cycles or parent in visited:
                     continue
                 visited.add(parent)

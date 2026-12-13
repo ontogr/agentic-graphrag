@@ -1537,13 +1537,15 @@ class Graph:
         """Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
         The pair stays apart until :meth:`lift_keep_apart` lifts its block.
+        A failure while rebuilding derived facts can occur after the match
+        change commits. Retry with :meth:`recompute_derived_facts`.
 
         Raises:
             ValueError: The match does not exist or an in-flight job has not
                 committed it.
         """
         await self._require_current_schema()
-        return await deactivate_match(
+        resolved_entities = await deactivate_match(
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1551,6 +1553,8 @@ class Graph:
             vector_sync=self._vector_sync,
             tracer=self._tracer,
         )
+        await self.recompute_derived_facts()
+        return resolved_entities
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
@@ -1606,6 +1610,8 @@ class Graph:
 
         Dry-run by default: produces matches before any node is touched. Pass
         apply=True to write MATCHES edges and derived ResolvedEntity nodes.
+        If an applied write commits before derived-fact refresh fails, retry
+        with :meth:`recompute_derived_facts`.
 
         For each EntityType label in self._schema, fetches every persisted
         entity with that label, bounds the pairs actually compared with
@@ -1633,7 +1639,7 @@ class Graph:
                 settings were missing, and every other failure.
         """
         await self._require_current_schema()
-        return await consolidate(
+        report = await consolidate(
             apply=apply,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1645,6 +1651,9 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        if apply:
+            await self.recompute_derived_facts()
+        return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Reevaluate matches among the given entities.
@@ -1660,7 +1669,8 @@ class Graph:
         per-label cap, no LLM settings were found, or the model answered
         uncertain), the edge stays active and its id appears in
         ``matches_unverified``. Nothing outside the input set is compared or
-        touched, and nothing calls this automatically.
+        touched, and nothing calls this automatically. If a write commits before
+        derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
 
         LLM verification calls stay bounded at ceil(L * MAX_LLM_PAIRS / 10)
         requests for L labels, as in Graph.add. Within a label, the
@@ -1682,7 +1692,7 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        return await reevaluate(
+        report = await reevaluate(
             entity_ids,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1693,6 +1703,8 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        await self.recompute_derived_facts()
+        return report
 
     async def detect_communities(
         self,
@@ -1833,8 +1845,13 @@ class Graph:
         reason. Conflicting results for one item id refuse that item only. A
         result that becomes stale can be refused after earlier results are saved.
         An identical repeat changes nothing. Enrichment results are checked as a
-        batch, so one invalid output refuses every result. Check ``accepted``
-        and ``errors`` and resubmit refused items.
+        batch, so one invalid output refuses every result. Enrichment items are
+        then applied one at a time; earlier results may be committed if a later
+        item raises. Match verdict changes refresh derived facts once after the
+        batch, including when a later item raises. If that refresh fails, the
+        match changes remain committed; retry with
+        :meth:`recompute_derived_facts`. Check
+        ``accepted`` and ``errors`` and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.
@@ -1951,28 +1968,38 @@ class Graph:
             return SubmitOutcome(errors=errors)
         await self._require_current_schema()
         accepted = 0
-        for result in results:
-            outcome = await apply_enrichment_item(
-                enrichment.value,
-                self._graph_store,
-                item_id=result.item_id,
-                content_version=result.content_version,
-                output=result.output,
-                schema=self._schema,
-                embedder=self._embedder,
-                vector_sync=self._vector_sync,
-            )
-            status = outcome["status"]
-            if status is ItemStatus.APPLIED:
-                accepted += 1
-            elif status is not ItemStatus.UNCHANGED:
-                errors.append(
-                    WorkResultError(
-                        item_id=result.item_id,
-                        path=_REFUSAL_PATHS[status],
-                        message=outcome["error"],
-                    )
+        match_changed = False
+        try:
+            for result in results:
+                outcome = await apply_enrichment_item(
+                    enrichment.value,
+                    self._graph_store,
+                    item_id=result.item_id,
+                    content_version=result.content_version,
+                    output=result.output,
+                    schema=self._schema,
+                    embedder=self._embedder,
+                    vector_sync=self._vector_sync,
                 )
+                status = outcome["status"]
+                if (
+                    status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
+                    and enrichment is EnrichmentKind.MATCH_VERIFICATION
+                ):
+                    match_changed = True
+                if status is ItemStatus.APPLIED:
+                    accepted += 1
+                elif status is not ItemStatus.UNCHANGED:
+                    errors.append(
+                        WorkResultError(
+                            item_id=result.item_id,
+                            path=_REFUSAL_PATHS[status],
+                            message=outcome["error"],
+                        )
+                    )
+        finally:
+            if match_changed:
+                await self.recompute_derived_facts()
         return SubmitOutcome(accepted=accepted, errors=errors)
 
     async def _apply_extraction_result(

@@ -24,7 +24,7 @@ def test_supersession_skips_only_cycle_members_in_a_deep_graph() -> None:
     )
     rules = [DerivedRule(id="head", kind="supersession", relation="SUPERSEDES")]
 
-    facts, counts = derive_facts(rules, edges)
+    facts, counts = derive_facts(rules, edges, {})
 
     assert [(fact.source_id, fact.target_id) for fact in facts] == [
         ("prior", "current"),

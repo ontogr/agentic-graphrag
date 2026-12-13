@@ -43,6 +43,7 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import IndexInfo
+from agrag.common.data_models.resolved_entity import RESOLVED_AS
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.evidence import (
     derived_premise_evidence_query,
@@ -1263,8 +1264,11 @@ async def _derived_evidence(
             raw_premises = json.loads(raw_premises)
         premises = _PREMISES.validate_python(raw_premises)
         row["premises"] = premises
-        row["source_count"] = len(premises)
-        for premise in premises:
+        source_premises = [
+            premise for premise in premises if premise.relation_type != RESOLVED_AS
+        ]
+        row["source_count"] = len(source_premises)
+        for premise in source_premises:
             key = (premise.source_id, premise.relation_type, premise.target_id)
             premise_by_key.setdefault(key, premise)
     if not premise_by_key:
@@ -1291,12 +1295,12 @@ async def _derived_evidence(
     for row in rows:
         if not row.get("derived"):
             continue
-        premises = row["premises"]
         proof = [
             supports_by_premise.get(
                 (premise.source_id, premise.relation_type, premise.target_id), []
             )
-            for premise in premises
+            for premise in row["premises"]
+            if premise.relation_type != RESOLVED_AS
         ]
         if any(not premise_supports for premise_supports in proof):
             row["source_count"] = 0

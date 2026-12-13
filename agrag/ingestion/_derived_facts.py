@@ -13,6 +13,7 @@ from agrag.common.data_models.derived_facts import (
 )
 from agrag.cypher.derived_facts import (
     derived_facts_activation_query,
+    read_derived_fact_groups_query,
     read_derived_fact_premises_query,
     replace_derived_facts_query,
 )
@@ -86,7 +87,23 @@ async def recompute_derived_facts(
             else []
         )
         premises = _PREMISES.validate_python(rows)
-        facts, counts = derive_facts(rules, premises)
+        entity_ids = sorted(
+            {
+                entity_id
+                for premise in premises
+                for entity_id in (premise.source_id, premise.target_id)
+            }
+        )
+        group_rows = await transaction.execute_read(
+            read_derived_fact_groups_query(), {"entity_ids": entity_ids}
+        )
+        # An entity can have two groups until a cutover's cleanup drops the old
+        # one, so the publish check compares every membership.
+        memberships = sorted(
+            {(str(row["entity_id"]), str(row["group_id"])) for row in group_rows}
+        )
+        groups = dict(memberships)
+        facts, counts = derive_facts(rules, premises, groups)
         batches: dict[str, list[dict[str, str]]] = {}
         for fact in facts:
             identity = json.dumps(
@@ -110,6 +127,8 @@ async def recompute_derived_facts(
                     for index, relation_type in enumerate(sorted(batches))
                 },
                 "premise_relation_types": relation_types,
+                "entity_ids": entity_ids,
+                "expected_groups": [list(pair) for pair in memberships],
                 "expected_premises": [
                     list(triple)
                     for triple in sorted(
