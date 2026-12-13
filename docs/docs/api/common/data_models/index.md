@@ -75,7 +75,7 @@ Shared data models used by agrag components.
 - [**Preset**](presets/Preset.md) – A curated set of entity types to add to a base schema.
 - [**PropertySpec**](graph_schema/PropertySpec.md) – The declaration of one property on an entity type.
 - [**Relation**](relation/Relation-ref.md) – A resolved relationship between two Entity nodes.
-- [**RelationPremise**](derived_facts/RelationPremise.md) – A source relationship used to prove a derived fact.
+- [**RelationPremise**](derived_facts/RelationPremise.md) – A step used to prove a derived fact.
 - [**RelationRecord**](graph_record/RelationRecord.md) – One graph relationship, ready to write.
 - [**RelationType**](graph_schema/RelationType.md) – One kind of relation a schema recognizes.
 - [**ResolvedEntity**](resolved_entity/ResolvedEntity.md) – A cluster of entities that refer to the same thing.

@@ -637,8 +637,9 @@ A confirmed pair without an active edge gets a MATCHES edge. An active
 edge is deactivated when the answers do not confirm its pair, unless the
 pair still has a pending question or one of its entities failed to
 search. Such an edge stays active and its id appears in
-`matches_unverified`. Nothing outside the input set is compared or
-touched, and nothing calls this automatically. If a write commits before
+`matches_unverified`. Nothing outside the input set is compared, and
+nothing calls this automatically. Derived relationships are then rebuilt
+for the whole graph. If a write commits before
 derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
 
 **Parameters:**

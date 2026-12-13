@@ -7,7 +7,10 @@ sidebar_label: RelationPremise
 
 Bases: <code>BaseModel</code>
 
-A source relationship used to prove a derived fact.
+A step used to prove a derived fact.
+
+A step is a source relationship, or a `RESOLVED_AS` join between two
+matched entities where two source relationships meet on different ones.
 
 **Attributes:**
 
