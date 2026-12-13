@@ -150,6 +150,20 @@ def load_resolved_entities_for_sync_query() -> str:
     )
 
 
+def load_failed_resolved_entities_query() -> str:
+    """Build Cypher loading committed resolved entities whose embedding failed.
+
+    Returns:
+        Parameterized Cypher with no parameters. Each row holds ``resolved``.
+    """
+    return (
+        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL}) "
+        "WHERE resolved.vector_sync_status = 'failed' "
+        f"AND {pending_filter_clause('resolved')} "
+        "RETURN resolved"
+    )
+
+
 def fetch_active_resolved_member_ids_query() -> str:
     """Build Cypher finding raw hits hidden by an active resolved entity.
 

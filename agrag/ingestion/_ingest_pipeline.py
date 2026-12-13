@@ -12,7 +12,7 @@ state.
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -64,10 +64,6 @@ from agrag.ingestion._storage import (
 from agrag.ingestion.extract import Extractor, LLMExtractor, validate_extraction
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.reports.escalation_report import EscalationReport
-from agrag.ingestion.resolve.zone_classifier import (
-    DEFAULT_LLM_CONCURRENCY,
-    MAX_LLM_PAIRS,
-)
 from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS, MatchComponent
 from agrag.ingestion.settings import (
     CLIENT_EXTRACTION_PROMPT_ID,
@@ -704,10 +700,6 @@ async def _resolve_and_merge(
     *,
     graph_schema: GraphSchema,
     rebuilt_components: list[MatchComponent] | None,
-    max_llm_pairs: int,
-    llm_concurrency: int,
-    on_progress: Callable[[AddResult], None] | None,
-    llm_enabled: bool = True,
 ) -> tuple[ResolutionStats, MergeStageResult]:
     """Resolve and merge the mentions of a batch.
 
@@ -726,14 +718,8 @@ async def _resolve_and_merge(
         )
     resolution = await resolve_stage(
         entities,
-        relations,
-        chunks,
         stage_context,
         graph_schema=graph_schema,
-        max_llm_pairs=max_llm_pairs,
-        llm_concurrency=llm_concurrency,
-        on_progress=on_progress,
-        llm_enabled=llm_enabled,
     )
     merge = await merge_stage(
         entities,
@@ -742,7 +728,6 @@ async def _resolve_and_merge(
         stage_context,
         graph_schema=graph_schema,
         rebuilt_components=rebuilt_components,
-        llm_enabled=llm_enabled,
     )
     return resolution.stats, merge
 
@@ -765,15 +750,11 @@ async def ingest_chunks(
     rebuilt_components: list[MatchComponent] | None = None,
     tracer: Tracer | None = None,
     embed_heading_path: bool = True,
-    max_llm_pairs: int = MAX_LLM_PAIRS,
-    llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
-    on_progress: Callable[[AddResult], None] | None = None,
     dropped: Sequence[DroppedCount] = (),
     deferred: DeferredWrites | None = None,
     reuse_chunks: bool = False,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
-    llm_enabled: bool = True,
     previous_chunk: Chunk | None = None,
     next_chunk: Chunk | None = None,
 ) -> BatchResult:
@@ -802,16 +783,11 @@ async def ingest_chunks(
             appended with its decisions and members.
         tracer: Opens the spans. None disables them.
         embed_heading_path: Whether the chunk embedder gets each heading path.
-        max_llm_pairs: The cap on LLM verifications for this batch.
-        llm_concurrency: Maximum concurrent LLM verification requests.
-        on_progress: Receives resolver progress as partial AddResults.
         deferred: Receives the writes over committed rows that a job must not
             apply itself. Required when ``job_id`` is set; the caller replays
             it in the job's commit transaction.
         vector_store: External vector index for resolution candidates, or None.
         vector_sync: Mirrors graph-owned vectors to an external store when set.
-        llm_enabled: Whether resolution may call a server-side LLM. Client
-            mode sets this to False.
         reuse_chunks: Whether the chunks already exist in the graph and keep
             their current nodes. The chunk and structure nodes are not written
             and the chunks are not embedded.
@@ -850,10 +826,6 @@ async def ingest_chunks(
             stage_context,
             graph_schema=graph_schema,
             rebuilt_components=rebuilt_components,
-            max_llm_pairs=max_llm_pairs,
-            llm_concurrency=llm_concurrency,
-            on_progress=on_progress,
-            llm_enabled=llm_enabled,
         )
         nodes = await write_nodes_stage(
             chunks,

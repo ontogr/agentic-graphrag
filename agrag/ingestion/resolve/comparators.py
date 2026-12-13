@@ -9,7 +9,6 @@ from agrag.ingestion.resolve.resolver import (
     ComparisonVerdict,
     ExactMatch,
     FuzzyMatch,
-    LLMVerify,
 )
 
 
@@ -19,5 +18,4 @@ __all__ = [
     "ComparisonVerdict",
     "ExactMatch",
     "FuzzyMatch",
-    "LLMVerify",
 ]

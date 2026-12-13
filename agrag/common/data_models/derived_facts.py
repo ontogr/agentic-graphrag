@@ -25,7 +25,10 @@ class DerivedFactsSettings(BaseSettings):
 
 
 class RelationPremise(BaseModel):
-    """A source relationship used to prove a derived fact.
+    """A step used to prove a derived fact.
+
+    A step is a source relationship, or a ``RESOLVED_AS`` join between two
+    matched entities where two source relationships meet on different ones.
 
     Attributes:
         source_id: Identifier of the source entity.
@@ -66,7 +69,7 @@ class DerivedFact(BaseModel):
         target_id: Identifier of the derived relationship's target entity.
         relation_type: Type of the derived relationship.
         rule_id: Identifier of the rule that produced the relationship.
-        premises: Ordered source relationships that prove the result.
+        premises: Ordered proof steps, including any joins between matched entities.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -85,7 +88,7 @@ class DerivedRuleCount(BaseModel):
         rule_id: Identifier of the rule evaluated.
         edges_added: Number of derived relationships produced by the rule.
         cycles_skipped: Number of entities skipped because they belong to a
-            cycle.
+            cycle. A matched group counts once.
     """
 
     model_config = ConfigDict(frozen=True)

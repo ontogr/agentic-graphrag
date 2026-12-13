@@ -14,7 +14,7 @@ Counts of derived edges and skipped cycle entities for one rule.
 - [**rule_id**](#agrag-common-data_models-derived_facts-DerivedRuleCount-rule_id) (<code>str</code>) – Identifier of the rule evaluated.
 - [**edges_added**](#agrag-common-data_models-derived_facts-DerivedRuleCount-edges_added) (<code>int</code>) – Number of derived relationships produced by the rule.
 - [**cycles_skipped**](#agrag-common-data_models-derived_facts-DerivedRuleCount-cycles_skipped) (<code>int</code>) – Number of entities skipped because they belong to a
-  cycle.
+  cycle. A matched group counts once.
 
 ## `cycles_skipped` \{#agrag-common-data_models-derived_facts-DerivedRuleCount-cycles_skipped}
 

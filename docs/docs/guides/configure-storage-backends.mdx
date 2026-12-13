@@ -168,7 +168,6 @@ async def main() -> None:
             graph_store=store,
             embedder=embedder,
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=0,
         )
         await graph.add(Path("your-document.md").resolve())
     finally:

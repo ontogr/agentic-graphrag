@@ -451,35 +451,6 @@ def fetch_relations_between_query(rel_type: str, *, job_id: str | None = None) -
     )
 
 
-def fetch_entity_neighbors_query() -> str:
-    """Build Cypher for a bounded, per-entity sample of neighboring relations.
-
-    Reads committed rows only: an entity or relation an in-flight Cutover
-    Job wrote is never sampled as context.
-
-    Returns:
-        Parameterized Cypher expecting ``$ids`` (entity id strings),
-        ``$exclude_types`` (relation types to skip, such as resolution's own
-        system relation types), and ``$limit`` (maximum neighbors returned
-        per id). Returns ``entity_id``, ``rel_type``, and ``neighbor_name``
-        for each sampled relation, in either direction.
-    """
-    return (
-        "UNWIND $ids AS entity_id "
-        "CALL { WITH entity_id "
-        "MATCH (n:"
-        f"{NODE_IDENTITY_LABEL} {{id: entity_id}})-[r]-(m:{NODE_IDENTITY_LABEL}) "
-        "WHERE NOT type(r) IN $exclude_types "
-        f"AND {pending_filter_clause('n')} "
-        f"AND {pending_filter_clause('r')} "
-        f"AND {pending_filter_clause('m')} "
-        "RETURN type(r) AS rel_type, m.name AS neighbor_name "
-        "LIMIT $limit "
-        "} "
-        "RETURN entity_id, rel_type, neighbor_name"
-    )
-
-
 def set_chunk_embedding_query(
     vector_property: str, *, vector_value: str = "record.vector"
 ) -> str:

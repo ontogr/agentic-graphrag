@@ -65,18 +65,17 @@ See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/
 
 ## Entity resolution
 
-<Diagram name="entity-resolution" ext="svg" alt="Extracted entities with the same label and text collapse into one entity. Other pairs go down tiers: a name gate, fuzzy match, embedding similarity, and LLM review. A match is stored as a link between entities, and linked entities are grouped under one resolved entity." />
+<Diagram name="entity-resolution-questions" ext="svg" alt="Extracted entities with the same label and equal names collapse into one entity. Near-identical names are stored as links between entities. Other similar entities are sent as one question after the commit, and a model or a client answers it. A match is stored as a link, and linked entities are grouped under one resolved entity." />
 
-- Entities with the same label and text are deduplicated into one entity, which records how often and where it appears.
-- A name gate blocks pairs whose names carry different numbers, such as "Apollo 11" and "Apollo 13", and names that are very long.
-- Similar spellings, close embeddings, and LLM-reviewed pairs are stored as links between entities. The original entities and their relations stay in the graph.
+- Entities with the same label and equal names (ignoring case and surrounding spaces) become one entity.
+- A name gate blocks pairs whose names carry different numbers, such as "Apollo 11" and "Apollo 13", and names longer than 80 characters.
+- Names with a similarity of 0.97 or more, ignoring word order, are stored as links between entities. The original entities and their relations stay in the graph.
+- After each job, each new entity gets a short list of similar entities and one question: which are the same thing, or none. A server LLM answers it, or a client does when the server cannot.
+- A pair that gets no match stays separate. A "none" answer is not asked again, unless you reevaluate the entities.
 - Each connected set of matches is grouped under one combined entity that links to its members.
-- A pair that no check can decide stays unmatched. It is never treated as a rejection.
-- Only the hard pairs reach the LLM. The most similar unclear pairs go first, up to a limit that you set for each label.
 - A graph-wide pass shows the matches it would make, and it writes them only when you ask.
 - You can re-check the entities you name after new evidence arrives, or turn off a single match.
 - When two entities disagree on a property, the first value is kept. Conflicting descriptions are summarized by an LLM, with a plain join as the fallback.
-- After each job, new entities are compared with everything already stored. Two ingests that name one thing differently end up in one group.
 - An entity and its matches are removed when an update, delete, or purge takes away the last evidence for it.
 
 See [Entity resolution](../concepts/resolution.mdx) and [Consolidate duplicates](../guides/consolidate-duplicates.mdx).

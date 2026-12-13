@@ -109,12 +109,11 @@ def register_client_work_tools(
         name="agrag_submit_work_results",
         annotations=_WRITE,
         description=(
-            "Submit up to 20 results for one kind of pending work. Each extraction "
-            "result is checked on its own: valid results are saved, and invalid "
-            "results are returned in errors with their reasons, so resubmit those. "
-            "Match and community results are checked as one batch, so "
-            "one invalid result refuses all of them. Identical repeats change "
-            "nothing, and conflicting results for one item refuse only that item. "
+            "Submit up to 20 results for one kind of pending work. Each result is "
+            "checked on its own: valid results are saved, and invalid results are "
+            "returned in errors with their reasons, so resubmit those. Identical "
+            "repeats change nothing, and conflicting results for one item refuse "
+            "only that item. "
             "The finished job's result carries report with the entities and "
             "relations saved and removed, removed counts by reason, and the most "
             "common removed labels."

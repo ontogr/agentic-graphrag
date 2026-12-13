@@ -66,7 +66,6 @@ async def main() -> None:
             graph_store=store,
             embedder=embedder,
             extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            max_llm_pairs=0,
         )
         try:
             await graph.add(text=NOTE)

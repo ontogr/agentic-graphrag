@@ -116,7 +116,6 @@ class TestRunResolver:
             candidate_source=GraphCandidateSource(
                 graph_store=graph_store, embedder=None
             ),
-            embedder=None,
         )
         mentions = ["Acme Corp", "acme corp", "Corp Acme", "Zenith Ltd"]
 

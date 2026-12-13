@@ -10,7 +10,6 @@ Both sides list mentions by index. A mention that is in no cluster is a cluster
 of one, so a gold set can list only its multi-mention clusters.
 """
 
-import hashlib
 from collections.abc import Sequence
 from uuid import NAMESPACE_URL, uuid5
 
@@ -19,11 +18,9 @@ import pandas as pd
 from deepeval.test_case import LLMTestCase
 from pydantic import BaseModel, model_validator
 
-from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.provenance import TextProvenance
 from agrag.eval.adapter import ScoreMetric, ScoreResult, parse_json_case, to_json_case
-from agrag.ingestion.resolve.resolver import LLMVerify, ResolutionResult, Resolver
+from agrag.ingestion.resolve.resolver import ResolutionResult, Resolver
 
 
 class ClusterAssignment(BaseModel):
@@ -35,14 +32,11 @@ class ClusterAssignment(BaseModel):
             of one.
         matches_by_tier: How many confirmed non-exact matches each comparator
             made. Empty for gold clusters.
-        failed_llm_requests: LLM verification requests that errored. Their
-            pairs stay undecided. Zero on gold clusters.
     """
 
     size: int
     clusters: list[list[int]]
     matches_by_tier: dict[str, int] = {}
-    failed_llm_requests: int = 0
 
     @model_validator(mode="after")
     def _check_indices(self) -> "ClusterAssignment":
@@ -62,10 +56,9 @@ async def run_resolver_detailed(
 ) -> tuple[ClusterAssignment, ResolutionResult]:
     """Resolve mention strings and return the clusters plus raw evidence.
 
-    Each mention becomes one entity in its own chunk. The chunk holds only the
-    mention text, and is registered with any ``LLMVerify`` comparator of the
-    resolver so the comparator can look it up. Chunk ids come from the mention
-    position, so runs are repeatable.
+    Each mention becomes one entity in its own chunk, with the mention text as
+    the entity text. Chunk ids come from the mention position, so runs are
+    repeatable.
 
     Args:
         resolver: The resolver under test.
@@ -73,35 +66,19 @@ async def run_resolver_detailed(
         label: The entity label given to every mention.
 
     Returns:
-        The predicted clusters with the counts of matches per comparator and
-        of failed LLM requests, and the raw ``ResolutionResult`` whose match
-        records carry the comparator that confirmed each pair.
+        The predicted clusters with the counts of matches per comparator, and
+        the raw ``ResolutionResult`` whose match records carry the comparator
+        that confirmed each pair.
     """
-    chunk_ids = [
-        uuid5(NAMESPACE_URL, f"mention:{index}") for index in range(len(mentions))
-    ]
-    chunks = [
-        Chunk(
-            id=chunk_id,
-            document_node_id=uuid5(NAMESPACE_URL, "mentions"),
-            content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            text=text,
-            provenance=TextProvenance(char_start=0, char_end=max(len(text), 1)),
-        )
-        for chunk_id, text in zip(chunk_ids, mentions, strict=True)
-    ]
-    for comparator in resolver.comparators:
-        if isinstance(comparator, LLMVerify):
-            comparator.chunks_by_id.update(zip(chunk_ids, chunks, strict=True))
     entities = [
         ExtractedEntity(
-            chunk_id=chunk_id,
+            chunk_id=uuid5(NAMESPACE_URL, f"mention:{index}"),
             label=label,
-            text=chunk.text,
+            text=text,
             char_start=0,
-            char_end=max(len(chunk.text), 1),
+            char_end=max(len(text), 1),
         )
-        for chunk_id, chunk in zip(chunk_ids, chunks, strict=True)
+        for index, text in enumerate(mentions)
     ]
     result = await resolver.resolve(entities)
     matches_by_tier: dict[str, int] = {}
@@ -111,7 +88,6 @@ async def run_resolver_detailed(
         size=len(mentions),
         clusters=[group.entity_indices for group in result.groups],
         matches_by_tier=matches_by_tier,
-        failed_llm_requests=result.failed_llm_requests,
     )
     return assignment, result
 
@@ -130,8 +106,7 @@ async def run_resolver(
         label: The entity label given to every mention.
 
     Returns:
-        The predicted clusters, the count of matches per comparator, and
-        the count of failed LLM requests.
+        The predicted clusters and the count of matches per comparator.
     """
     return (await run_resolver_detailed(resolver, mentions, label=label))[0]
 

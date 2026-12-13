@@ -133,9 +133,7 @@ async def ingest() -> dict[str, Any]:
     """Ingest the five pinned source documents using configured extraction."""
     store = build_graph_store("neo4j")
     embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
-    graph = await Graph.open(
-        schema=_schema(), graph_store=store, embedder=embedder, max_llm_pairs=0
-    )
+    graph = await Graph.open(schema=_schema(), graph_store=store, embedder=embedder)
     try:
         result = await graph.add(documents=_documents())
         return {
@@ -180,9 +178,7 @@ async def _replace_source(store: Any, embedder: Any) -> dict[str, Any]:
         hashlib.sha256(changed.encode()).hexdigest() == MUTATION["content_sha256"],
         "M1 hash mismatch",
     )
-    graph = await Graph.open(
-        schema=_schema(), graph_store=store, embedder=embedder, max_llm_pairs=0
-    )
+    graph = await Graph.open(schema=_schema(), graph_store=store, embedder=embedder)
     outcome = await graph.add(documents=[text_document(changed, uri=KEEP)])
     return {
         "mutation": "M1",

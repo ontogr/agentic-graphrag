@@ -970,7 +970,6 @@ async def test_file_name_change_flags_cited_decision_with_basename_only(
         embedder=BagOfWordsEmbedder(),
         extraction_settings=ExtractionSettings(mode="llm", client_work=True),
         chunker=Chunker(size=60),
-        max_llm_pairs=0,
         close_stores_on_error=False,
     )
     source = tmp_path / "HR-56-policy.md"

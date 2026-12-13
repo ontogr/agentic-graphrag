@@ -87,7 +87,6 @@ def _environment(chunking: Chunker, domain: str, mode: str) -> RunEnvironment:
         },
         agent_config={
             **settings.agent_loop.model_dump(),
-            "max_llm_pairs": settings.max_llm_pairs,
         },
         make_system=make_system,
         make_judge=settings.make_judge,

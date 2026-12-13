@@ -12,4 +12,4 @@ Work that an MCP client's model performs instead of a server-side LLM.
 - [**communities**](communities/index.md) – List and apply client-written community reports.
 - [**enrichment**](enrichment/index.md) – The small seam between client work tools and the enrichment handlers.
 - [**extraction**](extraction/index.md) – Chunk extraction work an MCP client performs in client mode.
-- [**matches**](matches/index.md) – Store, list and apply client match-verification work.
+- [**matches**](matches/index.md) – List and apply match questions that a client answers.

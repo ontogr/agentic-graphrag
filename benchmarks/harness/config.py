@@ -59,14 +59,11 @@ class RunLimits:
     """The limits of a small run, which replace the defaults of agrag.
 
     Attributes:
-        max_llm_pairs: The most entity pairs per label that resolution sends to
-            the LLM.
         recursion_limit: The most steps of one agent run.
         max_research_attempts: The most times the agent repeats its research.
         cost: The cost model of a run with these limits.
     """
 
-    max_llm_pairs: int
     recursion_limit: int
     max_research_attempts: int
     cost: CostModel
@@ -77,7 +74,6 @@ class RunLimits:
 # did not bound the calls, because sub-agents make their own.
 RUN_LIMITS: dict[tuple[str, str], RunLimits] = {
     ("financial", "lite"): RunLimits(
-        max_llm_pairs=20,
         recursion_limit=30,
         max_research_attempts=1,
         cost=CostModel(
@@ -91,7 +87,6 @@ RUN_LIMITS: dict[tuple[str, str], RunLimits] = {
     # Measured on one GraphRAG lite run: 2 chunks gave 5 ingest calls and 49k ingest
     # tokens, and 2 questions took 41 agent calls and 212k agent tokens.
     ("graphrag_general", "lite"): RunLimits(
-        max_llm_pairs=10,
         recursion_limit=30,
         max_research_attempts=1,
         cost=CostModel(
@@ -107,7 +102,6 @@ RUN_LIMITS: dict[tuple[str, str], RunLimits] = {
     # tokens. These are floors for a corpus this small, so they under-estimate a
     # larger one.
     ("conversation_history", "lite"): RunLimits(
-        max_llm_pairs=10,
         recursion_limit=30,
         max_research_attempts=1,
         cost=CostModel(
@@ -121,7 +115,6 @@ RUN_LIMITS: dict[tuple[str, str], RunLimits] = {
     # Measured on one Legal lite run: 3 chunks gave 6 ingest calls and 71k ingest
     # tokens, and 2 questions took 19 agent calls and 78k agent tokens.
     ("legal", "lite"): RunLimits(
-        max_llm_pairs=10,
         recursion_limit=30,
         max_research_attempts=1,
         cost=CostModel(
@@ -135,7 +128,6 @@ RUN_LIMITS: dict[tuple[str, str], RunLimits] = {
     # Measured on one Healthcare lite run of 5 chunks: 17 ingest calls and 53k ingest
     # tokens, 15 agent calls and 80k agent tokens, 3 judge calls and 4k tokens.
     ("healthcare", "lite"): RunLimits(
-        max_llm_pairs=10,
         recursion_limit=30,
         max_research_attempts=1,
         cost=CostModel(

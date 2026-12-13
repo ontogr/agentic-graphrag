@@ -16,7 +16,7 @@ A merge that rewrites or deletes nodes is hard to undo. A later run can learn th
 
 For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. An undone link keeps its pair apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
 
-Exact matches are the one exception. Two extracted entities with the same label and the same normalized text are the same entity from the start. They share one node. The node counts the extracted entities it received and lists every source chunk.
+Equal names are the one exception. Two extracted entities with the same label and the same name, ignoring letter case and surrounding spaces, are the same entity from the start. They share one node. The node counts the extracted entities it received and lists every source chunk.
 
 ## How it works
 
@@ -24,8 +24,8 @@ Exact matches are the one exception. Two extracted entities with the same label 
 
 *A match adds links and one derived node. It changes no existing entity.*
 
-1. Resolution confirms that two entities match. It records the tier, the score when one exists, and the reason when an LLM decided.
-2. A `MATCHES` edge is written between the two `Entity` nodes. The edge keeps that record and the time of the decision.
+1. Resolution confirms that two entities match. It records the comparator that decided the match: `fuzzy_fast_path` for a near-identical name during ingestion, `llm` for an answer from the server LLM, or `client` for an answer from a client.
+2. A `MATCHES` edge is written between the two `Entity` nodes. The edge keeps the comparator, the time of the decision, and the score of a near-identical match.
 3. The connected group is collected. If A matches B and B matches C, then A, B, and C are one group.
 4. One `ResolvedEntity` is computed for the group. The next section explains how.
 5. The `ResolvedEntity` node is written, with one `RESOLVED_AS` edge from each member to it.
@@ -47,10 +47,10 @@ Derived relationships read a group as one entity, so a chain can continue throug
 
 Three entities come from three documents: "Babbage Charles", "Charles Babbage", and "C. Babbage".
 
-| Link | Deciding tier |
+| Link | Decided by |
 | --- | --- |
-| Babbage Charles and Charles Babbage | Fuzzy, score 1.0 |
-| C. Babbage and the other two | LLM |
+| Babbage Charles and Charles Babbage | Near-identical name during ingestion, score 1.0 (`fuzzy_fast_path`) |
+| C. Babbage and Charles Babbage | Question answered "same" by the server LLM (`llm`) |
 
 The result is one `ResolvedEntity` with three `RESOLVED_AS` edges. Its name is the name of the member with the most passages. If two names have the same passage count, the longer name is used.
 
@@ -61,7 +61,7 @@ Agentic GraphRAG does not rewrite or delete the nodes, so a wrong match needs no
 
 The node is derived rather than picked as a winner, because no member is the truth. The group can grow or shrink when a link changes, and Agentic GraphRAG recomputes the node from the current members each time.
 
-Each `MATCHES` link keeps its tier, score, and reason, so you can audit a match.
+Each `MATCHES` link keeps its comparator and decision time, and a near-identical match also keeps its score, so you can audit a match.
 
 The name comes from a fixed order, so the same members give the same name each time the node is recomputed. It is not chosen as the best name. Search and exploration use the same order, so a reader sees the name that the node carries. If a name matters to you, read the members and choose one in your own code.
 

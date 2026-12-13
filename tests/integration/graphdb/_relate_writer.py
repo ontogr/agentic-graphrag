@@ -60,7 +60,6 @@ async def open_graph(store: GraphStore) -> Graph:
         embedder=FixedEmbedder(),
         cutover_settings=CutoverJobSettings(lease_ttl_seconds=LEASE_TTL_SECONDS),
         extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-        max_llm_pairs=0,
     )
 
 

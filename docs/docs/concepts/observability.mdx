@@ -18,7 +18,7 @@ OpenTelemetry is a vendor-neutral standard. Any tool that reads it can show an A
 
 ## How it works
 
-<Diagram folder="docs" name="observability" alt="The add span holds load document, chunk document, extract chunk, and cutover job. Extract chunk holds the GLiNER or BAML extraction. The cutover job holds ingest chunks and rebuild components. Ingest chunks holds resolve tiers, merge group, and storage writes." />
+<Diagram folder="docs" name="observability" alt="The add span holds load document, chunk document, extract chunk, and cutover job. Extract chunk holds the GLiNER or BAML extraction. The cutover job holds ingest chunks and rebuild components. Ingest chunks holds resolve, merge group, and storage writes." />
 
 *The main spans of one `add` call. `load document` appears only for `sources=` input. Store and embedding spans nest below the step that calls them.*
 
@@ -41,7 +41,7 @@ Some steps fall back and continue. They record the exception on the span but lea
 
 ## A worked example
 
-You add one short text with the local extractor. The trace shows one `add` span. Under it, `chunk document` reports one chunk. The extraction span reports four entities and no relations. The resolution spans report four compared pairs and none that need a model. The storage spans report one chunk node, one document node, and four `MENTIONED_IN` edges.
+You add one short text with the local extractor. The trace shows one `add` span. Under it, `chunk document` reports one chunk. The extraction span reports four entities and no relations. The resolution spans report the compared pairs. The `agrag.resolution.ask` span appears only when an LLM call answers questions. The storage spans report one chunk node, one document node, and four `MENTIONED_IN` edges.
 
 <details>
 <summary>Design choices</summary>

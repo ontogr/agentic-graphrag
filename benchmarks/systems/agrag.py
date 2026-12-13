@@ -19,7 +19,6 @@ from agrag.eval import ChatModelJudge, EvalJudgeSettings
 from agrag.graphdb import GraphStore
 from agrag.ingestion import ExtractionSettings, Graph
 from agrag.ingestion.extract import BAMLExtractor, ExtractionLLMSettings
-from agrag.ingestion.resolve.zone_classifier import MAX_LLM_PAIRS
 from benchmarks.harness.config import RunLimits
 from benchmarks.models import BenchmarkQuestion
 from benchmarks.systems.base import AgentFailureError, CitedChunk, SystemAnswer
@@ -34,15 +33,12 @@ class AgragSettings:
         agent: The agent's client config.
         judge: The judge's client config.
         agent_loop: The agent loop limits.
-        max_llm_pairs: The most entity pairs per label that resolution sends to
-            the LLM.
     """
 
     extraction: ExtractionLLMSettings
     agent: AgentLLMSettings
     judge: EvalJudgeSettings
     agent_loop: AgentSettings
-    max_llm_pairs: int = MAX_LLM_PAIRS
 
     def make_judge(self, tracer: Tracer) -> ChatModelJudge:
         """Build the judge around the run's tracer."""
@@ -53,12 +49,10 @@ class AgragSettings:
         """Read every role's settings. The judge and agent fall back to ``LLM_*``.
 
         Args:
-            limits: Limits that replace the defaults of resolution and the agent.
+            limits: Limits that replace the defaults of the agent loop.
         """
-        extra: dict[str, int] = {}
         loop = AgentSettings()
         if limits is not None:
-            extra = {"max_llm_pairs": limits.max_llm_pairs}
             loop = AgentSettings(
                 recursion_limit=limits.recursion_limit,
             )
@@ -67,7 +61,6 @@ class AgragSettings:
             agent=AgentLLMSettings.from_openai_compatible_env(),
             judge=EvalJudgeSettings.from_openai_compatible_env(),
             agent_loop=loop,
-            **extra,
         )
 
 
@@ -147,7 +140,6 @@ class AgragSystem:
             ),
             tracer=self._tracer,
             chunker=self._chunking,
-            max_llm_pairs=self._settings.max_llm_pairs,
         )
         await graph.add(documents=self._documents)
 

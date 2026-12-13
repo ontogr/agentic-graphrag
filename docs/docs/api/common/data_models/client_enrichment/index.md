@@ -13,4 +13,3 @@ Models shared by the client match and report work kinds.
 - [**ItemOutcome**](ItemOutcome.md) – The durable result of applying one client work result.
 - [**ItemStatus**](ItemStatus.md) – What happened when a client result was applied.
 - [**PendingItem**](PendingItem.md) – One item a client may return a result for.
-- [**UnverifiedPair**](UnverifiedPair.md) – An entity pair resolution left undecided, stored for client review.

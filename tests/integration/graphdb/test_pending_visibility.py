@@ -15,7 +15,6 @@ from agrag.cypher.community_read import hydrate_communities_by_id_query
 from agrag.cypher.entities import (
     NODE_IDENTITY_LABEL,
     fetch_all_by_label_query,
-    fetch_entity_neighbors_query,
 )
 from agrag.cypher.relations import bfs_expand_query
 from agrag.graphdb.base import GraphStore
@@ -82,40 +81,6 @@ class TestPendingVisibility:
             )
 
             assert {row["n"]["id"] for row in rows} == {committed}
-        finally:
-            await _drop(store, tag)
-
-    async def test_neighbors_skip_pending_nodes_and_edges(
-        self, store: GraphStore
-    ) -> None:
-        """Resolution context never samples a pending neighbour or edge."""
-        tag, job = uuid4().hex, str(uuid4())
-        seed, kept, via_pending_edge, pending_node = (str(uuid4()) for _ in range(4))
-        try:
-            await _create(
-                store,
-                tag,
-                "CREATE (s:_Node {id: $seed, probe: $tag, name: 'seed'}) "
-                "CREATE (k:_Node {id: $kept, probe: $tag, name: 'kept'}) "
-                "CREATE (e:_Node {id: $edge, probe: $tag, name: 'edge'}) "
-                "CREATE (p:_Node "
-                "{id: $node, probe: $tag, name: 'node', _pending_job_id: $job}) "
-                "CREATE (s)-[:KNOWS]->(k) "
-                "CREATE (s)-[:KNOWS {_pending_job_id: $job}]->(e) "
-                "CREATE (s)-[:KNOWS]->(p)",
-                seed=seed,
-                kept=kept,
-                edge=via_pending_edge,
-                node=pending_node,
-                job=job,
-            )
-
-            rows = await store.execute_read(
-                fetch_entity_neighbors_query(),
-                {"ids": [seed], "exclude_types": [], "limit": 10},
-            )
-
-            assert [row["neighbor_name"] for row in rows] == ["kept"]
         finally:
             await _drop(store, tag)
 

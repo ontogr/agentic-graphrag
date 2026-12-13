@@ -284,7 +284,6 @@ class TestMcpDestructiveGraphTools:
                 embedder=BagOfWordsEmbedder(),
                 extractor=NoEntityExtractor(),
                 extraction_settings=ExtractionSettings(mode="gliner"),
-                max_llm_pairs=0,
                 replace_schema=True,
                 close_stores_on_error=False,
             )

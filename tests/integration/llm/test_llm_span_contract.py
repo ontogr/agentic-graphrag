@@ -12,7 +12,7 @@ import importlib.util
 import json
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -25,12 +25,10 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.provenance import TextProvenance
 from agrag.eval.judge import ChatModelJudge
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.extract import BAMLExtractor, ExtractionLLMSettings
-from agrag.ingestion.resolve.resolver import LLMVerify
 from agrag.loaders.types import ErrorPolicy
 from tests.integration.llm._local_llm import (
     COMPLETION_TOKENS,
@@ -158,17 +156,6 @@ def _settings_at(base_url: str) -> ExtractionLLMSettings:
     )
 
 
-def _entity(name: str, chunk_id: UUID) -> ExtractedEntity:
-    """Build a minimal ExtractedEntity."""
-    return ExtractedEntity(
-        chunk_id=chunk_id,
-        label="Person",
-        text=name,
-        char_start=0,
-        char_end=len(name),
-    )
-
-
 def _chat_model(local: LocalLLM) -> Any:
     """Return a real ChatOpenAI pointed at the fake endpoint."""
     from langchain_openai import ChatOpenAI  # noqa: PLC0415
@@ -258,33 +245,6 @@ class TestExtraction:
 
         assert not result.entities
         assert len(local.received) == 1
-
-
-class TestResolution:
-    """The resolution path reports its counts, then nests the BAML subtree."""
-
-    async def test_resolution_reports_counts_and_the_subtree(
-        self, local: LocalLLM, capture: tuple[Any, InMemorySpanExporter]
-    ) -> None:
-        """LLMVerify opens one llm_verify span with the pair count."""
-        tracer, exporter = capture
-        chunk = _chunk("Ada Lovelace worked with Charles Babbage.")
-        verifier = LLMVerify(
-            chunks_by_id={chunk.id: chunk},
-            settings=_settings(local, "verify"),
-            tracer=tracer,
-        )
-        left = _entity("Ada Lovelace", chunk.id)
-        right = _entity("Ada Lovelace", chunk.id)
-
-        await verifier.compare(left, right)
-
-        spans = exporter.get_finished_spans()
-        verify = _one(spans, "agrag.resolution.llm_verify")
-        assert (verify.attributes or {})["agrag.pair_count"] == 1
-        call = _assert_llm_subtree(spans, "agrag.resolution.llm_verify")
-        assert (call.attributes or {})["agrag.llm.function"] == "VerifyEntityMatches"
-        write_span_tree(span_tree_path("resolution.json"), spans)
 
 
 class TestCommunity:

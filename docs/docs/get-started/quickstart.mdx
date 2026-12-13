@@ -87,7 +87,6 @@ async def main() -> None:
             graph_store=store,
             embedder=embedder,
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=0,
         )
         result = await graph.add(document, return_chunks=True)
         print("documents:", result.ingestion.documents)

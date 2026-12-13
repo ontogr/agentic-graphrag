@@ -198,7 +198,6 @@ async def _open(
     graph_store: Any = None,
     settings: ExtractionSettings | None = None,
     llm_extractor: LLMExtractor | None = None,
-    max_llm_pairs: int = 0,
     with_description: bool = False,
     close_stores_on_error: bool = True,
 ) -> Graph:
@@ -211,7 +210,6 @@ async def _open(
         extraction_settings=settings
         or ExtractionSettings(mode="hybrid", client_work=True),
         llm_extractor=llm_extractor,
-        max_llm_pairs=max_llm_pairs,
         close_stores_on_error=close_stores_on_error,
     )
 
@@ -274,7 +272,6 @@ class TestClientModelWork:
             graph_store=env.store,
             embedder=_RecordingEmbedder(),
             extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            max_llm_pairs=0,
         )
         text = f"Ada met Bob in Paris {env.run}"
         await graph.add(documents=[_document(env.key("short"), text)])
@@ -307,7 +304,6 @@ class TestClientModelWork:
             embedder=_RecordingEmbedder(),
             extraction_settings=ExtractionSettings(mode="llm"),
             llm_extractor=_FixedLLMExtractor(),
-            max_llm_pairs=0,
         )
         await graph.add(documents=[_document(env.key("short"), f"Ada {env.run}")])
         assert await _names(env) == ["Ada"]
@@ -335,7 +331,6 @@ class TestClientModelWork:
             graph_store=env.store,
             embedder=embedder,
             extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            max_llm_pairs=0,
         )
         await graph.add(documents=[_document(key, text)])
         graph = await _open(
@@ -505,7 +500,6 @@ class TestClientModelWork:
             graph_store=env.store,
             embedder=_RecordingEmbedder(),
             extraction_settings=ExtractionSettings(mode="llm", client_work=True),
-            max_llm_pairs=0,
         )
 
     async def test_source_document_entity_is_written_with_chunk_evidence(
@@ -924,7 +918,6 @@ class TestClientModelWork:
             embedder=embedder,
             extractor=extractor,
             extraction_settings=ExtractionSettings(mode="hybrid", client_work=True),
-            max_llm_pairs=0,
         )
         outcome = await reopened.submit_work_results(
             PendingWorkKind.EXTRACTION,
@@ -1124,7 +1117,6 @@ class TestClientModelWork:
             env,
             embedder,
             extractor,
-            max_llm_pairs=5,
             with_description=True,
         )
         await graph.add(

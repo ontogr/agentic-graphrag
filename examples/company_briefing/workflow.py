@@ -248,7 +248,6 @@ async def _add_document(document: Document) -> AddResult:
             graph_store=store,
             embedder=build_embedder(EMBEDDING_MODEL),
             extraction_settings=ExtractionSettings(mode="gliner"),
-            max_llm_pairs=0,
         )
         return await graph.add(documents=[document])
     finally:

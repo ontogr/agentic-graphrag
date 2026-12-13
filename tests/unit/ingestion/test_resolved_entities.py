@@ -365,7 +365,7 @@ class TestDecisionsByComponent:
             ResolvedMatch(
                 left_index=1,
                 right_index=2,
-                comparator="LLMVerify",
+                comparator="client",
                 decided_at=now,
             ),
         ]

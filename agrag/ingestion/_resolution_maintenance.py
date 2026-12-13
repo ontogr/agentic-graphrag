@@ -4,28 +4,35 @@ These calls rewrite MATCHES edges and the resolved entities derived from
 them, outside any Cutover Job.
 """
 
-from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
-from agrag.common.data_models.client_enrichment import UnverifiedPair
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.text import normalize_text
 from agrag.cypher.entities import fetch_all_by_label_query
-from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
+from agrag.cypher.resolution_read import (
+    fetch_active_matches_among_ids_query,
+    load_failed_resolved_entities_query,
+)
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.serialize import parse_entity_node
-from agrag.ingestion.client_work.matches import store_unverified_matches
-from agrag.ingestion.match_blocks import write_model_blocks
+from agrag.ingestion.match_questions import (
+    DEFAULT_LLM_CONCURRENCY,
+    ask_llm,
+    question_rows,
+    save_questions,
+    view_questions,
+)
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
-from agrag.ingestion.resolve import resolve_among, resolve_created, resolve_persisted
-from agrag.ingestion.resolve.zone_classifier import DEFAULT_LLM_CONCURRENCY
+from agrag.ingestion.resolve.shortlist import build_short_lists
 from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchComponent,
@@ -35,7 +42,7 @@ from agrag.ingestion.resolved_entities import (
     match_id_for,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.vector_sync import VectorSync
+from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import record_stage_failure
 from agrag.vectordb.base import VectorStore
@@ -103,8 +110,7 @@ async def write_and_rebuild_components(
     tracer: Tracer,
     error_policy: ErrorPolicy,
     vector_sync: VectorSync | None = None,
-    no_match_pairs: Sequence[tuple[UUID, UUID]] = (),
-) -> tuple[list[ResolvedEntity], list[StageFailure], int]:
+) -> tuple[list[ResolvedEntity], list[StageFailure], list[MatchDecision]]:
     """Rebuild committed match components and embed the resolved entities.
 
     Runs outside any Cutover Job, so each write replaces the previous
@@ -121,21 +127,18 @@ async def write_and_rebuild_components(
         error_policy: RAISE propagates the first failure; any other
             policy records it and continues.
         vector_sync: Mirrors rebuilt resolved-entity vectors when set.
-        no_match_pairs: Fresh explicit rejections to record as model blocks.
 
     Returns:
-        The rebuilt resolved entities, the recorded failures, and the number
-        of match decisions the admission check refused.
+        The rebuilt resolved entities, the recorded failures, and the match
+        decisions the admission check refused.
     """
     with tracer.start_as_current_span(
         "agrag.merge.rebuild_components",
         attributes={"agrag.component_count": len(components)},
     ):
-        if no_match_pairs and not components:
-            await write_model_blocks(graph_store, no_match_pairs)
         failures: list[StageFailure] = []
         rebuilt: list[ResolvedEntity] = []
-        refused_count = 0
+        refused: list[MatchDecision] = []
         for decisions, members in components:
             with tracer.start_as_current_span(
                 "agrag.merge.rebuild_component",
@@ -148,7 +151,6 @@ async def write_and_rebuild_components(
                         schema=schema,
                         members=members,
                         vector_sync=vector_sync,
-                        model_blocks=no_match_pairs,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if error_policy is ErrorPolicy.RAISE:
@@ -165,7 +167,7 @@ async def write_and_rebuild_components(
                     )
                     continue
             rebuilt.extend(rebuild.resolved_entities)
-            refused_count += len(rebuild.refused_decisions)
+            refused.extend(rebuild.refused_decisions)
         failures.extend(
             await embed_resolved_entities(
                 rebuilt,
@@ -175,7 +177,7 @@ async def write_and_rebuild_components(
                 vector_sync=vector_sync,
             )
         )
-        return rebuilt, failures, refused_count
+        return rebuilt, failures, refused
 
 
 async def deactivate_match(
@@ -209,6 +211,181 @@ async def deactivate_match(
         return result.resolved_entities
 
 
+@dataclass
+class QuestionRun:
+    """What one round of questions did.
+
+    Attributes:
+        matches: Near-identical names and the pairs the server LLM chose.
+        pending_pairs: Listed pairs that have no answer yet.
+        unsearched: Entities whose short list could not be built.
+        asked: Questions built.
+        answered: Questions the server LLM answered.
+        failed_requests: Server LLM calls that failed.
+        refused: Matches the admission check refused.
+        applied: Whether any resolved entity was written for the matches.
+        failures: Search and write failures.
+        rows: The stored form of the questions.
+    """
+
+    matches: list[MatchDecision] = field(default_factory=list)
+    pending_pairs: set[frozenset[UUID]] = field(default_factory=set)
+    unsearched: set[UUID] = field(default_factory=set)
+    asked: int = 0
+    answered: int = 0
+    failed_requests: int = 0
+    refused: list[MatchDecision] = field(default_factory=list)
+    applied: bool = False
+    failures: list[StageFailure] = field(default_factory=list)
+    rows: list[dict[str, object]] = field(default_factory=list)
+
+
+async def ask_about_entities(
+    entities: list[Entity],
+    *,
+    schema: GraphSchema,
+    graph_store: GraphStore,
+    embedder: Embedder,
+    tracer: Tracer,
+    llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    vector_store: VectorStore | None = None,
+    vector_sync: VectorSync | None = None,
+    llm_enabled: bool = True,
+    pool: list[Entity] | None = None,
+    apply: bool = True,
+) -> QuestionRun:
+    """Ask which similar entities are the same thing as each entity.
+
+    A server LLM answers right away. A question without an answer is stored as
+    pending for client work.
+
+    Args:
+        entities: The entities that ask.
+        schema: The graph schema.
+        graph_store: The store the entities live in.
+        embedder: Embeds names and rebuilt resolved entities.
+        tracer: A tracer to record spans.
+        llm_concurrency: Maximum server LLM calls at a time.
+        vector_store: External vector index for candidates, or None.
+        vector_sync: Mirrors rebuilt resolved-entity vectors when set.
+        llm_enabled: Whether a server LLM may be called.
+        pool: When set, candidates come only from these entities.
+        apply: Whether to write the matches and the questions.
+
+    Returns:
+        The matches, the unanswered pairs and the counts.
+    """
+    lists = await build_short_lists(
+        entities,
+        graph_store=graph_store,
+        embedder=embedder,
+        vector_store=vector_store,
+        pool=pool,
+    )
+    views = await view_questions(graph_store, lists.questions, schema=schema)
+    answers, failed_requests = (
+        await ask_llm(views, schema=schema, concurrency=llm_concurrency, tracer=tracer)
+        if llm_enabled
+        else ({}, 0)
+    )
+    run = QuestionRun(
+        matches=list(lists.near_identical),
+        unsearched={UUID(failure.item_id) for failure in lists.failures},
+        asked=len(views),
+        answered=len(answers),
+        failed_requests=failed_requests,
+        failures=list(lists.failures),
+        rows=[
+            row
+            for view in views
+            for row in question_rows(view, answers.get(view[0].entity_id))
+        ],
+    )
+    for question, _ in views:
+        chosen = answers.get(question.entity_id)
+        for number, candidate in enumerate(question.candidates, 1):
+            if chosen is None:
+                run.pending_pairs.add(
+                    frozenset((question.entity_id, candidate.entity_id))
+                )
+            elif number in chosen:
+                run.matches.append(
+                    MatchDecision(
+                        entity_a_id=question.entity_id,
+                        entity_b_id=candidate.entity_id,
+                        comparator="llm",
+                        similarity=candidate.similarity,
+                        decided_at=datetime.now(UTC),
+                    )
+                )
+    if not apply:
+        return run
+    rebuilt, write_failures, run.refused = await write_matches(
+        run.matches,
+        schema=schema,
+        graph_store=graph_store,
+        embedder=embedder,
+        tracer=tracer,
+        vector_sync=vector_sync,
+    )
+    run.applied = bool(rebuilt)
+    run.failures.extend(write_failures)
+    # A match that was not written is not stored as answered, so consolidate
+    # asks about its pair again.
+    unwritten = [set(failure.item_id.split(",")) for failure in write_failures]
+    rows = [
+        row
+        for row in run.rows
+        if row["verdict"] != "match"
+        or not any(
+            {row["entity_id"], row["candidate_id"]} <= members for members in unwritten
+        )
+    ]
+    await graph_store.run_in_transaction(
+        lambda transaction: save_questions(transaction, rows)
+    )
+    return run
+
+
+async def write_matches(
+    decisions: list[MatchDecision],
+    *,
+    schema: GraphSchema,
+    graph_store: GraphStore,
+    embedder: Embedder,
+    tracer: Tracer,
+    vector_sync: VectorSync | None = None,
+    error_policy: ErrorPolicy = ErrorPolicy.SKIP,
+) -> tuple[list[ResolvedEntity], list[StageFailure], list[MatchDecision]]:
+    """Write match decisions, one component at a time.
+
+    Returns:
+        The rebuilt resolved entities, the failures and the refused decisions.
+    """
+    if not decisions:
+        return [], [], []
+    loaded = await load_entities(
+        graph_store,
+        [e for d in decisions for e in (d.entity_a_id, d.entity_b_id)],
+        tracer=tracer,
+    )
+    components: list[MatchComponent] = []
+    for component in match_decision_components(decisions):
+        member_ids = {d.entity_a_id for d in component} | {
+            d.entity_b_id for d in component
+        }
+        components.append((component, [loaded[i] for i in member_ids if i in loaded]))
+    return await write_and_rebuild_components(
+        components,
+        schema=schema,
+        graph_store=graph_store,
+        embedder=embedder,
+        tracer=tracer,
+        error_policy=error_policy,
+        vector_sync=vector_sync,
+    )
+
+
 async def reconcile_created_entities(
     created_entity_ids: list[UUID],
     *,
@@ -216,19 +393,16 @@ async def reconcile_created_entities(
     graph_store: GraphStore,
     embedder: Embedder,
     tracer: Tracer,
-    max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
 ) -> list[StageFailure]:
-    """Resolve entities a committed job created against everything committed.
+    """Ask about the entities a committed job created.
 
-    A job resolves its mentions against committed data only, so an entity
-    that a concurrent job created and had not committed yet is never a
-    candidate. Running this after the commit closes that gap: the matches are
-    written and the resolved entities rebuilt the way ``consolidate`` does.
-    A failure is returned, never raised, because the job already committed.
+    Running after the commit lets entities of one job, and of jobs that ran at
+    the same time, find each other. A failure is returned, never raised, because
+    the job already committed.
 
     Args:
         created_entity_ids: The entities the job created.
@@ -236,11 +410,10 @@ async def reconcile_created_entities(
         graph_store: The store the job committed to.
         embedder: Embeds entity names and rebuilt resolved entities.
         tracer: A tracer to record spans.
-        max_llm_pairs: The most ambiguous pairs per label sent to the LLM.
-        llm_concurrency: Maximum concurrent LLM verification requests.
-        vector_store: External vector index for resolution candidates, or None.
+        llm_concurrency: Maximum server LLM calls at a time.
+        vector_store: External vector index for candidates, or None.
         vector_sync: Uses the configured external vector store when set.
-        llm_enabled: Whether resolution may call a server-side LLM.
+        llm_enabled: Whether a server LLM may be called.
 
     Returns:
         The recorded failures.
@@ -253,58 +426,16 @@ async def reconcile_created_entities(
     ):
         try:
             loaded = await load_entities(graph_store, created_entity_ids, tracer=tracer)
-            created = [loaded[i] for i in created_entity_ids if i in loaded]
-            if not created:
-                return []
-            pool, result, failures = await resolve_created(
-                created,
+            run = await ask_about_entities(
+                [loaded[i] for i in created_entity_ids if i in loaded],
+                schema=schema,
                 graph_store=graph_store,
                 embedder=embedder,
-                vector_store=vector_store,
-                entity_labels=[entity.label for entity in schema.entities],
-                schema=schema,
                 tracer=tracer,
-                max_llm_pairs=max_llm_pairs,
                 llm_concurrency=llm_concurrency,
-                error_policy=ErrorPolicy.SKIP,
-                llm_enabled=llm_enabled,
-            )
-            decisions = [
-                MatchDecision(
-                    entity_a_id=pool[match.left_index].id,
-                    entity_b_id=pool[match.right_index].id,
-                    comparator=match.comparator,
-                    score=match.score,
-                    reasoning=match.reasoning,
-                    decided_at=match.decided_at,
-                    similarity=match.similarity,
-                    batch_id=match.batch_id,
-                )
-                for match in result.matches
-            ]
-            no_match_pairs = [
-                (pool[left].id, pool[right].id)
-                for left, right in result.no_match_pairs
-                if left < len(pool) and right < len(pool)
-            ]
-            members_by_id = {entity.id: entity for entity in pool}
-            components: list[MatchComponent] = []
-            for component in match_decision_components(decisions):
-                member_ids = {d.entity_a_id for d in component} | {
-                    d.entity_b_id for d in component
-                }
-                components.append(
-                    (component, [members_by_id[member_id] for member_id in member_ids])
-                )
-            _, rebuild_failures, _ = await write_and_rebuild_components(
-                components,
-                schema=schema,
-                graph_store=graph_store,
-                embedder=embedder,
-                tracer=tracer,
-                error_policy=ErrorPolicy.SKIP,
+                vector_store=vector_store,
                 vector_sync=vector_sync,
-                no_match_pairs=no_match_pairs,
+                llm_enabled=llm_enabled,
             )
         except Exception as exc:  # noqa: BLE001
             trace_id, span_id = record_stage_failure(exc)
@@ -319,7 +450,7 @@ async def reconcile_created_entities(
                     span_id=span_id,
                 )
             ]
-        return [*failures, *rebuild_failures]
+        return run.failures
 
 
 async def consolidate(
@@ -329,141 +460,71 @@ async def consolidate(
     graph_store: GraphStore,
     embedder: Embedder,
     tracer: Tracer,
-    max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
 ) -> ConsolidationReport:
-    """Run resolution against every persisted entity. See ``Graph.consolidate``."""
+    """Ask about every persisted entity. See ``Graph.consolidate``."""
     with tracer.start_as_current_span("agrag.ingestion.consolidate"):
-        would_match: list[MatchDecision] = []
-        no_match_pairs: list[tuple[UUID, UUID]] = []
-        ambiguous_count = 0
-        failed_llm_requests = 0
-        cap_truncated_pairs = 0
-        llm_unavailable_pairs = 0
-        entities_by_id: dict[UUID, Entity] = {}
-        undecided_pairs: list[UnverifiedPair] = []
-        candidate_read_failures: list[StageFailure] = []
-        # For each label, fetch all entities, then pairwise compare via Resolver
-        for entity_type in schema.entities:
-            label = entity_type.label
-            all_entities = await all_entities_by_label(graph_store, label)
-            if len(all_entities) < 2:
-                continue
-            resolution_result, candidate_failures = await resolve_persisted(
-                all_entities,
-                graph_store=graph_store,
-                embedder=embedder,
-                vector_store=vector_store,
-                entity_labels=[entity.label for entity in schema.entities],
-                schema=schema,
-                tracer=tracer,
-                max_llm_pairs=max_llm_pairs,
-                llm_concurrency=llm_concurrency,
-                error_policy=ErrorPolicy.SKIP,
-                llm_enabled=llm_enabled,
-            )
-            candidate_read_failures.extend(candidate_failures)
-            ambiguous_count += resolution_result.ambiguous_count
-            failed_llm_requests += resolution_result.failed_llm_requests
-            cap_truncated_pairs += resolution_result.cap_truncated_pairs
-            llm_unavailable_pairs += resolution_result.llm_unavailable_pairs
-            entities_by_id.update({entity.id: entity for entity in all_entities})
-            no_match_pairs.extend(
-                (all_entities[left].id, all_entities[right].id)
-                for left, right in resolution_result.no_match_pairs
-                if left < len(all_entities) and right < len(all_entities)
-            )
-            if not llm_enabled:
-                undecided_pairs.extend(
-                    UnverifiedPair(
-                        entity_a_id=all_entities[left].id,
-                        entity_b_id=all_entities[right].id,
-                        similarity=similarity,
-                    )
-                    for (left, right), similarity in (
-                        resolution_result.unresolved_pairs.items()
-                    )
-                    if left < len(all_entities) and right < len(all_entities)
-                )
-            for match in resolution_result.matches:
-                would_match.append(
-                    MatchDecision(
-                        entity_a_id=all_entities[match.left_index].id,
-                        entity_b_id=all_entities[match.right_index].id,
-                        comparator=match.comparator,
-                        score=match.score,
-                        reasoning=match.reasoning,
-                        decided_at=match.decided_at,
-                        similarity=match.similarity,
-                        batch_id=match.batch_id,
-                    )
-                )
-
-        consolidation_failures: list[StageFailure] = list(candidate_read_failures)
-        rebuilt_entities: list[ResolvedEntity] = []
-        refused_matches = 0
+        entities = [
+            entity
+            for entity_type in schema.entities
+            for entity in await all_entities_by_label(graph_store, entity_type.label)
+        ]
+        # A group whose embedding failed earlier gets no new match to rebuild it.
+        retry_failures: list[StageFailure] = []
         if apply:
-            components: list[MatchComponent] = []
-            for decisions in match_decision_components(would_match):
-                member_ids = {decision.entity_a_id for decision in decisions} | {
-                    decision.entity_b_id for decision in decisions
-                }
-                components.append(
-                    (
-                        decisions,
-                        [entities_by_id[member_id] for member_id in member_ids],
-                    )
-                )
-            (
-                rebuilt_entities,
-                rebuild_failures,
-                refused_matches,
-            ) = await write_and_rebuild_components(
-                components,
-                schema=schema,
-                graph_store=graph_store,
+            rows = await graph_store.execute_read(
+                load_failed_resolved_entities_query(), {}
+            )
+            retry_failures = await embed_resolved_entities(
+                [
+                    group
+                    for row in rows
+                    if (group := parse_resolved_entity(row.get("resolved"))) is not None
+                ],
                 embedder=embedder,
-                tracer=tracer,
+                graph_store=graph_store,
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
-                no_match_pairs=no_match_pairs,
             )
-            consolidation_failures.extend(rebuild_failures)
-            if not llm_enabled:
-                await store_unverified_matches(
-                    graph_store,
-                    undecided_pairs,
-                    reopen_uncertain=True,
-                )
-
+        run = await ask_about_entities(
+            entities,
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            llm_concurrency=llm_concurrency,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+            apply=apply,
+        )
         return ConsolidationReport(
-            would_match=would_match,
-            applied=apply and bool(rebuilt_entities),
-            failures=consolidation_failures,
-            ambiguous_count=ambiguous_count,
-            failed_llm_requests=failed_llm_requests,
-            cap_truncated_pairs=cap_truncated_pairs,
-            llm_unavailable_pairs=llm_unavailable_pairs,
-            refused_matches=refused_matches,
+            would_match=run.matches,
+            applied=run.applied,
+            failures=[*retry_failures, *run.failures],
+            questions_asked=run.asked,
+            questions_answered=run.answered,
+            questions_pending=run.asked - run.answered,
+            failed_llm_requests=run.failed_requests,
+            refused_matches=len(run.refused),
         )
 
 
-async def reevaluate(  # noqa: PLR0915
+async def reevaluate(
     entity_ids: list[UUID],
     *,
     schema: GraphSchema,
     graph_store: GraphStore,
     embedder: Embedder,
     tracer: Tracer,
-    max_llm_pairs: int,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
 ) -> ReevaluationReport:
-    """Reevaluate matches among the given entities. See ``Graph.reevaluate``."""
+    """Ask again about the given entities. See ``Graph.reevaluate``."""
     with tracer.start_as_current_span(
         "agrag.ingestion.reevaluate",
         attributes={"agrag.entity_count": len(entity_ids)},
@@ -471,58 +532,7 @@ async def reevaluate(  # noqa: PLR0915
         unique_ids = list(dict.fromkeys(entity_ids))
         if not unique_ids:
             return ReevaluationReport()
-        entities_by_id = {
-            entity.id: entity
-            for entity in await load_input_entities(
-                graph_store, unique_ids, tracer=tracer
-            )
-        }
-        entities = [entities_by_id[e] for e in unique_ids]
-        resolution = await resolve_among(
-            entities,
-            embedder=embedder,
-            tracer=tracer,
-            max_llm_pairs=max_llm_pairs,
-            schema=schema,
-            llm_concurrency=llm_concurrency,
-            graph_store=graph_store,
-            llm_enabled=llm_enabled,
-        )
-        no_match_pairs = [
-            (unique_ids[left], unique_ids[right])
-            for left, right in resolution.no_match_pairs
-            if left < len(unique_ids) and right < len(unique_ids)
-        ]
-        confirmed = {
-            frozenset((unique_ids[m.left_index], unique_ids[m.right_index])): m
-            for m in resolution.matches
-        }
-        exact_pairs = {
-            frozenset((unique_ids[left], unique_ids[right]))
-            for left in range(len(entities))
-            for right in range(left + 1, len(entities))
-            if normalize_text(entities[left].name)
-            == normalize_text(entities[right].name)
-        }
-        # An undecided pair has no rejection verdict, so keep its committed edge.
-        unresolved = {
-            frozenset((unique_ids[left], unique_ids[right]))
-            for left, right in resolution.unresolved_pairs
-        }
-        if not llm_enabled:
-            await store_unverified_matches(
-                graph_store,
-                [
-                    UnverifiedPair(
-                        entity_a_id=unique_ids[left],
-                        entity_b_id=unique_ids[right],
-                        similarity=similarity,
-                    )
-                    for (left, right), similarity in resolution.unresolved_pairs.items()
-                    if left < len(unique_ids) and right < len(unique_ids)
-                ],
-                reopen_uncertain=True,
-            )
+        entities = await load_input_entities(graph_store, unique_ids, tracer=tracer)
         edge_rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
             {"ids": [str(e) for e in unique_ids], "job_id": None},
@@ -540,64 +550,52 @@ async def reevaluate(  # noqa: PLR0915
                 continue
             if len(pair) == 2:
                 active.setdefault(pair, match_id)
+        run = await ask_about_entities(
+            entities,
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            llm_concurrency=llm_concurrency,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+            pool=entities,
+            apply=False,
+        )
+        confirmed = {frozenset((d.entity_a_id, d.entity_b_id)) for d in run.matches}
         decisions = sorted(
             (
-                MatchDecision(
-                    entity_a_id=first,
-                    entity_b_id=second,
-                    comparator=match.comparator,
-                    score=match.score,
-                    reasoning=match.reasoning,
-                    decided_at=match.decided_at,
-                    similarity=match.similarity,
-                    batch_id=match.batch_id,
-                )
-                for pair, match in confirmed.items()
-                if pair not in active
-                for first, second in (sorted(pair, key=str),)
+                d
+                for d in run.matches
+                if frozenset((d.entity_a_id, d.entity_b_id)) not in active
             ),
             key=lambda d: str(match_id_for(d.entity_a_id, d.entity_b_id)),
         )
-        if no_match_pairs and not decisions:
-            await write_model_blocks(graph_store, no_match_pairs)
-        rebuilt: list[ResolvedEntity] = []
-        matches_added: list[MatchDecision] = []
-        refused_matches = 0
-        for component in match_decision_components(decisions):
-            member_ids = {d.entity_a_id for d in component} | {
-                d.entity_b_id for d in component
-            }
-            with tracer.start_as_current_span(
-                "agrag.merge.rebuild_component",
-                attributes={"agrag.member_count": len(member_ids)},
-            ):
-                rebuild = await write_matches_and_rebuild(
-                    component,
-                    graph_store=graph_store,
-                    schema=schema,
-                    members=[entities_by_id[m] for m in member_ids],
-                    vector_sync=vector_sync,
-                    model_blocks=no_match_pairs,
-                )
-            rebuilt.extend(rebuild.resolved_entities)
-            refused_matches += len(rebuild.refused_decisions)
-            refused_pairs = {
-                frozenset((decision.entity_a_id, decision.entity_b_id))
-                for decision in rebuild.refused_decisions
-            }
-            matches_added.extend(
-                decision
-                for decision in component
-                if frozenset((decision.entity_a_id, decision.entity_b_id))
-                not in refused_pairs
-            )
+        rebuilt, _, refused = await write_matches(
+            decisions,
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            vector_sync=vector_sync,
+            error_policy=ErrorPolicy.RAISE,
+        )
+        refused_pairs = {frozenset((d.entity_a_id, d.entity_b_id)) for d in refused}
+        matches_added = [
+            d
+            for d in decisions
+            if frozenset((d.entity_a_id, d.entity_b_id)) not in refused_pairs
+        ]
+        names = {e.id: normalize_text(e.name) for e in entities}
         matches_removed: list[UUID] = []
         matches_unverified: list[UUID] = []
         removed_pairs: set[frozenset[UUID]] = set()
+        deactivated: list[ResolvedEntity] = []
         for pair, match_id in sorted(active.items(), key=lambda item: str(item[1])):
-            if pair in confirmed or pair in exact_pairs:
+            if pair in confirmed or len({names[e] for e in pair}) == 1:
                 continue
-            if pair in unresolved:
+            # A pair with no answer has not been rejected, so it keeps its match.
+            if pair in run.pending_pairs or pair & run.unsearched:
                 matches_unverified.append(match_id)
                 continue
             with tracer.start_as_current_span(
@@ -610,15 +608,18 @@ async def reevaluate(  # noqa: PLR0915
                     schema=schema,
                     vector_sync=vector_sync,
                 )
-            rebuilt.extend(deactivation.resolved_entities)
+            deactivated.extend(deactivation.resolved_entities)
             matches_removed.append(match_id)
             removed_pairs.add(pair)
         await embed_resolved_entities(
-            rebuilt,
+            deactivated,
             embedder=embedder,
             graph_store=graph_store,
             error_policy=ErrorPolicy.SKIP,
             vector_sync=vector_sync,
+        )
+        await graph_store.run_in_transaction(
+            lambda transaction: save_questions(transaction, run.rows)
         )
         touched = {e for d in matches_added for e in (d.entity_a_id, d.entity_b_id)}
         touched |= {e for pair in removed_pairs for e in pair}
@@ -627,9 +628,10 @@ async def reevaluate(  # noqa: PLR0915
             matches_added=matches_added,
             matches_removed=matches_removed,
             matches_unverified=matches_unverified,
-            failed_llm_requests=resolution.failed_llm_requests,
-            cap_truncated_pairs=resolution.cap_truncated_pairs,
-            llm_unavailable_pairs=resolution.llm_unavailable_pairs,
+            questions_asked=run.asked,
+            questions_answered=run.answered,
+            questions_pending=run.asked - run.answered,
+            failed_llm_requests=run.failed_requests,
             unchanged_count=sum(1 for e in unique_ids if e not in touched),
-            refused_matches=refused_matches,
+            refused_matches=len(refused),
         )

@@ -231,9 +231,9 @@ The source text in a work batch is untrusted data. A document can contain instru
 
 ## Let the client write pending reports and checks
 
-When the graph stores work for a client, call `agrag_list_pending_work` with a kind, then send your results with `agrag_submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server checks each extraction result on its own before it starts a write job, then reports one outcome per item. Match and community results are checked as one batch, so one invalid result refuses all of them.
+When the graph stores work for a client, call `agrag_list_pending_work` with a kind, then send your results with `agrag_submit_work_results` using the same kind. The batch carries instructions and an output schema. Each item has an `item_id` and a `content_version`; send both back with your result. The server checks each result on its own before it writes it, then reports one outcome per item.
 
-The kinds are `match_verification` and `community_report`. A match verdict is `match`, `no_match`, or `uncertain`. A community report has a title, summary, rating from 0 to 10, a rating explanation, and a list of findings. The default batch sizes are 10 pairs and 4 reports. The maximum sizes are 20 and 8.
+The kinds are `match_verification` and `community_report`. Each `match_verification` item is one entity with a numbered list of similar entities of the same type. The item input is `{"type", "entity", "candidates"}`. The `entity` and each candidate have `number`, `name`, `other_names`, `description`, and `passage`. The entity has number 0, and the candidates are numbered from 1. Its result is `{"same": [1, 3]}`, which names the list numbers of the entities that are the same thing as the entity. An empty list means that none of them is the same, or that the model cannot tell. A community report has a title, summary, rating from 0 to 10, a rating explanation, and a list of findings. The default batch sizes are 10 items for `match_verification` and 4 reports. The maximum sizes are 20 and 8.
 
 A group of matched entities keeps its members' descriptions joined together.
 

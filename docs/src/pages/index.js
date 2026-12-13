@@ -39,7 +39,6 @@ const pythonCode = `graph = await Graph.open(
     graph_store=store,
     embedder=embedder,
     extraction_settings=ExtractionSettings(mode="gliner"),
-    max_llm_pairs=0,
 )
 await graph.add(DOCUMENT)`;
 

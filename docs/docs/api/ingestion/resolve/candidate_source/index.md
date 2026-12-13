@@ -15,11 +15,4 @@ Candidate generation for in-batch and persisted graph entities.
 
 **Functions:**
 
-- [**build_relation_neighbors**](build_relation_neighbors.md) – Build LLMVerify neighbor context from one batch's extracted relations.
-- [**fetch_persisted_neighbors**](fetch_persisted_neighbors.md) – Fetch a bounded neighbor-relationship sample for persisted entities.
-- [**persisted_candidate_indices**](persisted_candidate_indices.md) – Return ANN candidate indices, with a bounded exhaustive fallback.
 - [**read_candidates**](read_candidates.md) – Read the persisted candidates for one mention, or report the failure.
-
-**Attributes:**
-
-- [**MAX_NEIGHBORS_PER_ENTITY**](MAX_NEIGHBORS_PER_ENTITY.md) –

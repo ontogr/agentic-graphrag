@@ -41,7 +41,7 @@ def all_succeeded(checks: typing.Dict[CheckName, Check]) -> bool:
 # #########################################################################
 
 # #########################################################################
-# Generated classes (9)
+# Generated classes (10)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -76,22 +76,22 @@ class CommunityReport(BaseModel):
     rating_explanation: str
     findings: typing.List[str] = Field(description='Distinct factual claims this community\'s members support.')
 
-class EntityPairInput(BaseModel):
-    pair_id: str
-    entity_a: str
-    label_a: typing.Optional[str] = None
-    context_a: str
-    neighbors_a: typing.List[str]
-    entity_b: str
-    label_b: typing.Optional[str] = None
-    context_b: str
-    neighbors_b: typing.List[str]
-    similarity: float
+class EntityAnswer(BaseModel):
+    question_id: str
+    same: typing.List[int]
 
-class MatchVerdict(BaseModel):
-    pair_id: str
-    reasoning: str
-    verdict: typing.Union[typing_extensions.Literal['match'], typing_extensions.Literal['no_match'], typing_extensions.Literal['uncertain']]
+class EntityCard(BaseModel):
+    number: int
+    name: str
+    other_names: typing.List[str]
+    description: str
+    passage: str
+
+class EntityQuestion(BaseModel):
+    question_id: str
+    type: str
+    entity: "EntityCard"
+    candidates: typing.List["EntityCard"]
 
 class SchemaTypeInput(BaseModel):
     name: str
@@ -103,7 +103,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (9)
+# Model rebuilds (10)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -115,6 +115,7 @@ BAMLExtractionResult.model_rebuild()
 CandidateEntity.model_rebuild()
 CommunityInput.model_rebuild()
 CommunityReport.model_rebuild()
-EntityPairInput.model_rebuild()
-MatchVerdict.model_rebuild()
+EntityAnswer.model_rebuild()
+EntityCard.model_rebuild()
+EntityQuestion.model_rebuild()
 SchemaTypeInput.model_rebuild()

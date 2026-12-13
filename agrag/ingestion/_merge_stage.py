@@ -20,11 +20,6 @@ from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.errors import GraphStoreAliasConflictError
 from agrag.ingestion._stage_context import StageContext
-from agrag.ingestion.client_work.matches import (
-    pairs_from_resolution,
-    store_unverified_matches,
-)
-from agrag.ingestion.match_blocks import write_model_blocks
 from agrag.ingestion.merge import (
     apply_merge,
     compute_merge,
@@ -82,7 +77,6 @@ async def merge_stage(
     *,
     graph_schema: GraphSchema,
     rebuilt_components: list[MatchComponent] | None,
-    llm_enabled: bool = True,
 ) -> MergeStageResult:
     """Merge resolved mentions into survivors and map relations onto them.
 
@@ -99,8 +93,6 @@ async def merge_stage(
         graph_schema: The schema the merge and rebuild work against.
         rebuilt_components: When set, each rebuilt component is appended with
             its decisions and members.
-        llm_enabled: Whether resolution may call a server-side LLM. False
-            stores undecided pairs as unverified matches.
 
     Returns:
         The survivors, relation records, merge counts and mention-to-entity map.
@@ -143,12 +135,6 @@ async def merge_stage(
         pending_job_id=pending_job_id,
         rebuilt_components=rebuilt_components,
     )
-    if not llm_enabled:
-        await store_unverified_matches(
-            stage_context.graph_store,
-            pairs_from_resolution(batch, mention_to_entity),
-            pending_job_id=pending_job_id,
-        )
     relation_records, relations_dropped = await _domain_relation_records(
         relations,
         mention_to_entity,
@@ -333,16 +319,7 @@ async def _rebuild_components(
     resolved_vector_failures: list[StageFailure] = []
     refused_matches = 0
     mention_to_entity.update(batch.persisted_ids)
-    model_blocks = [
-        (mention_to_entity[left], mention_to_entity[right])
-        for left, right in batch.result.no_match_pairs
-        if left in mention_to_entity and right in mention_to_entity
-    ]
     components = decisions_by_component(batch.result.matches, mention_to_entity)
-    if model_blocks and not components:
-        await write_model_blocks(
-            stage_context.graph_store, model_blocks, pending_job_id=pending_job_id
-        )
     for decisions in components:
         member_ids = {decision.entity_a_id for decision in decisions} | {
             decision.entity_b_id for decision in decisions
@@ -363,7 +340,6 @@ async def _rebuild_components(
                     members=members,
                     pending_job_id=pending_job_id,
                     deferred=stage_context.deferred,
-                    model_blocks=model_blocks,
                 )
             except Exception as exc:  # noqa: BLE001
                 if stage_context.error_policy is ErrorPolicy.RAISE or isinstance(

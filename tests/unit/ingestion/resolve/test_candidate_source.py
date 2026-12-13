@@ -3,23 +3,15 @@
 Covers same-label in-batch blocking with exact index sets and both
 global_candidates_for routing branches.
 
-Also covers how a native vector hit becomes a persisted Entity, and the
-neighbor-context builders LLMVerify's batched verification reads:
-``build_relation_neighbors`` from a batch's own extraction, and
-``fetch_persisted_neighbors`` from the persisted graph.
+Also covers how a native vector hit becomes a persisted Entity.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
+from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.vector_record import VectorHit
-from agrag.ingestion.resolve.candidate_source import (
-    MAX_NEIGHBORS_PER_ENTITY,
-    GraphCandidateSource,
-    build_relation_neighbors,
-    fetch_persisted_neighbors,
-)
+from agrag.ingestion.resolve.candidate_source import GraphCandidateSource
 
 
 class FixedVectorEmbedder:
@@ -42,18 +34,6 @@ def _mention(text: str, label: str = "Show") -> ExtractedEntity:
         text=text,
         char_start=0,
         char_end=len(text),
-    )
-
-
-def _relation(
-    source_index: int, target_index: int, label: str = "WORKS_AT"
-) -> ExtractedRelation:
-    """Build a relation mention for the neighbor-builder tests."""
-    return ExtractedRelation(
-        chunk_id=uuid4(),
-        label=label,
-        source_index=source_index,
-        target_index=target_index,
     )
 
 
@@ -169,76 +149,3 @@ class TestGraphCandidateSourceGlobalCandidatesFor:
 
         assert [entity.id for entity, _ in candidates] == [kept_id]
         assert [score for _, score in candidates] == [0.88]
-
-
-class TestBuildRelationNeighbors:
-    """build_relation_neighbors renders each direction of every relation."""
-
-    def test_contributes_both_directions(self) -> None:
-        """Both endpoints name the other, with the relation label."""
-        entities = [_mention("Ada", "Person"), _mention("Acme", "Org")]
-
-        neighbors = build_relation_neighbors(entities, [_relation(0, 1)])
-
-        assert neighbors == {0: ["WORKS_AT Acme"], 1: ["WORKS_AT Ada"]}
-
-    def test_caps_each_index_at_max_neighbors(self) -> None:
-        """An index with more relations than the cap keeps only the cap."""
-        entities = [_mention("Ada")] + [_mention(f"Other {i}") for i in range(7)]
-        relations = [_relation(0, target) for target in range(1, 8)]
-
-        neighbors = build_relation_neighbors(entities, relations)
-
-        assert len(neighbors[0]) == MAX_NEIGHBORS_PER_ENTITY
-        assert neighbors[0] == [
-            "WORKS_AT Other 0",
-            "WORKS_AT Other 1",
-            "WORKS_AT Other 2",
-            "WORKS_AT Other 3",
-            "WORKS_AT Other 4",
-        ]
-
-
-class TestFetchPersistedNeighbors:
-    """fetch_persisted_neighbors batches one read for every requested id."""
-
-    async def test_skips_malformed_rows(self) -> None:
-        """A row missing keys or carrying a bad uuid is skipped, not raised."""
-        entity_id = uuid4()
-        graph_store = AsyncMock()
-        graph_store.execute_read.return_value = [
-            {"entity_id": str(entity_id), "rel_type": "WORKS_AT"},
-            {"entity_id": "not-a-uuid", "rel_type": "KNOWS", "neighbor_name": "Ada"},
-            {"entity_id": str(entity_id), "rel_type": "KNOWS", "neighbor_name": "Ada"},
-        ]
-
-        neighbors = await fetch_persisted_neighbors(
-            [entity_id],
-            graph_store=graph_store,
-            exclude_relation_types=[],
-        )
-
-        assert neighbors == {entity_id: ["KNOWS Ada"]}
-
-    async def test_caps_repeated_rows_for_the_same_entity(self) -> None:
-        """Duplicate requested ids do not let returned rows exceed the cap."""
-        entity_id = uuid4()
-        graph_store = AsyncMock()
-        graph_store.execute_read.return_value = [
-            {
-                "entity_id": str(entity_id),
-                "rel_type": "KNOWS",
-                "neighbor_name": f"Person {index}",
-            }
-            for index in range(MAX_NEIGHBORS_PER_ENTITY + 2)
-        ]
-
-        neighbors = await fetch_persisted_neighbors(
-            [entity_id, entity_id],
-            graph_store=graph_store,
-            exclude_relation_types=[],
-        )
-
-        assert neighbors[entity_id] == [
-            f"KNOWS Person {index}" for index in range(MAX_NEIGHBORS_PER_ENTITY)
-        ]
