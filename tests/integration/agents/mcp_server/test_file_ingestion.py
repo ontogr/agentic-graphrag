@@ -51,10 +51,16 @@ class TestMcpFileIngestion:
             await run_job(client, "agrag_apply_schema_additions", {"schema": "default"})
             job = await run_job(client, "agrag_add_file", {"path": str(harbor)})
             listed = await client.call_tool("agrag_list_documents", {})
+            listed_work = await client.call_tool(
+                "agrag_list_pending_work", {"kind": "extraction"}
+            )
 
         keys = [row["document_key"] for row in listed.structured_content["documents"]]
+        prompt = listed_work.structured_content["items"][0]["input"]["text"]
         assert job["state"] == "done"
         assert keys == [os.path.realpath(harbor)]
+        assert "Title: harbor.txt\n" in prompt
+        assert os.path.realpath(root) not in prompt
 
     async def test_markdown_file_keeps_its_headings_and_table(
         self, empty_store: GraphStore, tmp_path: Path

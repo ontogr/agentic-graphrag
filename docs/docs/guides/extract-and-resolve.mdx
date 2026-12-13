@@ -12,7 +12,7 @@ Extraction examples run on one chunk of text, and resolution examples run on a g
 
 ## Extract with the default schema
 
-`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` sets the offsets for names it finds in the chunk. A [source document reference](../concepts/extraction.mdx#references-to-the-source-document) can use the title without a text span. The client ships with the base install, so no extra is needed.
+`BAMLExtractor` sends the chunk to an LLM and returns typed entities and relations. The model sees each entity and relation label with its description. The allowed entity-type pairs for each relation are checked after extraction. The model answers with labels and names. `BAMLExtractor` sets the offsets for names it finds in the chunk. A [source document reference](../concepts/extraction.mdx#references-to-the-source-document) can use the title or file name without a text span. The client ships with the base install, so no extra is needed.
 
 ```python notest
 import asyncio

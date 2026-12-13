@@ -45,11 +45,11 @@ The local model reports spans and labels, but does not fill property values. A k
 
 ## References to the source document
 
-A passage can say "This policy replaces HR-12" without naming the current policy. The LLM receives the document title as untrusted context before the section heading. Empty titles and the placeholder `inline` are omitted. The model can use the title to identify the document when the passage refers to it and a declared entity type fits.
+A passage can say "This policy replaces HR-12" without naming the current policy. The LLM receives the document title and file name as untrusted context before the section heading. Empty titles and the placeholder `inline` are omitted. The file name excludes directories, URL queries and fragments. It is omitted for inline text, individual records of a shared file and files whose name matches the title. For CSV, TSV, JSON and JSON Lines files, a distinct record title also suppresses the file name when a custom key hides the record index. The model can use either field to identify the document when the passage refers to it and a declared entity type fits.
 
-The extractor accepts one title-based name marked with `is_source_document`. At least one whole word or number must match the title, and every number in the name must occur in the title. If the model gives different names for the source document outside the passage, the extractor drops them all. The other endpoint must occur in the passage, and the schema must allow the pair.
+The extractor accepts one source document name marked with `is_source_document`. At least one whole word or number must match the title or file name. Every number in the name must occur in those fields. The file extension does not count as a match. If the model gives different names for the source document outside the passage, the extractor drops them all. The other endpoint must occur in the passage, and the schema must allow the pair.
 
-A name found in the passage keeps its normal offsets. A name found only through the title has `None` for both character offsets. The passage remains the evidence for the entity and relation.
+A name found in the passage keeps its normal offsets. A name found only through the title or file name has `None` for both character offsets. The passage remains the evidence for the entity and relation.
 
 ## Example
 

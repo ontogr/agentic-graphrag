@@ -763,10 +763,10 @@ Looks up the persisted `Document` node by `document_key`. The update
 is a no-op, returning before any chunking, extraction, or writes, only
 when the document has an open chunk and the content hash, the chunker
 fingerprint, the schema fingerprint, the extraction fingerprint, the title,
-the metadata and the dates all equal the stored ones, and `force` is false.
-A text update preserves the stored title. In LLM and hybrid modes, a
-change to the title in the prompt triggers in-place extraction and
-invalidates client replies for the previous title.
+file name, metadata and dates all equal the stored ones, and `force` is
+false. A text update preserves the stored title and URI. In LLM and hybrid
+modes, a change to the title or file name in the prompt triggers in-place
+extraction and invalidates client replies for the previous source name.
 If only the extraction fingerprint differs (a
 description, a threshold, or the model name), the document is extracted
 again in place. Its chunks stay and are not embedded again. The old

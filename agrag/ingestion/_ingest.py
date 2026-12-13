@@ -85,7 +85,7 @@ from agrag.ingestion._ingest_pipeline import (
     extract_chunks,
     ingest_chunks,
 )
-from agrag.ingestion._mentions import extraction_title
+from agrag.ingestion._mentions import source_name as build_source_name
 from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
 from agrag.ingestion.client_work.extraction import (
@@ -1401,8 +1401,13 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                 error_policy=error_policy,
                 settings=extraction_settings,
                 llm_extractor=llm_extractor,
-                document_titles={
-                    document.id: document.title for document in stamped_documents
+                source_names={
+                    document.id: build_source_name(
+                        document.title,
+                        document.uri,
+                        document.resolved_document_key,
+                    )
+                    for document in stamped_documents
                 },
                 tracer=tracer,
             )
@@ -1546,7 +1551,10 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 title="inline",
                 sections=text_sections(normalized),
             ).model_copy(
-                update={"normalization": normalization, "document_key": document_key}
+                update={
+                    "normalization": normalization,
+                    "uri": f"inline://{document_key}",
+                }
             )
         else:
             documents_from_source: list[Document] = []
@@ -1569,14 +1577,20 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             )
         document = run.stamp(document)
         found = await find_document(graph_store, document_key=document_key)
-        if text is not None and found is not None and found.current_title is not None:
-            document = document.model_copy(update={"title": found.current_title})
+        if text is not None and found is not None:
+            document = document.model_copy(
+                update={"title": found.current_title, "uri": found.current_uri}
+            )
+        document_source_name = build_source_name(
+            document.title, document.uri, document.resolved_document_key
+        )
         header_title = None if text is not None else document.title
-        title_changed = (
+        source_name_changed = (
             found is not None
+            and text is None
             and extraction_settings.mode != "gliner"
-            and extraction_title(document.title)
-            != extraction_title(found.current_title)
+            and document_source_name
+            != build_source_name(found.current_title, found.current_uri, document_key)
         )
         decision = (
             UpdateDecision.NEW_VERSION
@@ -1586,7 +1600,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 version_id=version_id(document),
                 chunker_hash=chunker.fingerprint,
                 run=run,
-                force=force or title_changed,
+                force=force or source_name_changed,
                 title=header_title,
                 metadata=document.metadata,
                 published_at=document.published_at,
@@ -1604,17 +1618,21 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         review_header_changes = None
         if found is not None and (
             decision is UpdateDecision.METADATA_ONLY
-            or (decision is UpdateDecision.IN_PLACE and title_changed)
+            or (decision is UpdateDecision.IN_PLACE and source_name_changed)
         ):
-            review_header_changes = SourceHeaderChanges(
-                document_key=document_key,
-                changes=found.header_changes(
-                    title=header_title,
-                    metadata=document.metadata,
-                    published_at=document.published_at,
-                    content_date=document.content_date,
+            changes = found.header_changes(
+                title=header_title,
+                metadata=document.metadata,
+                published_at=document.published_at,
+                content_date=document.content_date,
+                file_name=(
+                    document_source_name.file_name if document_source_name else None
                 ),
-            ).model_dump_json()
+            )
+            if changes:
+                review_header_changes = SourceHeaderChanges(
+                    document_key=document_key, changes=changes
+                ).model_dump_json()
 
         if found is not None and decision is UpdateDecision.METADATA_ONLY:
 
@@ -1681,7 +1699,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             in_place
             and found is not None
             and extraction_settings.client_work
-            and not title_changed
+            and not source_name_changed
         ):
             rows = await graph_store.execute_read(
                 chunk_client_results_query(),
@@ -1701,7 +1719,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                         reply,
                         chunk,
                         schema,
-                        document_title=document.title,
+                        source_name=document_source_name,
                     )
                     client_work[chunk_id] = ChunkLlmWork(
                         chunk_id=chunk_id,
@@ -1746,7 +1764,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     error_policy=error_policy,
                     settings=extraction_settings,
                     llm_extractor=llm_extractor,
-                    document_titles={document.id: document.title},
+                    source_names={document.id: document_source_name},
                     tracer=tracer,
                 )
 
@@ -1776,7 +1794,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 llm_extractor=llm_extractor,
                 client_results=client_results,
                 client_work=client_work,
-                document_titles={document.id: document.title},
+                source_names={document.id: document_source_name},
                 tracer=tracer,
             )
         entities = extracted.entities

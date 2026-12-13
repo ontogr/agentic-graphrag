@@ -25,7 +25,7 @@ def pending_chunks_query() -> str:
         "c.extraction_fingerprint AS extraction_fingerprint, "
         "c.schema_fingerprint AS schema_fingerprint, "
         "c.local_result AS local_result, d.document_key AS document_key, "
-        "d.title AS title"
+        "d.title AS title, d.uri AS uri"
     )
 
 
@@ -48,7 +48,7 @@ def chunk_work_query() -> str:
         "c.llm_rank_score AS llm_rank_score, c.local_result AS local_result, "
         "c.client_result AS client_result, c.client_model AS client_model, "
         "c.client_prompt AS client_prompt, d.document_key AS document_key, "
-        "d.title AS title"
+        "d.title AS title, d.uri AS uri"
     )
 
 

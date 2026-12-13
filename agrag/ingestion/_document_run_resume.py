@@ -36,6 +36,7 @@ from agrag.ingestion._document_runs import (
 )
 from agrag.ingestion._ingest import SaveContext, publish_units
 from agrag.ingestion._ingest_pipeline import extract_chunks
+from agrag.ingestion._mentions import source_name as build_source_name
 from agrag.ingestion._walk import chunk_documents
 from agrag.ingestion.reports import UpdateResult
 
@@ -185,7 +186,13 @@ async def _drive(  # noqa: PLR0913
                     error_policy=context.error_policy,
                     settings=context.extraction_settings,
                     llm_extractor=context.llm_extractor,
-                    document_titles={document.id: document.title},
+                    source_names={
+                        document.id: build_source_name(
+                            document.title,
+                            document.uri,
+                            document.resolved_document_key,
+                        )
+                    },
                     tracer=tracer,
                 )
                 previous = await find_document(

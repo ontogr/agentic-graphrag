@@ -38,7 +38,7 @@ def find_document_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$document_key``. Returns the node's
-        ``id``, ``current_content_hash``, ``title``, ``metadata``,
+        ``id``, ``current_content_hash``, ``title``, ``uri``, ``metadata``,
         ``published_at`` and ``content_date``.
         Skips a node an in-flight job
         wrote, so an uncommitted hash never counts as the current one.
@@ -47,7 +47,8 @@ def find_document_query() -> str:
         f"MATCH (n:{NODE_IDENTITY_LABEL}:Document {{document_key: $document_key}}) "
         f"WHERE {pending_filter_clause('n')} "
         "RETURN n.id AS id, n.current_content_hash AS current_content_hash, "
-        "n.title AS title, n.metadata AS metadata, n.published_at AS published_at, "
+        "n.title AS title, n.uri AS uri, n.metadata AS metadata, "
+        "n.published_at AS published_at, "
         "n.content_date AS content_date"
     )
 

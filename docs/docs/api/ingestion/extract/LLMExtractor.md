@@ -20,7 +20,7 @@ LLM role that may receive entities found by an earlier extractor.
 ## `extract` \{#agrag-ingestion-extract-LLMExtractor-extract}
 
 ```python
-extract(chunk:Chunk, schema:GraphSchema, candidates:Sequence[ExtractedEntity] | None = None, *, document_title:str | None = None) -> ExtractionResult
+extract(chunk:Chunk, schema:GraphSchema, candidates:Sequence[ExtractedEntity] | None = None, *, source_name:SourceName | None = None) -> ExtractionResult
 ```
 
 Extract entities and relations from one chunk.
@@ -31,7 +31,7 @@ Extract entities and relations from one chunk.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The entity and relation types to extract.
 - **candidates** (<code>Sequence\[[ExtractedEntity](../../common/data_models/extraction/ExtractedEntity.md)\] | None</code>) – Entities found by an earlier extractor. Escalation may
   pass them for review; an implementation may ignore them.
-- **document_title** (<code>str | None</code>) – The source title for references to the document itself.
+- **source_name** (<code>[SourceName](../../common/data_models/document/SourceName.md) | None</code>) – The title and file name for references to the document itself.
 
 **Returns:**
 

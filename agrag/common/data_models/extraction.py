@@ -18,10 +18,10 @@ class ExtractedEntity(BaseModel):
         label: The EntityType label this mention was extracted as.
         text: The mention's surface text.
         char_start: The start character offset within the chunk's text, or
-            ``None`` when the mention comes from the document title.
+            ``None`` when the mention comes from the title or file name.
         char_end: The end character offset within the chunk's text, or
-            ``None`` when the mention comes from the document title. The offsets
-            of a mention never include the whitespace around its text.
+            ``None`` when the mention comes from the title or file name.
+            The offsets of a mention never include the whitespace around its text.
         confidence: The extractor's confidence in this mention, when the
             extractor reports one. The local extractor always sets it.
         properties: Property values this mention carries, keyed by property

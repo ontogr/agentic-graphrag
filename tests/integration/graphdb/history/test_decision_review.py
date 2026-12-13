@@ -2,6 +2,7 @@
 
 import pytest
 
+from agrag.chunking import Chunker
 from agrag.common.data_models.decision import (
     DecisionSupport,
     DecisionSupportInput,
@@ -11,12 +12,15 @@ from agrag.common.data_models.decision import (
     ReviewState,
 )
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.task import EventKind
 from agrag.common.data_models.update_decision import UpdateDecision
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.history.tasks import ConversationHistory
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_TEXT,
@@ -945,6 +949,56 @@ async def test_title_only_front_matter_change_flags_cited_decision(
         "Harbor policy",
         "Harbor policy, revised",
     )
+
+
+async def test_file_name_change_flags_cited_decision_with_basename_only(
+    store, project, documents, tmp_path
+):
+    """A client-work file rename flags the decision with only the basenames."""
+    schema = GraphSchema(
+        name="history",
+        version="1",
+        entities=[
+            EntityType(label="Event", description="A generic knowledge event."),
+            EntityType(label="Topic", description="A generic topic."),
+        ],
+        relations=[],
+    )
+    graph = await Graph.open(
+        schema=schema,
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+        chunker=Chunker(size=60),
+        max_llm_pairs=0,
+        close_stores_on_error=False,
+    )
+    source = tmp_path / "HR-56-policy.md"
+    renamed_source = tmp_path / "HR-57-policy.md"
+    text = "# Harbor Policy\n\n" + HARBOR_TEXT
+    source.write_text(text, encoding="utf-8")
+    renamed_source.write_text(text, encoding="utf-8")
+    await graph.add(sources=str(source))
+    history, decision = await _record_document_decision(
+        store, project, documents, "filename-review", str(source)
+    )
+
+    result = await graph.update(str(source), sources=str(renamed_source))
+
+    assert result.decision is UpdateDecision.IN_PLACE
+    current = await history.get_decision(decision.id)
+    assert current.decision.review_state is ReviewState.NEEDS_REVIEW
+    assert current.decision.review_reason.value == "source_metadata_changed"
+    filename_change = current.decision.source_header_changes.changes["file_name"]
+    assert (filename_change.old, filename_change.new) == (
+        "HR-56-policy.md",
+        "HR-57-policy.md",
+    )
+    rows = await store.execute_read(
+        "MATCH (d:Document {document_key: $key}) RETURN d.uri AS uri",
+        {"key": str(source)},
+    )
+    assert rows[0]["uri"] == str(renamed_source)
 
 
 async def test_removed_front_matter_title_keeps_built_in_title_change(

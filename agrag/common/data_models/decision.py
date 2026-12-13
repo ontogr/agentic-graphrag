@@ -73,12 +73,12 @@ class HeaderChange(BaseModel):
 
 
 class SourceHeaderChanges(BaseModel):
-    """The header values that changed in the last metadata-only re-ingest.
+    """The source header values that changed during re-ingestion.
 
     Attributes:
         document_key: The stable key of the re-ingested document.
-        changes: The changed header keys, which are ``title``, ``published_at``,
-            ``content_date`` and the metadata keys, mapped to their values.
+        changes: The old and new values for changed titles, file names, dates
+            and metadata. A ``file_name`` change omits the directory.
     """
 
     model_config = ConfigDict(frozen=True)

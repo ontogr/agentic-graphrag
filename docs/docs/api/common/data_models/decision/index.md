@@ -32,7 +32,7 @@ Models for decision records: choices, their evidence supports and reads.
 - [**RejectDecisionResult**](RejectDecisionResult.md) – The outcome of rejecting a decision.
 - [**ReviewReason**](ReviewReason.md) – Why a decision needs review.
 - [**ReviewState**](ReviewState.md) – Whether a decision's supports still hold.
-- [**SourceHeaderChanges**](SourceHeaderChanges.md) – The header values that changed in the last metadata-only re-ingest.
+- [**SourceHeaderChanges**](SourceHeaderChanges.md) – The source header values that changed during re-ingestion.
 - [**SupportHistoryPage**](SupportHistoryPage.md) – A bounded page of immutable support references and review transitions.
 - [**SupportKind**](SupportKind.md) – Kind of a support that a decision cites.
 - [**SupportStaleness**](SupportStaleness.md) – Whether a document support's cited passage still reads the same.
