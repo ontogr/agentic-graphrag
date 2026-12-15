@@ -52,10 +52,12 @@ async def finish_job(
 
     A pending job never deletes the resolved entity it supersedes, so
     after the commit this rebuilds the resolved entity of each component
-    the job rebuilt, resolves the entities the job created against
-    everything committed since, then prunes the entities that lost their
-    last evidence. The live calls and crash recovery both run it, with the
-    lists the job recorded. Running it again changes nothing.
+    the job rebuilt, prunes the entities that lost their last evidence and
+    removes their vectors, then resolves the entities the job created
+    against the entities that remain. Pruned entities are gone before the
+    candidate search, so they cannot take candidate slots from live ones.
+    The live calls and crash recovery both run it, with the lists the job
+    recorded. Running it again changes nothing.
 
     Args:
         affected_entity_ids: Entities that may have lost their last
@@ -89,19 +91,6 @@ async def finish_job(
         error_policy=error_policy,
         vector_sync=vector_sync,
     )
-    failures.extend(
-        await reconcile_created_entities(
-            created_entity_ids,
-            schema=schema,
-            graph_store=graph_store,
-            embedder=embedder,
-            tracer=tracer,
-            llm_concurrency=llm_concurrency,
-            vector_store=vector_store,
-            vector_sync=vector_sync,
-            llm_enabled=llm_enabled,
-        )
-    )
     removed_resolved_entity_ids.extend(
         await prune_document_entities(
             affected_entity_ids,
@@ -111,10 +100,6 @@ async def finish_job(
         )
     )
     if vector_sync is not None:
-        try:
-            failures.extend(await vector_sync.sync_committed(vector_work.targets))
-        except Exception as exc:  # noqa: BLE001
-            failures.append(_vector_failure(exc, vector_work.targets))
         deletes: dict[VectorKind, list[UUID]] = {}
         for target in vector_work.deletes:
             deletes.setdefault(target.kind, []).append(target.id)
@@ -134,6 +119,24 @@ async def finish_job(
                         [VectorTarget(kind=kind, id=vector_id) for vector_id in ids],
                     )
                 )
+    failures.extend(
+        await reconcile_created_entities(
+            created_entity_ids,
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            llm_concurrency=llm_concurrency,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+        )
+    )
+    if vector_sync is not None:
+        try:
+            failures.extend(await vector_sync.sync_committed(vector_work.targets))
+        except Exception as exc:  # noqa: BLE001
+            failures.append(_vector_failure(exc, vector_work.targets))
     return failures
 
 

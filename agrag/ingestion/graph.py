@@ -26,6 +26,7 @@ from agrag.common.data_models.client_work import (
     PendingWorkBatch,
     PendingWorkItem,
     PendingWorkKind,
+    PostCommitFailure,
     SubmitOutcome,
     WorkResult,
     WorkResultError,
@@ -50,6 +51,7 @@ from agrag.common.data_models.resolved_entity import (
     MatchRecord,
     ResolvedEntity,
 )
+from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
     FIGURE_LABEL,
@@ -1805,15 +1807,19 @@ class Graph:
         a time; earlier results may be committed if a later item raises. Match
         verdict changes refresh derived facts once after the batch, including
         when a later item raises. If that refresh fails, the match changes remain
-        committed; retry with :meth:`recompute_derived_facts`. Check ``accepted``
-        and ``errors`` and resubmit refused items.
+        committed; retry with :meth:`recompute_derived_facts`. An extraction
+        result stays accepted when a failure follows its commit, such as a match
+        question that could not be stored. That failure is listed in
+        ``post_commit_failures``. Check ``accepted``, ``errors`` and
+        ``post_commit_failures``, and resubmit refused items.
 
         Args:
             kind: The kind of work being submitted.
             results: The results to validate and apply.
 
         Returns:
-            The number of applied results and one error per refused result.
+            The number of applied results, one error per refused result, and one
+            entry per failure after an applied extraction result was saved.
         """
         results, submission_errors = _collapse_submission(results)
         if kind is not PendingWorkKind.EXTRACTION:
@@ -1860,19 +1866,26 @@ class Graph:
             accepted_items.append((result, row, chunk, reply))
         accepted = 0
         applied_results: list[AddResult] = []
+        post_commit_failures: list[PostCommitFailure] = []
         for result, row, chunk, reply in accepted_items:
             try:
-                applied_results.append(
-                    await self._apply_extraction_result(result, row, chunk, reply)
+                add_result, cleanup_failures = await self._apply_extraction_result(
+                    result, row, chunk, reply
                 )
             except _ResultNotAppliedError as refusal:
                 if refusal.error is not None:
                     errors.append(refusal.error)
                 continue
+            applied_results.append(add_result)
+            post_commit_failures.extend(
+                PostCommitFailure(item_id=result.item_id, failure=failure)
+                for failure in cleanup_failures
+            )
             accepted += 1
         return SubmitOutcome(
             accepted=accepted,
             errors=errors,
+            post_commit_failures=post_commit_failures,
             report=report_for(applied_results),
         )
 
@@ -1965,11 +1978,12 @@ class Graph:
         row: dict[str, object],
         chunk: Chunk,
         reply: ExtractionReply,
-    ) -> AddResult:
+    ) -> tuple[AddResult, list[StageFailure]]:
         """Apply one validated extraction result in its own write job.
 
         Returns:
-            The add result of the write the job committed.
+            The add result of the write the job committed, and the failures the
+            post-commit cleanup recorded after that commit.
 
         Raises:
             _ResultNotAppliedError: The item changed after the submission read it,
@@ -2057,7 +2071,7 @@ class Graph:
             created_entity_ids.extend(batch_result.created_entity_ids)
             return batch_result.add_result
 
-        add_result, _, _ = await run_cutover_job(
+        add_result, cleanup_failures, _ = await run_cutover_job(
             verb="update",
             document_key=document_key,
             affected_entity_ids=affected,
@@ -2081,7 +2095,7 @@ class Graph:
             vector_sync=self._vector_sync,
             expected_schema_fingerprint=stored_schema_fingerprint(self._schema),
         )
-        return add_result
+        return add_result, cleanup_failures
 
     async def repair_vectors(
         self, kinds: Sequence[VectorKind] | None = None, *, prune: bool = False

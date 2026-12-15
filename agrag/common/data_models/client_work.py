@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.dropped import ExtractionReport
+from agrag.common.data_models.stage_failure import StageFailure
 
 
 class PendingWorkKind(StrEnum):
@@ -128,17 +129,35 @@ class WorkResultError(BaseModel):
     message: str
 
 
+class PostCommitFailure(BaseModel):
+    """A failure after an accepted result was saved.
+
+    The result stays saved and counts as accepted. Its follow-up work, such as
+    match questions, may be missing.
+
+    Attributes:
+        item_id: The submitted item whose result was saved before the failure.
+        failure: The failure the post-commit cleanup recorded.
+    """
+
+    item_id: str
+    failure: StageFailure
+
+
 class SubmitOutcome(BaseModel):
     """The outcome of one submission.
 
-    Check ``accepted`` and ``errors`` and resubmit refused items. Both can be
-    non-empty: invalid results are reported beside the ones that were applied.
+    Check ``accepted``, ``errors`` and ``post_commit_failures``, then resubmit
+    refused items. These fields can all be non-empty: invalid results are
+    reported beside the ones that were applied.
 
     Attributes:
         job_id: The write job that applies accepted results, or ``None`` when
             nothing was accepted or the graph applied the work directly.
         accepted: How many results passed validation and changed the graph.
         errors: One entry per refused result.
+        post_commit_failures: One entry per failure after an accepted result
+            was saved. Such a result is still counted in ``accepted``.
         report: The counts of extracted items the applied results saved and
             removed, final because the write finished inside the job. ``None``
             for match and community work.
@@ -147,4 +166,5 @@ class SubmitOutcome(BaseModel):
     job_id: str | None = None
     accepted: int = 0
     errors: list[WorkResultError] = Field(default_factory=list)
+    post_commit_failures: list[PostCommitFailure] = Field(default_factory=list)
     report: ExtractionReport | None = None

@@ -96,7 +96,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `agrag_get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `agrag_preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
 | `agrag_list_pending_work` | Client work | No, MCP only | Takes `kind` and `limit`. Returns instructions and items with an id and content version. The kinds are `extraction`, `match_verification`, and `community_report`. Needs the `*` document scope. |
-| `agrag_submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each readable extraction result and drops the items the schema or the chunk cannot support, counting each drop. The job result carries `report` with the saved and removed counts for extraction work. Returns stale, conflicting or unreadable results in `errors`. Each match and community result is checked on its own. Needs the `*` document scope. |
+| `agrag_submit_work_results` | Client work | No, MCP only | Takes `kind` and `results`. Saves each readable extraction result and drops the items the schema or the chunk cannot support, counting each drop. The job result carries `report` with the saved and removed counts for extraction work. Returns stale, conflicting or unreadable results in `errors`. Failures after a result was saved are in `post_commit_failures`. Each match and community result is checked on its own. Needs the `*` document scope. |
 | `agrag_get_task` | Task read | Yes | Takes `task_name` on MCP. |
 | `agrag_list_events` | Task read | Yes | |
 | `agrag_fetch_event` | Task read | Yes | |

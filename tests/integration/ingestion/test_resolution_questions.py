@@ -39,6 +39,11 @@ _NAME_VECTORS: dict[str, list[float]] = {
     "Lady Ada Lovelace": [0.96, 0.0, 0.28, 0.0],
     "Grace Hopper": [0.0, 0.0, 1.0, 0.0],
     "Dr. Grace Hopper": [0.0, 0.28, 0.96, 0.0],
+    "Nadia Okafor": [1.0, 0.0, 0.0, 0.0],
+    "Marta Quill": [0.88, 0.475, 0.0, 0.0],
+    "Hugo Pemberton": [0.88, 0.0, 0.475, 0.0],
+    "Ines Varela": [0.88, 0.0, 0.0, 0.475],
+    "Tobias Wren": [0.82, -0.33, -0.33, -0.33],
 }
 
 
@@ -357,6 +362,27 @@ class TestResolutionQuestions:
             await graph.update("doc-changing", document=_document("doc-changing", "k1"))
 
             assert _asked_pairs(await _pending(graph)) == {frozenset(names[:2])}
+
+    async def test_update_asks_past_candidates_that_lost_their_evidence(self) -> None:
+        """A live candidate is asked about even when retired ones rank above it."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            retired = ["Marta Quill", "Hugo Pemberton", "Ines Varela"]
+            kept = "Tobias Wren"
+            new = "Nadia Okafor"
+            graph = await _open(store, label, [*retired, kept, new], client_work=True)
+            await _ingest(graph, "doc-retiring", "k0 k1 k2")
+            await _ingest(graph, "doc-keeping", "k3")
+            assert await _pending(graph) == []
+
+            await graph.update("doc-retiring", document=_document("doc-retiring", "k4"))
+
+            items = await _pending(graph)
+            assert _asked_pairs(items) == {frozenset((new, kept))}
+            item = _item_for(items, new)
+            await _answer(graph, item, [_number_of(item, kept)])
+
+            assert await _active_matches(store, label, new, kept) == 1
 
     async def test_two_names_for_one_thing_in_one_document_ask_once(self) -> None:
         """Two new names of one thing in one job share a single question."""

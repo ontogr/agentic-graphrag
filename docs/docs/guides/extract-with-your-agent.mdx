@@ -67,6 +67,7 @@ The call returns a job in the `pending` state. It does not wait for the results 
 
    - `accepted` counts the results that passed validation and changed the graph.
    - `errors` holds one entry for each refused result, with `item_id`, `path`, and `message`.
+   - `post_commit_failures` holds one entry for each failure that came after an accepted result was saved, with `item_id` and `failure`. The failure has `error_type` and `error_message`. The saved result stays in `accepted`. Resubmitting it does not repeat the failed step, so the follow-up work, such as match questions, can stay missing.
    - `report` counts the extracted items that the server saved and removed, with the fields in [Extraction report](../reference/run-stats.mdx#extraction-report).
 
    An identical repeat of a result that was already saved is neither counted in `accepted` nor reported in `errors`.
