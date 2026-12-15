@@ -18,6 +18,7 @@ results and validation errors of that exchange.
 - [**PendingWorkBatch**](PendingWorkBatch.md) – One page of pending work of a single kind.
 - [**PendingWorkItem**](PendingWorkItem.md) – One pending item and the input a client needs to complete it.
 - [**PendingWorkKind**](PendingWorkKind.md) – The kinds of work a client model can perform.
+- [**PostCommitFailure**](PostCommitFailure.md) – A failure after an accepted result was saved.
 - [**SubmitOutcome**](SubmitOutcome.md) – The outcome of one submission.
 - [**WorkResult**](WorkResult.md) – A client's result for one pending item.
 - [**WorkResultError**](WorkResultError.md) – A correctable validation error for one submitted result.

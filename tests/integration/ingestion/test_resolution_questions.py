@@ -42,7 +42,7 @@ _NAME_VECTORS: dict[str, list[float]] = {
     "Nadia Okafor": [1.0, 0.0, 0.0, 0.0],
     "Marta Quill": [0.88, 0.475, 0.0, 0.0],
     "Hugo Pemberton": [0.88, 0.0, 0.475, 0.0],
-    "Ines Varela": [0.88, 0.0, 0.0, 0.475],
+    "Iris Varela": [0.88, 0.0, 0.0, 0.475],
     "Tobias Wren": [0.82, -0.33, -0.33, -0.33],
 }
 
@@ -367,7 +367,7 @@ class TestResolutionQuestions:
         """A live candidate is asked about even when retired ones rank above it."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-            retired = ["Marta Quill", "Hugo Pemberton", "Ines Varela"]
+            retired = ["Marta Quill", "Hugo Pemberton", "Iris Varela"]
             kept = "Tobias Wren"
             new = "Nadia Okafor"
             graph = await _open(store, label, [*retired, kept, new], client_work=True)
