@@ -1797,6 +1797,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             keep_node_ids: list[UUID] = [
                 chunk.id for chunk in chunks if chunk.id is not None
             ]
+            created_entity_ids: list[UUID] = []
 
             async def _pending_write(job_id: UUID) -> AddResult:
                 ingested = await ingest_chunks(
@@ -1823,6 +1824,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     vector_sync=vector_sync,
                 )
                 keep_node_ids.extend(ingested.structure_node_ids)
+                created_entity_ids.extend(ingested.created_entity_ids)
                 return ingested.add_result
 
             return await run_cutover_job(
@@ -1843,6 +1845,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     else Document.node_id_for(document_key=document_key)
                 ),
                 keep_node_ids=keep_node_ids,
+                created_entity_ids=created_entity_ids,
                 tracer=tracer,
                 in_place=in_place_refresh,
                 change=change,
@@ -1941,6 +1944,7 @@ async def delete_document(  # noqa: PLR0913
             pending_write=_no_pending_write,
             cleanup=cleanup,
             deferred=DeferredWrites(),
+            created_entity_ids=[],
             close_document_node_id=found.document_node_id,
             change=change,
             tracer=tracer,
@@ -2030,6 +2034,7 @@ async def purge_document(  # noqa: PLR0913
             pending_write=_no_pending_write,
             cleanup=cleanup,
             deferred=DeferredWrites(),
+            created_entity_ids=[],
             close_document_node_id=found.document_node_id,
             change=change,
             tracer=tracer,

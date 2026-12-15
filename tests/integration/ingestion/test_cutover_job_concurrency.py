@@ -491,6 +491,7 @@ class TestCutoverJobLeaseLifetime:
             await store.setup_constraints()
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=key,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -583,6 +584,7 @@ class TestCutoverJobLeaseLifetime:
             )
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=key,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -655,6 +657,7 @@ class TestCutoverJobLeaseLifetime:
             )
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=key,
                 affected_entity_ids=[],
                 graph_store=flaky,

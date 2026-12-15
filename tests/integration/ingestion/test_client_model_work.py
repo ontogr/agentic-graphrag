@@ -296,6 +296,48 @@ class TestClientModelWork:
             await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         ).items
 
+    async def test_failed_match_question_after_commit_is_reported(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A candidate search failure after the commit keeps the extraction saved."""
+
+        async def _fail_questions(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("candidate search unavailable")
+
+        monkeypatch.setattr(
+            "agrag.ingestion._resolution_maintenance.ask_about_entities",
+            _fail_questions,
+        )
+        graph = await Graph.open(
+            schema=_schema(env),
+            graph_store=env.store,
+            embedder=_RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+        )
+        text = f"Ada met Bob in Paris {env.run}"
+        await graph.add(documents=[_document(env.key("short"), text)])
+        item = (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        ).items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        assert not outcome.errors
+        assert await _names(env) == ["Ada"]
+        assert len(outcome.post_commit_failures) == 1
+        failure = outcome.post_commit_failures[0]
+        assert failure.item_id == item.item_id
+        assert failure.failure.error_type == "RuntimeError"
+        assert failure.failure.error_message == "candidate search unavailable"
+
     async def test_python_llm_extracts_short_chunk(self, env: _Env) -> None:
         """The configured language model sees text below the escalation minimum."""
         graph = await Graph.open(

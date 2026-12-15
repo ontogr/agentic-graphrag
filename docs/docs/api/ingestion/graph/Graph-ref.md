@@ -727,8 +727,11 @@ An identical repeat changes nothing. Enrichment items are applied one at
 a time; earlier results may be committed if a later item raises. Match
 verdict changes refresh derived facts once after the batch, including
 when a later item raises. If that refresh fails, the match changes remain
-committed; retry with :meth:`recompute_derived_facts`. Check `accepted`
-and `errors` and resubmit refused items.
+committed; retry with :meth:`recompute_derived_facts`. An extraction
+result stays accepted when a failure follows its commit, such as a match
+question that could not be stored. That failure is listed in
+`post_commit_failures`. Check `accepted`, `errors` and
+`post_commit_failures`, and resubmit refused items.
 
 **Parameters:**
 
@@ -737,7 +740,8 @@ and `errors` and resubmit refused items.
 
 **Returns:**
 
-- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – The number of applied results and one error per refused result.
+- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – The number of applied results, one error per refused result, and one
+- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – entry per failure after an applied extraction result was saved.
 
 ## `update` \{#agrag-ingestion-graph-Graph-update}
 

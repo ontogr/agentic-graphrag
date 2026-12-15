@@ -159,6 +159,7 @@ class TestVectorRecovery:
             with pytest.raises(RuntimeError, match="injected cleanup failure"):
                 await run_cutover_job(
                     verb="add",
+                    created_entity_ids=[],
                     document_key=document_key,
                     affected_entity_ids=[],
                     graph_store=graph_store,
@@ -281,6 +282,7 @@ class TestVectorRecovery:
             with pytest.raises(RuntimeError, match="injected worker crash"):
                 await run_cutover_job(
                     verb="add",
+                    created_entity_ids=[],
                     document_key=document_key,
                     affected_entity_ids=[],
                     graph_store=graph_store,
@@ -393,6 +395,7 @@ class TestVectorRecovery:
 
             await run_cutover_job(
                 verb="purge_document",
+                created_entity_ids=[],
                 document_key=document_key,
                 affected_entity_ids=[],
                 graph_store=graph_store,

@@ -139,6 +139,7 @@ class TestCommitAdmission:
         try:
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=uuid4().hex,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -208,6 +209,7 @@ class TestCommitAdmission:
         try:
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=uuid4().hex,
                 affected_entity_ids=[],
                 graph_store=store,

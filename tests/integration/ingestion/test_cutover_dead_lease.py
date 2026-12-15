@@ -56,6 +56,7 @@ async def _write_under_lease(
 
     await run_cutover_job(
         verb="add",
+        created_entity_ids=[],
         document_key=document_key,
         affected_entity_ids=[],
         graph_store=store,

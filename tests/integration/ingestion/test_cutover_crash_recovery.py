@@ -713,9 +713,12 @@ class TestRecoveryIsIdempotent:
             await _reopen_until_settled(store, key, _NoopExtractor())
             after_first = await _graph_state(store, key)
 
+            # Relate allows one open writer per directory, so the first store
+            # releases the graph while the second store opens it.
+            await store.close()
             second_store = build_test_store()
-            await second_store.connect()
             try:
+                await second_store.connect()
                 await Graph.open(
                     schema=DEFAULT_SCHEMA,
                     graph_store=second_store,
@@ -723,10 +726,11 @@ class TestRecoveryIsIdempotent:
                     extractor=_NoopExtractor(),
                     extraction_settings=ExtractionSettings(mode="gliner"),
                 )
-                assert await _graph_state(store, key) == after_first
-                assert await _job_status(store, key) is None
             finally:
                 await second_store.close()
+                await store.connect()
+            assert await _graph_state(store, key) == after_first
+            assert await _job_status(store, key) is None
         finally:
             await _cleanup(store, key, None)
 

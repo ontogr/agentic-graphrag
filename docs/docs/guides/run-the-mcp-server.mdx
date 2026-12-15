@@ -220,7 +220,7 @@ The server reads `EXTRACTION_MODE`. The default `llm` mode queues every chunk fo
 
 1. Add documents through `agrag_add_document` or `agrag_add_file`. In `hybrid` mode, each eligible chunk records its local result and an ordering score.
 2. Call `agrag_list_pending_work` with `kind="extraction"` and a `limit`. The batch carries instructions, an output schema, the schema types and one item per chunk. Each item has an id, a content version, and the chunk text.
-3. Return one result per item through `agrag_submit_work_results`. The server checks each result on its own. Valid results are saved, and invalid results come back in `errors` with their reasons. A result that becomes stale can be refused after earlier results are saved. Check `accepted` and `errors` in the job outcome and resubmit only the refused items.
+3. Return one result per item through `agrag_submit_work_results`. The server checks each result on its own. Valid results are saved, and invalid results come back in `errors` with their reasons. A result that becomes stale can be refused after earlier results are saved. Check `accepted`, `errors`, and `post_commit_failures` in the job outcome and resubmit only the refused items. A saved result can still appear in `post_commit_failures` when a step after its save fails.
 
 `agrag_list_pending_work` returns at most 5 extraction items by default and at most 10 when you raise `limit`. `agrag_submit_work_results` accepts at most 20 results of one kind. A repeat of an identical result changes nothing. Two different results for one item refuse that item and leave the other results saved. A result whose source text changed since the list call is refused as stale.
 

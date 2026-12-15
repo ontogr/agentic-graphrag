@@ -42,7 +42,7 @@ from agrag.ingestion._pending_rows import clear_job_tags
 from agrag.ingestion._resume import resume_incomplete_jobs
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.settings import CutoverJobSettings
-from tests.integration._backend import build_test_store, selected_backend
+from tests.integration._backend import build_test_store
 
 
 class _FailOnceBeforeQuery:
@@ -175,6 +175,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="update",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -327,6 +328,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -433,7 +435,7 @@ class TestCutoverRecovery:
                     created_entity_ids=[created],
                 )
             monkeypatch.undo()
-            if selected_backend() != "neo4j":
+            if not store.rolls_back_failed_transactions:
                 # The lease is still live, so no other worker can claim the job
                 # before this read. The row must hold the lists that recovery
                 # passes on.
@@ -452,9 +454,9 @@ class TestCutoverRecovery:
 
             await resume_incomplete_jobs(store, roll_forward=roll_forward)
 
-            if selected_backend() == "neo4j":
-                # A Neo4j commit rolls back with its mark, so there is no
-                # commit left for recovery to finish.
+            if store.rolls_back_failed_transactions:
+                # A store that rolls back a failed commit also drops its mark,
+                # so there is no commit left for recovery to finish.
                 assert recorded == []
             else:
                 assert recorded == [([], [low], [created])]
@@ -524,6 +526,7 @@ class TestCutoverRecovery:
 
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -596,6 +599,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -704,6 +708,7 @@ class TestCutoverRecovery:
 
             result = await run_cutover_job(
                 verb="update",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -807,6 +812,7 @@ class TestCutoverRecovery:
 
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -853,6 +859,7 @@ class TestCutoverRecovery:
         try:
             await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
@@ -872,6 +879,7 @@ class TestCutoverRecovery:
             )
             second = await run_cutover_job(
                 verb="add",
+                created_entity_ids=[],
                 document_key=probe,
                 affected_entity_ids=[],
                 graph_store=store,
