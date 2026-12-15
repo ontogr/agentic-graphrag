@@ -110,7 +110,7 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 
 On eligible pull requests, the CI workflow runs the unit suite on Python 3.12, the integration smoke subset on Neo4j and FalkorDB, the end-to-end suite, and the Relate checks on Linux. Changed paths decide which of these run. Pushes to `main` run the smoke subset and the Relate checks on Linux, Windows, and macOS, and skip the end-to-end suite.
 
-The Integration Tests workflow runs every integration and end-to-end suite on every backend each night. The nightly CI run tests every supported Python version. To run the full set on a branch, dispatch the Integration Tests workflow for that branch.
+The Integration Tests workflow runs every integration suite on each of its configured backends each night, and every end-to-end suite on Neo4j. The nightly CI run tests every supported Python version. To run the full set on a branch, dispatch the Integration Tests workflow for that branch.
 
 Use `make test-integration SUITE=pr` to run the integration smoke subset locally. Each suite declares its external services in `.github/scripts/test_suites.json`.
 

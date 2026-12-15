@@ -81,7 +81,7 @@ jobs:
 
       - name: Check that every integration test file is in a suite
         if: ${{ !cancelled() }}
-        run: python .github/scripts/check_test_suites.py
+        run: uv run python .github/scripts/check_test_suites.py
 
       - name: Run lint checks
         if: ${{ !cancelled() && needs.changes.outputs.python_lint == 'true' }}

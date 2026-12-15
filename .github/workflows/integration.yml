@@ -1,7 +1,7 @@
 name: Integration Tests
 
-# Runs every integration and end-to-end suite on every backend. Pull requests run
-# the smoke subset in the CI workflow.
+# Runs every integration suite on each of its backends and every end-to-end suite
+# on Neo4j. Pull requests run the smoke subset in the CI workflow.
 on:
   schedule:
     - cron: "30 1 * * *"

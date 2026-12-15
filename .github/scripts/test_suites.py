@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from shard_plan import MAX_ATOMIC_GROUP_SECONDS, partition_nodeids
@@ -71,7 +72,9 @@ def main() -> None:
     if args.shard and len(selected) != 1:
         parser.error("--shard requires one suite ID")
     run_suites(
-        selected, pytest_args, args.junit_dir, args.shard, keep_going=args.keep_going
+        selected,
+        lambda suite: run_suite(suite, pytest_args, args.junit_dir, args.shard),
+        keep_going=args.keep_going,
     )
 
 
@@ -118,16 +121,14 @@ def expand_shards(group: list[dict], durations: dict) -> list[dict]:
 
 def run_suites(
     suites: list[dict],
-    pytest_args: list[str],
-    junit_dir: Path | None,
-    shard: str | None,
+    run: Callable[[dict], int],
     *,
     keep_going: bool,
 ) -> None:
     """Run suites in order and exit with a failure if any of them fails."""
     failed = []
     for suite in suites:
-        status = run_suite(suite, pytest_args, junit_dir, shard)
+        status = run(suite)
         if not status:
             continue
         if not keep_going:
