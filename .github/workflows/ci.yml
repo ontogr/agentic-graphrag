@@ -26,56 +26,24 @@ jobs:
     name: Select checks
     uses: $/.github/workflows/changes.yml
 
-  lint:
+  # Every static check runs in one job to use one runner. A failed check does
+  # not stop the ones after it. The job name is a required status check.
+  checks:
     name: Lint & Format Check
     needs: [changes]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       UV_PYTHON: "3.12"
-    steps:
-      - name: Require successful change selection
-        env:
-          SELECTOR_RESULT: ${{ needs.changes.result }}
-        run: test "$SELECTOR_RESULT" = success
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.changes.outputs.python_lint == 'true' || needs.changes.outputs.workflow_audit == 'true' || needs.changes.outputs.typos == 'true'
-        with:
-          enable-cache: true
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.changes.outputs.python_lint == 'true' || needs.changes.outputs.workflow_audit == 'true' || needs.changes.outputs.typos == 'true'
-        with:
-          python-version: "3.12"
-      - run: make sync
-        if: needs.changes.outputs.python_lint == 'true' || needs.changes.outputs.workflow_audit == 'true'
-      - name: Run lint checks
-        if: needs.changes.outputs.python_lint == 'true'
-        run: make lint-check
-      - name: Typos check
-        if: needs.changes.outputs.typos == 'true'
-        run: |
-          typos_version=$(uv run --no-project python -c 'import tomllib; print(next(package["version"] for package in tomllib.load(open("uv.lock", "rb"))["package"] if package["name"] == "typos"))')
-          uvx --from "typos==${typos_version}" typos
-      - name: Audit workflows
-        if: needs.changes.outputs.workflow_audit == 'true'
-        run: make lint-actions
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  secret-scan:
-    name: Secret Scanning
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    outputs:
+      stale: ${{ steps.docs-check.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
       - name: Install Gitleaks for untrusted changes
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
         env:
@@ -95,28 +63,117 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
-  type-check:
-    name: Type Checking
-    needs: [changes]
-    if: needs.changes.outputs.typing == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
+      - name: Require successful change selection
+        env:
+          SELECTOR_RESULT: ${{ needs.changes.result }}
+        run: test "$SELECTOR_RESULT" = success
+
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: ${{ !cancelled() }}
         with:
           enable-cache: true
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() }}
         with:
           python-version: "3.12"
       - run: make sync
+        if: ${{ !cancelled() }}
+
+      - name: Check that every integration test file is in a suite
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/check_test_suites.py
+
+      - name: Run lint checks
+        if: ${{ !cancelled() && needs.changes.outputs.python_lint == 'true' }}
+        run: make lint-check
+
+      - name: Typos check
+        if: ${{ !cancelled() && needs.changes.outputs.typos == 'true' }}
+        run: |
+          typos_version=$(uv run --no-project python -c 'import tomllib; print(next(package["version"] for package in tomllib.load(open("uv.lock", "rb"))["package"] if package["name"] == "typos"))')
+          uvx --from "typos==${typos_version}" typos
+
+      - name: Audit workflows
+        if: ${{ !cancelled() && needs.changes.outputs.workflow_audit == 'true' }}
+        run: make lint-actions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run type check
+        if: ${{ !cancelled() && needs.changes.outputs.typing == 'true' }}
         run: make lint-typing
+
+      - name: Check documentation dependency pins
+        if: ${{ !cancelled() && needs.changes.outputs.docs_pins == 'true' }}
+        run: uv run python .github/scripts/update_precommit_docs_pins.py --check
+
+      - name: Run Bandit security scan
+        if: ${{ !cancelled() && needs.changes.outputs.bandit == 'true' }}
+        run: make security-bandit
+        continue-on-error: true
+
+      - name: Generate Bandit JSON report
+        if: ${{ !cancelled() && needs.changes.outputs.bandit == 'true' }}
+        run: uv run bandit -c pyproject.toml -r agrag/ -f json -o bandit-report.json || true
+
+      # uv audit reads uv.lock and matches advisories by package name and
+      # version, so it also covers the +cpu builds of torch and torchvision.
+      - name: Run uv audit
+        if: ${{ !cancelled() && needs.changes.outputs.dependency_audit == 'true' }}
+        run: make security-audit
+        continue-on-error: true
+
+      - name: Upload Bandit results
+        if: ${{ !cancelled() && needs.changes.outputs.bandit == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bandit-security-report
+          path: bandit-report.json
+          retention-days: 30
+
+      - name: Build distributions
+        if: ${{ !cancelled() && needs.changes.outputs.wheel == 'true' }}
+        run: uv build
+
+      - name: Install the wheel into a clean environment
+        if: ${{ !cancelled() && needs.changes.outputs.wheel == 'true' }}
+        run: |
+          uv venv "$RUNNER_TEMP/wheelenv"
+          uv pip install --python "$RUNNER_TEMP/wheelenv/bin/python" dist/*.whl
+
+      - name: Import from outside the repo
+        if: ${{ !cancelled() && needs.changes.outputs.wheel == 'true' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/wheelenv/bin/python" -c "import agrag; print(agrag.__version__)"
+
+      - name: Check distribution metadata
+        if: ${{ !cancelled() && needs.changes.outputs.wheel == 'true' }}
+        run: uvx twine@7.0.0 check dist/*
+
+      - name: Regenerate the API reference
+        id: docs-api
+        if: ${{ !cancelled() && needs.changes.outputs.api_docs == 'true' }}
+        run: make docs-api
+
+      - name: Check for docs staleness
+        id: docs-check
+        if: ${{ !cancelled() && steps.docs-api.outcome == 'success' }}
+        run: |
+          git add -N docs/docs/api
+          if git diff --quiet HEAD -- docs/docs/api; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "stale=true" >> "$GITHUB_OUTPUT"
+          git diff HEAD -- docs/docs/api | head -c 6500 > /tmp/docs.diff || true
+          cat /tmp/docs.diff || true
+
+      - name: Fail on stale docs
+        if: ${{ !cancelled() && steps.docs-check.outputs.stale == 'true' }}
+        run: |
+          echo "::error::The pages in docs/docs/api are stale. Run 'make docs-api' locally and commit."
+          exit 1
 
   test:
     name: Tests - Python ${{ matrix.python-version }}
@@ -127,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(needs.changes.outputs.python_full != 'false' && '["3.11","3.12","3.13","3.14"]' || '["3.12"]') }}
+        python-version: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.11","3.12","3.13","3.14"]' || '["3.12"]') }}
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -163,75 +220,17 @@ jobs:
           path: pytest-results.xml
           retention-days: 30
 
+  # Builds the site once, and deploys that build as the preview on pull requests.
+  # Pushes to main build it in the Docs workflow.
   docs:
-    name: docs-api up to date
+    name: Documentation site
     needs: [changes]
-    if: needs.changes.outputs.api_docs == 'true'
+    if: needs.changes.outputs.docs_build == 'true' && github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
-    env:
-      UV_PYTHON: "3.12"
-    outputs:
-      stale: ${{ steps.docs-check.outputs.stale }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - run: make sync
-      - run: make docs-api
-        if: needs.changes.outputs.api_docs == 'true'
-      - name: Check for docs staleness
-        id: docs-check
-        if: needs.changes.outputs.api_docs == 'true'
-        run: |
-          git add -N docs/docs/api
-          if git diff --quiet HEAD -- docs/docs/api; then
-            echo "stale=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "stale=true" >> "$GITHUB_OUTPUT"
-          git diff HEAD -- docs/docs/api | head -c 6500 > /tmp/docs.diff || true
-          cat /tmp/docs.diff || true
-      - name: Fail on stale docs
-        if: needs.changes.outputs.api_docs == 'true' && steps.docs-check.outputs.stale == 'true'
-        run: |
-          echo "::error::The pages in docs/docs/api are stale. Run 'make docs-api' locally and commit."
-          exit 1
-  docs-pins:
-    name: Documentation dependency pins
-    needs: [changes]
-    if: needs.changes.outputs.docs_pins == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - run: make sync
-      - run: uv run python .github/scripts/update_precommit_docs_pins.py --check
-
-  docs-site:
-    name: Build documentation site
-    needs: [changes]
-    if: needs.changes.outputs.docs_build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+      pull-requests: write
     env:
       UV_PYTHON: "3.12"
     steps:
@@ -252,98 +251,388 @@ jobs:
           cache: npm
           cache-dependency-path: docs/package-lock.json
       - run: make docs-install
-      - run: make docs-build
 
-  docs-comment:
-    name: docs-api comment
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.api_docs == 'true'
-    needs: [changes, docs]
+      - name: Build docs site
+        run: |
+          # Preview deploys are served from the root of their own host.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then export BASE_URL=/; fi
+          make docs-build
+
+      - name: Deploy preview
+        if: github.event_name == 'pull_request'
+        # A hosting failure must not report the site build as failed.
+        continue-on-error: true
+        uses: nwtgck/actions-netlify@d22a32a27c918fe470bbc562e984f80ec48c2668 # v4.0.0
+        with:
+          publish-dir: docs/build
+          production-deploy: false
+          enable-github-deployment: false
+          alias: deploy-preview-${{ github.event.pull_request.number }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          deploy-message: "docs preview for PR #${{ github.event.pull_request.number }}"
+          enable-pull-request-comment: true
+          enable-commit-comment: false
+          overwrites-pull-request-comment: true
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        timeout-minutes: 5
+
+  snippets:
+    name: Run docs code blocks
+    needs: [changes]
+    if: needs.changes.outputs.snippets == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 30
+    env:
+      # Print the slowest blocks.
+      PYTEST_ADDOPTS: --durations=10
+      UV_PYTHON: "3.12"
+      # Fixed, throwaway credentials scoped to this job's own Docker network.
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ci-test-password
+      NEO4J_DATABASE: neo4j
+      BAML_LOG: "off"
+      # This job owns its Neo4j service, so the docs fixtures can empty it.
+      DOCS_TEST_ALLOW_NEO4J_RESET: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Started without --wait so the image pull overlaps with the setup below.
+      - name: Start Neo4j
+        run: docker compose -f docker/docker-compose.ci.yml up -d neo4j
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - run: make sync
+
+      - name: Wait for Neo4j
+        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 150 neo4j
+
+      - name: Run docs code blocks
+        run: make docs-test
+
+      - name: Collect service logs
+        if: failure()
+        run: docker compose -f docker/docker-compose.ci.yml logs neo4j
+
+      - name: Stop services
+        if: always()
+        run: docker compose -f docker/docker-compose.ci.yml down -v
+
+  # A short subset of each backend's integration tests, run one suite after
+  # another. The Integration Tests workflow runs the full suites every night.
+  smoke:
+    name: Integration smoke (${{ matrix.backend }})
+    needs: [changes]
+    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [neo4j, falkordb]
+    env:
+      UV_PYTHON: "3.12"
+      BACKEND: ${{ matrix.backend }}
+      COVERAGE_FILE: coverage-data-smoke-${{ matrix.backend }}
+      AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
+      # Fixed, throwaway credentials scoped to this job's own Docker network.
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ci-test-password
+      NEO4J_DATABASE: neo4j
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pull Neo4j image
+        if: matrix.backend == 'neo4j'
+        run: docker pull neo4j:5.26.0-community
+
+      - name: Pull FalkorDB image
+        if: matrix.backend == 'falkordb'
+        run: docker pull falkordb/falkordb:v4.22.2
+
+      # Started without --wait so service boot overlaps with the setup below.
+      - name: Start vector stores
+        if: matrix.backend == 'neo4j'
+        run: docker compose -f docker/docker-compose.ci.yml up -d qdrant milvus weaviate
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: make sync
+
+      - name: Wait for vector stores to be healthy
+        if: matrix.backend == 'neo4j'
+        run: docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420 qdrant milvus weaviate
+
+      - name: Run smoke suites
+        run: >-
+          uv run --no-sync python .github/scripts/test_suites.py --keep-going --backend "$BACKEND"
+          --junit-dir reports/smoke pr
+          -- --durations=15 --cov=agrag --cov-append
+
+      - name: Export coverage report
+        if: ${{ !cancelled() }}
+        run: uv run coverage xml -o coverage-smoke.xml
+
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-smoke.xml
+          flags: integration
+          name: codecov-agrag-smoke-${{ matrix.backend }}
+          fail_ci_if_error: false
+          slug: ontogr/agentic-graphrag
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test-results-${{ matrix.backend }}
+          path: |
+            reports/smoke
+            reports/e2e/external_placement_*.json
+          retention-days: 30
+
+      - name: Collect backend service logs
+        if: ${{ failure() && matrix.backend == 'neo4j' }}
+        run: docker compose -f docker/docker-compose.ci.yml logs
+
+      - name: Collect isolated container logs
+        if: failure()
+        run: |
+          names=$(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}')
+          if [ -z "$names" ]; then echo "No isolated containers owned by this job"; fi
+          for name in $names; do
+            echo "=== $name ==="
+            docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" || true
+            docker logs "$name" 2>&1 || true
+          done
+
+      - name: Stop backend services
+        if: ${{ always() && matrix.backend == 'neo4j' }}
+        run: docker compose -f docker/docker-compose.ci.yml down -v
+
+      - name: Remove isolated containers
+        if: always()
+        run: |
+          for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
+            docker rm -fv "$name" || true
+          done
+
+  e2e:
+    name: E2E (${{ matrix.suite }})
+    needs: [changes]
+    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [neo4j-e2e-core, neo4j-e2e-ingest]
+    env:
+      UV_PYTHON: "3.12"
+      SUITE_ID: ${{ matrix.suite }}
+      COVERAGE_FILE: coverage-data-e2e-${{ matrix.suite }}
+      AGRAG_TEST_ISOLATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      ISOLATION_CONTAINER_PREFIX: agrag-it-${{ github.run_id }}-${{ github.run_attempt }}-
+      # Fixed, throwaway credentials scoped to this job's own Docker network.
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ci-test-password
+      NEO4J_DATABASE: neo4j
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pull Neo4j image
+        run: docker pull neo4j:5.26.0-community
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: make sync
+
+      - name: Run end-to-end tests
+        run: >-
+          uv run --no-sync python .github/scripts/test_suites.py "$SUITE_ID"
+          -- --durations=15 --cov=agrag --junitxml=pytest-e2e-results.xml
+
+      - name: Fail when this suite skipped tests
+        run: |
+          uv run python - <<'EOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("pytest-e2e-results.xml").getroot()
+          skipped = sum(int(s.get("skipped", 0)) for s in root.iter("testsuite"))
+          if skipped:
+              sys.exit(f"{skipped} tests skipped; a backend for this suite was not reachable")
+          EOF
+
+      - name: Export coverage report
+        if: ${{ !cancelled() }}
+        run: uv run coverage xml -o coverage-e2e.xml
+
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-e2e.xml
+          flags: e2e
+          name: codecov-agrag-e2e-${{ matrix.suite }}
+          fail_ci_if_error: false
+          slug: ontogr/agentic-graphrag
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-test-results-${{ matrix.suite }}
+          path: |
+            pytest-e2e-results.xml
+            coverage-data-e2e-${{ matrix.suite }}
+          retention-days: 30
+
+      - name: Collect isolated container logs
+        if: failure()
+        run: |
+          names=$(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}')
+          if [ -z "$names" ]; then echo "No isolated containers owned by this job"; fi
+          for name in $names; do
+            echo "=== $name ==="
+            docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" || true
+            docker logs "$name" 2>&1 || true
+          done
+
+      - name: Remove isolated containers
+        if: always()
+        run: |
+          for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
+            docker rm -fv "$name" || true
+          done
+
+  # Runs the Relate suite, the quickstart example and a check of the built wheel.
+  # Pull requests use Linux only. Pushes and full runs add Windows and macOS. The
+  # neo4j extra only lets the shared lifecycle tests import the driver; no Neo4j
+  # server runs in this job.
+  relate:
+    name: Relate (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --locked --extra neo4j
+
+      - name: Run Relate integration suite
+        run: uv run --no-sync python .github/scripts/test_suites.py relate-graphdb
+
+      - name: Run quickstart example
+        run: uv run --no-sync python examples/quickstart/quickstart.py
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Install the wheel with no extras into a fresh environment
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-check"
+          uv pip install --python "$RUNNER_TEMP/wheel-check" dist/*.whl
+          if [ "$RUNNER_OS" = Windows ]; then
+            cygpath -w "$RUNNER_TEMP/wheel-check/Scripts" >> "$GITHUB_PATH"
+          else
+            echo "$RUNNER_TEMP/wheel-check/bin" >> "$GITHUB_PATH"
+          fi
+
+      # Runs outside the checkout so the import resolves to the installed wheel.
+      - name: Import the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import pathlib, agrag, agrag.mcp_server; assert 'site-packages' in pathlib.Path(agrag.__file__).parts, agrag.__file__; print(agrag.__version__)"
+
+      - name: Run agrag-mcp from the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: agrag-mcp --help | grep -F "setup codex|claude"
+
+      - name: Run quickstart example against the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: python "$GITHUB_WORKSPACE/examples/quickstart/quickstart.py"
+
+  # One status for the whole workflow. This job can write the docs comment to the
+  # pull request because it runs no code from the pull request.
+  gate:
+    name: CI gate
+    needs: [changes, checks, test, docs, snippets, smoke, e2e, relate]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: read
       pull-requests: write
     steps:
       - name: Comment docs status
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.api_docs == 'true'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           header: docs-api
           hide_details: true
           message: |
-            ${{ needs.docs.outputs.stale == 'true' && '**API Documentation is stale**. Run `make docs-api` locally to update the docs and commit.' || (needs.docs.result == 'success' && '**API Documentation is up to date**.' || '**The docs-api check did not complete**. Read the `docs-api up to date` job logs for the failure.') }}
+            ${{ needs.checks.outputs.stale == 'true' && '**API Documentation is stale**. Run `make docs-api` locally to update the docs and commit.' || (needs.checks.outputs.stale == 'false' && '**API Documentation is up to date**.' || '**The docs-api check did not complete**. Read the `Lint & Format Check` job logs for the failure.') }}
 
-  wheel:
-    name: Test Packaging - wheel build & install
-    needs: [changes]
-    if: needs.changes.outputs.wheel == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Build distributions
-        run: uv build
-      - name: Install the wheel into a clean environment
-        run: |
-          uv venv "$RUNNER_TEMP/wheelenv"
-          uv pip install --python "$RUNNER_TEMP/wheelenv/bin/python" dist/*.whl
-      - name: Import from outside the repo
-        working-directory: ${{ runner.temp }}
-        run: |
-          "$RUNNER_TEMP/wheelenv/bin/python" -c "import agrag; print(agrag.__version__)"
-      - name: Check distribution metadata
-        run: uvx twine@7.0.0 check dist/*
-
-  security:
-    name: Python Security Scanning
-    needs: [changes]
-    if: needs.changes.outputs.bandit == 'true' || needs.changes.outputs.dependency_audit == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.changes.outputs.bandit == 'true' || needs.changes.outputs.dependency_audit == 'true'
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.changes.outputs.bandit == 'true' || needs.changes.outputs.dependency_audit == 'true'
-        with:
-          enable-cache: false
-      - run: make sync
-        if: needs.changes.outputs.bandit == 'true' || needs.changes.outputs.dependency_audit == 'true'
-      - name: Run Bandit security scan
-        if: needs.changes.outputs.bandit == 'true'
-        run: make security-bandit
-        continue-on-error: true
-      - name: Generate Bandit JSON report
-        if: always() && needs.changes.outputs.bandit == 'true'
-        run: uv run bandit -c pyproject.toml -r agrag/ -f json -o bandit-report.json || true
-      # uv audit reads uv.lock and matches advisories by package name and
-      # version, so it also covers the +cpu builds of torch and torchvision.
-      - name: Run uv audit
-        if: needs.changes.outputs.dependency_audit == 'true'
-        run: make security-audit
-        continue-on-error: true
-      - name: Upload Bandit results
-        if: always() && needs.changes.outputs.bandit == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bandit-security-report
-          path: bandit-report.json
-          retention-days: 30
+      - name: Require every job to pass or be skipped
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = false

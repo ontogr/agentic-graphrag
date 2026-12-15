@@ -108,7 +108,9 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | `make docs-build` | Regenerate the API reference and build the docs site |
 | `make help` | List all targets |
 
-On eligible pull requests, CI runs the full unit suite on Python 3.12, the primary integration suite, and the complete end-to-end suite. CI adds Python versions, operating systems, and storage backends when the changed paths or dependencies affect them. Shared changes and uncertain paths can select broader coverage. Scheduled and manually dispatched runs cover the full matrix. Pushes to `main` run the integration smoke subset.
+On eligible pull requests, the CI workflow runs the unit suite on Python 3.12, the integration smoke subset on Neo4j and FalkorDB, the end-to-end suite, and the Relate checks on Linux. Changed paths decide which of these run. Pushes to `main` run the smoke subset and the Relate checks on Linux, Windows, and macOS, and skip the end-to-end suite.
+
+The Integration Tests workflow runs every integration and end-to-end suite on every backend each night. The nightly CI run tests every supported Python version. To run the full set on a branch, dispatch the Integration Tests workflow for that branch.
 
 Use `make test-integration SUITE=pr` to run the integration smoke subset locally. Each suite declares its external services in `.github/scripts/test_suites.json`.
 

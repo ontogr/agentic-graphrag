@@ -24,10 +24,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--shard", help="Run shard INDEX/COUNT of one suite")
     parser.add_argument("--verify-shards", action="store_true")
-    parser.add_argument("--matrix", choices=("integration", "e2e", "pr"))
+    parser.add_argument("--matrix", choices=("integration", "e2e"))
+    parser.add_argument("--backend", help="Run only the suites of this backend")
     parser.add_argument(
-        "--selection",
-        help="JSON object of selector outputs; omit it to print the group unchanged",
+        "--keep-going",
+        action="store_true",
+        help="Run the remaining suites after one fails",
     )
     parser.add_argument("suite", nargs="?", help="Suite ID, or 'all'")
     parser.add_argument("--junit-dir", type=Path)
@@ -41,12 +43,10 @@ def main() -> None:
     if len(ids) != len(set(ids)):
         parser.error("Duplicate suite IDs in test_suites.json")
     if args.matrix:
-        if args.selection is None:
-            entries = [_matrix_entry(suite) for suite in inventory[args.matrix]]
-        else:
-            entries = select_matrix(
-                inventory, args.matrix, json.loads(args.selection), load_durations()
-            )
+        entries = [
+            _matrix_entry(suite)
+            for suite in expand_shards(inventory[args.matrix], load_durations())
+        ]
         print(json.dumps({"include": entries}))
         return
 
@@ -54,63 +54,28 @@ def main() -> None:
         for suite in all_suites:
             print(suite["id"])
         return
-    integration = inventory["integration"] + [
-        suite for suite in inventory["regression"] if not _runs_full_lane(suite, {})
-    ]
-    groups = {
-        **inventory,
-        "integration": integration,
-        "all": integration + inventory["e2e"],
-    }
+    groups = {**inventory, "all": inventory["integration"] + inventory["e2e"]}
     group = args.suite or "all"
     selected = groups.get(group)
     if selected is None:
         selected = [suite for suite in all_suites if suite["id"] == group]
     if not selected:
         parser.error(f"Unknown suite: {args.suite}")
+    if args.backend:
+        selected = [suite for suite in selected if suite["backend"] == args.backend]
+        if not selected:
+            parser.error(f"No {args.backend} suites in {group}")
     if args.verify_shards:
         verify_shards(selected, pytest_args)
         return
     if args.shard and len(selected) != 1:
         parser.error("--shard requires one suite ID")
-    for suite in selected:
-        run_suite(suite, pytest_args, args.junit_dir, args.shard)
+    run_suites(
+        selected, pytest_args, args.junit_dir, args.shard, keep_going=args.keep_going
+    )
 
 
 MATRIX_KEYS = ("id", "suite_id", "backend", "services", "timeout", "shard", "shards")
-
-
-def select_matrix(
-    inventory: dict, matrix: str, selection: dict[str, str], durations: dict
-) -> list[dict]:
-    """Return the GitHub matrix entries for one job group and selector outputs.
-
-    A lane whose selector output is missing or not "false" runs, so an absent
-    output from a changed selector fails open to the full lane. A regression
-    suite marked with ``skipped_when_lane`` is dropped when that lane runs,
-    because the full lane selects the same cases.
-    """
-    if matrix == "pr":
-        return [_matrix_entry(suite) for suite in inventory["pr"]]
-    suites = [suite for suite in inventory[matrix] if _lane_selected(suite, selection)]
-    regression = [
-        suite
-        for suite in inventory["regression"]
-        if matrix == "integration"
-        and _lane_selected(suite, selection)
-        and not _runs_full_lane(suite, selection)
-    ]
-    expanded = expand_shards(suites, durations) + regression
-    return [_matrix_entry(suite) for suite in expanded]
-
-
-def _lane_selected(suite: dict, selection: dict[str, str]) -> bool:
-    return selection.get(f"lane_{suite['lane']}", "true") != "false"
-
-
-def _runs_full_lane(suite: dict, selection: dict[str, str]) -> bool:
-    lane = suite.get("skipped_when_lane")
-    return lane is not None and selection.get(f"lane_{lane}", "true") != "false"
 
 
 def _matrix_entry(suite: dict) -> dict:
@@ -151,13 +116,34 @@ def expand_shards(group: list[dict], durations: dict) -> list[dict]:
     return expanded
 
 
+def run_suites(
+    suites: list[dict],
+    pytest_args: list[str],
+    junit_dir: Path | None,
+    shard: str | None,
+    *,
+    keep_going: bool,
+) -> None:
+    """Run suites in order and exit with a failure if any of them fails."""
+    failed = []
+    for suite in suites:
+        status = run_suite(suite, pytest_args, junit_dir, shard)
+        if not status:
+            continue
+        if not keep_going:
+            sys.exit(status)
+        failed.append(suite["id"])
+    if failed:
+        sys.exit(f"Failed suites: {', '.join(failed)}")
+
+
 def run_suite(
     suite: dict,
     pytest_args: list[str],
     junit_dir: Path | None,
     shard: str | None = None,
-) -> None:
-    """Run one suite with its configured backend and optional shard selection."""
+) -> int:
+    """Run one suite with its backend and shard, and return the pytest exit code."""
     env = suite_environment(suite)
     if shard:
         shard_index, shard_count = parse_shard(shard)
@@ -167,9 +153,7 @@ def run_suite(
         junit_dir.mkdir(parents=True, exist_ok=True)
         command.append(f"--junitxml={junit_dir / (suite['id'] + '.xml')}")
     print(f"Running {suite['id']}", flush=True)
-    result = subprocess.run(command, env=env, check=False)
-    if result.returncode:
-        sys.exit(result.returncode)
+    return subprocess.run(command, env=env, check=False).returncode
 
 
 def parse_shard(shard: str) -> tuple[int, int]:

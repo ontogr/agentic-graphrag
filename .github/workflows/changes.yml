@@ -29,26 +29,6 @@ on:
         value: ${{ jobs.select.outputs.bandit }}
       dependency_audit:
         value: ${{ jobs.select.outputs.dependency_audit }}
-      python_full:
-        value: ${{ jobs.select.outputs.python_full }}
-      relate_platforms:
-        value: ${{ jobs.select.outputs.relate_platforms }}
-      lane_primary:
-        value: ${{ jobs.select.outputs.lane_primary }}
-      lane_regression:
-        value: ${{ jobs.select.outputs.lane_regression }}
-      lane_qdrant:
-        value: ${{ jobs.select.outputs.lane_qdrant }}
-      lane_milvus:
-        value: ${{ jobs.select.outputs.lane_milvus }}
-      lane_weaviate:
-        value: ${{ jobs.select.outputs.lane_weaviate }}
-      lane_falkordb:
-        value: ${{ jobs.select.outputs.lane_falkordb }}
-      lane_neo4j_evidence:
-        value: ${{ jobs.select.outputs.lane_neo4j_evidence }}
-      lane_relate:
-        value: ${{ jobs.select.outputs.lane_relate }}
 
 permissions:
   contents: read
@@ -70,16 +50,6 @@ jobs:
       workflow_audit: ${{ steps.select.outputs.workflow_audit }}
       bandit: ${{ steps.select.outputs.bandit }}
       dependency_audit: ${{ steps.select.outputs.dependency_audit }}
-      python_full: ${{ steps.select.outputs.python_full }}
-      relate_platforms: ${{ steps.select.outputs.relate_platforms }}
-      lane_primary: ${{ steps.select.outputs.lane_primary }}
-      lane_regression: ${{ steps.select.outputs.lane_regression }}
-      lane_qdrant: ${{ steps.select.outputs.lane_qdrant }}
-      lane_milvus: ${{ steps.select.outputs.lane_milvus }}
-      lane_weaviate: ${{ steps.select.outputs.lane_weaviate }}
-      lane_falkordb: ${{ steps.select.outputs.lane_falkordb }}
-      lane_neo4j_evidence: ${{ steps.select.outputs.lane_neo4j_evidence }}
-      lane_relate: ${{ steps.select.outputs.lane_relate }}
     steps:
       # Pull requests use the base revision so PR code cannot change selection.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

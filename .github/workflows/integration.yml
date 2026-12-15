@@ -1,11 +1,8 @@
 name: Integration Tests
 
+# Runs every integration and end-to-end suite on every backend. Pull requests run
+# the smoke subset in the CI workflow.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "30 1 * * *"
   workflow_dispatch:
@@ -14,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'quick' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -22,11 +19,7 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
-  changes:
-    uses: $/.github/workflows/changes.yml
-
   inventory:
-    needs: [changes]
     runs-on: ubuntu-latest
     outputs:
       integration: ${{ steps.matrix.outputs.integration }}
@@ -36,26 +29,15 @@ jobs:
         with:
           persist-credentials: false
       - id: matrix
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          SELECTION: ${{ toJSON(needs.changes.outputs) }}
         run: |
-          if [ "$EVENT_NAME" = "push" ]; then
-            integration=$(python .github/scripts/test_suites.py --matrix pr)
-            e2e=$(python .github/scripts/test_suites.py --matrix e2e)
-          else
-            integration=$(python .github/scripts/test_suites.py --matrix integration --selection "$SELECTION")
-            e2e=$(python .github/scripts/test_suites.py --matrix e2e --selection "$SELECTION")
-          fi
+          integration=$(python .github/scripts/test_suites.py --matrix integration)
+          e2e=$(python .github/scripts/test_suites.py --matrix e2e)
           echo "integration=$integration" >> "$GITHUB_OUTPUT"
           echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
-      - name: Check that every integration test file is in a suite
-        run: python .github/scripts/check_test_suites.py
 
   integration:
     name: Integration (${{ matrix.backend }} ${{ matrix.id }})
-    needs: [changes, inventory]
-    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
+    needs: [inventory]
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -175,8 +157,7 @@ jobs:
 
   e2e:
     name: E2E (${{ matrix.id }})
-    needs: [changes, inventory]
-    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [inventory]
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -298,131 +279,3 @@ jobs:
           for name in $(docker ps -a --filter "name=${ISOLATION_CONTAINER_PREFIX}" --format '{{.Names}}'); do
             docker rm -fv "$name" || true
           done
-
-  # Runs the quickstart example and a check of the built wheel on each selected
-  # OS. The Relate suite runs on Linux through the integration matrix on pull
-  # requests, and on every selected OS on pushes. Windows and macOS are selected
-  # only for platform-relevant changes, on pushes, and on full runs. The neo4j
-  # extra only lets the shared lifecycle tests import the driver; no Neo4j server
-  # runs in this job.
-  relate:
-    name: Relate (${{ matrix.os }})
-    needs: [changes]
-    if: needs.changes.outputs.backend_tests == 'true' && !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.relate_platforms != 'false' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: uv sync --locked --extra neo4j
-
-      - name: Run Relate integration suite
-        # The Linux integration matrix runs relate-graphdb on pull requests.
-        if: github.event_name == 'push' || matrix.os != 'ubuntu-latest'
-        run: uv run --no-sync python .github/scripts/test_suites.py relate-graphdb
-
-      - name: Run quickstart example
-        run: uv run --no-sync python examples/quickstart/quickstart.py
-
-      - name: Build the wheel
-        run: uv build --wheel
-
-      - name: Install the wheel with no extras into a fresh environment
-        run: |
-          uv venv "$RUNNER_TEMP/wheel-check"
-          uv pip install --python "$RUNNER_TEMP/wheel-check" dist/*.whl
-          if [ "$RUNNER_OS" = Windows ]; then
-            cygpath -w "$RUNNER_TEMP/wheel-check/Scripts" >> "$GITHUB_PATH"
-          else
-            echo "$RUNNER_TEMP/wheel-check/bin" >> "$GITHUB_PATH"
-          fi
-
-      # Runs outside the checkout so the import resolves to the installed wheel.
-      - name: Import the installed wheel
-        working-directory: ${{ runner.temp }}
-        run: |
-          python -c "import pathlib, agrag, agrag.mcp_server; assert 'site-packages' in pathlib.Path(agrag.__file__).parts, agrag.__file__; print(agrag.__version__)"
-
-      - name: Run agrag-mcp from the installed wheel
-        working-directory: ${{ runner.temp }}
-        run: agrag-mcp --help | grep -F "setup codex|claude"
-
-      - name: Run quickstart example against the installed wheel
-        working-directory: ${{ runner.temp }}
-        run: python "$GITHUB_WORKSPACE/examples/quickstart/quickstart.py"
-
-  # Summarize integration test results. Skips are valid only when the selector
-  # excluded them or the pull request is still a draft.
-  integration-gate:
-    name: Integration gate
-    if: always()
-    needs: [changes, inventory, integration, e2e, relate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require selected integration checks to pass
-        env:
-          SELECTOR_RESULT: ${{ needs.changes.result }}
-          INVENTORY_RESULT: ${{ needs.inventory.result }}
-          SELECTED: ${{ needs.changes.outputs.backend_tests }}
-          RESULTS: ${{ needs.integration.result }} ${{ needs.e2e.result }} ${{ needs.relate.result }}
-          DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-          FULL_CI: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-          E2E_RESULT: ${{ needs.e2e.result }}
-          INTEGRATION_RESULT: ${{ needs.integration.result }}
-          RELATE_RESULT: ${{ needs.relate.result }}
-        run: |
-          test "$SELECTOR_RESULT" = success
-          test "$INVENTORY_RESULT" = success
-          if [ "$DRAFT_PR" = true ]; then
-            if [ "$SELECTED" != true ] && [ "$SELECTED" != false ]; then
-              echo "::error::Backend selection output is missing or invalid"
-              exit 1
-            fi
-            for result in $RESULTS; do
-              if [ "$result" != skipped ]; then
-                echo "::error::Draft pull request unexpectedly ran an integration check: $result"
-                exit 1
-              fi
-            done
-          elif [ "$SELECTED" = true ]; then
-            test "$INTEGRATION_RESULT" = success
-            test "$RELATE_RESULT" = success
-            if [ "$FULL_CI" = false ]; then
-              test "$E2E_RESULT" = skipped
-            else
-              test "$E2E_RESULT" = success
-            fi
-          elif [ "$SELECTED" = false ]; then
-            for result in $RESULTS; do
-              if [ "$result" != skipped ]; then
-                echo "::error::An excluded integration check unexpectedly finished with result: $result"
-                exit 1
-              fi
-            done
-          else
-            echo "::error::Backend selection output is missing or invalid"
-            exit 1
-          fi
