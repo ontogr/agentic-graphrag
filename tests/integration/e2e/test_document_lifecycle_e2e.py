@@ -264,7 +264,7 @@ class _Env:
             limit=200,
             scope=await self.scope_keys(),
         )
-        return [_topics(hit.snippet) for hit in found.hits if self.run in hit.snippet]
+        return [_topics(hit.text) for hit in found.hits if self.run in hit.text]
 
     async def entity_hits(self, query: str) -> list[str]:
         """Return entity names of this run's labels in search rank order."""
@@ -503,7 +503,6 @@ class TestDocumentLifecycleE2E:
             env.store,
             [historical_hit.evidence_id],
             scope=frozenset({key_b}),
-            max_chars=1000,
         )
         assert before_delete.outcomes[0].status is FetchStatus.OK
         assert before_delete.outcomes[0].version_status is VersionStatus.LATEST_INGEST
@@ -536,7 +535,6 @@ class TestDocumentLifecycleE2E:
             env.store,
             [historical_hit.evidence_id],
             scope=frozenset({key_b}),
-            max_chars=1000,
         )
         assert historical_fetch.outcomes[0].status is FetchStatus.UNAVAILABLE
         assert historical_fetch.outcomes[0].version_status is None

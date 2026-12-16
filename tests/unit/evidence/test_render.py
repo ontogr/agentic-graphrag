@@ -140,9 +140,13 @@ class TestReadableCitations:
         assert uri not in fetched.model_dump_json()
 
     def test_invalid_mixed_groups_and_incomplete_fetches_stay_visible(self) -> None:
-        """A truncated fetch cannot become a source link despite a supplied ID."""
+        """A partial fetch cannot become a source link despite a supplied ID."""
         fetched = FetchOutcome(
-            evidence_id=_ID, status=FetchStatus.TRUNCATED, text="The lamp"
+            evidence_id=_ID,
+            status=FetchStatus.PARTIAL,
+            text="The lamp",
+            covered_range=(0, 8),
+            partial=True,
         )
         text = f"Claim [{_ID}, ev1:bad]. Other [{_ID}]."
 

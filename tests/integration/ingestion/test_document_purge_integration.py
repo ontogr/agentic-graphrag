@@ -348,7 +348,7 @@ class TestDocumentPurge:
             assert await _structure_count(store, key) > 0
             assert await _text_hits(store, probe) > 0
             out_of_scope = await fetch_evidence(
-                store, first_ids + second_ids, scope=frozenset(), max_chars=500
+                store, first_ids + second_ids, scope=frozenset()
             )
             assert {outcome.status for outcome in out_of_scope.outcomes} == {
                 FetchStatus.UNAVAILABLE
@@ -364,7 +364,6 @@ class TestDocumentPurge:
                 store,
                 first_ids + second_ids,
                 scope=frozenset({key}),
-                max_chars=500,
             )
             assert {o.status for o in outcomes.outcomes} == {FetchStatus.UNAVAILABLE}
             assert await _searched_ids(store, key, probe) == []
@@ -388,7 +387,7 @@ class TestDocumentPurge:
 
             await graph.delete_document(key)
             after_delete = await fetch_evidence(
-                store, evidence_ids, scope=frozenset({key}), max_chars=500
+                store, evidence_ids, scope=frozenset({key})
             )
             assert {outcome.status for outcome in after_delete.outcomes} == {
                 FetchStatus.UNAVAILABLE
@@ -451,7 +450,7 @@ class TestDocumentPurge:
             await graph.purge_document(key)
 
             outcomes = await fetch_evidence(
-                store, other_ids, scope=frozenset({other_key}), max_chars=500
+                store, other_ids, scope=frozenset({other_key})
             )
             assert {o.status for o in outcomes.outcomes} == {FetchStatus.OK}
             assert await _searched_ids(store, other_key, other_probe) == other_ids

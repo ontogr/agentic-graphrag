@@ -59,7 +59,6 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_chars=12_000,
         max_tool_calls=30,
         retrieval_settings=RetrievalSettings(),
     )
@@ -339,7 +338,6 @@ async def test_records_decisions_the_tools_return() -> None:
             decisions=decisions,
             fetched_ids=[],
             fetched_outcomes=[],
-            max_chars=12_000,
             max_tool_calls=30,
             retrieval_settings=RetrievalSettings(),
         )
@@ -361,7 +359,6 @@ async def test_records_decisions_the_tools_return() -> None:
             decisions=decisions,
             fetched_ids=[],
             fetched_outcomes=[],
-            max_chars=12_000,
             max_tool_calls=30,
             retrieval_settings=RetrievalSettings(),
         )
@@ -383,7 +380,6 @@ async def test_records_decisions_the_tools_return() -> None:
             decisions=decisions,
             fetched_ids=[],
             fetched_outcomes=[],
-            max_chars=12_000,
             max_tool_calls=30,
             retrieval_settings=RetrievalSettings(),
         )
@@ -444,7 +440,6 @@ async def test_unknown_entity_label_returns_the_error_text() -> None:
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_chars=12_000,
         max_tool_calls=30,
         retrieval_settings=RetrievalSettings(),
     )
@@ -504,7 +499,6 @@ async def test_fetch_evidence_notes_only_the_bound_task() -> None:
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_chars=12_000,
         max_tool_calls=30,
         retrieval_settings=RetrievalSettings(),
     )

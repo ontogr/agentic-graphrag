@@ -154,12 +154,10 @@ class DocumentSupportStaleness(BaseModel):
     Attributes:
         status: The staleness status.
         label: A short note for the status, or None when the status needs none.
-        old_text: The cited passage as recorded, cut to the snippet length, or
-            None when it is not returned. It is never returned for a removed
-            source.
+        old_text: The whole cited passage as recorded, or None when it is not
+            returned. It is never returned for a removed source.
         new_text: The current passage with the same heading path that best
-            matches ``old_text``, cut to the snippet length, or None when no
-            such passage exists.
+            matches ``old_text``, whole, or None when no such passage exists.
     """
 
     model_config = ConfigDict(frozen=True)

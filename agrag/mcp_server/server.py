@@ -25,7 +25,6 @@ from agrag.common.data_models.evidence import (
     CitationSource,
     CitationSummary,
     CitationVerdict,
-    EvidenceSearchHit,
     EvidenceSearchMode,
     EvidenceSearchReply,
     EvidenceSearchStatus,
@@ -43,9 +42,7 @@ from agrag.evidence import fetch_evidence, search_evidence
 from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.citation import find_uncited_sentences, parse_citations
 from agrag.evidence.contract import (
-    DEFAULT_SEARCH_LIMIT,
     EvidenceIds,
-    FetchMaxChars,
     Query,
     SearchLimit,
 )
@@ -91,6 +88,9 @@ _READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+# Whether ten whole passages fit depends on their size. Five keep the reply
+# within the size limit in most cases.
+_PASSAGE_SEARCH_LIMIT = 5
 _CITATION_NEXT_STEPS = {
     CitationVerdict.NOT_FETCHED: (
         "Fetch it with agrag_fetch_evidence, then check again."
@@ -325,7 +325,7 @@ def build_server(  # noqa: PLR0915
         ctx: Context[Any, Any],
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
-        limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
+        limit: SearchLimit = _PASSAGE_SEARCH_LIMIT,
         attribute_to_task: str | None = None,
     ) -> EvidenceSearchReply:
         """Find passages that match a query, best first.
@@ -381,29 +381,20 @@ def build_server(  # noqa: PLR0915
                 raise ToolError(result.failures[0].message)
             raise ToolError(_STORE_UNAVAILABLE)
 
-        snippets_cut = False
-        hits: list[EvidenceSearchHit] = []
-        for hit in result.hits:
-            if len(hit.snippet) > settings.max_snippet_chars:
-                snippets_cut = True
-                hits.append(
-                    hit.model_copy(
-                        update={"snippet": hit.snippet[: settings.max_snippet_chars]}
-                    )
-                )
-            else:
-                hits.append(hit)
         kept, dropped = _drop_to_budget(
-            hits,
-            lambda items: result.model_copy(update={"hits": items, "truncated": True}),
+            result.hits,
+            lambda items: result.model_copy(update={"hits": items, "truncated": False}),
             settings.max_response_chars,
         )
+        if result.hits and not kept:
+            raise _oversize_error(
+                result.hits[0].evidence_id, settings.max_response_chars, fetch=False
+            )
         delivered = result.model_copy(
             update={
                 "hits": kept,
                 "truncated": result.truncated
                 or (limit_was_explicit and limit > settings.max_hits)
-                or snippets_cut
                 or dropped,
             }
         )
@@ -422,7 +413,6 @@ def build_server(  # noqa: PLR0915
     async def fetch_evidence_tool(
         ctx: Context[Any, Any],
         evidence_ids: EvidenceIds,
-        max_chars: FetchMaxChars = None,
         attribute_to_task: str | None = None,
     ) -> FetchResult:
         """Return the text of each evidence id, in the order given.
@@ -430,9 +420,6 @@ def build_server(  # noqa: PLR0915
         Args:
             ctx: The request context. Its lifespan state records the fetched ids.
             evidence_ids: Ids from search results or citations.
-            max_chars: The most characters returned for each id. Values above
-                the configured maximum are capped. Longer text is marked
-                truncated.
             attribute_to_task: The task this read contributes to. Its delivered
                 document keys are recorded on that task. Omit for standalone
                 retrieval.
@@ -446,16 +433,10 @@ def build_server(  # noqa: PLR0915
         state = sessions.state(ctx)
         settings = state.settings
         _check_id_count(evidence_ids, settings.max_fetch_ids)
-        cap = (
-            min(max_chars, settings.max_fetch_chars)
-            if max_chars is not None
-            else settings.max_fetch_chars
-        )
         result = await fetch_evidence(
             store,
             evidence_ids,
             scope=settings.scope,
-            max_chars=cap,
             timeout=settings.request_deadline_seconds,
         )
         if result.outcomes and all(
@@ -464,9 +445,13 @@ def build_server(  # noqa: PLR0915
             raise ToolError(_STORE_UNAVAILABLE)
         kept, dropped = _drop_to_budget(
             result.outcomes,
-            lambda items: FetchResult(outcomes=items, truncated=True),
+            lambda items: FetchResult(outcomes=items, truncated=False),
             settings.max_response_chars,
         )
+        if result.outcomes and not kept:
+            raise _oversize_error(
+                result.outcomes[0].evidence_id, settings.max_response_chars, fetch=True
+            )
         state.fetched_evidence.update(
             {
                 outcome.evidence_id: outcome
@@ -599,6 +584,16 @@ def _check_id_count(evidence_ids: Sequence[str], maximum: int) -> None:
     """Raise a correctable tool error when a call names too many ids."""
     if len(evidence_ids) > maximum:
         raise ToolError(f"at most {maximum} evidence ids per call")
+
+
+def _oversize_error(evidence_id: str, budget: int, *, fetch: bool) -> ToolError:
+    """Explain that the first passage of a reply alone exceeds the size limit."""
+    other_ids = " The other ids can be fetched without this one." if fetch else ""
+    return ToolError(
+        f"The passage {evidence_id} is larger than MCP_MAX_RESPONSE_CHARS "
+        f"({budget}). Raise MCP_MAX_RESPONSE_CHARS, or ingest the document with "
+        f"smaller chunks.{other_ids}"
+    )
 
 
 def _drop_to_budget(

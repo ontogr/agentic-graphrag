@@ -25,6 +25,7 @@ from agrag.common.data_models.evidence import (
     EvidenceSearchHit,
     EvidenceSearchLeg,
     EvidenceSearchMode,
+    EvidenceSearchReply,
     EvidenceSearchResult,
     EvidenceSearchStatus,
     FetchOutcome,
@@ -503,7 +504,7 @@ class TestEquivalenceWithDirectCalls:
         viber_id = span_evidence_id(env.viber, VIBER_TEXT, 0, 40)
         missing_id = span_evidence_id(env.key("missing"), KEEP_TEXT, 0, 40)
         ids = [_gold_span_id(env), viber_id, missing_id]
-        direct = await fetch_evidence(env.store, ids, scope=scope, max_chars=10_000)
+        direct = await fetch_evidence(env.store, ids, scope=scope)
 
         async with Client(_server(env.store, env)) as client:
             structured = await _structured(
@@ -701,27 +702,6 @@ class TestOutputLimits:
         assert capped.checks == complete.checks
         assert 2 * len(capped.model_dump_json()) <= budget
 
-    async def test_default_search_snippet_contains_a_complete_short_chunk(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Return a complete chunk that fits within the default preview."""
-        env = evidence_env
-        passage = (
-            "The observatory records calibration measurements. " * 5
-            + "The telescope is aligned before each reading."
-        )
-        await env.graph.add(documents=[make_document(env.keep, passage)])
-
-        async with Client(_server(env.store, env)) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": "observatory", "mode": "lexical"},
-            )
-
-        [hit] = EvidenceSearchResult.model_validate(structured).hits
-        assert hit.snippet == passage
-
     @pytest.mark.parametrize(
         ("limit", "expected_truncated"),
         [(None, False), (10, True), (50, True)],
@@ -747,22 +727,6 @@ class TestOutputLimits:
         assert len(result.hits) == 2
         assert result.truncated is expected_truncated
 
-    async def test_fetched_text_above_the_maximum_is_cut_and_marked(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Cut fetched text to the maximum and mark the outcome truncated."""
-        env = evidence_env
-        async with Client(_server(env.store, env, max_fetch_chars=20)) as client:
-            structured = await _structured(
-                client,
-                "agrag_fetch_evidence",
-                {"evidence_ids": [_gold_span_id(env)], "max_chars": 1_000_000},
-            )
-
-        [outcome] = FetchResult.model_validate(structured).outcomes
-        assert outcome.status is FetchStatus.TRUNCATED
-        assert outcome.text == GOLD_SENTENCE[:20]
-
     async def test_too_many_ids_is_a_correctable_tool_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -784,20 +748,52 @@ class TestOutputLimits:
         env = evidence_env
         arguments = {"query": "privacy notice data", "mode": "lexical", "limit": 10}
         async with Client(_server(env.store, env)) as client:
-            full = EvidenceSearchResult.model_validate(
+            full = EvidenceSearchReply.model_validate(
                 await _structured(client, "agrag_search_evidence", arguments)
             )
-        full_size = 2 * len(full.model_dump_json())
+        # The budget fits exactly the first hit, so the rest must be dropped.
+        first_only = full.model_copy(update={"hits": full.hits[:1], "truncated": False})
+        budget = 2 * len(first_only.model_dump_json())
 
-        async with Client(
-            _server(env.store, env, max_response_chars=full_size // 2)
-        ) as client:
+        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
             structured = await _structured(client, "agrag_search_evidence", arguments)
 
-        capped = EvidenceSearchResult.model_validate(structured)
-        assert len(capped.hits) < len(full.hits)
+        capped = EvidenceSearchReply.model_validate(structured)
+        assert [h.evidence_id for h in capped.hits] == [full.hits[0].evidence_id]
+        assert capped.hits == full.hits[:1]
         assert capped.truncated is True
-        assert 2 * len(capped.model_dump_json()) <= full_size // 2
+        assert 2 * len(capped.model_dump_json()) <= budget
+
+    async def test_passage_too_large_for_the_budget_is_a_named_error(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Name the id of a passage too big for the budget; empty results still fit."""
+        env = evidence_env
+        passage = "The observatory records calibration measurements. " * 40
+        await env.graph.add(documents=[make_document(env.keep, passage)])
+        search = {"query": "observatory", "mode": "lexical"}
+        no_match = {"query": "unknown", "mode": "lexical"}
+        async with Client(_server(env.store, env)) as client:
+            full = EvidenceSearchResult.model_validate(
+                await _structured(client, "agrag_search_evidence", search)
+            )
+            empty = await _structured(client, "agrag_search_evidence", no_match)
+        first_id = full.hits[0].evidence_id
+        second_id = span_evidence_id(env.harbor, HARBOR_TEXT, 0, 10)
+        budget = 2 * len(EvidenceSearchReply.model_validate(empty).model_dump_json())
+
+        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
+            searched = await client.call_tool("agrag_search_evidence", search)
+            fetched = await client.call_tool(
+                "agrag_fetch_evidence", {"evidence_ids": [first_id, second_id]}
+            )
+            nothing = await _structured(client, "agrag_search_evidence", no_match)
+
+        for result in (searched, fetched):
+            assert result.is_error is True
+            assert first_id in _text(result)
+            assert "MCP_MAX_RESPONSE_CHARS" in _text(result)
+        assert EvidenceSearchResult.model_validate(nothing).hits == []
 
 
 @pytest.mark.neo4j_only

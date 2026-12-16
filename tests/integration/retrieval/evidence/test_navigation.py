@@ -245,7 +245,7 @@ async def _id_of(env: NavEnv, marker: str, key: str) -> str:
         limit=5,
         scope=frozenset({key}),
     )
-    [hit] = [hit for hit in result.hits if marker in hit.snippet]
+    [hit] = [hit for hit in result.hits if marker in hit.text]
     return hit.evidence_id
 
 
@@ -400,10 +400,15 @@ class TestNavigate:
         assert result.truncated is True
         assert result.truncated_by == [TruncationReason.LIMIT]
 
-    async def test_a_small_char_budget_cuts_the_text_and_says_so(
+    async def test_a_small_char_budget_drops_later_items_and_keeps_the_first_whole(
         self, nav_env: NavEnv
     ) -> None:
-        """Text beyond max_chars is cut, and the result reports the chars reason."""
+        """A budget below the later items drops them; the first item stays whole.
+
+        The first item is longer than the 30-character budget and is still returned
+        in full. The second child does not fit, so it is dropped and the result
+        reports the chars reason.
+        """
         usage = await _id_of(nav_env, "usageone", nav_env.guide)
 
         result = await navigate_document_tree(
@@ -415,8 +420,8 @@ class TestNavigate:
             max_chars=30,
         )
 
-        assert sum(len(item.text) for item in result.items) == 30
-        assert result.items[-1].text_truncated is True
+        assert _markers(result.items) == ["usagetwo"]
+        assert result.items[0].text == _paragraph("usagetwo")
         assert result.truncated is True
         assert result.truncated_by == [TruncationReason.CHARS]
 
@@ -579,7 +584,6 @@ class TestNavigate:
             nav_env.store,
             [item.evidence_id for item in items],
             scope=scope,
-            max_chars=10_000,
         )
 
         assert items

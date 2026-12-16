@@ -92,7 +92,7 @@ _PYTHON_CONTRACT: dict[str, tuple[dict[str, Any], set[str]]] = {
         {"store", "embedder", "scope", "vector_store", "settings", "timeout"},
     ),
     "fetch_evidence": (
-        {"evidence_ids": inspect.Parameter.empty, "max_chars": None},
+        {"evidence_ids": inspect.Parameter.empty},
         {"store", "scope", "timeout"},
     ),
     "check_citations": (
@@ -148,7 +148,6 @@ def _agent_tools(env: EvidenceEnv) -> dict[str, Any]:
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_chars=12_000,
         max_tool_calls=30,
         retrieval_settings=RetrievalSettings(),
     )
@@ -214,10 +213,11 @@ class TestParity:
             mcp_properties = mcp_schemas[f"agrag_{name}"]["properties"]
             assert set(agent_properties) == set(mcp_properties), name
             for argument in mcp_properties:
-                assert agent_properties[argument] == mcp_properties[argument], (
-                    name,
-                    argument,
-                )
+                expected = agent_properties[argument]
+                if (name, argument) == ("search_evidence", "limit"):
+                    # MCP search defaults to 5 passages; the agent keeps 10.
+                    expected = {**expected, "default": 5}
+                assert expected == mcp_properties[argument], (name, argument)
 
     async def test_agent_descriptions_come_from_the_contract(
         self, evidence_env: EvidenceEnv

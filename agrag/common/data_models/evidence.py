@@ -267,7 +267,7 @@ class EvidenceSearchHit(BaseModel):
             chunk, so the range can be wider than the text that matched.
         heading_path: The headings above the passage, from the outermost to the
             innermost. Empty when the passage has none.
-        snippet: The first characters of the passage text.
+        text: The whole passage text.
         score: An ordering value. Higher scores rank first within one result. A
             score is not a confidence, and it is not a probability that the
             passage supports a claim. Its scale depends on the legs that found
@@ -285,7 +285,7 @@ class EvidenceSearchHit(BaseModel):
     content_hash: str
     location: EvidenceLocation
     heading_path: list[str] = Field(default_factory=list)
-    snippet: str
+    text: str
     score: float
     legs: list[EvidenceSearchLeg]
     run: DocumentRunStatus | None = None
@@ -350,7 +350,6 @@ class FetchStatus(StrEnum):
         PARTIAL: Part of the requested range is covered by no chunk. Only the covered
             part is returned. An id from this outcome names more text than the
             caller received, so it must not be cited as fetched.
-        TRUNCATED: The text was cut at ``max_chars``.
         UNAVAILABLE: The id names no evidence this caller may read. Missing ids
             and ids outside the scope give this same outcome.
         MALFORMED: The id does not decode.
@@ -361,7 +360,6 @@ class FetchStatus(StrEnum):
 
     OK = "ok"
     PARTIAL = "partial"
-    TRUNCATED = "truncated"
     UNAVAILABLE = "unavailable"
     MALFORMED = "malformed"
     INDEX_NOT_READY = "index_not_ready"

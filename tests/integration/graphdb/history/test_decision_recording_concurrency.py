@@ -85,7 +85,6 @@ async def test_recording_marks_consulted_source_stale_after_concurrent_activatio
         store,
         [found.hits[0].evidence_id],
         scope=frozenset({documents.harbor}),
-        max_chars=500,
     )
     outcome = fetched.outcomes[0]
     assert outcome.status is FetchStatus.OK

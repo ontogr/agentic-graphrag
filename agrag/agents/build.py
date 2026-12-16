@@ -177,7 +177,6 @@ class _TaskAgent:
             decisions=self._decisions,
             fetched_ids=fetched_ids,
             fetched_outcomes=[],
-            max_chars=self._settings.max_result_characters,
             max_tool_calls=self._settings.max_tool_calls,
             retrieval_settings=self._retrieval_settings,
             reranker=self._reranker,

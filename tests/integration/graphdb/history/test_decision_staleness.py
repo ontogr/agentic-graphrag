@@ -77,9 +77,7 @@ async def _record_citation(
         limit=5,
     )
     evidence_id = found.hits[0].evidence_id
-    fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({key}), max_chars=500
-    )
+    fetched = await fetch_evidence(store, [evidence_id], scope=frozenset({key}))
     assert fetched.outcomes[0].status is FetchStatus.OK
     history = DecisionTraces(store, project_id=project, agent_id="agent")
     result = await history.record_decision(
@@ -279,9 +277,7 @@ async def test_chunk_citation_with_inline_heading_reports_the_fetched_text(
     (support,) = lookup.decision.supports
     if not isinstance(support, DocumentSupport):
         pytest.fail("Expected a document support")
-    fetched = await fetch_evidence(
-        store, [support.evidence_id], scope=frozenset({key}), max_chars=8000
-    )
+    fetched = await fetch_evidence(store, [support.evidence_id], scope=frozenset({key}))
     quote = fetched.outcomes[0].text
     if quote is None:
         pytest.fail("Expected the cited chunk to be readable")

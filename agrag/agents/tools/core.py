@@ -58,7 +58,6 @@ from agrag.evidence.contract import (
     EvidenceIds,
     ExploreBound,
     ExploreDepth,
-    FetchMaxChars,
     Labels,
     NavMaxChars,
     Query,
@@ -145,7 +144,6 @@ def make_core_tools(  # noqa: PLR0915
     decisions: DecisionTraces,
     fetched_ids: list[str],
     fetched_outcomes: Sequence[FetchOutcome],
-    max_chars: int,
     max_tool_calls: int,
     retrieval_settings: RetrievalSettings,
     reranker: Reranker | None = None,
@@ -196,27 +194,18 @@ def make_core_tools(  # noqa: PLR0915
 
     search_evidence_tool.handle_validation_error = validation_message
 
-    fetch_char_cap = max_chars
-
     @tool("fetch_evidence", description=FETCH_EVIDENCE)
     async def fetch_evidence_tool(
         evidence_ids: EvidenceIds,
-        max_chars: FetchMaxChars = None,
         attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Fetch exact passage text for evidence ids returned by discovery."""
         with tool_span_context(callbacks):
-            effective_chars = (
-                min(max_chars, fetch_char_cap)
-                if max_chars is not None
-                else fetch_char_cap
-            )
             result = await fetch_evidence(
                 graph_store,
                 evidence_ids,
                 scope=scope,
-                max_chars=effective_chars,
                 timeout=timeout,
             )
             for outcome in result.outcomes:
@@ -229,7 +218,6 @@ def make_core_tools(  # noqa: PLR0915
                     run_state.fetched_ids.append(outcome.evidence_id)
                 elif outcome.status in {
                     FetchStatus.FAILED,
-                    FetchStatus.TRUNCATED,
                     FetchStatus.PARTIAL,
                 }:
                     run_state.retrieval_failed = True

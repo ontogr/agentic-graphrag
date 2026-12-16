@@ -46,7 +46,7 @@ from agrag.evidence._shared import (
     run_with_timeout,
     stores_ready,
 )
-from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT, SNIPPET_CHARS
+from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
 from agrag.evidence.run_status import run_statuses
@@ -753,7 +753,7 @@ def _hit(entry: _Fused) -> EvidenceSearchHit:
         content_hash=chunk.content_hash,
         location=chunk_location(chunk),
         heading_path=list(chunk.heading_path),
-        snippet=chunk.text[:SNIPPET_CHARS],
+        text=chunk.text,
         score=entry.score,
         legs=entry.legs,
     )

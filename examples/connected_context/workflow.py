@@ -123,7 +123,7 @@ async def _fixture_support(store: GraphStore, support: dict[str, Any]) -> FetchO
         f"{DOCS[key]['content_sha256'][:16]}:"
         f"{support['char_start']}-{support['char_end']}"
     )
-    fetched = await fetch_evidence(store, [evidence_id], scope=SCOPE, max_chars=12_000)
+    fetched = await fetch_evidence(store, [evidence_id], scope=SCOPE)
     [outcome] = fetched.outcomes
     _require(outcome.status.value == "ok", f"fixture passage unavailable: {key}")
     return outcome
@@ -334,9 +334,7 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
             any(item.id == original.id for item in review.decisions),
             "M1 did not flag source-backed decision",
         )
-        current = await fetch_evidence(
-            store, [support.evidence_id], scope=SCOPE, max_chars=12_000
-        )
+        current = await fetch_evidence(store, [support.evidence_id], scope=SCOPE)
         _require(
             bool(current.outcomes)
             and current.outcomes[0].version_status is VersionStatus.EARLIER_INGEST,
@@ -361,7 +359,6 @@ async def exercise() -> dict[str, Any]:  # noqa: PLR0912, PLR0915
             store,
             [hit.evidence_id for hit in search.hits],
             scope=frozenset({KEEP}),
-            max_chars=12_000,
         )
         current_support = next(
             (

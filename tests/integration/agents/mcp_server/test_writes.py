@@ -75,11 +75,17 @@ async def history_identity(
 class TestMcpHistoryTools:
     """MCP task and decision writes preserve scope and retry guarantees."""
 
-    async def test_truncated_read_flags_decision_when_document_changes(
+    async def test_partial_read_flags_decision_when_document_changes(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
         """Text from an incomplete fetch can put a decision back in review."""
         project_id, agent_id = history_identity
+        await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
+        content_end = len(HARBOR_TEXT_V2.rstrip())
+        start = content_end - 40
+        partial_id = span_evidence_id(
+            evidence_env.harbor, HARBOR_TEXT_V2, start, len(HARBOR_TEXT_V2)
+        )
         settings = McpServerSettings(
             scope_document_keys=evidence_env.harbor,
             project_id=project_id,
@@ -105,17 +111,12 @@ class TestMcpHistoryTools:
                     "request_id": "harbor-note",
                 },
             )
-            found = await client.call_tool(
-                "agrag_search_evidence",
-                {"query": "lighthouse", "mode": "lexical", "limit": 1},
-            )
-            evidence_id = found.structured_content["hits"][0]["evidence_id"]
             fetch_reply = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 10}
+                "agrag_fetch_evidence", {"evidence_ids": [partial_id]}
             )
             outcome = fetch_reply.structured_content["outcomes"][0]
-            assert outcome["status"] == "truncated"
-            assert outcome["text"]
+            assert outcome["status"] == "partial"
+            assert outcome["text"] == HARBOR_TEXT_V2[start:content_end]
             arguments = {
                 "task_name": "harbor",
                 "choice_key": "keep-log",
@@ -133,7 +134,7 @@ class TestMcpHistoryTools:
             }
             recorded = await client.call_tool("agrag_record_decision", arguments)
             await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [evidence_id], "max_chars": 5}
+                "agrag_fetch_evidence", {"evidence_ids": [partial_id]}
             )
             retried = await client.call_tool("agrag_record_decision", arguments)
             assert retried.structured_content == recorded.structured_content
@@ -169,9 +170,7 @@ class TestMcpHistoryTools:
             limit=1,
         )
         evidence_id = found.hits[0].evidence_id
-        fetched = await fetch_evidence(
-            evidence_env.store, [evidence_id], scope=scope, max_chars=2000
-        )
+        fetched = await fetch_evidence(evidence_env.store, [evidence_id], scope=scope)
         tasks = ConversationHistory(
             evidence_env.store, project_id=project_id, agent_id=agent_id
         )
@@ -649,7 +648,7 @@ class TestMcpHistoryTools:
             evidence_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
                 "agrag_fetch_evidence",
-                {"evidence_ids": [evidence_id], "max_chars": 500},
+                {"evidence_ids": [evidence_id]},
             )
             await evidence_env.graph.add(
                 documents=[make_document(evidence_env.harbor, HARBOR_TEXT_V2)]
@@ -659,7 +658,7 @@ class TestMcpHistoryTools:
                 evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
             )
             stale = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [old_id], "max_chars": 500}
+                "agrag_fetch_evidence", {"evidence_ids": [old_id]}
             )
             assert (
                 stale.structured_content["outcomes"][0]["version_status"]
@@ -688,7 +687,7 @@ class TestMcpHistoryTools:
             current_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
                 "agrag_fetch_evidence",
-                {"evidence_ids": [current_id], "max_chars": 500},
+                {"evidence_ids": [current_id]},
             )
             parent = await client.call_tool(
                 "agrag_record_decision",

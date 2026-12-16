@@ -19,8 +19,6 @@ DEFAULT_SUPPORT_LIMIT = 3
 MAX_SUPPORT_LIMIT = 10
 DEFAULT_THEME_LIMIT = 5
 MAX_THEME_LIMIT = 10
-DEFAULT_FETCH_MAX_CHARS = 4000
-SNIPPET_CHARS = 1200
 MAX_QUERY_CHARS = 1000
 MAX_LABELS = 20
 MAX_RELATION_TYPES = 20
@@ -46,7 +44,6 @@ ExploreDepth = Annotated[int, Field(ge=1, le=MAX_DEPTH)]
 ExploreBound = Annotated[int, Field(ge=1, le=MAX_EXPLORE_BOUND)]
 EvidenceId = Annotated[str, Field(min_length=1, max_length=500)]
 EvidenceIds = Annotated[list[str], Field(min_length=1, max_length=MAX_EVIDENCE_IDS)]
-FetchMaxChars = Annotated[int | None, Field(ge=1)]
 NavMaxChars = Annotated[int, Field(ge=1, le=MAX_NAV_MAX_CHARS)]
 SearchMode = EvidenceSearchMode
 
@@ -54,9 +51,9 @@ SearchMode = EvidenceSearchMode
 SEARCH_EVIDENCE = (
     "Search the configured documents for passages that match a query, by "
     "keyword, by meaning, or both. Hits come from the latest ingest of each "
-    "document and include an evidence id, snippet, heading path, publication "
-    "date and source lines when known. A score orders hits and is not a confidence. "
-    "No hits does not "
+    "document and include an evidence id, the whole passage text, heading path, "
+    "publication date and source lines when known. A score orders hits and is "
+    "not a confidence. No hits does not "
     "prove that the documents lack the information. Use this tool for "
     "passages. Use entity_search when the question names a thing, and "
     "search_themes for broad questions that span many documents. Pass the "

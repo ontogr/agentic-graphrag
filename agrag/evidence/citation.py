@@ -140,8 +140,8 @@ async def check_citations(
     does not decode is ``malformed``. When the document scope cannot be read,
     every cited id is ``failed``.
 
-    Pass only the ids whose fetch returned ``ok``. An id from a ``truncated`` or
-    ``partial`` outcome names more text than the caller received.
+    Pass only the ids whose fetch returned ``ok``. An id from a ``partial``
+    outcome names more text than the caller received.
 
     Args:
         store: The graph store holding the documents in scope.

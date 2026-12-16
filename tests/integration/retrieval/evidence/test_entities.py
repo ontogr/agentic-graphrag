@@ -370,7 +370,6 @@ class TestFindEntities:
                 entity_env.store,
                 [support.evidence_id for support in hit.support],
                 scope=scope,
-                max_chars=10_000,
             )
             for outcome in fetched.outcomes:
                 assert outcome.status is FetchStatus.OK
@@ -545,7 +544,6 @@ class TestExplore:
             entity_env.store,
             [passage.evidence_id for passage in edge.evidence],
             scope=scope,
-            max_chars=10_000,
         )
         assert all(
             "headache" in (outcome.text or "").lower() for outcome in fetched.outcomes

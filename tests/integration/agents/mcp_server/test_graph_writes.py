@@ -443,10 +443,10 @@ class TestMcpGraphWrites:
         assert source["link"] is None
         assert "### Sources" in answer
 
-    async def test_search_evidence_returns_1200_characters_of_a_long_chunk(
+    async def test_search_evidence_returns_a_long_chunk_whole(
         self, empty_store: GraphStore
     ) -> None:
-        """MCP search returns the full configured snippet from a long chunk."""
+        """MCP search returns a chunk longer than 1200 characters whole."""
         key = "notes/long-lighthouse.txt"
         text = "lighthouse " * 149 + "lighthouse"
 
@@ -468,7 +468,8 @@ class TestMcpGraphWrites:
         [passage] = fetched.structured_content["outcomes"]
         assert passage["text"] == text
         assert passage["source_path"] is None
-        assert hit["snippet"] == text[:1200]
+        assert len(text) > 1200
+        assert hit["text"] == text
 
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
         self, empty_store: GraphStore

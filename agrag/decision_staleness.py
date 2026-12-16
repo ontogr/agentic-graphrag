@@ -28,7 +28,6 @@ from agrag.cypher.decisions_read import (
     document_staleness_state_query,
 )
 from agrag.evidence._shared import StoredChunk, source_range, stored_chunk
-from agrag.evidence.contract import SNIPPET_CHARS
 from agrag.evidence.fetch import _span_outcome
 from agrag.graphdb.base import GraphStore
 
@@ -148,7 +147,6 @@ def _cited_passage(
         support.evidence_id,
         reference,
         cited,
-        max_chars=support.char_end - support.char_start,
     )
     if outcome.status is not FetchStatus.OK or outcome.text is None:
         return None
@@ -188,11 +186,6 @@ def _passage_unchanged(
     return False
 
 
-def _snippet(text: str | None) -> str | None:
-    """Cut a passage to the snippet length used by evidence search."""
-    return None if text is None else text[:SNIPPET_CHARS]
-
-
 def _text_staleness(
     support: DocumentSupport, chunks: Sequence[StoredChunk]
 ) -> DocumentSupportStaleness:
@@ -220,7 +213,7 @@ def _text_staleness(
         return DocumentSupportStaleness(
             status=SupportStaleness.PASSAGE_CHANGED,
             label=SECTION_NOT_FOUND_LABEL,
-            old_text=_snippet(old_text),
+            old_text=old_text,
         )
     best = max(
         same_section,
@@ -231,8 +224,8 @@ def _text_staleness(
     return DocumentSupportStaleness(
         status=SupportStaleness.PASSAGE_CHANGED,
         label=PASSAGE_CHANGED_LABEL,
-        old_text=_snippet(old_text),
-        new_text=_snippet(_passage_text(support, best)),
+        old_text=old_text,
+        new_text=_passage_text(support, best),
     )
 
 

@@ -41,7 +41,7 @@ class TestTaskView:
         )
         evidence_id = span_evidence_id(documents.keep, KEEP_TEXT, 0, 60)
         fetched = await fetch_evidence(
-            store, [evidence_id], scope=frozenset({documents.keep}), max_chars=2000
+            store, [evidence_id], scope=frozenset({documents.keep})
         )
         if event.event is None:
             pytest.fail("Expected event.event to be present")

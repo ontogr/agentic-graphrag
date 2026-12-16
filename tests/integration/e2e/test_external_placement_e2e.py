@@ -288,10 +288,10 @@ class TestExternalPlacementE2E:
             assert "agrag_search_evidence" in [tool.name for tool in listing.tools]
             assert evidence.status == EvidenceSearchStatus.OK
             assert [hit.document_key for hit in evidence.hits] == [key]
-            assert "Orbit mechanics" in evidence.hits[0].snippet
+            assert "Orbit mechanics" in evidence.hits[0].text
             artifact = write_artifact(
                 f"external_placement_mcp_{backend}",
-                {"backend": backend, "hit": evidence.hits[0].snippet},
+                {"backend": backend, "hit": evidence.hits[0].text},
             )
             assert artifact["hit"] == "Orbit mechanics describe satellite motion."
         finally:
@@ -348,7 +348,7 @@ class TestExternalPlacementE2E:
             )
             assert evidence.hits
             assert evidence.hits[0].document_key == keys[0]
-            assert "Orbit mechanics" in evidence.hits[0].snippet
+            assert "Orbit mechanics" in evidence.hits[0].text
             modes = (EvidenceSearchMode.SEMANTIC, EvidenceSearchMode.HYBRID)
             for mode in modes:
                 evidence = await search_evidence(
@@ -379,7 +379,7 @@ class TestExternalPlacementE2E:
                 )
                 assert evidence.status == EvidenceSearchStatus.OK
                 assert [hit.document_key for hit in evidence.hits] == [keys[0]]
-                assert "Ocean currents" in evidence.hits[0].snippet
+                assert "Ocean currents" in evidence.hits[0].text
 
             before_rollback = await vectors.list_ids(VectorKind.CHUNK)
             with pytest.raises(RuntimeError, match="requested embedding failure"):
@@ -423,7 +423,7 @@ class TestExternalPlacementE2E:
                 {
                     "backend": backend,
                     "graph_embedding_count": 0,
-                    "updated_hit": restored.hits[0].snippet,
+                    "updated_hit": restored.hits[0].text,
                     "rollback_vectors_unchanged": True,
                     "repair_upserted": repaired.kinds[VectorKind.CHUNK].upserted,
                 },

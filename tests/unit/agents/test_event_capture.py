@@ -352,7 +352,6 @@ class TestToolBudgetAdmission:
             decisions=object(),
             fetched_ids=[],
             fetched_outcomes=[],
-            max_chars=1_000,
             max_tool_calls=1,
             retrieval_settings=RetrievalSettings(),
         )

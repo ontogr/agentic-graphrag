@@ -160,7 +160,7 @@ class _Env:
         )
         scope = frozenset(str(row["key"]) for row in rows)
         found = await search_evidence(self.store, self.embedder, query, scope=scope)
-        return [hit.snippet for hit in found.hits]
+        return [hit.text for hit in found.hits]
 
 
 def _write_supported_files(directory: Path) -> None:
