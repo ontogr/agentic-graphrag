@@ -83,12 +83,14 @@ def mention_key(text: str) -> str:
 
 
 def _occurrences(key: str, chunk_text: str) -> list[tuple[int, int]]:
-    """Return the (start, end) of each whole-word match of key in chunk_text."""
+    """Return the (start, end) of the name in each whole-word match of key."""
     body = r"\s+".join(re.escape(word) for word in key.split(" "))
     # Both edges need a non-word neighbor, even when the mention edge is
-    # punctuation, so "U.S." does not match inside "U.S.A.".
-    pattern = r"(?<!\w)" + body + r"(?!\w)"
-    return [match.span() for match in re.finditer(pattern, chunk_text)]
+    # punctuation, so "U.S." does not match inside "U.S.A.". Underscores are
+    # word characters, so Markdown emphasis ("_Name_", "__Name__") is allowed
+    # as the same number of underscores on both sides, and the span excludes it.
+    pattern = r"(?<!\w)(?P<emphasis>_{0,3})(?P<name>" + body + r")(?P=emphasis)(?!\w)"
+    return [match.span("name") for match in re.finditer(pattern, chunk_text)]
 
 
 def quoted_text(quote: str, chunk_text: str) -> str:
