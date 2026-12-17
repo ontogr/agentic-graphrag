@@ -44,6 +44,7 @@ from agrag.common.data_models.evidence import (
 )
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.index_record import IndexInfo
+from agrag.common.data_models.relation import quotes_by_chunk
 from agrag.common.data_models.resolved_entity import RESOLVED_AS
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.evidence import (
@@ -1158,13 +1159,16 @@ def _properties(entity: Mapping[str, Any]) -> dict[str, object]:
     }
 
 
-def _passage(chunk: Chunk, document_key: str) -> SupportingPassage:
+def _passage(
+    chunk: Chunk, document_key: str, quote: str | None = None
+) -> SupportingPassage:
     """Build the public support entry for a visible chunk."""
     return SupportingPassage(
         evidence_id=encode_evidence_id(chunk_reference(chunk)),
         document_key=document_key,
         location=chunk_location(chunk),
         heading_path=list(chunk.heading_path),
+        quote=quote,
     )
 
 
@@ -1586,8 +1590,9 @@ def _edge_kind(row: Mapping[str, Any]) -> EdgeKind | None:
 
 def _edge(row: Mapping[str, Any], kind: EdgeKind) -> ExplorationEdge:
     """Build the public edge for one relation row."""
+    quotes = quotes_by_chunk(row.get("quotes") or [])
     evidence = [
-        _passage(stored.chunk, stored.document_key)
+        _passage(stored.chunk, stored.document_key, quotes.get(str(stored.chunk.id)))
         for stored in (stored_chunk(support) for support in row["supports"])
     ]
     return ExplorationEdge(

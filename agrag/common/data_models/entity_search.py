@@ -43,12 +43,15 @@ class SupportingPassage(BaseModel):
         location: The offsets or pages of the passage.
         heading_path: The headings above the passage, from the outermost to the
             innermost. Empty when the passage has none.
+        quote: The words of the passage that state the relation it supports. None
+            when the passage supports an entity, or when no words were stored.
     """
 
     evidence_id: str
     document_key: str
     location: EvidenceLocation
     heading_path: list[str] = Field(default_factory=list)
+    quote: str | None = None
 
 
 class EntityHit(BaseModel):

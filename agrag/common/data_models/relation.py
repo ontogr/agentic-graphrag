@@ -1,11 +1,33 @@
 """The canonical, deduped graph relationship that merge mechanics produces."""
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from pydantic import Field
 
 from agrag.common.data_models.data_point import DataPoint
 from agrag.common.data_models.graph_record import RelationRecord
+
+
+QUOTES_PROPERTY = "quotes"
+
+
+def stored_quote(chunk_id: UUID, quote: str) -> str:
+    """Return one quote as a relation stores it, after the id of its chunk."""
+    return f"{chunk_id} {quote}"
+
+
+def quotes_by_chunk(stored: Sequence[str]) -> dict[str, str]:
+    """Return the stored quote of each chunk, by chunk id.
+
+    A chunk has at most one stored quote. If a list still holds more than one
+    for a chunk, the first one listed is returned.
+    """
+    quotes: dict[str, str] = {}
+    for entry in stored:
+        chunk_id, _, quote = entry.partition(" ")
+        quotes.setdefault(chunk_id, quote)
+    return quotes
 
 
 class Relation(DataPoint):

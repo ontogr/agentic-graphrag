@@ -28,15 +28,16 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
-    label: typing.Optional[str] = None
-    text: typing.Optional[str] = None
+    label: typing.Optional[str] = Field(default=None, description='The entity type, written exactly as listed under Entity types. Never the name.')
+    text: typing.Optional[str] = Field(default=None, description='The name, copied exactly from the passage.')
     description: typing.Optional[str] = None
     is_source_document: typing.Optional[bool] = None
 
 class BAMLExtractedRelation(BaseModel):
-    label: typing.Optional[str] = None
-    source_text: typing.Optional[str] = None
-    target_text: typing.Optional[str] = None
+    label: typing.Optional[str] = Field(default=None, description='The relation type, written exactly as listed under Relation types.')
+    source_text: typing.Optional[str] = Field(default=None, description='The text of the source entity.')
+    target_text: typing.Optional[str] = Field(default=None, description='The text of the target entity.')
+    quote: typing.Optional[str] = Field(default=None, description='The words of the passage that state this relation, copied exactly. One sentence or less.')
 
 class BAMLExtractionResult(BaseModel):
     entities: typing.List["BAMLExtractedEntity"]

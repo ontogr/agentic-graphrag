@@ -210,7 +210,10 @@ class TestMcpGraphWrites:
                                     {"label": "Person", "text": "Bob"},
                                 ],
                                 "relations": [
-                                    _relation("KNOWS", "Ada", "Bob"),
+                                    {
+                                        **_relation("KNOWS", "Ada", "Bob"),
+                                        "quote": "Ada met Bob",
+                                    },
                                     _relation("LIVES_IN", "Ada", "Bob"),
                                 ],
                             },
@@ -240,6 +243,15 @@ class TestMcpGraphWrites:
                 }
                 for name in ("Ada", "Bob", "Atlantis")
             }
+            ada_hits = (
+                await client.call_tool(
+                    "agrag_entity_search", {"query": "Ada", "mode": "lexical"}
+                )
+            ).structured_content["hits"]
+            ada_id = next(hit["entity_id"] for hit in ada_hits if hit["name"] == "Ada")
+            explored = await client.call_tool(
+                "agrag_explore_relationships", {"entity_id": ada_id}
+            )
             shoe_size_rows = await empty_store.execute_read(
                 "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
                 {},
@@ -273,6 +285,14 @@ class TestMcpGraphWrites:
         assert "Ada" in hits["Ada"]
         assert "Bob" in hits["Bob"]
         assert "Atlantis" not in hits["Atlantis"]
+        assert explored.is_error is False, text_of(explored)
+        [knows] = [
+            edge
+            for edge in explored.structured_content["edges"]
+            if edge["relation_type"] == "KNOWS"
+        ]
+        [passage] = knows["evidence"]
+        assert passage["quote"] == "Ada met Bob"
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch

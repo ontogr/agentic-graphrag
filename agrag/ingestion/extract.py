@@ -42,6 +42,7 @@ from agrag.ingestion._mentions import (
     endpoint_key,
     locate_mentions,
     mention_key,
+    quoted_text,
 )
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm.client_config import LLMClientConfig, RetryConfig
@@ -571,6 +572,7 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
                 label=relation.label or "",
                 source_text=relation.source_text or "",
                 target_text=relation.target_text or "",
+                quote=relation.quote or "",
             )
             for relation in (getattr(raw, "relations", []) or [])
         ],
@@ -606,8 +608,9 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     whose text is not in the chunk is counted as ``not_in_text``, unless it is
     the single marked entity grounded in the title or file name. That entity has no
     character span. A relation is kept when both endpoints name kept entities
-    and the schema allows the pair. A relation whose endpoint text is missing
-    is counted as ``not_in_text`` or ``unresolved_endpoint``, and a disallowed pair as
+    and the schema allows the pair. Its quote is kept when the chunk holds it.
+    A relation whose endpoint text is missing is counted as ``not_in_text`` or
+    ``unresolved_endpoint``, and a disallowed pair as
     ``off_pattern``. Every item not kept produces one counted drop.
 
     Args:
@@ -710,6 +713,12 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     seen_edges: set[tuple[str, int, int]] = set()
     seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
     declared = {relation.label for relation in schema.relations}
+    # A repeated relation can hold the only quote that is really in the chunk.
+    quotes: dict[tuple[str, str, str], str] = {}
+    for relation in reply.relations:
+        if quote := quoted_text(relation.quote, chunk.text):
+            key = (relation.label, relation.source_text, relation.target_text)
+            quotes.setdefault(key, quote)
     for relation in reply.relations:
         identity = (relation.label, relation.source_text, relation.target_text)
         if identity in seen_relations:
@@ -748,6 +757,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                         source_index=chosen[0],
                         target_index=chosen[1],
                         extractors=["llm"],
+                        quote=quotes.get(identity, ""),
                     )
                 )
                 continue

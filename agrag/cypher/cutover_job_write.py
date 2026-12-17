@@ -2,8 +2,10 @@
 
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
+from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.cypher._job_fence import job_lock_clause
 from agrag.cypher.entities import validate_identifier, validate_identifier_syntax
+from agrag.cypher.relations import merge_quotes_clause
 
 
 def acquire_lease_query(*, track_holder: bool = False) -> str:
@@ -462,6 +464,8 @@ def fold_pending_relations_query(rel_type: str) -> str:
     exists, the job's chunk ids join it and the job's copy is deleted. The
     committed relation also takes the higher confidence of the two, where a
     missing value keeps the other one, and the union of both extractor lists.
+    Its quotes keep one entry per chunk: the job's quote of a chunk replaces
+    the committed quote of that chunk.
 
     Args:
         rel_type: The relationship type. Validated before it is formatted.
@@ -473,6 +477,11 @@ def fold_pending_relations_query(rel_type: str) -> str:
         ValueError: ``rel_type`` is not a safe identifier.
     """
     safe_type = validate_identifier(rel_type)
+    quotes_merge = merge_quotes_clause(
+        "c",
+        f"coalesce(c.{QUOTES_PROPERTY}, [])",
+        f"coalesce(r.{QUOTES_PROPERTY}, [])",
+    )
     return (
         f"MATCH (a)-[r:{safe_type}]->(b) "
         f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $job_id AND r._canonical_id IS NOT NULL "
@@ -492,6 +501,7 @@ def fold_pending_relations_query(rel_type: str) -> str:
         "ELSE [x IN coalesce(c.extractors, []) "
         "WHERE NOT x IN coalesce(r.extractors, [])] "
         "+ coalesce(r.extractors, []) END "
+        f"{quotes_merge} "
         "DELETE r RETURN count(r) AS folded"
     )
 

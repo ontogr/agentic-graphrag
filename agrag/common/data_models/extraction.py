@@ -65,6 +65,8 @@ class ExtractedRelation(BaseModel):
         confidence: The extractor's confidence in this mention, when available.
         extractors: The names of the extractors that found this mention, such
             as ``gliner`` or ``llm``. Empty when no extractor is named.
+        quote: The words of the chunk that state the relation, or "" when no
+            extractor gave words that the chunk holds.
     """
 
     chunk_id: UUID
@@ -73,6 +75,7 @@ class ExtractedRelation(BaseModel):
     target_index: int
     confidence: float | None = None
     extractors: list[str] = Field(default_factory=list)
+    quote: str = ""
 
     @model_validator(mode="after")
     def _validate_indices(self) -> "ExtractedRelation":

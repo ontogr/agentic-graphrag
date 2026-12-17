@@ -31,7 +31,12 @@ from agrag.common.data_models.extraction import (
 )
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.provenance import BoundingBox, PageSpan
-from agrag.evidence import fetch_evidence, search_evidence
+from agrag.evidence import (
+    entity_search,
+    explore_relationships,
+    fetch_evidence,
+    search_evidence,
+)
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
@@ -97,6 +102,59 @@ class _ProbeGraphExtractor(Extractor):
             entities=entities,
             relations=relations,
             extractor_name="probe",
+        )
+
+
+class _QuoteGraphExtractor(Extractor):
+    """Link Mara Voss to the harbor office, quoting the sentence of each passage.
+
+    A passage is the probe followed by its text, so by default the quote is that text.
+    """
+
+    def __init__(self, probe: str) -> None:
+        """Remember the probe and the entity names built from it."""
+        self._probe = probe
+        self._person = f"Zzxqy Mara Voss {probe}"
+        self._organization = f"Zzxqy Harbor Office {probe}"
+        self.quote = ""  # words to quote; empty quotes the whole passage
+        self.relate = True  # False finds both entities but no relation
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Relate the entities and quote the sentence, when the chunk has the probe."""
+        if self._probe not in chunk.text:
+            return ExtractionResult(entities=[], relations=[], extractor_name="quote")
+        quote = self.quote or chunk.text.removeprefix(self._probe).strip()
+        entities = [
+            ExtractedEntity(
+                chunk_id=chunk.id,  # type: ignore[arg-type]
+                label="Person",
+                text=self._person,
+                char_start=0,
+                char_end=len(self._person),
+            ),
+            ExtractedEntity(
+                chunk_id=chunk.id,  # type: ignore[arg-type]
+                label="Organization",
+                text=self._organization,
+                char_start=0,
+                char_end=len(self._organization),
+            ),
+        ]
+        relations = (
+            [
+                ExtractedRelation(
+                    chunk_id=chunk.id,  # type: ignore[arg-type]
+                    label="WORKS_FOR",
+                    source_index=0,
+                    target_index=1,
+                    quote=quote,
+                )
+            ]
+            if self.relate
+            else []
+        )
+        return ExtractionResult(
+            entities=entities, relations=relations, extractor_name="quote"
         )
 
 
@@ -187,6 +245,22 @@ async def _open_graph(
     return graph
 
 
+async def _open_quote_graph(
+    store: GraphStore, extractor: _QuoteGraphExtractor
+) -> Graph:
+    """Open a graph whose extractor links the probe entities and quotes each passage."""
+    graph = await Graph.open(
+        schema=DEFAULT_SCHEMA,
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        extractor=extractor,
+        extraction_settings=ExtractionSettings(mode="gliner"),
+        chunker=Chunker(size=400),
+    )
+    await await_indexes(store)
+    return graph
+
+
 def _holds_needle(properties: dict[str, object], needle: str) -> bool:
     """Return whether a string property, or a list of strings, holds the needle."""
     for value in properties.values():
@@ -250,6 +324,30 @@ async def _searched_ids(store: GraphStore, key: str, probe: str) -> list[str]:
         scope=frozenset({key}),
     )
     return [hit.evidence_id for hit in found.hits]
+
+
+async def _quotes_by_document(
+    store: GraphStore, probe: str, keys: frozenset[str]
+) -> list[tuple[str, str | None]]:
+    """Explore the WORKS_FOR relation of the probe person; list each passage's quote."""
+    found = await entity_search(
+        store,
+        BagOfWordsEmbedder(),
+        f"Zzxqy Mara Voss {probe}",
+        scope=keys,
+        labels=["Person"],
+        mode=EvidenceSearchMode.LEXICAL,
+        limit=5,
+    )
+    [person] = found.hits
+    explored = await explore_relationships(
+        store, person.entity_id, scope=keys, relation_types=["WORKS_FOR"]
+    )
+    return sorted(
+        (passage.document_key, passage.quote)
+        for edge in explored.edges
+        for passage in edge.evidence
+    )
 
 
 async def _purge_activations(store: GraphStore, key: str) -> int:
@@ -560,6 +658,78 @@ class TestDocumentPurge:
             assert await _works_for_sources(store, probe)
             assert await _text_hits(store, phrase) == 0
             assert await _text_hits(store, probe) > 0
+        finally:
+            await _cleanup(store, [key, other_key], probe)
+            await store.close()
+
+    async def test_quote_follows_its_passage_through_update_delete_and_purge(
+        self,
+    ) -> None:
+        """Each passage's quote is shown, replaced, hidden and then purged with it.
+
+        Two documents state the same relation in different words. Updating one
+        replaces its quote and leaves the other alone. Soft deleting it hides its
+        quote. Adding the same text again shows the newer quote only, and a
+        re-extraction that finds no relation hides the quote. Purging it removes
+        every quote text from the store.
+        """
+        store = build_test_store()
+        await store.connect()
+        probe = f"purgeprobe{uuid4().hex[:8]}"
+        key = f"purge://{uuid4().hex}"
+        other_key = f"purge://{uuid4().hex}"
+        keys = frozenset({key, other_key})
+        first_quote = f"Mara Voss keeps the books for the harbor office {uuid4().hex}."
+        other_quote = f"The harbor office employs Mara Voss as clerk {uuid4().hex}."
+        token_a, token_b = uuid4().hex, uuid4().hex
+        sentence_a = f"Mara Voss audits the accounts {token_a}."
+        sentence_b = f"The harbor office trusts the audit {token_b}."
+        revised = f"{probe} {sentence_a} {sentence_b}"
+        extractor = _QuoteGraphExtractor(probe)
+        graph = await _open_quote_graph(store, extractor)
+        try:
+            await graph.add(
+                documents=[
+                    _prose_document(key, f"{probe} {first_quote}"),
+                    _prose_document(other_key, f"{probe} {other_quote}"),
+                ]
+            )
+            assert await _quotes_by_document(store, probe, keys) == sorted(
+                [(key, first_quote), (other_key, other_quote)]
+            )
+
+            extractor.quote = sentence_a
+            await graph.add(documents=[_prose_document(key, revised)])
+            assert await _quotes_by_document(store, probe, keys) == sorted(
+                [(key, sentence_a), (other_key, other_quote)]
+            )
+
+            await graph.delete_document(key)
+            assert await _quotes_by_document(store, probe, keys) == [
+                (other_key, other_quote)
+            ]
+
+            extractor.quote = sentence_b
+            await graph.add(documents=[_prose_document(key, revised)])
+            assert await _quotes_by_document(store, probe, keys) == sorted(
+                [(key, sentence_b), (other_key, other_quote)]
+            )
+
+            extractor.relate = False
+            await graph.update(key, document=_prose_document(key, revised), force=True)
+            assert await _quotes_by_document(store, probe, keys) == [
+                (other_key, other_quote)
+            ]
+
+            await graph.delete_document(key)
+            await graph.purge_document(key)
+
+            assert await _quotes_by_document(store, probe, keys) == [
+                (other_key, other_quote)
+            ]
+            for quote in (first_quote, token_a, token_b):
+                assert await _text_hits(store, quote) == 0
+            assert await _text_hits(store, other_quote) > 0
         finally:
             await _cleanup(store, [key, other_key], probe)
             await store.close()

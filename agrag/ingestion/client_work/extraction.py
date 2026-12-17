@@ -190,6 +190,7 @@ def validate_extraction_reply(
                     label=_reply_text(item, "label"),
                     source_text=_reply_text(item, "source_text"),
                     target_text=_reply_text(item, "target_text"),
+                    quote=_reply_text(item, "quote"),
                 )
                 for item in map(_reply_mapping, lists["relations"])
             ],

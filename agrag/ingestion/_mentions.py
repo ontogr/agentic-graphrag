@@ -91,6 +91,21 @@ def _occurrences(key: str, chunk_text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(pattern, chunk_text)]
 
 
+def quoted_text(quote: str, chunk_text: str) -> str:
+    """Return a quote as the chunk writes it, or "" when the chunk does not hold it.
+
+    Args:
+        quote: The words a model says it copied.
+        chunk_text: The text the model read.
+
+    Returns:
+        The matching text of the chunk on one line.
+    """
+    key = mention_key(quote)
+    spans = _occurrences(key, chunk_text) if key else []
+    return mention_key(chunk_text[slice(*spans[0])]) if spans else ""
+
+
 def locate_mentions(
     mentions: Sequence[tuple[str, str]], chunk_text: str
 ) -> list[tuple[int, int] | None]:

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
+from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.common.data_models.structure import (
     DOCUMENT_ACTIVATION_LABEL,
     FIGURE_LABEL,
@@ -145,6 +146,40 @@ def delete_document_mentions_query() -> str:
     )
 
 
+def remove_quotes_clause(alias: str, chunk_ids: str) -> str:
+    """Build the ``SET`` clause that drops the quotes of some chunks.
+
+    Args:
+        alias: The Cypher variable of the relationship.
+        chunk_ids: A Cypher list expression of chunk ids.
+    """
+    return (
+        f"SET {alias}.{QUOTES_PROPERTY} = "
+        f"[q IN coalesce({alias}.{QUOTES_PROPERTY}, []) "
+        f"WHERE NOT split(q, ' ')[0] IN {chunk_ids}]"
+    )
+
+
+def merge_quotes_clause(alias: str, old: str, new: str) -> str:
+    """Build the ``SET`` clause that merges new quotes into stored ones.
+
+    Stored quotes whose chunk also has a new quote are dropped, and the new
+    quotes are appended. A chunk therefore keeps only its newest quote.
+
+    Args:
+        alias: The Cypher variable of the relationship.
+        old: A Cypher list expression of the stored quotes.
+        new: A Cypher list expression of the new quotes, each starting with
+            its chunk id.
+    """
+    new_chunk_ids = f"[n IN {new} | split(n, ' ')[0]]"
+    return (
+        f"SET {alias}.{QUOTES_PROPERTY} = "
+        f"[q IN {old} WHERE NOT split(q, ' ')[0] IN {new_chunk_ids}] "
+        f"+ {new}"
+    )
+
+
 def retract_document_relation_evidence_query() -> str:
     """Build Cypher removing some chunks' committed evidence from relations.
 
@@ -179,6 +214,7 @@ def retract_document_relation_evidence_query() -> str:
         "AND any(cid IN r.source_chunk_ids WHERE cid IN chunk_ids) "
         "SET r.source_chunk_ids = "
         "[cid IN r.source_chunk_ids WHERE NOT cid IN chunk_ids] "
+        f"{remove_quotes_clause('r', 'chunk_ids')} "
         "WITH r, size(r.source_chunk_ids) = 0 AS emptied "
         "WITH count(r) AS retracted, "
         "count(CASE WHEN emptied THEN r END) AS deleted, "
@@ -554,7 +590,10 @@ def upsert_relation_query(rel_type: str) -> str:
     and written lists, stored items first. Without this, a write from one
     extractor would erase the provenance that another extractor recorded.
     Neither value is recomputed when a source chunk is later retracted, because
-    the edge keeps no per-chunk scores.
+    the edge keeps no per-chunk scores. The quotes keep one entry per chunk: a
+    written quote replaces the stored quote of the same chunk, and the quotes of
+    other chunks are kept. Each one starts with its chunk id, so it leaves the
+    edge together with that chunk.
 
     Both endpoints must carry the identity label.
 
@@ -582,6 +621,7 @@ def upsert_relation_query(rel_type: str) -> str:
     safe_type = validate_identifier(rel_type)
     own = own_row_expression("r", "record.pending_job_id")
     own_stale = own_row_expression("stale", "record.pending_job_id")
+    quotes_new = f"coalesce(record.properties.{QUOTES_PROPERTY}, [])"
     return (
         f"UNWIND $records AS record "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: record.start_id}}) "
@@ -596,7 +636,8 @@ def upsert_relation_query(rel_type: str) -> str:
         f"WITH r, record, {own} AS own, "
         f"coalesce(r.source_chunk_ids, []) AS existing_source_chunk_ids, "
         f"r.confidence AS existing_confidence, "
-        f"coalesce(r.extractors, []) AS existing_extractors "
+        f"coalesce(r.extractors, []) AS existing_extractors, "
+        f"coalesce(r.{QUOTES_PROPERTY}, []) AS existing_quotes "
         f"FOREACH (_ IN CASE WHEN own THEN [1] ELSE [] END | "
         f"SET r += record.properties "
         f"SET r.source_chunk_ids = [x IN existing_source_chunk_ids "
@@ -614,6 +655,7 @@ def upsert_relation_query(rel_type: str) -> str:
         f"ELSE [x IN existing_extractors "
         f"WHERE NOT x IN coalesce(record.properties.extractors, [])] "
         f"+ coalesce(record.properties.extractors, []) END "
+        f"{merge_quotes_clause('r', 'existing_quotes', quotes_new)} "
         f"SET r.id = record.id) "
         f"RETURN record.id AS id, own AS written"
     )
