@@ -160,7 +160,12 @@ class TestMcpGraphWrites:
     async def test_readable_results_are_saved_and_bad_items_are_dropped(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A submission saves every readable result and drops unsupported items."""
+        """A submission saves every readable result and drops unsupported items.
+
+        Here the unsupported items are an undeclared property, a relation the
+        schema does not allow between these types, and an entity whose text is
+        not in its passage. The result uses only declared types, so it is saved.
+        """
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
         texts = {
             "notes/ada.txt": "Ada met Bob in Paris.",
@@ -203,11 +208,9 @@ class TestMcpGraphWrites:
                                         "properties": {"shoe_size": "9"},
                                     },
                                     {"label": "Person", "text": "Bob"},
-                                    {"label": "Spaceship", "text": "Paris"},
                                 ],
                                 "relations": [
                                     _relation("KNOWS", "Ada", "Bob"),
-                                    _relation("FLEW_TO", "Ada", "Bob"),
                                     _relation("LIVES_IN", "Ada", "Bob"),
                                 ],
                             },
@@ -243,7 +246,7 @@ class TestMcpGraphWrites:
             )
             relation_rows = await empty_store.execute_read(
                 "MATCH ()-[r]->() WHERE type(r) IN $labels RETURN type(r) AS type",
-                {"labels": ["KNOWS", "FLEW_TO", "LIVES_IN"]},
+                {"labels": ["KNOWS", "LIVES_IN"]},
             )
 
         report = submitted["result"]["report"]
@@ -253,19 +256,16 @@ class TestMcpGraphWrites:
         assert submitted["result"]["errors"] == []
         assert report["entities_saved"] == 3
         assert report["relations_saved"] == 1
-        assert report["entities_removed"] == 2
-        assert report["relations_removed"] == 2
+        assert report["entities_removed"] == 1
+        assert report["relations_removed"] == 1
         assert report["removed_by_reason"] == {
-            "unknown_label": 2,
             "property": 1,
             "off_pattern": 1,
             "not_in_text": 1,
         }
         assert report["top_removed_labels"] == {
-            "FLEW_TO": 1,
             "LIVES_IN": 1,
             "Person": 1,
-            "Spaceship": 1,
         }
         assert shoe_size_rows[0]["count"] == 0
         assert [row["type"] for row in relation_rows] == ["KNOWS"]

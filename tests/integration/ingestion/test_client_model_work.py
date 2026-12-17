@@ -12,6 +12,7 @@ record of the scenario.
 
 import asyncio
 import importlib.util
+import json
 import re
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -881,43 +882,74 @@ class TestClientModelWork:
         )
         assert after_relations == before_relations
 
-    async def test_unknown_label_and_text_outside_chunk_are_dropped(
+    async def test_undeclared_type_is_refused_and_stored_answer_is_not_reused(
         self, env: _Env
     ) -> None:
-        """A bad label and text outside the chunk are counted, not refused."""
+        """Refuse an undeclared type; do not reuse a stored answer that has one."""
         embedder = _RecordingEmbedder()
         extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
         graph = await _open(env, embedder, extractor)
+        first_key = env.key("undeclared-first")
+        first_text = f"Ada. {env.run}"
+        second_text = f"Ada sails. {env.run}"
         await graph.add(
-            documents=[_document(env.key("bad"), f"Ada met Bob. {env.run}")]
+            documents=[
+                _document(first_key, first_text),
+                _document(env.key("undeclared-second"), second_text),
+            ]
         )
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        item = batch.items[0]
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        first = _item_for(batch, first_text)
+        second = _item_for(batch, second_text)
+
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
             [
                 WorkResult(
-                    item_id=item.item_id,
-                    content_version=item.content_version,
-                    output={
-                        "entities": [
-                            {"label": env.person, "text": "Ada"},
-                            {"label": "Vendr", "text": "Bob"},
-                            {"label": env.person, "text": "Zed"},
-                        ]
-                    },
+                    item_id=first.item_id,
+                    content_version=first.content_version,
+                    output={"entities": [{"label": "Vendr", "text": "Ada"}]},
+                ),
+                WorkResult(
+                    item_id=second.item_id,
+                    content_version=second.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                ),
+            ],
+        )
+        assert outcome.accepted == 1
+        assert [error.item_id for error in outcome.errors] == [first.item_id]
+        assert env.person in outcome.errors[0].message
+        pending = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert [item.item_id for item in pending.items] == [first.item_id]
+
+        corrected = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=first.item_id,
+                    content_version=first.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
                 )
             ],
         )
-        assert outcome.errors == []
-        assert outcome.accepted == 1
-        assert await _names(env) == ["Ada"]
-        rows = await env.store.execute_read(
-            "MATCH (n) WHERE n.name = $name RETURN count(n) AS count",
-            {"name": "Bob"},
+        assert corrected.accepted == 1
+        assert not corrected.errors
+
+        # An answer stored by an earlier release, with a type the schema lacks.
+        await env.store.execute_write(
+            "MATCH (c:Chunk {id: $id}) SET c.client_result = $value",
+            {
+                "id": first.item_id,
+                "value": json.dumps(
+                    {"entities": [{"label": "Vendr", "text": "Ada"}]}, sort_keys=True
+                ),
+            },
         )
-        assert rows[0]["count"] == 0
-        assert all(row["state"] == "applied" for row in await _states(env))
+        await graph.update(first_key, text=first_text, force=True)
+
+        pending = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        assert [item.item_id for item in pending.items] == [first.item_id]
 
     async def test_result_for_updated_document_is_stale(self, env: _Env) -> None:
         """A result built before an update is refused as stale."""
