@@ -18,7 +18,6 @@ bounds and description from here, so the three surfaces stay identical.
 **Attributes:**
 
 - [**CHECK_CITATIONS**](CHECK_CITATIONS.md) –
-- [**DEFAULT_FETCH_MAX_CHARS**](DEFAULT_FETCH_MAX_CHARS.md) –
 - [**DEFAULT_MAX_EDGES**](DEFAULT_MAX_EDGES.md) –
 - [**DEFAULT_MAX_NODES**](DEFAULT_MAX_NODES.md) –
 - [**DEFAULT_NAV_LIMIT**](DEFAULT_NAV_LIMIT.md) –
@@ -34,7 +33,6 @@ bounds and description from here, so the three surfaces stay identical.
 - [**ExploreBound**](ExploreBound.md) –
 - [**ExploreDepth**](ExploreDepth.md) –
 - [**FETCH_EVIDENCE**](FETCH_EVIDENCE.md) –
-- [**FetchMaxChars**](FetchMaxChars.md) –
 - [**GET_SCHEMA**](GET_SCHEMA.md) –
 - [**Labels**](Labels.md) –
 - [**MAX_DEPTH**](MAX_DEPTH.md) –
@@ -54,7 +52,6 @@ bounds and description from here, so the three surfaces stay identical.
 - [**RelationTypes**](RelationTypes.md) –
 - [**SEARCH_EVIDENCE**](SEARCH_EVIDENCE.md) –
 - [**SEARCH_THEMES**](SEARCH_THEMES.md) –
-- [**SNIPPET_CHARS**](SNIPPET_CHARS.md) –
 - [**SearchLimit**](SearchLimit.md) –
 - [**SearchMode**](SearchMode.md) –
 - [**SupportLimit**](SupportLimit.md) –

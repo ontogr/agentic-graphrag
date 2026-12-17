@@ -172,8 +172,8 @@ A stored support is one of three models. The `kind` field selects the model.
 | --- | --- | --- | --- |
 | `status` | `SupportStaleness` | none | The staleness status. |
 | `label` | `str \| None` | `None` | A short note for the status. |
-| `old_text` | `str \| None` | `None` | The cited passage as recorded, cut to 1,200 characters. `None` for a removed source or when the passage cannot be read. |
-| `new_text` | `str \| None` | `None` | The current passage with the same heading path that best matches `old_text`, cut to 1,200 characters. `None` when no such passage exists. |
+| `old_text` | `str \| None` | `None` | The cited passage as recorded, whole. `None` for a removed source or when the passage cannot be read. |
+| `new_text` | `str \| None` | `None` | The current passage with the same heading path that best matches `old_text`, whole. `None` when no such passage exists. |
 
 #### EventSupport
 
@@ -317,7 +317,6 @@ Each value is the string that is stored and returned.
 | `SourceState` (`source_status`) | `unknown` | The document key is not in the graph, and no job exists for it. |
 | `FetchStatus` | `ok` | The text is returned in full. This is the only status that can back a document support. |
 | `FetchStatus` | `partial` | Part of the requested range has no chunk. Only the covered part is returned. |
-| `FetchStatus` | `truncated` | The text was cut at the requested maximum length. |
 | `FetchStatus` | `unavailable` | The id names no evidence the caller can read. Missing and out-of-scope ids look the same. |
 | `FetchStatus` | `malformed` | The id does not decode. |
 | `FetchStatus` | `index_not_ready` | An index the operation needs is not ready. |

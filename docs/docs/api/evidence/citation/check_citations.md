@@ -19,8 +19,8 @@ is `unavailable`, even when the caller fetched it earlier. A string that
 does not decode is `malformed`. When the document scope cannot be read,
 every cited id is `failed`.
 
-Pass only the ids whose fetch returned `ok`. An id from a `truncated` or
-`partial` outcome names more text than the caller received.
+Pass only the ids whose fetch returned `ok`. An id from a `partial`
+outcome names more text than the caller received.
 
 **Parameters:**
 

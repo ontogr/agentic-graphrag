@@ -37,7 +37,7 @@ The agent has two groups of tools. The evidence tools read your documents and gr
 
 | Tool | What the agent uses it for |
 |---|---|
-| `search_evidence` | Finds passages for a question by [lexical, semantic, or both](../tools/passage-search.mdx) and returns evidence ids and previews. |
+| `search_evidence` | Finds passages for a question by [lexical, semantic, or both](../tools/passage-search.mdx) and returns evidence ids and the whole passage text. |
 | `fetch_evidence` | Reads the exact text for evidence ids. Only a complete fetch makes an id [citable](../tools/fetch-evidence.mdx). |
 | `navigate_document_tree` | Reads the section, the neighbors, or the table rows around a passage, using one of [six relations](../tools/navigate-document-tree.mdx). |
 | `entity_search` | Finds [entities](../tools/entity-search.mdx) by name or meaning and lists the passages that mention them. |
@@ -54,7 +54,7 @@ For a question that names an entity, the agent usually calls the tools in this o
 3. `fetch_evidence` reads the passages on the assertion edges that matter.
 4. The agent writes the answer with the evidence ids in square brackets.
 
-A question with no named entity usually starts with `search_evidence`, then `fetch_evidence`, and uses `navigate_document_tree` when a passage is cut off.
+A question with no named entity usually starts with `search_evidence`, then `fetch_evidence`, and uses `navigate_document_tree` when it needs the sections or table around a passage.
 
 ### Conversation history and decision tools
 
@@ -91,7 +91,7 @@ These settings bound one run. Set them with `AGENT_` variables or `AgentSettings
 |---|---|---|
 | `recursion_limit` | `50` | The maximum LangGraph steps. A run that reaches it returns `budget_exhausted`. |
 | `max_tool_calls` | `20` | The maximum tool calls in one task run. |
-| `max_result_characters` | `12000` | The maximum text that one evidence fetch returns. |
+| `max_result_characters` | `12000` | The maximum text of completed step results shown to the agent. It does not cut a fetched passage. |
 
 The result has two main parts. `answer` holds Markdown with numbered references such as `[1]` and a Sources list. Numbers follow first appearance, and passages from the same document version share a number. `citations` lists the actual fetched evidence, including canonical IDs, stored titles, source URIs, and locations. A citation to a narrower span retains its fetched parent in that list. Invalid citation groups remain visible and keep the run's `partial` status.
 

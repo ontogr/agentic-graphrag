@@ -21,7 +21,7 @@ One visible passage found by search.
   chunk, so the range can be wider than the text that matched.
 - [**heading_path**](#agrag-common-data_models-evidence-EvidenceSearchHit-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost to the
   innermost. Empty when the passage has none.
-- [**snippet**](#agrag-common-data_models-evidence-EvidenceSearchHit-snippet) (<code>str</code>) – The first characters of the passage text.
+- [**text**](#agrag-common-data_models-evidence-EvidenceSearchHit-text) (<code>str</code>) – The whole passage text.
 - [**score**](#agrag-common-data_models-evidence-EvidenceSearchHit-score) (<code>float</code>) – An ordering value. Higher scores rank first within one result. A
   score is not a confidence, and it is not a probability that the
   passage supports a claim. Its scale depends on the legs that found
@@ -85,10 +85,10 @@ run: DocumentRunStatus | None = None
 score: float
 ```
 
-## `snippet` \{#agrag-common-data_models-evidence-EvidenceSearchHit-snippet}
+## `text` \{#agrag-common-data_models-evidence-EvidenceSearchHit-text}
 
 ```python
-snippet: str
+text: str
 ```
 
 ## `title` \{#agrag-common-data_models-evidence-EvidenceSearchHit-title}

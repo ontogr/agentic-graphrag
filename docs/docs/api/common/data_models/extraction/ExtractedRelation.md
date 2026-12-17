@@ -18,6 +18,8 @@ One relation mention between two ExtractedEntity mentions in one Chunk.
 - [**confidence**](#agrag-common-data_models-extraction-ExtractedRelation-confidence) (<code>float | None</code>) – The extractor's confidence in this mention, when available.
 - [**extractors**](#agrag-common-data_models-extraction-ExtractedRelation-extractors) (<code>list\[str\]</code>) – The names of the extractors that found this mention, such
   as `gliner` or `llm`. Empty when no extractor is named.
+- [**quote**](#agrag-common-data_models-extraction-ExtractedRelation-quote) (<code>str</code>) – The words of the chunk that state the relation, or "" when no
+  extractor gave words that the chunk holds.
 
 ## `chunk_id` \{#agrag-common-data_models-extraction-ExtractedRelation-chunk_id}
 
@@ -41,6 +43,12 @@ extractors: list[str] = Field(default_factory=list)
 
 ```python
 label: str
+```
+
+## `quote` \{#agrag-common-data_models-extraction-ExtractedRelation-quote}
+
+```python
+quote: str = ''
 ```
 
 ## `source_index` \{#agrag-common-data_models-extraction-ExtractedRelation-source_index}

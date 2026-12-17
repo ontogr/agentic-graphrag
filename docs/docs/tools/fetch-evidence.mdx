@@ -12,11 +12,11 @@ Fetch evidence returns the exact stored text for each evidence id you give it, i
 | Python function | `fetch_evidence` |
 | Built-in agent tool | `fetch_evidence` |
 | MCP tool | `agrag_fetch_evidence` |
-| Required inputs | `evidence_ids`. Python also needs `store`, `scope`, and `max_chars`. |
-| Optional inputs | `max_chars` on MCP |
+| Required inputs | `evidence_ids`. Python also needs `store` and `scope`. |
+| Optional inputs | None |
 | Returns | One `FetchOutcome` per id unless the MCP reply budget drops trailing outcomes |
 | Needs | Evidence ids from a search, an entity hit, or a navigation result |
-| Reads | The version of the document that each id names, current or superseded |
+| Reads | The version of the document that each id names, current or from an earlier ingest |
 | API reference | [`agrag.evidence.fetch_evidence`](../api/evidence/fetch/fetch_evidence.md) |
 
 ## Overview
@@ -26,10 +26,9 @@ Fetch returns the text named by the evidence id, subject to scope and fetch limi
 - A chunk id returns the stored text of that chunk.
 - A span id returns the text of its character range.
 - A range that no chunk fully covers comes back cut to the covered part and marked `partial`.
-- Text longer than `max_chars` comes back cut and marked `truncated`.
 - The MCP server drops trailing outcomes when the reply exceeds its size budget.
 
-An id from an earlier version of an updated document still returns its text, and the outcome is labeled `superseded`. A missing id and an id outside the scope both return `unavailable`, so the response does not reveal which documents exist.
+An id from an earlier version of an updated document still returns its text, and the outcome is labeled `earlier_ingest`. A missing id and an id outside the scope both return `unavailable`, so the response does not reveal which documents exist.
 
 ## Example
 
@@ -38,8 +37,8 @@ The examples use the notes from [Set up the example](./example-setup.mdx), and t
 Read the passage and print its status, its version, and its text:
 
 ```python notest
-outcomes = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
-for outcome in outcomes:
+result = await fetch_evidence(store, [retention_id], scope=scope)
+for outcome in result.outcomes:
     print(outcome.status.value, outcome.version_status.value, outcome.title)
     print(outcome.text)
     print(outcome.citation_markdown)
@@ -55,22 +54,22 @@ Acme Robotics engineering notes
 
 The status is `ok`, so the text is complete and the id is citable. The last line is the `citation_markdown` that a client can use as a source reference.
 
-### A short budget and a bad id
+### A bad id
 
-Fetch two ids with a budget of 60 characters. The second id does not decode:
+Fetch two ids. The second id does not decode:
 
 ```python notest
-outcomes = await fetch_evidence(store, [retention_id, "ev1:c:oops"], scope=scope, max_chars=60)
-for outcome in outcomes:
+result = await fetch_evidence(store, [retention_id, "ev1:c:oops"], scope=scope)
+for outcome in result.outcomes:
     print(outcome.status.value, repr(outcome.text))
 ```
 
 ```text
-truncated 'Data retention\n\nRobot logs are kept for 30 days and then del'
+ok 'Data retention\n\nRobot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.'
 malformed None
 ```
 
-A `truncated` result stops at `max_chars` and does not make the id citable. Fetch again with a larger budget. A `malformed` result has no text.
+Each id gets its own outcome. A `malformed` result has no text, and the other ids are still fetched.
 
 ### After the document changes
 
@@ -80,17 +79,17 @@ Change `10 business days` to `7 business days` in `acme-notes.md`, and add the f
 await graph.add(sources="acme-notes.md")
 ```
 
-The old id still returns the old text, and the outcome says that the version is superseded:
+The old id still returns the old text, and the outcome has the `version_status` `earlier_ingest`:
 
 ```python notest
-old = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
-print(old[0].status.value, old[0].version_status.value)
-print(old[0].citation_markdown)
-print(old[0].text.split("\n")[-1])
+old = await fetch_evidence(store, [retention_id], scope=scope)
+print(old.outcomes[0].status.value, old.outcomes[0].version_status.value)
+print(old.outcomes[0].citation_markdown)
+print(old.outcomes[0].text.split("\n")[-1])
 ```
 
 ```text
-ok superseded
+ok earlier_ingest
 Acme Robotics engineering notes, earlier ingest
 Robot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.
 ```
@@ -107,7 +106,7 @@ new = await search_evidence(
     scope=scope,
 )
 print(short(new.hits[0].evidence_id), "differs from old:", new.hits[0].evidence_id != retention_id)
-print(new.hits[0].snippet.split("\n")[-1])
+print(new.hits[0].text.split("\n")[-1])
 ```
 
 ```text
@@ -115,13 +114,13 @@ ev1:c:f24b301d...861019eb differs from old: True
 Robot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 7 business days.
 ```
 
-An answer that cited the old id keeps working, and a reader sees that its source is superseded.
+An answer that cited the old id keeps working, and its outcome shows that the text comes from an earlier ingest.
 
 ## Usage
 
 ### In Python
 
-Call `fetch_evidence` as in the example above. Python needs the connected `store`, a list of ids, the `scope`, and a `max_chars` greater than zero.
+Call `fetch_evidence` as in the example above. Python needs the connected `store`, a list of ids, and the `scope`.
 
 ### In the built-in agent
 
@@ -129,13 +128,13 @@ The agent calls `fetch_evidence` on its own, with at most 20 ids per call. It ca
 
 ### On the MCP server
 
-An MCP client calls `agrag_fetch_evidence` with the ids and an optional `max_chars`. The server remembers each complete fetch for the session.
+An MCP client calls `agrag_fetch_evidence` with the ids. The server remembers each complete fetch for the session.
 
 ```json
-{"evidence_ids": ["ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:efae06f9-f4e7-5a7a-af99-d7f5d7c4d6ef"], "max_chars": 4000}
+{"evidence_ids": ["ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:efae06f9-f4e7-5a7a-af99-d7f5d7c4d6ef"]}
 ```
 
-The id counts and character caps are in the [fetch parameters](../reference/tools.mdx#fetch).
+The id count limit is in the [fetch parameters](../reference/tools.mdx#fetch).
 
 ## Result
 
@@ -162,12 +161,11 @@ An outcome has these fields.
 |---|---|
 | `ok` | The text is complete. Only this status makes the id citable. |
 | `partial` | Part of the range is covered by no chunk. Only the covered part is returned. |
-| `truncated` | The text was cut at `max_chars`. |
 | `unavailable` | The id names no evidence this caller may read. |
 | `malformed` | The id does not decode. |
 | `failed` | The store failed while reading. |
 
-A `partial` or `truncated` result shows less text than the id names. Fetch again with a larger budget, or narrow the id.
+A `partial` result shows only the covered part of the id's range. Narrow the span id to the text that the chunks cover.
 
 <details>
 <summary>Full JSON of the first outcome</summary>
@@ -189,8 +187,17 @@ This is `outcomes[0].model_dump_json(indent=2)` for the first example.
   },
   "document_key": "/home/you/acme-notes.md",
   "title": "Acme Robotics engineering notes",
+  "published_at": null,
+  "document_metadata": {},
   "uri": null,
-  "location": { "char_start": null, "char_end": null, "page_numbers": [] },
+  "source_path": "/home/you/acme-notes.md",
+  "location": {
+    "char_start": null,
+    "char_end": null,
+    "line_start": 19,
+    "line_end": 19,
+    "page_numbers": []
+  },
   "heading_path": ["Acme Robotics engineering notes", "Data retention"],
   "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
   "version_status": "latest_ingest",

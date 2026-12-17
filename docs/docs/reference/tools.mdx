@@ -51,7 +51,7 @@ The MCP column shows the exact names for MCP clients. For rows that also list th
 | Continue review propagation | `agrag_continue_decision_review` | Agent and MCP server |
 | Reject a decision | `agrag_reject_decision` | MCP server only. The agent cannot reject a human decision. |
 
-The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `agrag_fetch_evidence` takes `max_chars`, and `agrag_set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
+The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `agrag_set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
 MCP evidence tools accept `attribute_to_task` to record which documents a read delivered to an existing task. The agent records reads against the task it was started with.
 
@@ -87,7 +87,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | Tool | Group | On the agent | Notes |
 | --- | --- | --- | --- |
 | `agrag_search_evidence` | Evidence | Yes | Passage search. |
-| `agrag_fetch_evidence` | Evidence | Yes | Takes `max_chars`. |
+| `agrag_fetch_evidence` | Evidence | Yes | Returns the whole text of each id. On MCP, trailing outcomes are dropped to fit `MCP_MAX_RESPONSE_CHARS`. |
 | `agrag_check_citations` | Evidence | Yes | Checks citations in the whole draft and returns the rendered answer, sources and summary. |
 | `agrag_entity_search` | Evidence | Yes | |
 | `agrag_explore_relationships` | Evidence | Yes | |
@@ -163,9 +163,9 @@ Searches the text of current document versions in scope and returns ranked passa
 |---|---|---|---|
 | `query` | string | required | Plain words. Query syntax has no effect. |
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | `hybrid` runs both searches and fuses them. |
-| `limit` | integer | 10 | Agent 1 to 50. MCP at least 1, capped at `MCP_MAX_HITS` (default 10). Python any positive integer. |
+| `limit` | integer | 10 (MCP 5) | Agent 1 to 50. MCP at least 1, capped at `MCP_MAX_HITS` (default 10). Python any positive integer. |
 
-Returns an `EvidenceSearchResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `location`, `snippet`, `score`, and `legs`.
+Returns an `EvidenceSearchResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `location`, `text`, `score`, and `legs`. `text` is the whole passage.
 
 ### Fetch
 
@@ -174,7 +174,6 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
 | `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. On MCP, at most `MCP_MAX_FETCH_IDS`, default 20. |
-| `max_chars` | integer | agent `max_result_characters`, MCP `MCP_MAX_FETCH_CHARS` | The agent setting defaults to 12000. MCP accepts the argument and caps it at `MCP_MAX_FETCH_CHARS`, default 4000. Python uses 4000 when the argument is omitted, and raises `ValueError` when it is not positive. |
 
 Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_status`, `partial`, and `citation_markdown`.
 
@@ -218,7 +217,7 @@ Follows the relations around one entity. [Explore relationships](../tools/explor
 | `max_edges` | integer | 50 | 1 to 200. |
 | `include_derived` | boolean | true | Include derived relationships in the traversal and result. |
 
-Returns an `ExplorationResult` with `status`, `root`, `nodes`, `edges`, `truncated`, `truncated_by`, and `detail`. `root` is the canonical starting entity in its matched group, with `entity_id`, `label`, `name`, `other_names`, `depth` (zero), and `properties`; it is `None` when the start is unavailable or the call does not reach the walk. Use `root.entity_id` to display edges from the start because the input `entity_id` can identify another member of the group. Reached nodes have `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. Matched entities are one node each. An edge has `source_id`, `target_id`, `relation_type`, `kind`, `evidence`, `derived`, `rule_id`, and `premises`.
+Returns an `ExplorationResult` with `status`, `root`, `nodes`, `edges`, `truncated`, `truncated_by`, and `detail`. `root` is the canonical starting entity in its matched group, with `entity_id`, `label`, `name`, `other_names`, `depth` (zero), and `properties`; it is `None` when the start is unavailable or the call does not reach the walk. Use `root.entity_id` to display edges from the start because the input `entity_id` can identify another member of the group. Reached nodes have `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. Matched entities are one node each. An edge has `source_id`, `target_id`, `relation_type`, `kind`, `evidence`, `derived`, `rule_id`, and `premises`. Each passage in an edge's `evidence` has `evidence_id`, `document_key`, `location`, `heading_path`, and `quote`. `quote` holds the words of the passage that state the relation, or is `null` when no words were stored.
 
 A derived relationship has `derived=true` and lists the asserted relationships used to infer it. Each premise identifies its source entity, relationship type, and target entity. Where two steps meet on different entities that a match joins, a `RESOLVED_AS` premise links the two. Cite the evidence passages supplied for the asserted premises. A derived relationship is visible only when every asserted premise has current evidence in the caller's document scope. Match groups are global, so a match through an entity outside that scope can connect two visible premises. The intermediate entity is not listed in the proof.
 
@@ -400,7 +399,6 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 
 | Limit | Built-in agent | MCP server |
 |---|---|---|
-| Preview length of a hit | Up to 1,200 characters | `MCP_MAX_SNIPPET_CHARS`, default 1,200. This second cap can only shorten the preview. |
 | Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 60000 |
 | Time for each store read | none | `MCP_REQUEST_DEADLINE_SECONDS`, default 30 |
 | Stored text of one event | 32000 characters. A completed step result must fit. | 32000 characters. The event records the hash of the full text and a `truncated` flag. |
@@ -408,6 +406,6 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | Tool calls in one run | `max_tool_calls`, default 20 | none |
 | Steps in one run | `recursion_limit`, default 50 | none |
 
-Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. With previews of up to 1,200 characters, a large search can exceed the default 60,000-character reply budget. The server drops the lowest-ranked hits until the reply fits. A reply can have `truncated: false` even when a preview contains only the start of its chunk.
+Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. Each hit holds a whole passage, so a large search can exceed the default 60,000-character reply budget. The server drops the lowest-ranked hits until the reply fits, and sets `truncated` to true.
 
-Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count UTF-8 bytes. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.
+Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first hit or outcome fits, search and fetch return a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count UTF-8 bytes. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.

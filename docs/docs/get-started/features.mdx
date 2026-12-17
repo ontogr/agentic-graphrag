@@ -124,7 +124,7 @@ See [Graph storage](../concepts/graph-storage.mdx).
 
 - Lexical search matches keywords in chunk text, semantic search compares embeddings, and hybrid search combines the two ranked lists.
 - Results come from the current text of documents in the caller's scope. Older versions and rows from unfinished jobs stay out.
-- Fetch returns the exact text behind a result. It says when the text was cut or covers only part of what was asked for.
+- Fetch returns the exact text behind a result. It says when the text covers only part of what was asked for.
 - You can find entities by name and by embedding similarity, and see the passages that mention each one.
 - You can walk outward from an entity a few steps. Relations that a passage supports are kept apart from bare connections.
 - You can move from a passage to its parent section, its children, its siblings, the previous or next chunk, or the rows around a table cell.
