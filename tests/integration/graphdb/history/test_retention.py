@@ -1024,6 +1024,8 @@ class TestHistoryRetention:
             for row in request_rows
         )
 
+    # A server that has run other cases can let the append finish before the delete.
+    @pytest.mark.fresh_server
     async def test_event_recorded_during_deletion_cannot_be_replayed(
         self, store: GraphStore, project
     ):

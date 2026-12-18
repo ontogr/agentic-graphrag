@@ -35,6 +35,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "neo4j_only: Depends on Neo4j-only behavior; skipped on other graph backends",
     )
+    config.addinivalue_line(
+        "markers",
+        "fresh_server: Needs a database server that no earlier test has used",
+    )
 
 
 def pytest_collection_modifyitems(

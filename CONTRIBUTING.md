@@ -29,7 +29,7 @@ uv run pre-commit install
 
    Run `make test-resolution` for the resolution unit tests and the integration tests for name questions. Each integration test gets a fresh Relate directory. To run the same tests with Neo4j, use `make test-resolution AGRAG_TEST_BACKENDS=neo4j`. Both commands run in one process.
 
-   The Neo4j version of this command and the `neo4j-ingestion` suite reuse one disposable container per worker. After each case, the fixture deletes all nodes and relationships, drops constraints, and removes indexes other than lookup indexes. Tests that change server settings need a separate container.
+   The Neo4j version of this command, and the larger Neo4j suites in CI, reuse one disposable container per worker. After each case, the fixture deletes all nodes and relationships, drops constraints, and removes indexes other than lookup indexes. Mark a test with `fresh_server` when it changes server settings or depends on a database that no other test has used.
 
 4. While you work, run `make` for a quick check. It runs a fixed set of resolution, merge, storage, retrieval, evidence and schema unit tests, plus six Relate scenarios. It needs no Docker or model keys. It does not cover the rest of the code. `make test-changed` adds the tests for the files that differ from `origin/main`, including uncommitted ones. Set `BASE` to compare with another commit. It maps `agrag/<name>/` to `tests/unit/<name>`, so run integration tests for your change separately unless you edited their files.
 
