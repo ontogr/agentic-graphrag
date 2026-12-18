@@ -99,12 +99,12 @@ BASE ?= origin/main
 
 test-changed: AGRAG_TEST_BACKENDS = relate
 test-changed:
-	@changed=$$({ git diff --name-only $(BASE)...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u); \
+	@changed=$$(git diff --name-only $(BASE)...HEAD && git diff --name-only HEAD && git ls-files --others --exclude-standard) || exit 1; \
 	paths="$(FAST_TESTS)"; sel=; whole=; \
-	for f in $$changed; do \
+	for f in $$(echo "$$changed" | sort -u); do \
 	  case $$f in \
 	    tests/*/test_*.py) [ -f "$$f" ] && sel="$$sel $$f" ;; \
-	    agrag/common/*|pyproject.toml|uv.lock|tests/conftest.py|tests/unit/*conftest.py) whole=1 ;; \
+	    agrag/common/*|pyproject.toml|uv.lock|tests/conftest.py|tests/unit/*|.github/scripts/*) whole=1 ;; \
 	    agrag/*/*) p=$${f#agrag/}; p=$${p%%/*}; if [ -d tests/unit/$$p ]; then sel="$$sel tests/unit/$$p"; else whole=1; fi ;; \
 	    agrag/*) whole=1 ;; \
 	  esac; \
