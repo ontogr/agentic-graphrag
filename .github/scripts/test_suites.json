@@ -77,9 +77,10 @@
       "backend": "neo4j",
       "paths": "tests/integration/ingestion --ignore=tests/integration/ingestion/test_cutover_job_concurrency.py --ignore=tests/integration/ingestion/test_community_detection_integration.py --ignore=tests/integration/ingestion/test_concurrent_adds.py --ignore=tests/integration/ingestion/test_cutover_crash_recovery.py --ignore=tests/integration/ingestion/test_document_purge_integration.py --ignore=tests/integration/ingestion/test_entity_resolution_e2e.py",
       "workers": 4,
-      "dist": "loadscope",
+      "dist": "loadgroup",
       "services": "",
       "timeout": 60,
+      "reuse_neo4j": true,
       "id": "neo4j-ingestion"
     },
     {
