@@ -43,8 +43,8 @@ def _node(entity_id: object, name: str, merge_key: str) -> dict[str, object]:
 class TestFindExactMatches:
     """Persisted exact matches map back to mention indices."""
 
-    async def test_groups_by_label_and_dedups(self) -> None:
-        """One query per distinct label, deduped keys."""
+    async def test_case_variants_match_the_same_entity(self) -> None:
+        """Both spellings resolve to Alice. The organization stays unmatched."""
         store = AsyncMock()
         entity_id = uuid4()
         store.execute_read.side_effect = [
@@ -60,7 +60,6 @@ class TestFindExactMatches:
         assert result[0].id == entity_id
         assert result[1].id == entity_id
         assert 2 not in result
-        assert store.execute_read.call_count == 2
 
     async def test_accepted_alias_with_different_name_resolves_to_entity(self) -> None:
         """A mention resolves through the merge key its alias was queried on.

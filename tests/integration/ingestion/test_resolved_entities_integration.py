@@ -27,10 +27,12 @@ from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
     match_id_for,
+    prune_orphaned_entities,
+    rebuild_resolved_entities,
     write_matches_and_rebuild,
 )
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
-from tests.integration._backend import build_test_store
+from tests.integration._backend import build_test_store, isolated_test_store
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -281,6 +283,63 @@ class TestMatchRebuildIntegration:
                 {"ids": [str(first.id), str(second.id)]},
             )
             await store.close()
+
+    async def test_rebuild_and_prune_keep_the_connected_pair(self) -> None:
+        """Rebuild each component once and replace it when a member loses evidence."""
+        async with isolated_test_store() as (store, _):
+            await store.connect()
+            schema = _schema("Person")
+            first, second, third, single = members = [
+                Entity(id=uuid4(), label="Person", name=name)
+                for name in ("Ada", "Ada Lovelace", "Lady Lovelace", "Charles")
+            ]
+            await store.upsert_nodes("Person", [m.to_node_record() for m in members])
+            older = datetime(2026, 1, 1, tzinfo=UTC)
+            newer = datetime(2026, 2, 1, tzinfo=UTC)
+            initial = await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=second.id,
+                        entity_b_id=other.id,
+                        comparator="test",
+                        decided_at=when,
+                    )
+                    for other, when in ((first, older), (third, newer))
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second, third],
+            )
+            original = initial.resolved_entities[0].id
+            results = await rebuild_resolved_entities(
+                [single.id, uuid4(), first.id, second.id],
+                graph_store=store,
+                schema=schema,
+            )
+            assert len(results) == 1
+            assert results[0].resolved_entities[0].id == original
+            rows = await store.execute_read(
+                "MATCH (p:Person)-[m:RESOLVED_AS]->(r:ResolvedEntity) "
+                "RETURN p.id AS id, m.decided_at AS decided_at"
+            )
+            assert len(rows) == 3
+            assert {row["id"] for row in rows} == {
+                str(m.id) for m in (first, second, third)
+            }
+            assert all(row["decided_at"] == newer.isoformat() for row in rows)
+
+            pruned = await prune_orphaned_entities(
+                [first.id], graph_store=store, schema=schema
+            )
+
+            assert pruned.removed_entity_ids == [first.id]
+            assert pruned.removed_resolved_entity_ids == [original]
+            (replacement,) = pruned.rebuilt_entities
+            assert replacement.member_ids == sorted([second.id, third.id], key=str)
+            rows = await store.execute_read(
+                "MATCH (r:ResolvedEntity) RETURN r.id AS id"
+            )
+            assert rows == [{"id": str(replacement.id)}]
 
     async def test_deactivation_splits_a_component_without_deleting_raw_nodes(
         self,

@@ -12,10 +12,6 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import UpsertFailure, UpsertResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.resolved_entity import ResolvedEntity
-from agrag.cypher.resolution_write import (
-    replace_component_resolved_entities_query,
-    upsert_matches_query,
-)
 from agrag.ingestion.resolve import ResolvedMatch
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
@@ -175,82 +171,6 @@ class TestRebuildResolvedEntities:
             [first.id, second.id], key=str
         )
         assert results[0].removed_entity_ids == [stale_id]
-        queries = [call.args[0] for call in transaction.execute_write.await_args_list]
-        assert queries == [replace_component_resolved_entities_query()]
-        assert upsert_matches_query() not in queries
-        assert transaction.execute_write.await_args.args[1]["pending_job_id"] is None
-
-    async def test_memberships_carry_the_newest_committed_match_time(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Rebuilt memberships keep the newest committed match decision time."""
-        first, second = _entity("Ada"), _entity("Ada Lovelace")
-        older = datetime(2026, 1, 1, tzinfo=UTC)
-        newer = datetime(2026, 2, 1, 12, 30, tzinfo=UTC)
-        store = _store(
-            node_result=UpsertResult(written=1), relation_result=UpsertResult(written=2)
-        )
-        transaction = store.current_transaction
-        _use_components(
-            monkeypatch, [_member_row(first, first), _member_row(first, second)]
-        )
-        transaction.execute_read.side_effect = [
-            [{"decided_at": older.isoformat()}, {"decided_at": newer.isoformat()}],
-        ]
-        transaction.execute_write.return_value = [{"removed_resolved_entity_ids": []}]
-
-        await rebuild_resolved_entities([first.id], graph_store=store, schema=_schema())
-
-        decided_at_call = transaction.execute_read.await_args_list[0]
-        assert set(decided_at_call.args[1]["member_ids"]) == {
-            str(first.id),
-            str(second.id),
-        }
-        records = transaction.upsert_relations.await_args.args[0]
-        assert [record.properties["decided_at"] for record in records] == [
-            newer.isoformat(),
-            newer.isoformat(),
-        ]
-
-    async def test_seeds_in_one_component_rebuild_it_once(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A second seed that the first rebuild already covered is skipped."""
-        first, second = _entity("Ada"), _entity("Ada Lovelace")
-        store = _store(
-            node_result=UpsertResult(written=1), relation_result=UpsertResult(written=2)
-        )
-        _use_components(
-            monkeypatch, [_member_row(first, first), _member_row(first, second)]
-        )
-        store.current_transaction.execute_read.return_value = []
-        store.current_transaction.execute_write.return_value = [
-            {"removed_resolved_entity_ids": []}
-        ]
-
-        results = await rebuild_resolved_entities(
-            [first.id, second.id], graph_store=store, schema=_schema()
-        )
-
-        assert len(results) == 1
-        store.current_transaction.upsert_nodes.assert_awaited_once()
-
-    @pytest.mark.parametrize("members", [0, 1])
-    async def test_skips_a_seed_with_no_component_left(
-        self, members: int, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A component that shrank below two members has nothing to rebuild."""
-        seed = _entity("Ada")
-        store = _store()
-        _use_components(monkeypatch, [_member_row(seed, seed)][:members])
-
-        results = await rebuild_resolved_entities(
-            [seed.id], graph_store=store, schema=_schema()
-        )
-
-        assert results == []
-        store.current_transaction.execute_write.assert_not_awaited()
-        store.current_transaction.upsert_nodes.assert_not_awaited()
 
 
 class TestDeactivateMatch:

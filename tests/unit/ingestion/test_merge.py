@@ -4,9 +4,8 @@ Covers canonical-name selection, per-property resolution strategies and
 rules, description joining, property merging, and full merge-plan computation.
 """
 
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from unittest.mock import AsyncMock
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 import pytest
@@ -21,7 +20,6 @@ from agrag.common.data_models.graph_schema import (
 from agrag.ingestion.merge import (
     PropertyRules,
     PropertyStrategy,
-    _resolve_property,
     apply_merge,
     compute_merge,
     mentioned_in_id,
@@ -136,78 +134,6 @@ class TestSelectCanonical:
         assert rest[0].id == id_b
 
 
-class TestResolveProperty:
-    """_resolve_property strategies."""
-
-    def test_returns_single_distinct_no_conflict(self) -> None:
-        """One distinct value is not a conflict."""
-        value, conflicted = _resolve_property("title", ["a", "a", "a"], PropertyRules())
-        assert value == "a"
-        assert conflicted is False
-
-    def test_returns_none_when_no_candidates(self) -> None:
-        """Empty candidates returns None without conflict."""
-        value, conflicted = _resolve_property("title", [], PropertyRules())
-        assert value is None
-        assert conflicted is False
-
-    def test_dedupes_and_preserves_order(self) -> None:
-        """Duplicate candidates are deduplicated before resolution."""
-        rules = PropertyRules(default=PropertyStrategy.KEEP_FIRST)
-        value, conflicted = _resolve_property("x", ["b", "a", "b", "a"], rules)
-        # distinct is ["b", "a"] -> keep_first picks "b"
-        assert value == "b"
-        assert conflicted is True
-
-    def test_keep_last_strategy_picks_the_last_distinct_value(self) -> None:
-        """KEEP_LAST picks the last distinct."""
-        rules = PropertyRules(default=PropertyStrategy.KEEP_LAST)
-        value, conflicted = _resolve_property("f", ["first", "second"], rules)
-        assert value == "second"
-        assert conflicted is True
-
-    def test_custom_rule_overrides_default(self) -> None:
-        """Per-field custom rule is used instead of default."""
-
-        def _upper(vals: list[object]) -> object:
-            return "|".join(str(v).upper() for v in vals)
-
-        rules = PropertyRules(rules={"f": _upper}, default=PropertyStrategy.KEEP_FIRST)
-        value, conflicted = _resolve_property("f", ["a", "b"], rules)
-        assert value == "A|B"
-        assert conflicted is True
-
-    def test_custom_rule_not_called_for_single_distinct(self) -> None:
-        """Custom rule is not invoked when there is no conflict."""
-
-        def _fail(vals: list[object]) -> object:
-            raise AssertionError("should not be called")
-
-        rules = PropertyRules(rules={"f": _fail})
-        value, conflicted = _resolve_property("f", ["only", "only"], rules)
-        assert value == "only"
-        assert conflicted is False
-
-    def test_list_valued_candidates_do_not_raise(self) -> None:
-        """A list-valued candidate does not crash the hashable-only dedup path.
-
-        Regression test: dict.fromkeys(candidates) raises TypeError for
-        unhashable values such as a list, aborting the merge instead of
-        resolving the field.
-        """
-        rules = PropertyRules(default=PropertyStrategy.KEEP_FIRST)
-        value, conflicted = _resolve_property("tags", [["a", "b"], ["c"]], rules)
-        assert value == ["a", "b"]
-        assert conflicted is True
-
-    def test_list_valued_duplicate_candidates_deduped_by_equality(self) -> None:
-        """Equal list candidates collapse to one, not raise or duplicate."""
-        rules = PropertyRules(default=PropertyStrategy.KEEP_FIRST)
-        value, conflicted = _resolve_property("tags", [["a"], ["a"]], rules)
-        assert value == ["a"]
-        assert conflicted is False
-
-
 class TestResolveDescription:
     """resolve_description joins description parts."""
 
@@ -242,6 +168,28 @@ class TestResolveDescription:
 class TestMergeProperties:
     """merge_properties with description and non-description fields."""
 
+    async def test_resolves_each_field_and_reports_only_conflicts(self) -> None:
+        """Keep the first distinct value by default and pass unique values to rules."""
+        props, conflicts = await merge_properties(
+            [
+                {"tags": ["a"], "role": "editor", "title": "Dr", "empty": None},
+                {"tags": ["b"], "role": "author", "title": "Dr"},
+                {"tags": ["a"], "role": "editor"},
+            ],
+            PropertyRules(
+                default=PropertyStrategy.KEEP_FIRST,
+                rules={"role": lambda values: "|".join(map(str, values))},
+            ),
+        )
+
+        assert props == {
+            "tags": ["a"],
+            "role": "editor|author",
+            "title": "Dr",
+            "empty": None,
+        }
+        assert {conflict.field for conflict in conflicts} == {"tags", "role"}
+
     async def test_description_field_joins_its_parts(self) -> None:
         """Description field is resolved by joining its parts."""
         props, conflicts = await merge_properties(
@@ -267,10 +215,10 @@ class TestMergeProperties:
     async def test_no_conflict_no_record(self) -> None:
         """Same value across sources is not a conflict."""
         props, conflicts = await merge_properties(
-            [{"role": "a"}, {"role": "a"}],
-            PropertyRules(),
+            [{"role": ["a"]}, {"role": ["a"]}],
+            PropertyRules(rules={"role": lambda values: "unexpected"}),
         )
-        assert props["role"] == "a"
+        assert props["role"] == ["a"]
         assert conflicts == []
 
 
@@ -608,83 +556,22 @@ class TestPartEdgeId:
         assert part_edge_id(d, c, "v1") != part_edge_id(d, c, "v2")
 
 
-class _WriteRecordingStore:
-    """Runs merge writes in memory and records each write query text."""
-
-    def __init__(self) -> None:
-        """Create a store with no recorded writes."""
-        self.write_queries: list[str] = []
-
-    def node_write_extra_set(self) -> str:
-        """Add no clauses to the survivor write."""
-        return ""
-
-    async def run_in_transaction(self, work: Callable[[Any], Awaitable[Any]]) -> Any:
-        """Run the transactional work against this store."""
-        return await work(self)
-
-    async def execute_write(
-        self, query: str, parameters: dict[str, Any] | None = None
-    ) -> list[dict[str, Any]]:
-        """Record the write query and report no rows back."""
-        del parameters
-        self.write_queries.append(query)
-        return []
-
-
-def _hierarchy_schema() -> GraphSchema:
-    """Build a schema where Vendor is a child type of Organization."""
-    return GraphSchema(
-        name="test",
-        version="1",
-        entities=[
-            EntityType(label="Organization", description="test"),
-            EntityType(label="Vendor", description="test", parents=["Organization"]),
-        ],
-        relations=[],
-    )
-
-
 class TestApplyMerge:
-    """apply_merge stores a survivor with its schema ancestor labels."""
-
-    async def test_child_survivor_is_stored_with_ancestor_labels(self) -> None:
-        """A Vendor survivor carries Organization as a stored label."""
-        store = _WriteRecordingStore()
-        plan = await compute_merge(
-            existing_entities=[],
-            mentions=[_mention(text="Acme", label="Vendor")],
-            schema=_hierarchy_schema(),
-        )
-        await apply_merge(plan, graph_store=store, schema=_hierarchy_schema())
-        assert any(
-            "SET n:Vendor:Organization " in query for query in store.write_queries
-        )
-
-    async def test_undeclared_label_is_stored_alone(self) -> None:
-        """A label the schema does not declare is stored without ancestors."""
-        store = _WriteRecordingStore()
-        plan = await compute_merge(
-            existing_entities=[],
-            mentions=[_mention(text="Acme", label="Ghost")],
-            schema=_hierarchy_schema(),
-        )
-        await apply_merge(plan, graph_store=store, schema=_hierarchy_schema())
-        assert any("SET n:Ghost " in query for query in store.write_queries)
+    """A pending job must be able to defer writes before it changes the graph."""
 
     async def test_job_write_without_a_deferral_list_is_rejected(self) -> None:
         """A job's merge must have a list to hold writes over committed rows."""
-        store = _WriteRecordingStore()
+        store = AsyncMock()
         plan = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Acme", label="Vendor")],
-            schema=_hierarchy_schema(),
+            schema=_schema(label="Vendor"),
         )
         with pytest.raises(ValueError, match="deferred"):
             await apply_merge(
                 plan,
                 graph_store=store,
-                schema=_hierarchy_schema(),
+                schema=_schema(label="Vendor"),
                 pending_job_id=str(uuid4()),
             )
-        assert store.write_queries == []
+        store.run_in_transaction.assert_not_awaited()

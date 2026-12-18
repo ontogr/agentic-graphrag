@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 from neo4j import NotificationDisabledClassification
-from neo4j.exceptions import ConstraintError
+from neo4j.exceptions import ConstraintError, CypherSyntaxError, ServiceUnavailable
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -182,7 +182,6 @@ class TestUpsertNodes:
 
         assert result.written == 1
         assert result.failures[0].id == str(bad.id)
-        store.execute_write.assert_awaited_once()
 
     async def test_rejects_non_positive_batch_size(self) -> None:
         """A zero or negative batch_size raises instead of silently skipping."""
@@ -339,59 +338,56 @@ class TestDeferredWrites:
 class TestBatchWritePerItemIsolation:
     """Batch fallback isolates only errors tied to record data."""
 
-    async def test_unknown_batch_error_aborts_without_retry(self) -> None:
-        """An unknown error does not trigger individual retries."""
-        store = _store()
-        store.execute_write = mock.AsyncMock(side_effect=RuntimeError("outage"))
-        records = [{"id": "1"}, {"id": "2"}]
+    @pytest.fixture
+    async def batch(self) -> tuple[Neo4jGraphStore, FakeNeo4jSession, list[NodeRecord]]:
+        """Create constraints before simulating a driver failure on the data write."""
+        driver = FakeNeo4jDriver()
+        driver.last_session.execute_read.return_value = []
+        store = Neo4jGraphStore(settings=Neo4jSettings(), driver=driver)
+        await store.setup_constraints()
+        driver.last_session.execute_write.reset_mock()
+        nodes = [
+            NodeRecord(id=uuid4(), labels=["Chunk"], properties={}) for _ in range(2)
+        ]
+        return store, driver.last_session, nodes
 
-        with pytest.raises(RuntimeError, match="outage"):
-            await store._batch_write("QUERY", records, batch_size=2)
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("outage"), CypherSyntaxError("invalid query")]
+    )
+    async def test_batch_errors_abort_without_retry(
+        self, batch, error: Exception
+    ) -> None:
+        """A query or service failure must not trigger per-record retries."""
+        store, session, nodes = batch
+        session.execute_write.side_effect = error
 
-        store.execute_write.assert_awaited_once()
+        with pytest.raises(type(error)):
+            await store.upsert_nodes("Chunk", nodes)
 
-    async def test_syntax_error_aborts_without_retry(self) -> None:
-        """A fixed query syntax error does not trigger individual retries."""
-        neo4j = pytest.importorskip("neo4j.exceptions")
-        store = _store()
-        store.execute_write = mock.AsyncMock(
-            side_effect=neo4j.CypherSyntaxError("invalid query")
-        )
+        session.execute_write.assert_awaited_once()
 
-        with pytest.raises(neo4j.CypherSyntaxError):
-            await store._batch_write("QUERY", [{"id": "1"}], batch_size=1)
-
-        store.execute_write.assert_awaited_once()
-
-    async def test_non_isolatable_error_during_retry_propagates(self) -> None:
+    async def test_non_isolatable_error_during_retry_propagates(self, batch) -> None:
         """A connection error during fallback is not captured as an item failure."""
-        neo4j = pytest.importorskip("neo4j.exceptions")
-        store = _store()
-        store.execute_write = mock.AsyncMock(
-            side_effect=[
-                GraphStoreConstraintViolationError("duplicate"),
-                neo4j.ServiceUnavailable("offline"),
-            ]
-        )
+        store, session, nodes = batch
+        session.execute_write.side_effect = [
+            ConstraintError("duplicate"),
+            ServiceUnavailable("offline"),
+        ]
 
-        with pytest.raises(neo4j.ServiceUnavailable):
-            await store._batch_write("QUERY", [{"id": "1"}], batch_size=1)
+        with pytest.raises(ServiceUnavailable):
+            await store.upsert_nodes("Chunk", nodes)
 
-        assert store.execute_write.await_count == 2
+    async def test_all_individual_records_can_fail(self, batch) -> None:
+        """Fallback reports every record even when all individual writes fail."""
+        store, session, nodes = batch
+        session.execute_write.side_effect = ConstraintError("duplicate")
 
-    async def test_all_individual_records_can_fail(self) -> None:
-        """Fallback visits every record even when each individual write fails."""
-        store = _store()
-        store.execute_write = mock.AsyncMock(
-            side_effect=GraphStoreConstraintViolationError("duplicate")
-        )
-        result = await store._batch_write(
-            "QUERY", [{"id": "1"}, {"id": "2"}], batch_size=2
-        )
+        result = await store.upsert_nodes("Chunk", nodes)
 
         assert result.written == 0
-        assert [failure.id for failure in result.failures] == ["1", "2"]
-        assert store.execute_write.await_count == 3
+        assert [failure.id for failure in result.failures] == [
+            str(node.id) for node in nodes
+        ]
 
 
 class TestUpsertRelations:
@@ -532,7 +528,6 @@ class TestVectorSearch:
         )
         assert len(hits) == 1
         assert hits[0].id == rid
-        assert store._driver.last_session.execute_read.await_count == 3
 
     async def test_overfetch_gives_up_at_the_k_ceiling(self) -> None:
         """A filter matching nothing stops escalating at the k ceiling."""

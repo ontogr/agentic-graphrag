@@ -1,10 +1,4 @@
-"""Integration tests for ancestor labels on merge survivors against Neo4j.
-
-Run against the Docker Compose Neo4j instance from
-``docker/docker-compose.ci.yml`` (``make dev-services-up``). The ``skipif``
-only guards the missing extra; with the extra installed the tests expect a
-reachable Neo4j at the default ``NEO4J_URI``.
-"""
+"""Check which labels a merged entity has and which lookups return it."""
 
 import importlib.util
 from uuid import uuid4
@@ -25,14 +19,9 @@ neo4j_missing = importlib.util.find_spec("neo4j") is None
 class TestApplyMergeAncestorLabelsIntegration:
     """A child-type survivor is stored under its parent label too."""
 
-    async def test_vendor_survivor_carries_organization_label(self) -> None:
-        """A Vendor survivor matches its Organization label in Cypher.
-
-        The node is found by the parent label, but the committed-entity
-        fetch for Organization skips it, because its merge_key is prefixed
-        with its leaf label Vendor. Resolution therefore never merges
-        Vendors into Organizations.
-        """
+    @pytest.mark.parametrize("label", ["Vendor", "Ghost"])
+    async def test_only_the_leaf_label_resolves_the_survivor(self, label: str) -> None:
+        """A Vendor inherits Organization. An undeclared Ghost has no parent."""
         store = build_test_store()
         await store.connect()
         schema = GraphSchema(
@@ -47,7 +36,7 @@ class TestApplyMergeAncestorLabelsIntegration:
             relations=[],
         )
         mention = ExtractedEntity(
-            chunk_id=uuid4(), label="Vendor", text="Acme", char_start=0, char_end=4
+            chunk_id=uuid4(), label=label, text="Acme", char_start=0, char_end=4
         )
         plan = await compute_merge(
             existing_entities=[], mentions=[mention], schema=schema
@@ -56,18 +45,23 @@ class TestApplyMergeAncestorLabelsIntegration:
         try:
             await apply_merge(plan, graph_store=store, schema=schema)
 
-            by_parent_label = await store.execute_read(
-                "MATCH (n:Organization {id: $id}) RETURN n.id AS id",
+            stored = await store.execute_read(
+                "MATCH (n {id: $id}) RETURN labels(n) AS labels",
                 {"id": survivor_id},
             )
-            assert [row["id"] for row in by_parent_label] == [survivor_id]
+            assert len(stored) == 1
+            labels = stored[0]["labels"]
+            assert label in labels
+            assert ("Organization" in labels) == (label == "Vendor")
 
-            organization_rows = await store.execute_read(
-                fetch_all_by_label_query("Organization"),
-                {"skip": 0, "limit": 100},
-            )
-            returned_ids = {row["n"]["id"] for row in organization_rows}
-            assert survivor_id not in returned_ids
+            for lookup in (label, "Organization"):
+                rows = await store.execute_read(
+                    fetch_all_by_label_query(lookup),
+                    {"skip": 0, "limit": 100},
+                )
+                assert [row["n"]["id"] for row in rows] == (
+                    [survivor_id] if lookup == label else []
+                )
         finally:
             await store.execute_write(
                 "MATCH (n {id: $id}) DETACH DELETE n", {"id": survivor_id}

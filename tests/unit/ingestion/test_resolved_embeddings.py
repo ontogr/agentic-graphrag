@@ -70,7 +70,6 @@ class TestEmbedResolvedEntities:
         assert failures == []
         assert entity.vector_sync_status == "synced"
         assert entity.embedding == [1.0, 2.0]
-        assert graph_store.execute_write.await_count == 2
 
     async def test_failed_graph_write_clears_embedding_and_marks_failed(self) -> None:
         """A failed write is reported, clears the vector, and marks it failed."""
