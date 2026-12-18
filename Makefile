@@ -1,13 +1,19 @@
-.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.DEFAULT_GOAL := test
+
+.PHONY: test-unit test-cov test-ingestion test-retrieval bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
 help:
 	@echo "Available make targets:"
 	@echo "  make sync             - Sync project and install dependencies"
-	@echo "  make test             - Run unit tests with coverage"
+	@echo "  make test             - Run the fast local checks (also plain make)"
+	@echo "  make test-unit        - Run all unit tests without coverage"
+	@echo "  make test-cov         - Run all unit tests with coverage (used by CI)"
 	@echo "  make test-resolution  - Run focused resolution tests on Relate (AGRAG_TEST_BACKENDS=neo4j for Neo4j)"
-	@echo "  make test-integration - Run the full integration suite set (requires network)"
+	@echo "  make test-ingestion   - Run ingestion tests on Relate"
+	@echo "  make test-retrieval   - Run retrieval and evidence tests on Relate"
+	@echo "  make test-integration - Run the Relate integration suite (SUITE=integration for all backends)"
 	@echo "  make test-e2e         - Run the full E2E suite set (requires Neo4j)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
 	@echo "  make bench-lite DOMAIN=<name> - Run a benchmark on its lite set (requires Docker, Neo4j and an LLM key)"
@@ -18,7 +24,7 @@ help:
 	@echo "  make dev-services-up  - Start local Neo4j, FalkorDB and Weaviate for integration tests"
 	@echo "  make dev-services-down - Stop and remove local backend services and their data"
 	@echo "  make cov-report       - Generate coverage reports (xml, html)"
-	@echo "  make cov              - Run tests and generate coverage reports"
+	@echo "  make cov              - Run all unit tests and generate coverage reports"
 	@echo "  make lint-typing      - Type check with ty"
 	@echo "  make lint-style       - Lint with ruff (check only)"
 	@echo "  make lint-fmt         - Format code and lint with auto-fixes"
@@ -64,16 +70,48 @@ test-resolution:
 		tests/unit/ingestion/test_resolved_embeddings.py \
 		tests/integration/ingestion/test_resolution_questions.py
 
+# The fast local set: resolution, merge, storage, retrieval, evidence and schema
+# unit tests, and one Relate scenario for each main write and read path.
+FAST_TESTS = \
+	tests/unit/ingestion/resolve \
+	tests/unit/ingestion/test_merge.py \
+	tests/unit/ingestion/test_storage.py \
+	tests/unit/retrieval/methods \
+	tests/unit/evidence \
+	tests/unit/schema/test_canonical.py \
+	tests/unit/chunking/test_edge_orders.py \
+	tests/integration/e2e/test_document_lifecycle_e2e.py::TestDocumentLifecycleE2E::test_add_update_delete_keeps_retrieval_current \
+	tests/integration/e2e/test_document_lifecycle_e2e.py::TestDocumentLifecycleE2E::test_open_rolls_back_pending_job_before_commit \
+	tests/integration/ingestion/test_resolution_questions.py::TestResolutionQuestions::test_third_form_after_none_is_asked_and_can_match \
+	tests/integration/retrieval/evidence/test_citations.py::TestCitationVerdicts::test_wider_range_than_a_fetched_span_is_not_fetched \
+	tests/integration/graphdb/test_store_contract.py::TestStoreContract::test_a_failing_transaction_rolls_back_on_transactional_backends \
+	tests/integration/graphdb/test_store_contract.py::TestStoreContract::test_vector_search_returns_closest_first_on_one_scale
+
+test: AGRAG_TEST_BACKENDS = relate
 test:
+	uv run --no-sync pytest -n 0 $(FAST_TESTS)
+
+test-unit:
+	uv run --no-sync python .github/scripts/run_unit_tests.py
+
+test-cov:
 	uv run --no-sync python .github/scripts/run_unit_tests.py \
 		--cov=agrag \
 		--cov-report=term-missing \
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# Run every integration suite by default. Set SHARD=N/M to run one partition
-# of a named suite, for example SUITE=neo4j-graphdb SHARD=1/3.
-SUITE ?= integration
+test-ingestion test-retrieval: AGRAG_TEST_BACKENDS = relate
+test-ingestion:
+	uv run --no-sync pytest -n 4 tests/unit/ingestion tests/integration/ingestion
+
+test-retrieval:
+	uv run --no-sync pytest -n 4 tests/unit/retrieval tests/unit/evidence tests/integration/retrieval
+
+# The default suite needs no Docker. SUITE=integration runs every suite. Set
+# SHARD=N/M to run one partition of a named suite, for example
+# SUITE=neo4j-graphdb SHARD=1/3.
+SUITE ?= relate-graphdb
 SHARD_ARGS = $(if $(SHARD),--shard $(SHARD),)
 
 test-integration:
@@ -99,7 +137,7 @@ test-cov-map-suites:
 	$(MAKE) test-integration SUITE=integration COV_ARGS="$(COV_ARGS)" SUITE_ARGS="--junit-dir $(COV_MAP_DIR)"
 	$(MAKE) test-e2e COV_ARGS="$(COV_ARGS)" SUITE_ARGS="--junit-dir $(COV_MAP_DIR)"
 
-test-all: test
+test-all: test-unit
 	$(MAKE) test-integration SUITE=integration
 	$(MAKE) test-e2e
 
@@ -138,7 +176,7 @@ dev-services-down:
 cov-report:
 	uv run coverage html
 
-cov: test cov-report
+cov: test-cov cov-report
 
 lint-typing:
 	uv run ty check agrag/ benchmarks/ examples/ tests/ docs/conftest.py .github/scripts/

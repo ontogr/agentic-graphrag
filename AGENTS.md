@@ -98,8 +98,12 @@ Makefile targets:
 
 ```bash
 make sync                  # install all dependencies with uv sync
-make test                  # run unit tests with coverage
-make test-integration      # run integration tests requiring external services
+make                       # fast local checks, same as make test
+make test-unit             # run all unit tests
+make test-cov              # run all unit tests with coverage, as CI does
+make test-ingestion        # ingestion tests on Relate
+make test-retrieval        # retrieval and evidence tests on Relate
+make test-integration      # Relate integration suite; SUITE=integration runs every backend
 make lint-fmt              # format and auto-fix with Ruff
 make lint-check            # check formatting and lint, no modifications
 make lint-typing           # type check with ty
@@ -397,7 +401,7 @@ Generated/excluded paths:
   Do not remove pre-existing dead code unless asked.
 - If you notice unrelated issues, mention them separately instead of fixing them
   opportunistically.
-- Prefer the non-mutating targets `make test`, `make lint-check`, and
+- Prefer the non-mutating targets `make test-unit`, `make lint-check`, and
   `make lint-typing`. Run `make lint-all` only for an explicit autofix run.
 - Stop when the narrowest useful check passes, or report the concrete blocker.
 - When asked to document or explain the codebase, describe what exists. Do not
