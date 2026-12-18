@@ -1,10 +1,4 @@
-"""Integration tests for fetch_relation_edges pagination against real Neo4j.
-
-Run against the Docker Compose Neo4j instance from
-``docker/docker-compose.ci.yml`` (``make dev-services-up``). The
-``skipif`` only guards the missing extra; with the extra installed the
-tests expect a reachable Neo4j at the default ``NEO4J_URI``.
-"""
+"""Check that pagination preserves parallel edges and their evidence weights."""
 
 import importlib.util
 from collections.abc import AsyncGenerator
@@ -41,71 +35,44 @@ class TestFetchRelationEdgesPaginationIntegration:
                     label="KNOWS",
                     description="test relation",
                     patterns=[(self.entity_label, self.entity_label)],
-                )
+                ),
+                RelationType(
+                    label="WORKS_WITH",
+                    description="test relation",
+                    patterns=[(self.entity_label, self.entity_label)],
+                ),
             ],
         )
         yield
         await self.store.execute_write(f"MATCH (n:{self.entity_label}) DETACH DELETE n")
         await self.store.close()
 
-    async def test_pagination_with_page_size_two(self) -> None:
-        """Return all 3 schema-matched relations across bounded pages."""
-        node_ids = [uuid4() for _ in range(4)]
-        try:
-            await self.store.upsert_nodes(
-                self.entity_label,
-                [
-                    NodeRecord(
-                        id=nid, labels=[self.entity_label], properties={"name": f"n{i}"}
-                    )
-                    for i, nid in enumerate(node_ids)
-                ],
+    async def test_paginates_parallel_edges_across_type_and_id_boundaries(self) -> None:
+        """Return every parallel edge exactly once across one-edge pages."""
+        source_id, target_id = uuid4(), uuid4()
+        relations = [
+            RelationRecord(
+                id=uuid4(),
+                type=kind,
+                start_id=source_id,
+                end_id=target_id,
+                properties={"source_chunk_ids": [str(uuid4()) for _ in range(count)]},
             )
-            await self.store.upsert_relations(
-                [
-                    RelationRecord(
-                        id=uuid4(),
-                        type="KNOWS",
-                        start_id=node_ids[0],
-                        end_id=node_ids[1],
-                        properties={"source_chunk_ids": [str(uuid4())]},
-                    ),
-                    RelationRecord(
-                        id=uuid4(),
-                        type="KNOWS",
-                        start_id=node_ids[1],
-                        end_id=node_ids[2],
-                        properties={"source_chunk_ids": []},
-                    ),
-                    RelationRecord(
-                        id=uuid4(),
-                        type="KNOWS",
-                        start_id=node_ids[2],
-                        end_id=node_ids[3],
-                        properties={"source_chunk_ids": [str(uuid4()), str(uuid4())]},
-                    ),
-                ]
-            )
+            for kind, count in (("KNOWS", 0), ("KNOWS", 2), ("WORKS_WITH", 1))
+        ]
+        await self.store.upsert_nodes(
+            self.entity_label,
+            [
+                NodeRecord(id=node_id, labels=[self.entity_label], properties={})
+                for node_id in (source_id, target_id)
+            ],
+        )
+        await self.store.upsert_relations(relations)
 
-            page_sizes: list[int] = []
-            original_read = self.store.execute_read
+        edges = await fetch_relation_edges(self.store, schema=self.schema, page_size=1)
 
-            async def counting_read(query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
-                rows = await original_read(query, parameters, **kwargs)
-                page_sizes.append(len(rows))
-                return rows
-
-            self.store.execute_read = counting_read  # type: ignore[method-assign]
-            try:
-                edges = await fetch_relation_edges(
-                    self.store, schema=self.schema, page_size=2
-                )
-            finally:
-                self.store.execute_read = original_read  # type: ignore[method-assign]
-
-            our_ids = {str(nid) for nid in node_ids}
-            relevant = [e for e in edges if e[0] in our_ids and e[1] in our_ids]
-            assert len(relevant) == 3
-            assert page_sizes == [2, 1]
-        finally:
-            pass
+        assert sorted(edges) == [
+            (str(source_id), str(target_id), 0.0, "KNOWS"),
+            (str(source_id), str(target_id), 1.0, "WORKS_WITH"),
+            (str(source_id), str(target_id), 2.0, "KNOWS"),
+        ]

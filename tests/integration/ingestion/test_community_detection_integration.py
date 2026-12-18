@@ -8,7 +8,6 @@ import asyncio
 import contextlib
 import hashlib
 import importlib.util
-import math
 import sys
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -613,45 +612,23 @@ class TestCommunityDetectionIntegration:
     )
     @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
     @pytest.mark.usefixtures("community_llm_settings")
-    async def test_heuristic_vs_llm_branch_and_call_counts(self) -> None:
-        """Heuristic for low weight, LLM for high weight, batching and truncate.
-
-        Qualifying communities (internal_weight >= 5) get LLM reports batched;
-        others get heuristic rating = internal_weight/2. Truncation to
-        max_members_per_prompt is verified.
-        """
-        entities, _ = await _seed_two_weight_cliques(self.store, self.label)
-        # The store holds relations from other tests, so only the edges between
-        # this test's own entities are clustered.
-        seeded = {str(entity.id) for entity in entities}
-        edges = [
-            edge
-            for edge in await fetch_relation_edges(self.store, schema=self.schema)
-            if edge[0] in seeded and edge[1] in seeded
-        ]
+    async def test_only_qualifying_communities_receive_bounded_model_reports(
+        self,
+    ) -> None:
+        """Use a template for light groups and limit model input for heavier groups."""
+        await _seed_two_weight_cliques(self.store, self.label)
+        edges = await fetch_relation_edges(self.store, schema=self.schema)
         comms = await asyncio.to_thread(compute_communities, edges)
         assert len(comms) == 2
-        # Identify heuristic vs qualifying.
         heuristic = [c for c in comms if c.internal_weight < 5.0]
         qualifying = [c for c in comms if c.internal_weight >= 5.0]
         assert len(heuristic) == 1
         assert len(qualifying) == 1
-        # Check heuristic rating after direct call.
-
-        needed = required_member_ids(comms)
-        entities_by_id = await load_entities(self.store, list(needed))
-        # Patch LLM to count calls and verify truncation.
-        batch_size = 1
+        entities_by_id = await load_entities(
+            self.store, list(required_member_ids(comms))
+        )
         max_members = 2
-        # Make heuristic and qualifying communities have many members for
-        # truncation test: extend member_ids artificially.
-        extra_ids = [uuid4() for _ in range(5)]
-        # Add dummy entities for truncation.
-        for eid in extra_ids:
-            entities_by_id[eid] = Entity(id=eid, label=self.label, name=f"Extra{eid}")
-        qualifying[0].member_ids = list(qualifying[0].member_ids) + extra_ids
-        # Need qualifying batch count: make 2 qualifying communities for math.
-        # Duplicate qualifying.
+        assert len(qualifying[0].member_ids) > max_members
         second_q = Community(
             id=uuid4(),
             title="",
@@ -662,105 +639,56 @@ class TestCommunityDetectionIntegration:
             internal_weight=10.0,
         )
         all_comms = heuristic + qualifying + [second_q]
-        qualifying_count = 2  # qualifying + second_q
-        expected_calls = math.ceil(qualifying_count / batch_size)
+        schema = GraphSchema(
+            name="reports",
+            version="1",
+            relations=[],
+            entities=[
+                EntityType(label="Agent", description="Any agent"),
+                EntityType(label=self.label, description="A person", parents=["Agent"]),
+            ],
+        )
 
-        captured: dict[str, list] = {}
-
-        async def fake_summarize(communities, type_descriptions):  # type: ignore[no-untyped-def]
-            captured["inputs"] = communities
+        async def fake_summarize(communities, type_descriptions):
+            assert {
+                item["name"]: item["description"] for item in type_descriptions
+            } == {
+                "Agent": "Any agent",
+                self.label: "A person",
+            }
+            (community,) = communities
+            assert len(community.entity_summaries) == max_members
+            assert all(
+                summary.endswith(f"(type: {self.label})")
+                for summary in community.entity_summaries
+            )
             return [
                 MagicMock(
-                    community_number=i + 1,
-                    title=f"T{i}",
-                    summary=f"S{i}",
+                    community_number=1,
+                    title="Model report",
+                    summary="Community summary",
                     rating=8.0,
                     rating_explanation="llm",
-                    findings=[f"f{i}"],
+                    findings=[],
                 )
-                for i in range(len(communities))
             ]
 
         with patch("agrag.llm.baml_client.b.SummarizeCommunities", new=fake_summarize):
-            # Directly call to control batch_size.
             failures = await generate_community_reports(
                 all_comms,
                 entities_by_id,
-                schema=self.schema,
-                batch_size=batch_size,
+                schema=schema,
+                batch_size=1,
                 max_members_per_prompt=max_members,
             )
-            assert failures == []
-            # Verify truncation: each input should have max_members entries,
-            # and each member names its declared type.
-            for inp in captured["inputs"]:
-                assert len(inp.entity_summaries) == max_members
-                assert all(
-                    summary.endswith(f"(type: {self.label})")
-                    for summary in inp.entity_summaries
-                )
-        # Re-verify call count with AsyncMock.
-        mock = AsyncMock(
-            side_effect=[
-                [
-                    MagicMock(
-                        community_number=1,
-                        title="T0",
-                        summary="S0",
-                        rating=8.0,
-                        rating_explanation="e",
-                        findings=[],
-                    )
-                ],
-                [
-                    MagicMock(
-                        community_number=1,
-                        title="T1",
-                        summary="S1",
-                        rating=8.0,
-                        rating_explanation="e",
-                        findings=[],
-                    )
-                ],
-            ]
-        )
-        # Need fresh communities because previous call mutated them.
-        fresh_comms = [
-            Community(
-                id=uuid4(),
-                title="",
-                summary="",
-                rating=0.0,
-                rating_explanation="",
-                member_ids=heuristic[0].member_ids[:],
-                internal_weight=heuristic[0].internal_weight,
-            ),
-            Community(
-                id=uuid4(),
-                title="",
-                summary="",
-                rating=0.0,
-                rating_explanation="",
-                member_ids=qualifying[0].member_ids[:],
-                internal_weight=10.0,
-            ),
-            Community(
-                id=uuid4(),
-                title="",
-                summary="",
-                rating=0.0,
-                rating_explanation="",
-                member_ids=second_q.member_ids[:],
-                internal_weight=10.0,
-            ),
-        ]
-        with patch("agrag.llm.baml_client.b.SummarizeCommunities", mock):
-            await generate_community_reports(
-                fresh_comms, entities_by_id, batch_size=batch_size
-            )
-            assert mock.call_count == expected_calls
-        # Heuristic rating check.
-        assert fresh_comms[0].rating == min(10.0, heuristic[0].internal_weight / 2)
+
+        assert failures == []
+        assert heuristic[0].report_source == "template"
+        assert heuristic[0].rating == min(10.0, heuristic[0].internal_weight / 2)
+        for community in (qualifying[0], second_q):
+            assert community.report_source == "llm"
+            assert community.title == "Model report"
+            assert community.rating == 8.0
 
     @pytest.mark.skipif(
         graspologic_native_missing, reason="graspologic-native not installed"
