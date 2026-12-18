@@ -1041,7 +1041,8 @@ class TestHistoryRetention:
                     tx,
                     reached=reached,
                     release=release,
-                    pause_on_write=1 if selected_backend() == "neo4j" else 2,
+                    # The first write locks the task, so the delete holds it here.
+                    pause_on_write=2,
                 ),
             ),
         ):

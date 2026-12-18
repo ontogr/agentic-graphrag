@@ -28,7 +28,9 @@ from tests.integration._backend import build_test_store
 from tests.integration._schema_cleanup import drop_schema_for
 
 
-pytestmark = pytest.mark.neo4j_only
+# Label and property tokens outlive deleted data, which silences the warnings
+# this module checks for.
+pytestmark = [pytest.mark.neo4j_only, pytest.mark.fresh_server]
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None

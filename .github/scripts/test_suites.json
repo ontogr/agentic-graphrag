@@ -19,7 +19,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-graphdb"
+      "id": "neo4j-graphdb",
+      "reuse_neo4j": true
     },
     {
       "name": "graphdb",
@@ -39,7 +40,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-cypher-retrieval"
+      "id": "neo4j-cypher-retrieval",
+      "reuse_neo4j": true
     },
     {
       "name": "evidence-search",
@@ -60,7 +62,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-evidence-graph"
+      "id": "neo4j-evidence-graph",
+      "reuse_neo4j": true
     },
     {
       "name": "agents",
@@ -70,7 +73,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-agents"
+      "id": "neo4j-agents",
+      "reuse_neo4j": true
     },
     {
       "name": "ingestion",

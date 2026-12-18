@@ -48,7 +48,7 @@ def worker_neo4j() -> Generator[WorkerNeo4j | None, None, None]:
 
 @pytest_asyncio.fixture(autouse=True)
 async def isolated_backends(
-    worker_neo4j: WorkerNeo4j | None,
+    request: pytest.FixtureRequest, worker_neo4j: WorkerNeo4j | None
 ) -> AsyncGenerator[TestIsolation, None]:
     """Reserve fresh store endpoints and namespaces for one test case.
 
@@ -56,6 +56,8 @@ async def isolated_backends(
     server subprocess, and restored after teardown. A graph service starts only
     when the case asks for one, and reruns get a new context with a new store.
     """
+    if request.node.get_closest_marker("fresh_server"):
+        worker_neo4j = None
     run_id = f"it_{uuid4().hex[:12]}"
     isolation = TestIsolation(
         run_id=run_id, backend=selected_backend(), worker_neo4j=worker_neo4j
