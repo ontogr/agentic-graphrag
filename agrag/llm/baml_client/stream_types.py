@@ -29,7 +29,7 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
     label: typing.Optional[str] = Field(default=None, description='The entity type, written exactly as listed under Entity types. Never the name.')
-    text: typing.Optional[str] = Field(default=None, description='The name, copied exactly from the passage.')
+    text: typing.Optional[str] = Field(default=None, description='The name, copied exactly from the passage. For the source document, see the instructions above.')
     description: typing.Optional[str] = None
     is_source_document: typing.Optional[bool] = None
 
