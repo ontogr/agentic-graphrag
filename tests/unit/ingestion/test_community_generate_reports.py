@@ -81,8 +81,11 @@ class TestGenerateCommunityReports:
             await generate_community_reports([c1], entities_by_id)
             assert c1.rating == 10.0
 
-    async def test_batch_failure_raises_when_policy_is_raise(self) -> None:
+    async def test_batch_failure_raises_when_policy_is_raise(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """RAISE policy propagates a batch failure instead of falling back."""
+        monkeypatch.setenv("EXTRACTION_LLM_RETRY", json.dumps({"delay_ms": 0}))
         eids = [uuid4() for _ in range(2)]
         entities_by_id = {
             eid: Entity(id=eid, label="Person", name=f"N{i}", properties={})
