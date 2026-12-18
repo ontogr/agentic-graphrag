@@ -61,15 +61,28 @@ from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 from agrag.ingestion.vector_sync import VectorSync
 
 
+class Component(BaseModel):
+    """One active-match component reached from a set of seeds.
+
+    Attributes:
+        members: Node property dicts keyed by entity id.
+        seeds: Ids of the supplied seeds that lie in this component.
+    """
+
+    members: dict[str, dict[str, Any]]
+    seeds: list[str]
+
+
 async def fetch_active_component_members(
     transaction: GraphStoreTransaction,
     seed_ids: Sequence[str],
     job_id: str | None,
-) -> list[dict[str, Any]]:
-    """Return the entities joined to each seed by active matches, seed included.
+) -> list[Component]:
+    """Return each active-match component reached from the seeds, once.
 
     The component grows one match at a time, so the work follows the size of
-    the component and not the number of paths through it.
+    the component and not the number of seeds or paths through it. Seeds that
+    share a component are reported on it instead of being walked again.
 
     Args:
         transaction: The transaction to read in.
@@ -77,38 +90,44 @@ async def fetch_active_component_members(
         job_id: The in-flight job's id, or None outside a job.
 
     Returns:
-        One ``{"seed_id", "member"}`` row per seed and member, where ``member``
-        is the node's property dict. A seed that is not visible has no rows.
+        One component per distinct component of visible seeds, in seed order.
+        A visible seed with no matches is a component of one. An invisible
+        seed has no component.
     """
-    params: dict[str, Any] = {"ids": list(seed_ids), "job_id": job_id}
+    ordered_seeds = list(dict.fromkeys(seed_ids))
+    params: dict[str, Any] = {"ids": ordered_seeds, "job_id": job_id}
     nodes = {
         str(row["id"]): row["member"]
         for row in await transaction.execute_read(fetch_visible_nodes_query(), params)
     }
-    reached = {seed_id: {seed_id} for seed_id in seed_ids if seed_id in nodes}
-    frontier = {seed_id: {seed_id} for seed_id in reached}
-    while any(frontier.values()):
-        rows = await transaction.execute_read(
-            fetch_active_match_neighbors_query(),
-            {
-                "ids": sorted({i for ids in frontier.values() for i in ids}),
-                "job_id": job_id,
-            },
+    visited: set[str] = set()
+    components: list[Component] = []
+    for seed_id in ordered_seeds:
+        if seed_id not in nodes or seed_id in visited:
+            continue
+        visited.add(seed_id)
+        members = {seed_id}
+        frontier = {seed_id}
+        while frontier:
+            rows = await transaction.execute_read(
+                fetch_active_match_neighbors_query(),
+                {"ids": sorted(frontier), "job_id": job_id},
+            )
+            frontier = set()
+            for row in rows:
+                neighbor_id = str(row["neighbor_id"])
+                nodes[neighbor_id] = row["member"]
+                if neighbor_id not in visited:
+                    visited.add(neighbor_id)
+                    frontier.add(neighbor_id)
+                    members.add(neighbor_id)
+        components.append(
+            Component(
+                members={member_id: nodes[member_id] for member_id in sorted(members)},
+                seeds=[seed_id for seed_id in ordered_seeds if seed_id in members],
+            )
         )
-        neighbors: dict[str, set[str]] = defaultdict(set)
-        for row in rows:
-            neighbor_id = str(row["neighbor_id"])
-            nodes[neighbor_id] = row["member"]
-            neighbors[str(row["id"])].add(neighbor_id)
-        for seed_id, ids in frontier.items():
-            found = {n for i in ids for n in neighbors.get(i, set())} - reached[seed_id]
-            reached[seed_id] |= found
-            frontier[seed_id] = found
-    return [
-        {"seed_id": seed_id, "member": nodes[member_id]}
-        for seed_id, members in reached.items()
-        for member_id in sorted(members)
-    ]
+    return components
 
 
 async def _fetch_active_component_ids(
@@ -120,14 +139,13 @@ async def _fetch_active_component_ids(
 
     async def read_components(
         transaction: GraphStoreTransaction,
-    ) -> list[dict[str, Any]]:
+    ) -> list[Component]:
         return await fetch_active_component_members(transaction, seed_ids, job_id=None)
 
-    rows = await graph_store.run_in_transaction(read_components)
-    members_by_seed: dict[str, set[str]] = defaultdict(set)
-    for row in rows:
-        members_by_seed[str(row["seed_id"])].add(str(row["member"]["id"]))
-    components = {tuple(sorted(members)) for members in members_by_seed.values()}
+    components = {
+        tuple(sorted(component.members))
+        for component in await graph_store.run_in_transaction(read_components)
+    }
     if not components:
         return {()}
     components.difference_update(seen_components)
@@ -426,19 +444,22 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 for entity_id in (decision.entity_a_id, decision.entity_b_id)
             )
         )
-        component_rows = await fetch_active_component_members(
+        components = await fetch_active_component_members(
             transaction, seed_ids, pending_job_id
         )
         entity_by_id = {member.id: member for member in members}
-        groups: dict[str, set[UUID]] = {}
-        for row in component_rows:
-            entity = parse_entity_node(row.get("member"))
-            if entity is None:
-                continue
-            entity_by_id[entity.id] = entity
-            groups.setdefault(str(row["seed_id"]), set()).add(entity.id)
+        groups: list[set[UUID]] = []
+        for component in components:
+            group: set[UUID] = set()
+            for node in component.members.values():
+                entity = parse_entity_node(node)
+                if entity is None:
+                    continue
+                entity_by_id[entity.id] = entity
+                group.add(entity.id)
+            groups.append(group)
         group_of: dict[UUID, set[UUID]] = {}
-        for group in groups.values():
+        for group in groups:
             for member_id in group:
                 group_of[member_id] = group
         blocked_partners = await fetch_blocked_partners(
@@ -489,17 +510,18 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 for entity_id in (decision.entity_a_id, decision.entity_b_id)
             )
         )
-        component_rows = await fetch_active_component_members(
+        components = await fetch_active_component_members(
             transaction, admitted_seeds, pending_job_id
         )
-        by_seed: dict[str, set[UUID]] = defaultdict(set)
-        for row in component_rows:
-            entity = parse_entity_node(row.get("member"))
-            if entity is not None:
-                entity_by_id[entity.id] = entity
-                by_seed[str(row["seed_id"])].add(entity.id)
         parts: dict[frozenset[UUID], list[Entity]] = {}
-        for part_ids in by_seed.values():
+        for component in components:
+            part_ids: set[UUID] = set()
+            for node in component.members.values():
+                entity = parse_entity_node(node)
+                if entity is None:
+                    continue
+                entity_by_id[entity.id] = entity
+                part_ids.add(entity.id)
             key = frozenset(part_ids)
             if key not in parts:
                 parts[key] = sorted(
@@ -629,14 +651,15 @@ async def rebuild_resolved_entities(
             transaction: GraphStoreTransaction,
             seed_id: UUID = seed_id,
         ) -> tuple[RebuildResult | None, list[Entity]]:
-            component_rows = await fetch_active_component_members(
+            components = await fetch_active_component_members(
                 transaction, [str(seed_id)], None
             )
             members = sorted(
                 {
                     entity.id: entity
-                    for row in component_rows
-                    if (entity := parse_entity_node(row.get("member"))) is not None
+                    for component in components
+                    for node in component.members.values()
+                    if (entity := parse_entity_node(node)) is not None
                 }.values(),
                 key=lambda member: str(member.id),
             )
@@ -790,18 +813,17 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
                 block_source=block_source,
                 pending_job_id=None,
             )
-        component_rows = await fetch_active_component_members(
+        reached_components = await fetch_active_component_members(
             transaction, [str(endpoint_id) for endpoint_id in endpoints], None
         )
-        by_seed: dict[str, list[Entity]] = defaultdict(list)
-        for row in component_rows:
-            entity = parse_entity_node(row.get("member"))
-            if entity is not None:
-                by_seed[str(row["seed_id"])].append(entity)
-        components = {
-            frozenset(member.id for member in members): members
-            for members in by_seed.values()
-        }
+        components: dict[frozenset[UUID], list[Entity]] = {}
+        for reached in reached_components:
+            members = [
+                entity
+                for node in reached.members.values()
+                if (entity := parse_entity_node(node)) is not None
+            ]
+            components[frozenset(member.id for member in members)] = members
         endpoint_set = set(endpoints)
         first, second = sorted(endpoint_set, key=str)
         still_connected_pairs = [
