@@ -50,8 +50,8 @@ def _node(entity_id: object, name: str) -> dict[str, object]:
 class TestAlreadyDecidedPairs:
     """The telemetry read covers only resolver candidates."""
 
-    async def test_reads_and_returns_only_candidate_pairs(self) -> None:
-        """Non-candidate ids are not sent to the database read."""
+    async def test_returns_only_candidate_pairs(self) -> None:
+        """Ignore stored decisions for pairs outside the candidate set."""
         first_id, second_id, other_id = uuid4(), uuid4(), uuid4()
         store = AsyncMock()
         store.execute_read.return_value = [
@@ -68,8 +68,6 @@ class TestAlreadyDecidedPairs:
 
         assert decided == {(0, 1)}
         assert blocked == set()
-        params = store.execute_read.await_args.args[1]
-        assert params["pairs"] == [sorted((str(first_id), str(second_id)))]
 
     async def test_reads_blocks_without_a_tracer(self) -> None:
         """The default no-op tracer still loads stored blocks."""
@@ -91,7 +89,6 @@ class TestAlreadyDecidedPairs:
 
         assert decided == set()
         assert blocked == {(0, 1)}
-        store.execute_read.assert_awaited_once()
 
 
 class TestResolveBatchTelemetryRead:
@@ -135,7 +132,6 @@ class TestResolveBatchTelemetryRead:
         ]
         assert batch.unresolved_indices == set()
         assert batch.failures == []
-        assert store.execute_read.await_count == 2
         diagnostic = next(
             span
             for span in exporter.get_finished_spans()

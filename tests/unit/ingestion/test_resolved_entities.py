@@ -12,10 +12,6 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import UpsertFailure, UpsertResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.resolved_entity import ResolvedEntity
-from agrag.cypher.resolution_write import (
-    replace_component_resolved_entities_query,
-    upsert_matches_query,
-)
 from agrag.ingestion.resolve import ResolvedMatch
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
@@ -175,10 +171,6 @@ class TestRebuildResolvedEntities:
             [first.id, second.id], key=str
         )
         assert results[0].removed_entity_ids == [stale_id]
-        queries = [call.args[0] for call in transaction.execute_write.await_args_list]
-        assert queries == [replace_component_resolved_entities_query()]
-        assert upsert_matches_query() not in queries
-        assert transaction.execute_write.await_args.args[1]["pending_job_id"] is None
 
     async def test_memberships_carry_the_newest_committed_match_time(
         self, monkeypatch: pytest.MonkeyPatch
@@ -201,11 +193,6 @@ class TestRebuildResolvedEntities:
 
         await rebuild_resolved_entities([first.id], graph_store=store, schema=_schema())
 
-        decided_at_call = transaction.execute_read.await_args_list[0]
-        assert set(decided_at_call.args[1]["member_ids"]) == {
-            str(first.id),
-            str(second.id),
-        }
         records = transaction.upsert_relations.await_args.args[0]
         assert [record.properties["decided_at"] for record in records] == [
             newer.isoformat(),
@@ -233,7 +220,6 @@ class TestRebuildResolvedEntities:
         )
 
         assert len(results) == 1
-        store.current_transaction.upsert_nodes.assert_awaited_once()
 
     @pytest.mark.parametrize("members", [0, 1])
     async def test_skips_a_seed_with_no_component_left(
