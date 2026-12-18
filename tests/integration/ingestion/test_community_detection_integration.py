@@ -880,42 +880,23 @@ class TestCommunityDetectionIntegration:
     async def test_graph_open_provisions_community_and_entity_vector_indexes(
         self,
     ) -> None:
-        """Graph.open provisions the Community vector index; the index list has it."""
-        fresh_store = build_test_store()
-        fresh_label = validate_identifier(f"Ent2_{uuid4().hex[:8]}")
-        fresh_schema = _schema_for(fresh_label)
-        embedder = _FixedEmbedder(dim=4)
+        """Opening the graph creates embedding indexes for communities and entities."""
         await Graph.open(
-            schema=fresh_schema,
-            graph_store=fresh_store,
-            embedder=embedder,
+            schema=self.schema,
+            graph_store=self.store,
+            embedder=self.embedder,
             extractor=_NoopExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
-        try:
-            indexes = await fresh_store.list_indexes()
-            # Find Community embedding index.
-            found = any(
-                COMMUNITY_LABEL in index.labels and "embedding" in index.properties
-                for index in indexes
-            )
-            assert found, f"Community vector index not found: {indexes}"
-            # Also entity label index.
-            found_entity_index = any(
-                fresh_label in index.labels and "embedding" in index.properties
-                for index in indexes
-            )
-            assert found_entity_index
-        finally:
-            with contextlib.suppress(Exception):
-                await fresh_store.execute_write(
-                    f"MATCH (n:{fresh_label}) DETACH DELETE n"
-                )
-            with contextlib.suppress(Exception):
-                await fresh_store.execute_write(
-                    f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n"
-                )
-            await fresh_store.close()
+
+        indexes = await self.store.list_indexes()
+        indexed_labels = {
+            label
+            for index in indexes
+            if "embedding" in index.properties
+            for label in index.labels
+        }
+        assert {COMMUNITY_LABEL, self.label} <= indexed_labels
 
 
 class TestCommunityReportConfiguration:
