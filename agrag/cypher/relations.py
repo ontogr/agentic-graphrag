@@ -152,6 +152,9 @@ def remove_quotes_clause(alias: str, chunk_ids: str) -> str:
     Args:
         alias: The Cypher variable of the relationship.
         chunk_ids: A Cypher list expression of chunk ids.
+
+    Returns:
+        The clause, which keeps only the quotes of other chunks.
     """
     return (
         f"SET {alias}.{QUOTES_PROPERTY} = "
@@ -171,6 +174,9 @@ def merge_quotes_clause(alias: str, old: str, new: str) -> str:
         old: A Cypher list expression of the stored quotes.
         new: A Cypher list expression of the new quotes, each starting with
             its chunk id.
+
+    Returns:
+        The clause, which sets the merged list of quotes.
     """
     new_chunk_ids = f"[n IN {new} | split(n, ' ')[0]]"
     return (
