@@ -26,6 +26,11 @@ uv run pre-commit install
    ```
 
    Replace the path with the test file for the behavior you changed. A focused test gives faster feedback; it does not replace the full unit suite.
+
+   Run `make test-resolution` for the resolution unit tests and the integration tests for name questions. Each integration test gets a fresh Relate directory. To run the same tests with Neo4j, use `make test-resolution AGRAG_TEST_BACKENDS=neo4j`. Both commands run in one process.
+
+   The Neo4j version of this command and the `neo4j-ingestion` suite reuse one disposable container per worker. After each case, the fixture deletes all nodes and relationships, drops constraints, and removes indexes other than lookup indexes. Tests that change server settings need a separate container.
+
 4. Before you open a pull request, run the unit suite and non-mutating lint and type checks:
 
    ```bash

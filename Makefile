@@ -1,4 +1,4 @@
-.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -6,6 +6,7 @@ help:
 	@echo "Available make targets:"
 	@echo "  make sync             - Sync project and install dependencies"
 	@echo "  make test             - Run unit tests with coverage"
+	@echo "  make test-resolution  - Run focused resolution tests on Relate (AGRAG_TEST_BACKENDS=neo4j for Neo4j)"
 	@echo "  make test-integration - Run the full integration suite set (requires network)"
 	@echo "  make test-e2e         - Run the full E2E suite set (requires Neo4j)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
@@ -55,6 +56,13 @@ COV_MAP_DIR ?= reports
 # number of containers started at the same time.
 AGRAG_TEST_BACKENDS ?= neo4j
 export AGRAG_TEST_BACKENDS
+
+test-resolution: AGRAG_TEST_BACKENDS = relate
+test-resolution:
+	AGRAG_TEST_REUSE_NEO4J=1 uv run --no-sync pytest -n 0 \
+		tests/unit/ingestion/resolve tests/unit/ingestion/test_resolved_entities.py \
+		tests/unit/ingestion/test_resolved_embeddings.py \
+		tests/integration/ingestion/test_resolution_questions.py
 
 test:
 	uv run --no-sync python .github/scripts/run_unit_tests.py \
