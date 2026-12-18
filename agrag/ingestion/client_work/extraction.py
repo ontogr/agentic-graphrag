@@ -15,6 +15,7 @@ from agrag.common.data_models.extraction_reply import (
     ReplyEntity,
     ReplyRelation,
 )
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.fingerprint import fingerprint_of
 
 
@@ -82,17 +83,71 @@ def extraction_content_version(
     )
 
 
+def _unknown_types(
+    items: Sequence[ReplyEntity | ReplyRelation],
+    kind: str,
+    declared: Sequence[str],
+) -> list[WorkResultError]:
+    """Return one error that names the undeclared types of some items, if any."""
+    unknown = dict.fromkeys(item.label for item in items if item.label not in declared)
+    if not unknown:
+        return []
+    shown = ", ".join(json.dumps(label) for label in list(unknown)[:5])
+    allowed = (
+        f"Use only: {', '.join(declared)}."
+        if declared
+        else f"The schema declares none, so send no {kind}."
+    )
+    return [
+        WorkResultError(
+            item_id="",
+            path=f"output.{kind}.label",
+            message=(
+                f"label is the type, not the name. These are not types: {shown}. "
+                f"{allowed}"
+            ),
+        )
+    ]
+
+
+def unknown_type_errors(
+    reply: ExtractionReply, schema: GraphSchema
+) -> list[WorkResultError]:
+    """Return the errors of a reply that uses types the schema does not declare.
+
+    ``convert_reply`` drops such items. A client that just sent the reply can
+    still correct it, so the result is refused instead.
+
+    Args:
+        reply: The parsed reply.
+        schema: The types the reply must use.
+
+    Returns:
+        One error for the entities and one for the relations, when needed.
+    """
+    return [
+        *_unknown_types(
+            reply.entities, "entities", [entity.label for entity in schema.entities]
+        ),
+        *_unknown_types(
+            reply.relations,
+            "relations",
+            [relation.label for relation in schema.relations],
+        ),
+    ]
+
+
 def validate_extraction_reply(
     output: Mapping[str, object],
 ) -> tuple[ExtractionReply | None, list[WorkResultError]]:
     """Parse one client extraction result into the shared reply model.
 
-    A malformed item never rejects the result. Each unreadable field falls
-    back to "" or {}, a non-object element becomes an all-blank item, and
-    unknown keys are ignored, so ``convert_reply`` and ``validate_extraction``
-    can drop and count them. The result is refused only when it cannot be read
-    as a whole: a non-empty output with neither ``entities`` nor ``relations``,
-    or one of those keys holding a value that is neither a list nor null.
+    Each unreadable field falls back to "" or {}, a non-object element becomes
+    an all-blank item, and unknown keys are ignored, so ``convert_reply`` and
+    ``validate_extraction`` can drop and count them. The result is refused when it
+    cannot be read as a whole: a non-empty output with neither ``entities`` nor
+    ``relations``, or one of those keys holding a value that is neither a list nor
+    null.
 
     Args:
         output: The result body submitted by the client.
@@ -140,6 +195,7 @@ def validate_extraction_reply(
                     label=_reply_text(item, "label"),
                     source_text=_reply_text(item, "source_text"),
                     target_text=_reply_text(item, "target_text"),
+                    quote=_reply_text(item, "quote"),
                 )
                 for item in map(_reply_mapping, lists["relations"])
             ],

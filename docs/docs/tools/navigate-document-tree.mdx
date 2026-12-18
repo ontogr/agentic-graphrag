@@ -14,7 +14,7 @@ import Diagram from '@site/src/components/Diagram';
 | Python function | `navigate_document_tree` |
 | Built-in agent tool | `navigate_document_tree` |
 | MCP tool | `agrag_navigate_document_tree` |
-| Required inputs | `evidence_id` and `relation`. Python also needs `store`, `scope`, `limit`, and `max_chars`. |
+| Required inputs | `evidence_id` and `relation`. Python also needs `store` and `scope`. |
 | Optional inputs | `limit` (default 10) and `max_chars` (default 12000) |
 | Returns | A `NavigationResult` with `items` |
 | Needs | An evidence id from a search, an entity hit, or an earlier navigation |
@@ -110,26 +110,21 @@ The whole table fits in one chunk, so the result holds only that chunk. A long t
 
 ### Limit the text
 
-`max_chars` caps the text of a result. Ask for the next passage with a budget of 80 characters:
+`max_chars` caps the text of a result. The first item is always returned whole, even when it is longer than `max_chars`. Each later item that does not fit is dropped. The table has two siblings, the passages of "Route planning" and "Data retention". Ask for them with a budget of 80 characters:
 
 ```python notest
 result = await navigate_document_tree(
-    store, chunk_id, NavigationRelation.NEXT, scope=scope, limit=5, max_chars=80
+    store, table_id, NavigationRelation.SIBLINGS, scope=scope, limit=5, max_chars=80
 )
-print(
-    result.truncated,
-    [reason.value for reason in result.truncated_by],
-    result.items[0].text_truncated,
-)
-print(repr(result.items[0].text))
+print(result.truncated, [reason.value for reason in result.truncated_by])
+print([(item.heading_path[-1], len(item.text)) for item in result.items])
 ```
 
 ```text
-True ['chars'] True
-'| Component | Owner | Purpose |\n| --- | --- | --- |\n| Orion Planner | Maria Chen'
+True ['chars'] [('Route planning', 493)]
 ```
 
-The text stops at 80 characters, and `text_truncated` and `truncated_by` say why. Fetch the id with a larger `max_chars` to read the rest.
+The first item is the whole route passage, 493 characters long. The "Data retention" passage does not fit in the budget, so it is dropped and `truncated_by` lists `chars`. Raise `max_chars` to read more items.
 
 ## Usage
 
@@ -161,8 +156,7 @@ An item has these fields.
 | `document_key` | The document that holds the passage. |
 | `heading_path` | The headings above the passage, from the outermost down. |
 | `kind` | `text` for running text and `table` for a table passage. |
-| `text` | The passage text, cut to the character budget of the call. |
-| `text_truncated` | True when the text was cut to fit the budget. |
+| `text` | The whole passage text. Only the first item can be longer than the `max_chars` budget. |
 | `location` | Source lines, page numbers or character offsets when the loader recorded them. |
 
 The result also has `status`, `truncated`, `truncated_by`, `version_status`, and `multi_section`.
@@ -175,7 +169,7 @@ The result also has `status`, `truncated`, `truncated_by`, `version_status`, and
 | `malformed` | The id does not decode. |
 | `failed` | The store failed while reading the neighbors. |
 
-The call applies `limit` and then the `max_chars` budget. The first item that does not fit is cut to the remaining budget and marked `text_truncated`, and later items are dropped. `truncated_by` lists `limit` when more items existed and `chars` when the text budget ran out, so it can list both. `version_status` reports whether the version of the starting passage is `latest_ingest` or `earlier_ingest`.
+The call applies `limit` and then the `max_chars` budget. The first item is always returned whole, even when it is longer than `max_chars`. Each later item that does not fit the budget is dropped. `truncated_by` lists `limit` when more items existed and `chars` when an item was dropped for the text budget, so it can list both. `version_status` reports whether the version of the starting passage is `latest_ingest` or `earlier_ingest`.
 
 <details>
 <summary>Full JSON of the `siblings` result</summary>
@@ -192,7 +186,6 @@ This is `result.model_dump_json(indent=2)` for the `siblings` call in the exampl
       "heading_path": ["Acme Robotics engineering notes", "Data retention"],
       "kind": "text",
       "text": "Data retention\n\nRobot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.",
-      "text_truncated": false,
       "location": { "char_start": null, "char_end": null, "page_numbers": [] }
     }
   ],

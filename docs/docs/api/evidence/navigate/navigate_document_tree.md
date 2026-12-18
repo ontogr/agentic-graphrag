@@ -24,9 +24,9 @@ returns the row passages before and after a table passage, with the passage
 itself. Every table passage repeats the header rows, so no row is returned
 without its header.
 
-The text of the items is cut to `max_chars` in total, in the order of the
-items. An item cut by the budget is marked `text_truncated`. An item beyond
-`limit` is dropped. Either bound sets `truncated` and the reason.
+Every item holds its whole passage. Items that do not fit in `max_chars` in
+total, and items beyond `limit`, are dropped. Either bound sets
+`truncated` and the reason. The first item is always returned.
 
 **Parameters:**
 

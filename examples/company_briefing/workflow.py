@@ -308,7 +308,6 @@ async def investigate() -> None:
             store,
             [hit.evidence_id for hit in table.hits],
             scope=scope,
-            max_chars=12_000,
         )
         _print({"revenue_passages": fetched.outcomes})
         for passage in fetched.outcomes:
@@ -457,7 +456,6 @@ async def _fetch_support(
         store,
         [hit.evidence_id for hit in found.hits],
         scope=scope,
-        max_chars=12_000,
     )
     normalized = re.sub(r"\s+", " ", expected_text).strip() if expected_text else None
     for outcome in fetched.outcomes:

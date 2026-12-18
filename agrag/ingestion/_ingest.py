@@ -90,6 +90,7 @@ from agrag.ingestion._structure import placement_map
 from agrag.ingestion._walk import SourcesType, chunk_documents, iter_document_batches
 from agrag.ingestion.client_work.extraction import (
     attach_llm_work,
+    unknown_type_errors,
     validate_extraction_reply,
 )
 from agrag.ingestion.extract import Extractor, LLMExtractor, convert_reply
@@ -1662,6 +1663,10 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                         raise ValueError(
                             f"stored extraction reply is invalid: {reply_errors}"
                         )
+                    # A stored reply that names a type the current schema lacks is
+                    # not reused. The passage goes back to pending work instead.
+                    if unknown_type_errors(reply, schema):
+                        continue
                     client_results[chunk_id] = convert_reply(
                         reply,
                         chunk,

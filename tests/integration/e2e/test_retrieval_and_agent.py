@@ -289,7 +289,7 @@ class TestRetrievalE2E:
         )
 
         assert found.hits
-        assert any("aspirin" in hit.snippet.lower() for hit in found.hits)
+        assert any("aspirin" in hit.text.lower() for hit in found.hits)
 
     async def test_hybrid_returns_both_types(self) -> None:
         """Hybrid search finds the chunk, and entity search finds the entity."""
@@ -312,7 +312,7 @@ class TestRetrievalE2E:
         )
 
         assert evidence.hits
-        assert any("aspirin" in hit.snippet.lower() for hit in evidence.hits)
+        assert any("aspirin" in hit.text.lower() for hit in evidence.hits)
         assert any(hit.name == "Aspirin" for hit in entities.hits)
 
     async def test_search_respects_limit(self) -> None:

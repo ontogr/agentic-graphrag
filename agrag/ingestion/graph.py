@@ -139,6 +139,7 @@ from agrag.ingestion.client_work.enrichment import (
 from agrag.ingestion.client_work.extraction import (
     extraction_content_version,
     stored_local_result,
+    unknown_type_errors,
     validate_extraction_reply,
 )
 from agrag.ingestion.community import detect_communities
@@ -1857,7 +1858,9 @@ class Graph:
                 }
             )
             reply, reply_errors = validate_extraction_reply(result.output)
-            if reply is None:
+            if reply is not None:
+                reply_errors = unknown_type_errors(reply, self._schema)
+            if reply is None or reply_errors:
                 errors.extend(
                     error.model_copy(update={"item_id": result.item_id})
                     for error in reply_errors

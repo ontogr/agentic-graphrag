@@ -1,7 +1,7 @@
 class BAMLExtractedEntity {
   // Optional so an item with a missing field still parses, and agrag counts it.
-  label string?
-  text string?
+  label string? @description("The entity type, written exactly as listed under Entity types. Never the name.")
+  text string? @description("The name, copied exactly from the passage. For the source document, see the instructions above.")
   description string?
   is_source_document bool?
   // BAMLExtractor adds a properties field here when the schema declares
@@ -10,9 +10,10 @@ class BAMLExtractedEntity {
 }
 
 class BAMLExtractedRelation {
-  label string?
-  source_text string?
-  target_text string?
+  label string? @description("The relation type, written exactly as listed under Relation types.")
+  source_text string? @description("The text of the source entity.")
+  target_text string? @description("The text of the target entity.")
+  quote string? @description("The words of the passage that state this relation, copied exactly. One sentence or less.")
 }
 
 class BAMLExtractionResult {

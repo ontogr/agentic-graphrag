@@ -160,7 +160,12 @@ class TestMcpGraphWrites:
     async def test_readable_results_are_saved_and_bad_items_are_dropped(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A submission saves every readable result and drops unsupported items."""
+        """A submission saves every readable result and drops unsupported items.
+
+        Here the unsupported items are an undeclared property, a relation the
+        schema does not allow between these types, and an entity whose text is
+        not in its passage. The result uses only declared types, so it is saved.
+        """
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
         texts = {
             "notes/ada.txt": "Ada met Bob in Paris.",
@@ -203,11 +208,12 @@ class TestMcpGraphWrites:
                                         "properties": {"shoe_size": "9"},
                                     },
                                     {"label": "Person", "text": "Bob"},
-                                    {"label": "Spaceship", "text": "Paris"},
                                 ],
                                 "relations": [
-                                    _relation("KNOWS", "Ada", "Bob"),
-                                    _relation("FLEW_TO", "Ada", "Bob"),
+                                    {
+                                        **_relation("KNOWS", "Ada", "Bob"),
+                                        "quote": "Ada met Bob",
+                                    },
                                     _relation("LIVES_IN", "Ada", "Bob"),
                                 ],
                             },
@@ -237,13 +243,22 @@ class TestMcpGraphWrites:
                 }
                 for name in ("Ada", "Bob", "Atlantis")
             }
+            ada_hits = (
+                await client.call_tool(
+                    "agrag_entity_search", {"query": "Ada", "mode": "lexical"}
+                )
+            ).structured_content["hits"]
+            ada_id = next(hit["entity_id"] for hit in ada_hits if hit["name"] == "Ada")
+            explored = await client.call_tool(
+                "agrag_explore_relationships", {"entity_id": ada_id}
+            )
             shoe_size_rows = await empty_store.execute_read(
                 "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
                 {},
             )
             relation_rows = await empty_store.execute_read(
                 "MATCH ()-[r]->() WHERE type(r) IN $labels RETURN type(r) AS type",
-                {"labels": ["KNOWS", "FLEW_TO", "LIVES_IN"]},
+                {"labels": ["KNOWS", "LIVES_IN"]},
             )
 
         report = submitted["result"]["report"]
@@ -253,19 +268,16 @@ class TestMcpGraphWrites:
         assert submitted["result"]["errors"] == []
         assert report["entities_saved"] == 3
         assert report["relations_saved"] == 1
-        assert report["entities_removed"] == 2
-        assert report["relations_removed"] == 2
+        assert report["entities_removed"] == 1
+        assert report["relations_removed"] == 1
         assert report["removed_by_reason"] == {
-            "unknown_label": 2,
             "property": 1,
             "off_pattern": 1,
             "not_in_text": 1,
         }
         assert report["top_removed_labels"] == {
-            "FLEW_TO": 1,
             "LIVES_IN": 1,
             "Person": 1,
-            "Spaceship": 1,
         }
         assert shoe_size_rows[0]["count"] == 0
         assert [row["type"] for row in relation_rows] == ["KNOWS"]
@@ -273,6 +285,14 @@ class TestMcpGraphWrites:
         assert "Ada" in hits["Ada"]
         assert "Bob" in hits["Bob"]
         assert "Atlantis" not in hits["Atlantis"]
+        assert explored.is_error is False, text_of(explored)
+        [knows] = [
+            edge
+            for edge in explored.structured_content["edges"]
+            if edge["relation_type"] == "KNOWS"
+        ]
+        [passage] = knows["evidence"]
+        assert passage["quote"] == "Ada met Bob"
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -443,10 +463,10 @@ class TestMcpGraphWrites:
         assert source["link"] is None
         assert "### Sources" in answer
 
-    async def test_search_evidence_returns_1200_characters_of_a_long_chunk(
+    async def test_search_evidence_returns_a_long_chunk_whole(
         self, empty_store: GraphStore
     ) -> None:
-        """MCP search returns the full configured snippet from a long chunk."""
+        """MCP search returns a chunk longer than 1200 characters whole."""
         key = "notes/long-lighthouse.txt"
         text = "lighthouse " * 149 + "lighthouse"
 
@@ -468,7 +488,8 @@ class TestMcpGraphWrites:
         [passage] = fetched.structured_content["outcomes"]
         assert passage["text"] == text
         assert passage["source_path"] is None
-        assert hit["snippet"] == text[:1200]
+        assert len(text) > 1200
+        assert hit["text"] == text
 
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
         self, empty_store: GraphStore

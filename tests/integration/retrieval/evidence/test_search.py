@@ -397,12 +397,11 @@ class TestHeadedChunks:
             evidence_env.store,
             [hit.evidence_id],
             scope=frozenset({key}),
-            max_chars=8000,
         )
         assert fetched.outcomes[0].status is FetchStatus.OK
         assert fetched.outcomes[0].text is not None
         assert fetched.outcomes[0].text.startswith(HEADED_HEADING)
-        assert hit.snippet == fetched.outcomes[0].text[: len(hit.snippet)]
+        assert hit.text == fetched.outcomes[0].text
 
 
 class _FailingEmbedder(BagOfWordsEmbedder):

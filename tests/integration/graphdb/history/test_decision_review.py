@@ -48,7 +48,6 @@ async def _record_document_decision(
         store,
         [evidence_id],
         scope=frozenset({document_key or documents.harbor}),
-        max_chars=500,
     )
     assert fetched.outcomes[0].status is FetchStatus.OK
     history = DecisionTraces(store, project_id=project, agent_id="agent")
@@ -417,7 +416,7 @@ async def _current_harbor_support(store, documents, query: str = "harbor"):
     )
     evidence_id = found.hits[0].evidence_id
     fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+        store, [evidence_id], scope=frozenset({documents.harbor})
     )
     assert fetched.outcomes[0].status is FetchStatus.OK
     return evidence_id, fetched
@@ -456,7 +455,6 @@ async def test_reaffirm_of_removed_document_fails_even_with_ok_fetch(
         store,
         [decision.supports[0].evidence_id],
         scope=frozenset({documents.harbor}),
-        max_chars=500,
     )
     assert earlier.outcomes[0].status is FetchStatus.OK
     await documents.graph.delete_document(documents.harbor)
@@ -464,7 +462,6 @@ async def test_reaffirm_of_removed_document_fails_even_with_ok_fetch(
         store,
         [decision.supports[0].evidence_id],
         scope=frozenset({documents.harbor}),
-        max_chars=500,
     )
     for fetched in (earlier, later):
         result = await history.reaffirm_decision(
@@ -726,7 +723,7 @@ async def _fetch_current_passage(store, document_key: str, query: str):
     )
     evidence_id = found.hits[0].evidence_id
     fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({document_key}), max_chars=500
+        store, [evidence_id], scope=frozenset({document_key})
     )
     assert fetched.outcomes[0].status is FetchStatus.OK
     return evidence_id, fetched.outcomes

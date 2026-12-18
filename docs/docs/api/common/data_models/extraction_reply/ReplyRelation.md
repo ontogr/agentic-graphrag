@@ -14,11 +14,19 @@ One relation whose endpoints are named by their surface text.
 - [**label**](#agrag-common-data_models-extraction_reply-ReplyRelation-label) (<code>str</code>) – The relation type the model chose, or "" when it gave none.
 - [**source_text**](#agrag-common-data_models-extraction_reply-ReplyRelation-source_text) (<code>str</code>) – The source endpoint's surface form, or "" when it gave none.
 - [**target_text**](#agrag-common-data_models-extraction_reply-ReplyRelation-target_text) (<code>str</code>) – The target endpoint's surface form, or "" when it gave none.
+- [**quote**](#agrag-common-data_models-extraction_reply-ReplyRelation-quote) (<code>str</code>) – The words of the passage that state the relation, or "" when it
+  gave none.
 
 ## `label` \{#agrag-common-data_models-extraction_reply-ReplyRelation-label}
 
 ```python
 label: str = ''
+```
+
+## `quote` \{#agrag-common-data_models-extraction_reply-ReplyRelation-quote}
+
+```python
+quote: str = ''
 ```
 
 ## `source_text` \{#agrag-common-data_models-extraction_reply-ReplyRelation-source_text}

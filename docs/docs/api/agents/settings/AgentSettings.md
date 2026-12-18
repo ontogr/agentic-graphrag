@@ -16,7 +16,7 @@ Configuration for the agent loop itself.
   Env: `AGENT_RECURSION_LIMIT`.
 - [**max_tool_calls**](#agrag-agents-settings-AgentSettings-max_tool_calls) (<code>int</code>) – Maximum number of tool calls in one task run.
   Env: `AGENT_MAX_TOOL_CALLS`.
-- [**max_result_characters**](#agrag-agents-settings-AgentSettings-max_result_characters) (<code>int</code>) – Maximum text returned by one evidence fetch.
+- [**max_result_characters**](#agrag-agents-settings-AgentSettings-max_result_characters) (<code>int</code>) – Maximum text of completed step results in the prompt.
   Env: `AGENT_MAX_RESULT_CHARACTERS`.
 - [**request_deadline_seconds**](#agrag-agents-settings-AgentSettings-request_deadline_seconds) (<code>float</code>) – Timeout in seconds for each store read an evidence
   tool makes. Env: `AGENT_REQUEST_DEADLINE_SECONDS`.

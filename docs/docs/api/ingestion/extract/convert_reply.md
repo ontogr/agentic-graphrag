@@ -17,8 +17,9 @@ one with an undeclared or blank label as `unknown_label`. An entity
 whose text is not in the chunk is counted as `not_in_text`, unless it is
 the single marked entity grounded in the title or file name. That entity has no
 character span. A relation is kept when both endpoints name kept entities
-and the schema allows the pair. A relation whose endpoint text is missing
-is counted as `not_in_text` or `unresolved_endpoint`, and a disallowed pair as
+and the schema allows the pair. Its quote is kept when the chunk holds it.
+A relation whose endpoint text is missing is counted as `not_in_text` or
+`unresolved_endpoint`, and a disallowed pair as
 `off_pattern`. Every item not kept produces one counted drop.
 
 **Parameters:**

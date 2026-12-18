@@ -91,7 +91,7 @@ async def main() -> None:
             if not found.hits:
                 raise RuntimeError(f"search found no passage: {found.status}")
             for hit in found.hits:
-                print(f"{hit.score:.3f}  {hit.snippet}")
+                print(f"{hit.score:.3f}  {hit.text}")
         finally:
             await graph.close()
 

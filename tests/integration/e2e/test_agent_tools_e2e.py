@@ -211,7 +211,6 @@ async def _core_tools(
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_chars=12_000,
         max_tool_calls=max_tool_calls,
         retrieval_settings=RetrievalSettings(),
     )
@@ -405,7 +404,7 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     zed_in_full = EvidenceSearchResult.model_validate_json(
         await _tool(full_scope_tools, "search_evidence").ainvoke({"query": "Zed"})
     )
-    zed_hit = next(hit for hit in zed_in_full.hits if "Zed" in hit.snippet)
+    zed_hit = next(hit for hit in zed_in_full.hits if "Zed" in hit.text)
     zed_from_main = FetchResult.model_validate_json(
         await _tool(main_scope_tools, "fetch_evidence").ainvoke(
             {"evidence_ids": [zed_hit.evidence_id]}

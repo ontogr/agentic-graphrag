@@ -5,9 +5,9 @@ from agrag.evidence.contract import SEARCH_THEMES as _THEME_DESCRIPTION
 
 SEARCH_EVIDENCE = (
     "Search agrag passages from the latest ingest of each document by keyword, "
-    "meaning, or both. Each hit includes an evidence id, snippet, heading path, "
-    "publication date and source lines when known. Scores order hits. A search "
-    "with no hits does not prove that a passage is absent. "
+    "meaning, or both. Each hit includes an evidence id, the whole passage text, "
+    "heading path, publication date and source lines when known. Scores order "
+    "hits. A search with no hits does not prove that a passage is absent. "
     "Next: agrag_fetch_evidence for passages you will rely on."
 )
 FETCH_EVIDENCE = (

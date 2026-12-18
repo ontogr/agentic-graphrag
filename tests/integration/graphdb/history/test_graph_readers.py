@@ -245,7 +245,6 @@ class TestGraphReaders:
             decisions=decisions,
             fetched_ids=[],
             fetched_outcomes=[],
-            max_chars=12_000,
             max_tool_calls=30,
             retrieval_settings=RetrievalSettings(),
         )

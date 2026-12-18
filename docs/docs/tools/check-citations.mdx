@@ -31,7 +31,7 @@ Run the check before you return an answer that cites evidence. The check is mech
 | `malformed` | The string does not decode. |
 | `failed` | The document scope could not be read, so the check could not run for this id. Retry the check. |
 
-Pass only ids whose fetch returned `ok`. An id from a `partial` or `truncated` outcome names more text than the caller received, so it is not citable.
+Pass only ids whose fetch returned `ok`. An id from a `partial` outcome names more text than the caller received, so it is not citable.
 
 :::note[A valid citation shows traceability only]
 Judging whether a passage supports a sentence is a separate step that the check does not perform.
@@ -41,26 +41,24 @@ Judging whether a passage supports a sentence is a separate step that the check 
 
 The examples use the notes from [Set up the example](./example-setup.mdx), and they reuse `store`, `scope`, and `short` from that page. `retention_id` and `table_id` are the ids of the retention chunk and the table chunk from the earlier examples. Outputs come from a real run.
 
-Fetch the retention passage with a budget that is too small, and count the ids that count as fetched:
+Fetch the retention passage, and count the ids that the fetch returned as `ok`:
 
 ```python notest
-outcomes = await fetch_evidence(store, [retention_id], scope=scope, max_chars=60)
-fetched = [o.evidence_id for o in outcomes if o.status is FetchStatus.OK]
+outcomes = await fetch_evidence(store, [retention_id], scope=scope)
+fetched = [o.evidence_id for o in outcomes.outcomes if o.status is FetchStatus.OK]
 print(len(fetched))
 ```
 
 ```text
-0
+1
 ```
 
-The fetch was `truncated`, so no id counts as fetched. Fetch again with a full budget, then check an answer that cites three ids:
+Then check an answer that cites three ids. The second id is the table passage, which is in scope and was not fetched:
 
 ```python notest
-outcomes = await fetch_evidence(store, [retention_id], scope=scope, max_chars=4000)
-fetched = [o.evidence_id for o in outcomes if o.status is FetchStatus.OK]
 cited_ids = [retention_id, table_id, "ev1:c:oops"]
 checks = await check_citations(store, cited_ids, fetched, scope=scope)
-for check in checks:
+for check in checks.checks:
     print(f"{short(check.evidence_id):<28} {check.verdict.value}")
 ```
 
@@ -80,7 +78,7 @@ The same id is `unavailable` when the check runs with a different scope:
 elsewhere = await check_citations(
     store, [retention_id], fetched, scope=frozenset({"/elsewhere.md"})
 )
-print("other scope:", elsewhere[0].verdict.value)
+print("other scope:", elsewhere.checks[0].verdict.value)
 ```
 
 ```text
@@ -93,7 +91,7 @@ other scope: unavailable
 
 ```python notest
 answer = f"Customer data is deleted within 10 business days. [{retention_id}]"
-rendered, sources = render_citations(answer, [retention_id], outcomes)
+rendered, sources = render_citations(answer, [retention_id], outcomes.outcomes)
 print(rendered)
 ```
 
@@ -102,7 +100,7 @@ Customer data is deleted within 10 business days. [1]
 
 ### Sources
 
-[1] Acme Robotics engineering notes
+[1] Acme Robotics engineering notes › Acme Robotics engineering notes › Data retention, /home/you/acme-notes.md:19-19
 ```
 
 Pass `render_citations` only ids that `check_citations` marked valid, together with the fetch outcomes of the same run. The reference has a link only when the source has a valid HTTP or HTTPS address. The Sources list includes titles, heading paths, source locations and dates when available. A local file such as `acme-notes.md` displays a plain file reference.

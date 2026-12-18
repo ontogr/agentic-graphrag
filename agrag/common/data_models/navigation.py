@@ -58,7 +58,7 @@ class TruncationReason(StrEnum):
 
     Attributes:
         LIMIT: More items existed than the item limit allowed.
-        CHARS: The text budget ran out. The last item may be cut.
+        CHARS: The text budget ran out, so later items were dropped.
     """
 
     LIMIT = "limit"
@@ -74,8 +74,7 @@ class NavigationItem(BaseModel):
         document_key: The key of the document the passage belongs to.
         heading_path: The headings above the passage, from the outermost down.
         kind: ``"text"`` for running text and ``"table"`` for a table passage.
-        text: The passage text, cut to the character budget of the call.
-        text_truncated: True when the text was cut to fit the character budget.
+        text: The whole passage text.
         location: The offsets or pages of the passage.
     """
 
@@ -84,7 +83,6 @@ class NavigationItem(BaseModel):
     heading_path: list[str] = Field(default_factory=list)
     kind: Literal["text", "table"]
     text: str
-    text_truncated: bool = False
     location: EvidenceLocation
 
 

@@ -15,6 +15,7 @@ from agrag.common.data_models.structure import (
 from agrag.common.data_models.task import HISTORY_RECORD_PROPERTY
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
+from agrag.cypher.relations import remove_quotes_clause
 
 
 def document_scope_query() -> str:
@@ -394,6 +395,7 @@ def purge_relation_evidence_query() -> str:
         "WITH r, present WHERE size(present) > 0 "
         "SET r.source_chunk_ids = "
         "[cid IN r.source_chunk_ids WHERE NOT (cid IN present)] "
+        f"{remove_quotes_clause('r', 'present')} "
         "WITH r WHERE size(r.source_chunk_ids) = 0 "
         "DELETE r RETURN count(r) AS deleted"
     )

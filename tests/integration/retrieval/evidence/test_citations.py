@@ -36,7 +36,6 @@ async def _fetched_ids(env: EvidenceEnv, evidence_ids: list[str]) -> list[str]:
         env.store,
         evidence_ids,
         scope=frozenset({env.keep, env.viber, env.harbor}),
-        max_chars=8000,
     )
     return [
         outcome.evidence_id

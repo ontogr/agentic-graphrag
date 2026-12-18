@@ -13,8 +13,8 @@ Passage search finds the chunks of your documents that match a query and returns
 | Built-in agent tool | `search_evidence` |
 | MCP tool | `agrag_search_evidence` |
 | Required inputs | `query`. Python also requires `store`, `embedder`, and `scope`. |
-| Optional inputs | `mode` (default `hybrid`) and `limit` (default 10) on every surface. In Python, also `timeout`. |
-| Returns | An `EvidenceSearchResult` with ranked `hits`. Each hit has an evidence id and a preview. |
+| Optional inputs | `mode` (default `hybrid`) and `limit`. `limit` defaults to 10 in Python and in the built-in agent, and to 5 on MCP. In Python, also `timeout`. |
+| Returns | An `EvidenceSearchResult` with ranked `hits`. Each hit has an evidence id and the whole passage text. |
 | Needs | The full-text index and the vector index on chunks. An embedder for `semantic` and `hybrid`. |
 | Reads | The current versions of the documents in scope |
 | API reference | [`agrag.evidence.search_evidence`](../api/evidence/search/search_evidence.md) |
@@ -23,7 +23,7 @@ Passage search finds the chunks of your documents that match a query and returns
 Search returns passages from the latest ingest of each document. Hits include `published_at` and the inclusive source line range in `location` when known. Keyword search includes the full heading path of the passage.
 ## Overview
 
-Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds a preview of up to 1,200 characters and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the text named by the id, subject to scope and fetch limits. A complete fetch is required before citing the id, even when the preview contains the whole chunk.
+Passage search reads the stored chunk text and heading path, so a passage is found even when extraction never turned its facts into entities or relations. A hit holds the whole text of the passage and an evidence id. [Fetch evidence](./fetch-evidence.mdx) returns the text named by the id, subject to scope and fetch limits. A complete fetch is required before citing the id.
 
 - `lexical` matches the words of the query. Use it when the query holds an exact word, an identifier, a defined term, or a name.
 - `semantic` compares the meaning of the query with the meaning of each chunk. Use it when the query describes an idea in words the document may not use.
@@ -47,7 +47,7 @@ found = await search_evidence(
 print(found.status.value)
 for hit in found.hits:
     print(f"{hit.score:.4f}  {short(hit.evidence_id)}  {[leg.value for leg in hit.legs]}")
-    print("   ", hit.snippet.replace("\n", " ")[:70])
+    print("   ", hit.text.replace("\n", " ")[:70])
 ```
 
 ```text
@@ -84,7 +84,7 @@ lexical (deleted) ok ['ev1:c:f24b301d...d7c4d6ef']
 ```
 
 :::note[Semantic search has no similarity threshold]
-The semantic search returns the nearest chunks for every query, including a query that no document answers. A hit shows only that a chunk is the nearest one. Read the preview or fetch the text to learn whether it answers the question.
+The semantic search returns the nearest chunks for every query, including a query that no document answers. A hit shows only that a chunk is the nearest one. Read the text of the hit or fetch it to learn whether it answers the question.
 :::
 
 An empty result shows only that no current passage matched. Rephrase the query, switch the mode, or try [entity search](./entity-search.mdx).
@@ -117,7 +117,7 @@ A call returns an `EvidenceSearchResult`.
 |---|---|
 | `status` | The outcome. See the status table. |
 | `hits` | The chunks, best first. |
-| `truncated` | True when a search reached its candidate ceiling, or when the MCP server cut hits, previews, or response size. |
+| `truncated` | True when a search reached its candidate ceiling, or when the MCP server dropped hits to meet its response size limit. |
 | `index_state` | `ready` or `not_ready`. |
 | `failures` | The searches that failed, each with the mode and a message. |
 | `reranked` | True when a cross-encoder reordered the hits. See [How passage search works](../concepts/how-passage-search-works.mdx#hybrid-fusion). |
@@ -131,9 +131,9 @@ Each hit has these fields.
 | `document_key` | The key of the document. |
 | `title` | The stored document title. |
 | `content_hash` | The content hash of the version the chunk belongs to. |
-| `location` | `page_numbers` for a paged source, and `char_start` and `char_end` when the loader recorded offsets. For the Markdown file in the example they are `null` and an empty list. |
+| `location` | `page_numbers` for a paged source, `char_start` and `char_end` when the loader recorded offsets, and `line_start` and `line_end` for a text source. For the Markdown file in the example, the offsets are `null` and the line numbers give the lines of the passage. |
 | `heading_path` | The headings above the chunk, from the outermost to the innermost. Empty when there are none. |
-| `snippet` | The start of the chunk, up to 1,200 characters. MCP can shorten the preview further. |
+| `text` | The whole text of the passage. |
 | `score` | An ordering value for this call. It is not a confidence. |
 | `legs` | The searches that found the chunk, `lexical`, `semantic`, or both. |
 
@@ -163,10 +163,12 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
       "location": {
         "char_start": null,
         "char_end": null,
+        "line_start": 19,
+        "line_end": 19,
         "page_numbers": []
       },
       "heading_path": ["Acme Robotics engineering notes", "Data retention"],
-      "snippet": "Data retention\n\nRobot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.",
+      "text": "Data retention\n\nRobot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.",
       "score": 0.03278688524590164,
       "legs": ["lexical", "semantic"]
     },
@@ -178,10 +180,12 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
       "location": {
         "char_start": null,
         "char_end": null,
+        "line_start": 5,
+        "line_end": 9,
         "page_numbers": []
       },
       "heading_path": ["Acme Robotics engineering notes"],
-      "snippet": "Acme Robotics engineering notes\n\nRoute planning\n\nMaria Chen works for Acme Robotics and wrote the Orion Planner. The Orion Planner schedules delivery routes for the warehouse robots in the Berlin warehouse. It replans a route within two sec",
+      "text": "Acme Robotics engineering notes\n\nRoute planning\n\nMaria Chen works for Acme Robotics and wrote the Orion Planner. The Orion Planner schedules delivery routes for the warehouse robots in the Berlin warehouse. It replans a route within two seconds when an aisle is blocked.\n\nDependencies\n\nThe Orion Planner depends on Orion Maps, a map service that Daniel Okafor maintains. Daniel Okafor also works for Acme Robotics. Orion Maps supplies the floor plans that the planner uses to find free aisles.",
       "score": 0.016129032258064516,
       "legs": ["lexical"]
     }

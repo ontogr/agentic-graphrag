@@ -567,6 +567,7 @@ class TestRelationsEvidenceEquivalence:
             "derived",
             "rule_id",
             "premises",
+            "quotes",
         }
         assert _rows_key(
             [

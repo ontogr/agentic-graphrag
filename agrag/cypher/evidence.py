@@ -8,6 +8,7 @@ query, so the escalation loop in search counts only visible rows.
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.navigation import NavigationRelation
+from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
     HAS_CHILD,
@@ -530,7 +531,8 @@ def explore_edges_query() -> str:
         "other {.*, embedding: null} AS entity, "
         "size(coalesce(relation.source_chunk_ids, [])) AS source_count, "
         "coalesce(relation.derived, false) AS derived, relation.rule_id AS rule_id, "
-        "coalesce(relation.premises, []) AS premises, supports "
+        "coalesce(relation.premises, []) AS premises, "
+        f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, supports "
         "ORDER BY relation_id"
     )
 

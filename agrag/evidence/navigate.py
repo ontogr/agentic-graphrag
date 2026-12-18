@@ -91,9 +91,9 @@ async def navigate_document_tree(  # noqa: PLR0911
     itself. Every table passage repeats the header rows, so no row is returned
     without its header.
 
-    The text of the items is cut to ``max_chars`` in total, in the order of the
-    items. An item cut by the budget is marked ``text_truncated``. An item beyond
-    ``limit`` is dropped. Either bound sets ``truncated`` and the reason.
+    Every item holds its whole passage. Items that do not fit in ``max_chars`` in
+    total, and items beyond ``limit``, are dropped. Either bound sets
+    ``truncated`` and the reason. The first item is always returned.
 
     Args:
         store: The graph store to read.
@@ -169,11 +169,11 @@ async def navigate_document_tree(  # noqa: PLR0911
         _navigation_item(passage.stored, passage.heading_path)
         for passage in passages[:limit]
     ]
-    selected, cut = _within_budget(items, max_chars)
+    selected, dropped = _within_budget(items, max_chars)
     truncated_by: list[TruncationReason] = []
     if overflow:
         truncated_by.append(TruncationReason.LIMIT)
-    if cut:
+    if dropped:
         truncated_by.append(TruncationReason.CHARS)
     return NavigationResult(
         status=NavigationStatus.OK if selected else NavigationStatus.NO_MATCH,
@@ -388,23 +388,16 @@ def _navigation_item(stored: StoredChunk, heading_path: list[str]) -> Navigation
 def _within_budget(
     items: list[NavigationItem], max_chars: int
 ) -> tuple[list[NavigationItem], bool]:
-    """Return the items that fit in the character budget, and whether text was cut.
+    """Return the whole items that fit in the budget, and whether any was dropped.
 
-    The first item that does not fit is cut to the remaining budget, and the items
-    after it are dropped.
+    The first item is always kept. An item is never cut: the first later item that
+    does not fit is dropped with the items after it.
     """
     selected: list[NavigationItem] = []
     remaining = max_chars
     for item in items:
-        if len(item.text) <= remaining:
-            selected.append(item)
-            remaining -= len(item.text)
-            continue
-        if remaining > 0:
-            selected.append(
-                item.model_copy(
-                    update={"text": item.text[:remaining], "text_truncated": True}
-                )
-            )
-        return selected, True
+        if selected and len(item.text) > remaining:
+            return selected, True
+        selected.append(item)
+        remaining -= len(item.text)
     return selected, False

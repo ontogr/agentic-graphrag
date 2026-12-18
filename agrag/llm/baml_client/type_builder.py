@@ -157,7 +157,7 @@ class BAMLExtractedRelationAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractedRelation")
-        self._properties: typing.Set[str] = set([  "label",  "source_text",  "target_text",  ])
+        self._properties: typing.Set[str] = set([  "label",  "source_text",  "target_text",  "quote",  ])
         self._props = BAMLExtractedRelationProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -196,6 +196,10 @@ class BAMLExtractedRelationProperties:
     @property
     def target_text(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("target_text"))
+    
+    @property
+    def quote(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("quote"))
     
     
 

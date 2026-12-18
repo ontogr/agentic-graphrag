@@ -85,7 +85,6 @@ async def _fetch_one(
     evidence_id: str,
     *,
     scope_keys: frozenset[str] | None = None,
-    max_chars: int = 8000,
 ) -> FetchOutcome:
     """Fetch one id with the given scope, defaulting to every corpus document."""
     scope = (
@@ -93,9 +92,7 @@ async def _fetch_one(
         if scope_keys is not None
         else frozenset({env.keep, env.viber, env.harbor})
     )
-    result = await fetch_evidence(
-        env.store, [evidence_id], scope=scope, max_chars=max_chars
-    )
+    result = await fetch_evidence(env.store, [evidence_id], scope=scope)
     assert len(result.outcomes) == 1
     return result.outcomes[0]
 
@@ -137,6 +134,30 @@ class TestExactFetch:
 
         assert outcome.status is FetchStatus.OK
         assert outcome.text == HARBOR_TEXT[start:end]
+        assert outcome.partial is False
+
+    async def test_passage_over_4000_chars_comes_back_whole(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A passage longer than 4000 characters is returned in full, not cut."""
+        key = evidence_env.key("long-passage")
+        long_text = " ".join(
+            f"Ferry{n} carried crates across the bay." for n in range(150)
+        )
+        assert len(long_text) > 4000
+        document = make_sectioned_document(key, [("", [long_text])])
+        await evidence_env.graph.add(documents=[document])
+        start = document.text.index(long_text)
+        end = start + len(long_text)
+
+        outcome = await _fetch_one(
+            evidence_env,
+            span_evidence_id(key, document.text, start, end),
+            scope_keys=frozenset({key}),
+        )
+
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == long_text
         assert outcome.partial is False
 
     async def test_range_over_uncovered_tail_returns_the_covered_part(
@@ -464,8 +485,8 @@ class TestHeadingPaths:
         assert outcome.heading_path == hit.heading_path
 
 
-class TestFetchScopeAndLimits:
-    """Fetch hides out-of-scope evidence and states truncation."""
+class TestFetchScope:
+    """Fetch hides out-of-scope evidence."""
 
     async def test_out_of_scope_id_has_the_same_shape_as_a_missing_id(
         self, evidence_env: EvidenceEnv
@@ -510,20 +531,6 @@ class TestFetchScopeAndLimits:
 
         assert outcome.status is FetchStatus.MALFORMED
         assert outcome.text is None
-
-    async def test_text_over_max_chars_is_truncated_and_says_so(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Text longer than max_chars is cut, and the outcome says it was cut."""
-        evidence_id = span_evidence_id(
-            evidence_env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END
-        )
-
-        outcome = await _fetch_one(evidence_env, evidence_id, max_chars=10)
-
-        assert outcome.status is FetchStatus.TRUNCATED
-        assert outcome.text == GOLD_SENTENCE[:10]
-        assert outcome.covered_range == (_GOLD_START, _GOLD_START + 10)
 
     async def test_folder_prefix_allows_fetch_of_documents_under_it(
         self, evidence_env: EvidenceEnv
@@ -624,39 +631,3 @@ class TestSpanLines:
         assert outcome.text == document.text
         assert outcome.location is not None
         assert (outcome.location.line_start, outcome.location.line_end) == (1, 3)
-
-
-class TestChunkLines:
-    """A chunk reference reports source lines only for the text it returns."""
-
-    async def test_chunk_cut_by_max_chars_reports_no_lines(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A chunk cut to max_chars does not claim the lines of the whole chunk."""
-        key = evidence_env.key("chunk-lines-cut")
-        document = make_line_document(key)
-        await evidence_env.graph.add(documents=[document])
-        [row] = await evidence_env.store.execute_read(
-            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
-            "WHERE r.invalid_at IS NULL RETURN c.id AS id",
-            {"key": key},
-        )
-        reference = EvidenceReference(
-            kind=EvidenceKind.CHUNK,
-            document_node_id=Document.node_id_for(document_key=key),
-            content_hash_prefix=sha256_of(document.text)[:16],
-            chunk_id=UUID(row["id"]),
-        )
-
-        outcome = await _fetch_one(
-            evidence_env,
-            encode_evidence_id(reference),
-            scope_keys=frozenset({key}),
-            max_chars=10,
-        )
-
-        assert outcome.status is FetchStatus.TRUNCATED
-        assert outcome.text == document.text[:10]
-        assert outcome.location is not None
-        assert outcome.location.line_start is None
-        assert outcome.location.line_end is None

@@ -16,8 +16,7 @@ One passage returned by a navigation call.
 - [**document_key**](#agrag-common-data_models-navigation-NavigationItem-document_key) (<code>str</code>) – The key of the document the passage belongs to.
 - [**heading_path**](#agrag-common-data_models-navigation-NavigationItem-heading_path) (<code>list\[str\]</code>) – The headings above the passage, from the outermost down.
 - [**kind**](#agrag-common-data_models-navigation-NavigationItem-kind) (<code>Literal['text', 'table']</code>) – `"text"` for running text and `"table"` for a table passage.
-- [**text**](#agrag-common-data_models-navigation-NavigationItem-text) (<code>str</code>) – The passage text, cut to the character budget of the call.
-- [**text_truncated**](#agrag-common-data_models-navigation-NavigationItem-text_truncated) (<code>bool</code>) – True when the text was cut to fit the character budget.
+- [**text**](#agrag-common-data_models-navigation-NavigationItem-text) (<code>str</code>) – The whole passage text.
 - [**location**](#agrag-common-data_models-navigation-NavigationItem-location) (<code>[EvidenceLocation](../evidence/EvidenceLocation.md)</code>) – The offsets or pages of the passage.
 
 ## `document_key` \{#agrag-common-data_models-navigation-NavigationItem-document_key}
@@ -54,10 +53,4 @@ location: EvidenceLocation
 
 ```python
 text: str
-```
-
-## `text_truncated` \{#agrag-common-data_models-navigation-NavigationItem-text_truncated}
-
-```python
-text_truncated: bool = False
 ```

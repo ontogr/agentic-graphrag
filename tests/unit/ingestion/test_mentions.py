@@ -69,6 +69,29 @@ class TestLocateMentions:
         assert locate_mentions([("Location", "U.S.")], "Born in U.S.A.") == [None]
 
     @staticmethod
+    @pytest.mark.parametrize(
+        ("chunk", "expected"),
+        [
+            ("_Mara Voss_", "Mara Voss"),
+            ("__Mara Voss__", "Mara Voss"),
+            ("___Mara Voss___", "Mara Voss"),
+            ("prefix_Mara Voss_suffix", None),
+            ("prefix__Mara Voss__suffix", None),
+            ("_Mara Voss came", None),
+            ("_Mara Voss__", None),
+        ],
+    )
+    def test_matches_a_name_in_emphasis_marks_only_at_word_edges(
+        chunk: str, expected: str | None
+    ) -> None:
+        """Emphasis marks around a name match; word characters beside them do not."""
+        (span,) = locate_mentions([("Person", "Mara Voss")], chunk)
+
+        found = None if span is None else chunk[span[0] : span[1]]
+
+        assert found == expected
+
+    @staticmethod
     def test_matches_across_a_line_break() -> None:
         """A model answers on one line; the chunk may wrap the name."""
         chunk = "She joined the Analytical\nEngine Company."

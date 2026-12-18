@@ -31,9 +31,9 @@ Search returns the current version only, and fetch can read earlier text. An id 
 
 ## What makes an id citable
 
-<Diagram folder="docs" name="evidence-fetch" alt="An evidence id is decoded and checked against the scope. Fetch reads the chunks of the version named by the content hash. A chunk id returns the chunk text. A span id returns the range, cut to the covered part and marked partial when no chunk covers all of it. Text longer than max_chars is cut and marked truncated. Only a complete result makes the id citable." />
+<Diagram folder="docs" name="evidence-fetch" alt="An evidence id is decoded and checked against the scope. Fetch reads the chunks of the version named by the content hash. A chunk id returns the chunk text. A span id returns the range, and when no chunk covers all of it, only the covered part with status partial. Only a complete result makes the id citable." />
 
-Fetch reads the chunks of the version that the content hash names, so a span is never assembled from two versions. Only a status of `ok` adds the id to the fetched ids. A truncated or partial result shows less text than the id names, and citing it would let an answer rest on text nobody read.
+Fetch reads the chunks of the version that the content hash names, so a span is never assembled from two versions. Only a status of `ok` adds the id to the fetched ids. A partial result shows less text than the id names, and citing it would let an answer rest on text nobody read.
 
 A missing id gets the same answer as an unreadable id. A different answer for each case would tell a caller which document keys exist outside its scope.
 

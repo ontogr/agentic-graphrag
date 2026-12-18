@@ -29,11 +29,14 @@ class ReplyRelation(BaseModel):
         label: The relation type the model chose, or "" when it gave none.
         source_text: The source endpoint's surface form, or "" when it gave none.
         target_text: The target endpoint's surface form, or "" when it gave none.
+        quote: The words of the passage that state the relation, or "" when it
+            gave none.
     """
 
     label: str = ""
     source_text: str = ""
     target_text: str = ""
+    quote: str = ""
 
 
 class ExtractionReply(BaseModel):

@@ -76,7 +76,7 @@ async def test_search_and_fetch_report_source_details(tmp_path: Path) -> None:
             )
             hit = next(hit for hit in search.hits if hit.document_key == str(path))
             if path == markdown:
-                assert term not in hit.snippet
+                assert term not in hit.text
                 assert hit.heading_path[0].startswith(term)
             assert hit.published_at == published_at
             assert (hit.location.line_start, hit.location.line_end) == lines
@@ -152,7 +152,7 @@ async def test_rechunking_marks_the_closed_passage_as_an_earlier_ingest(
         [outcome] = (
             await fetch_evidence(store, [hit.evidence_id], scope=scope)
         ).outcomes
-        assert outcome.text == hit.snippet
+        assert outcome.text == hit.text
         assert outcome.version_status is VersionStatus.EARLIER_INGEST
         navigation = await navigate_document_tree(
             store, hit.evidence_id, NavigationRelation.PARENT, scope=scope

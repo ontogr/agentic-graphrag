@@ -103,7 +103,7 @@ async def test_decisions_require_fetched_documents_and_support_events(
     )
     evidence_id = found.hits[0].evidence_id
     fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+        store, [evidence_id], scope=frozenset({documents.harbor})
     )
     assert fetched.outcomes[0].status is FetchStatus.OK
     history = DecisionTraces(store, project_id=project, agent_id="agent")
@@ -403,7 +403,7 @@ async def test_changed_document_support_records_full_old_hash_and_current_activa
     )
     evidence_id = found.hits[0].evidence_id
     fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+        store, [evidence_id], scope=frozenset({documents.harbor})
     )
     old_hash = fetched.outcomes[0].content_hash
     await documents.graph.add(
@@ -479,7 +479,7 @@ async def test_refuses_superseded_passage_as_support(store, project, documents):
         documents=[make_document(documents.harbor, HARBOR_TEXT_V2)]
     )
     stale = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+        store, [evidence_id], scope=frozenset({documents.harbor})
     )
     assert stale.outcomes[0].status is FetchStatus.OK
     assert stale.outcomes[0].version_status is VersionStatus.EARLIER_INGEST
@@ -512,7 +512,7 @@ async def test_refuses_decision_that_needs_review_as_support(store, project, doc
     )
     evidence_id = found.hits[0].evidence_id
     fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor}), max_chars=500
+        store, [evidence_id], scope=frozenset({documents.harbor})
     )
     await documents.graph.add(
         documents=[

@@ -25,7 +25,6 @@ from agrag.evidence._shared import (
     stored_chunk,
     text_range,
 )
-from agrag.evidence.contract import DEFAULT_FETCH_MAX_CHARS
 from agrag.evidence.ids import MalformedEvidenceIdError, decode_evidence_id
 from agrag.graphdb.base import GraphStore
 
@@ -39,10 +38,9 @@ async def fetch_evidence(
     evidence_ids: Sequence[str],
     *,
     scope: frozenset[str],
-    max_chars: int | None = None,
     timeout: float | None = None,
 ) -> FetchResult:
-    """Return the text of each evidence id, in the order given.
+    """Return the whole text of each evidence id, in the order given.
 
     A span id returns the text of its range. Fetch reads the chunks of one chunk
     set for the content hash in the id, so the range is never assembled from two
@@ -62,23 +60,13 @@ async def fetch_evidence(
         evidence_ids: Evidence ids to fetch.
         scope: Keys of the documents the caller may read. An empty scope makes
             every id unavailable.
-        max_chars: The most characters returned for each id. None uses the
-            default cap. Must be positive when given. Longer text is cut and
-            marked ``truncated``.
         timeout: Server-side transaction timeout in seconds for each store read.
             None uses the server's default.
 
     Returns:
         One outcome for each id, in the same order. A serving layer may drop
         trailing outcomes to stay within a size limit.
-
-    Raises:
-        ValueError: ``max_chars`` is not positive.
     """
-    if max_chars is None:
-        max_chars = DEFAULT_FETCH_MAX_CHARS
-    if max_chars <= 0:
-        raise ValueError(f"max_chars must be positive, got {max_chars}")
     if scope:
         try:
             resolved = await resolve_document_scope(store, scope, timeout=timeout)
@@ -98,7 +86,7 @@ async def fetch_evidence(
     else:
         resolved = ResolvedScope(False, frozenset(), ())
     outcomes = [
-        await _fetch_one(store, evidence_id, resolved, max_chars, timeout)
+        await _fetch_one(store, evidence_id, resolved, timeout)
         for evidence_id in evidence_ids
     ]
     return FetchResult(outcomes=outcomes, truncated=False)
@@ -108,7 +96,6 @@ async def _fetch_one(
     store: GraphStore,
     evidence_id: str,
     resolved: ResolvedScope,
-    max_chars: int,
     timeout: float | None,
 ) -> FetchOutcome:
     """Fetch one evidence id."""
@@ -145,8 +132,8 @@ async def _fetch_one(
     if not stored:
         return _unavailable(evidence_id)
     if by_chunk:
-        return _chunk_outcome(evidence_id, reference, stored[0], max_chars)
-    return _span_outcome(evidence_id, reference, stored, max_chars)
+        return _chunk_outcome(evidence_id, reference, stored[0])
+    return _span_outcome(evidence_id, reference, stored)
 
 
 def _unavailable(evidence_id: str) -> FetchOutcome:
@@ -161,32 +148,20 @@ def _version_status(stored: StoredChunk, content_hash: str) -> VersionStatus:
     return VersionStatus.EARLIER_INGEST
 
 
-def _limited(text: str, max_chars: int) -> tuple[str, bool]:
-    """Return the text cut to max_chars, and whether it was cut."""
-    if len(text) > max_chars:
-        return text[:max_chars], True
-    return text, False
-
-
 def _chunk_outcome(
     evidence_id: str,
     reference: EvidenceReference,
     stored: StoredChunk,
-    max_chars: int,
 ) -> FetchOutcome:
     """Return the outcome of a chunk reference."""
-    text, cut = _limited(stored.chunk.text, max_chars)
+    text = stored.chunk.text
     bounds = text_range(stored.chunk)
     covered = None if bounds is None else (bounds[0], bounds[0] + len(text))
     version_status = _version_status(stored, stored.chunk.content_hash)
     current = version_status is VersionStatus.LATEST_INGEST
-    location = chunk_location(stored.chunk)
-    if cut:
-        # The chunk's lines describe its whole text, which the cut text does not hold.
-        location = location.model_copy(update={"line_start": None, "line_end": None})
     return FetchOutcome(
         evidence_id=evidence_id,
-        status=FetchStatus.TRUNCATED if cut else FetchStatus.OK,
+        status=FetchStatus.OK,
         text=text,
         reference=reference,
         document_key=stored.document_key,
@@ -195,7 +170,7 @@ def _chunk_outcome(
         document_metadata=(stored.document_metadata or {}) if current else {},
         uri=stored.uri,
         source_path=_local_source_path(stored.uri),
-        location=location,
+        location=chunk_location(stored.chunk),
         heading_path=list(stored.chunk.heading_path),
         content_hash=stored.chunk.content_hash,
         version_status=version_status,
@@ -208,7 +183,6 @@ def _span_outcome(
     evidence_id: str,
     reference: EvidenceReference,
     stored: list[StoredChunk],
-    max_chars: int,
 ) -> FetchOutcome:
     """Return the outcome of a span reference, joined from one chunk set."""
     # A 16-character prefix can match two versions. Their chunks cannot be joined
@@ -254,7 +228,7 @@ def _span_outcome(
 
     if covered_start is None:
         return _unavailable(evidence_id)
-    text, cut = _limited("".join(parts), max_chars)
+    text = "".join(parts)
     partial = (covered_start, cursor) != (start, end)
     # Lines are reported only when the returned text holds every covered chunk
     # in full, so the range never names lines that the quote does not contain.
@@ -262,23 +236,15 @@ def _span_outcome(
         loc.line_start for loc in covered_locations if loc.line_start is not None
     ]
     known_ends = [loc.line_end for loc in covered_locations if loc.line_end is not None]
-    lines_known = (
-        lines_exact
-        and not cut
-        and len(known_starts) == len(known_ends) == len(covered_locations)
+    lines_known = lines_exact and len(known_starts) == len(known_ends) == len(
+        covered_locations
     )
     first = chunk_set[0]
     version_status = _version_status(first, first.chunk.content_hash)
     current = version_status is VersionStatus.LATEST_INGEST
-    if cut:
-        status = FetchStatus.TRUNCATED
-    elif partial:
-        status = FetchStatus.PARTIAL
-    else:
-        status = FetchStatus.OK
     return FetchOutcome(
         evidence_id=evidence_id,
-        status=status,
+        status=FetchStatus.PARTIAL if partial else FetchStatus.OK,
         text=text,
         reference=reference,
         document_key=first.document_key,

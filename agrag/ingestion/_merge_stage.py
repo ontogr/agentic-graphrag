@@ -14,7 +14,11 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractedRelation
 from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.relation import Relation
+from agrag.common.data_models.relation import (
+    QUOTES_PROPERTY,
+    Relation,
+    stored_quote,
+)
 from agrag.common.data_models.stage_failure import StageFailure, cap_failures
 from agrag.cypher.entities import fetch_relations_between_query
 from agrag.graphdb.base import GraphStore
@@ -377,7 +381,7 @@ async def _rebuild_components(
     return resolved_vector_failures, refused_matches
 
 
-async def _domain_relation_records(
+async def _domain_relation_records(  # noqa: PLR0912, PLR0915
     relations: list[ExtractedRelation],
     mention_to_entity: dict[int, UUID],
     *,
@@ -396,12 +400,14 @@ async def _domain_relation_records(
         endpoints that became one entity.
     """
     # Domain relation triples: (src_id, tgt_id, label) with the chunks that
-    # asserted them, unioned within this call.
+    # asserted them, unioned within this call. Quotes keep one per chunk.
     triple_to_chunk_ids: dict[tuple[UUID, UUID, str], list[UUID]] = {}
     # The highest confidence among the mentions of a triple. Mentions without
     # a confidence do not lower it, and a triple with none has no entry.
     triple_confidence: dict[tuple[UUID, UUID, str], float] = {}
     triple_extractors: dict[tuple[UUID, UUID, str], set[str]] = {}
+    # The last quote seen for each chunk of a triple.
+    triple_quotes: dict[tuple[UUID, UUID, str], dict[UUID, str]] = {}
     unmapped: Counter[str] = Counter()
     self_loops: Counter[str] = Counter()
     for rel in relations:
@@ -423,6 +429,8 @@ async def _domain_relation_records(
                 rel.confidence if prior is None else max(prior, rel.confidence)
             )
         triple_extractors.setdefault(key, set()).update(rel.extractors)
+        if rel.quote:
+            triple_quotes.setdefault(key, {})[rel.chunk_id] = rel.quote
 
     existing_relations = await _global_relation_lookup(
         list(triple_to_chunk_ids.keys()),
@@ -457,6 +465,9 @@ async def _domain_relation_records(
             properties["confidence"] = confidence
         if extractors := sorted(triple_extractors.get(key, ())):
             properties["extractors"] = extractors
+        by_chunk = triple_quotes.get(key, {})
+        if quotes := [stored_quote(cid, by_chunk[cid]) for cid in sorted(by_chunk)]:
+            properties[QUOTES_PROPERTY] = quotes
         relation = Relation(
             id=rel_id,
             type=rel_type,

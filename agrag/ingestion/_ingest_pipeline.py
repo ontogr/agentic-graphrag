@@ -543,6 +543,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                     target_index=relation.target_index + offset,
                     confidence=relation.confidence,
                     extractors=relation.extractors,
+                    quote=relation.quote,
                 )
             except Exception as exc:  # noqa: BLE001
                 if error_policy is ErrorPolicy.RAISE:

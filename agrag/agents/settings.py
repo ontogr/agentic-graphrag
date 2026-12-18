@@ -99,7 +99,7 @@ class AgentSettings(BaseSettings):
             Env: ``AGENT_RECURSION_LIMIT``.
         max_tool_calls: Maximum number of tool calls in one task run.
             Env: ``AGENT_MAX_TOOL_CALLS``.
-        max_result_characters: Maximum text returned by one evidence fetch.
+        max_result_characters: Maximum text of completed step results in the prompt.
             Env: ``AGENT_MAX_RESULT_CHARACTERS``.
         request_deadline_seconds: Timeout in seconds for each store read an evidence
             tool makes. Env: ``AGENT_REQUEST_DEADLINE_SECONDS``.

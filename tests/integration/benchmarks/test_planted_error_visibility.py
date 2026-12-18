@@ -60,7 +60,6 @@ async def test_planted_decision_is_visible_only_in_its_own_project() -> None:
                 ),
                 fetched_ids=[],
                 fetched_outcomes=[],
-                max_chars=12_000,
                 max_tool_calls=30,
                 retrieval_settings=RetrievalSettings(),
             )

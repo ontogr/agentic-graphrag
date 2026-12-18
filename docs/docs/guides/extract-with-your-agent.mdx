@@ -6,7 +6,7 @@ description: Let the connected MCP agent extract entities and relations, and ret
 
 # Extract with your agent
 
-With `EXTRACTION_MODE` set to `llm` (the default) or `hybrid`, the MCP server does not call a model for extraction. It stores each chunk as pending work. The MCP client's model, which is your agent, reads the chunk and returns the entities and relations it finds. The server parses each result, drops the items that the schema or the chunk cannot support, and saves the rest.
+With `EXTRACTION_MODE` set to `llm` (the default) or `hybrid`, the MCP server does not call a model for extraction. It stores each chunk as pending work. The MCP client's model, which is your agent, reads the chunk and returns the entities and relations it finds. The server parses each result. It refuses a result that uses a type the schema does not declare. Otherwise it drops the items that the schema or the chunk cannot support, and saves the rest.
 
 This guide covers the loop of listing, submitting, and retrying, and the job states you read along the way. For the modes and their tradeoffs, see [Choose an extraction mode](./choose-an-extraction-mode.mdx). For what an extracted entity is, see [How extraction works](../concepts/extraction.mdx).
 
@@ -34,13 +34,13 @@ For the server setup and the other environment variables, see [Run the MCP serve
 | Field | Default | Each entry |
 |---|---|---|
 | `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `properties` and `is_source_document`. |
-| `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. |
+| `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. An optional `quote` holds the words of the passage that state the relation, copied exactly, one sentence or less. A quote that the passage does not hold is not stored, and the relation is still saved. |
 
 Copy names exactly from the passage in `input.text`. Case and punctuation matter. When the passage refers to its own document, include that document in `entities` if a declared type fits. Set `is_source_document` to `true` and name it from the title or file name according to the type description. Use the same name in the relation. The other endpoint must appear in the passage.
 
 For example, a passage in `HR-14.md` says "This policy replaces HR-12." With a suitable schema, list `HR-14` as the source document and `HR-12` as a regular entity. Use `HR-14` as the source of `REPLACES` and `HR-12` as the target.
 
-The server counts and drops unknown labels, undeclared properties and names that fail the [source checks](../concepts/extraction.mdx#references-to-the-source-document). It saves the rest of the result and ignores unknown output keys. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
+An entity or relation with a label that the schema does not declare, or with no label, makes the server refuse the whole result for that passage. Nothing from the passage is saved, and its item stays pending. The server counts and drops undeclared properties and names that fail the [source checks](../concepts/extraction.mdx#references-to-the-source-document). It saves the rest of the result and ignores unknown output keys. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
 
 5. Call `agrag_submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
 
@@ -93,8 +93,15 @@ Each refused result returns one error. The table lists the errors that the extra
 | `output` | `output needs an "entities" or "relations" key.` | A non-empty output has neither key. | Send `entities`, `relations`, or both. |
 | `output` | `"entities" must be a list or null.` or the same for `relations` | The key holds something other than a list or null. | Send a list, or null for none. |
 | `result` | A validation message from the envelope model | The entry does not hold `item_id`, `content_version`, and `output`. | Correct the shape of the entry. |
+| `output.entities.label` or `output.relations.label` | `label is the type, not the name. These are not types: <labels>. Use only: <declared types>.` | An entity or relation uses a label that the schema does not declare, or has no label. The message lists up to five of the labels it does not accept. The whole result for the passage is refused. | Replace each label with a declared type, and put the name in `text` or `source_text`. Then submit the item again. |
 
 A submission with more than 20 results is refused as a whole, with a tool error. Split the results into smaller submissions.
+
+## Stored answers after an update
+
+When an update changes a document in place, the server reuses the stored answer of each passage whose text did not change. A stored answer that names a type the current schema does not declare, such as one that an earlier release accepted, is not reused. Its passage goes back to pending work. The passage text stays searchable, but the entities and relations that came only from that answer are removed until the client answers again.
+
+Call `agrag_list_pending_work` with `kind` set to `extraction` to list these passages. A passage is queued again only when it still qualifies for client work under the current settings, so a passage that no longer qualifies does not appear in the list.
 
 ## Read job states
 

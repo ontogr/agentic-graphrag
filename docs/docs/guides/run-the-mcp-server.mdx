@@ -119,12 +119,14 @@ These tools work with only a document scope. Each tool reads the documents you l
 
 | Tool | What it does | Call it when |
 | --- | --- | --- |
-| `agrag_search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and a preview of up to 1,200 characters. | You have a question and no passage yet. |
+| `agrag_search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and the whole passage text. | You have a question and no passage yet. |
 | `agrag_fetch_evidence` | Returns the exact text for evidence ids, with the title, source, and version status. | You are about to quote or cite a passage. |
-| `agrag_navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | A hit is cut off, or you need the section or the table rows around it. |
+| `agrag_navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | You need the section or the table rows around a hit. |
 | `agrag_entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
 | `agrag_explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
 | `agrag_check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
+
+`agrag_search_evidence` returns 5 passages by default. Pass `limit` to ask for more, up to `MCP_MAX_HITS`. If the reply is larger than `MCP_MAX_RESPONSE_CHARS`, the server drops the lowest-ranked passages from the end and sets `truncated` to `true`. If not even the first passage fits, the call returns a tool error that names the passage and says to raise `MCP_MAX_RESPONSE_CHARS` or ingest the document with smaller chunks. `agrag_fetch_evidence` follows the same rule. Its error also says that the other ids can be fetched without the one that does not fit.
 
 A typical session starts with `agrag_search_evidence`, fetches the best hits with `agrag_fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `agrag_entity_search` and `agrag_explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `agrag_check_citations`. Use its rendered answer and check the summary for uncited sentences.
 
@@ -188,8 +190,6 @@ The server caps what it returns. A result states when it left items out.
 | --- | --- | --- |
 | `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
-| `MCP_MAX_SNIPPET_CHARS` | `1200` | A second cap that can only shorten search previews. |
-| `MCP_MAX_FETCH_CHARS` | `4000` | Characters for each fetched id. |
 | `MCP_MAX_FETCH_IDS` | `20` | Ids in one fetch or citation check, from 1 to 20. |
 | `MCP_MAX_RESPONSE_CHARS` | `60000` | Characters in one result. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |

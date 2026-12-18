@@ -12,7 +12,7 @@ The bound that cut a navigation result.
 **Attributes:**
 
 - [**LIMIT**](#agrag-common-data_models-navigation-TruncationReason-LIMIT) – More items existed than the item limit allowed.
-- [**CHARS**](#agrag-common-data_models-navigation-TruncationReason-CHARS) – The text budget ran out. The last item may be cut.
+- [**CHARS**](#agrag-common-data_models-navigation-TruncationReason-CHARS) – The text budget ran out, so later items were dropped.
 
 ## `CHARS` \{#agrag-common-data_models-navigation-TruncationReason-CHARS}
 

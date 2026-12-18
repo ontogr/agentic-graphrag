@@ -378,11 +378,7 @@ async def _search_chunks(
         limit=50,
         scope=scope,
     )
-    return [
-        hit.snippet
-        for hit in found.hits
-        if isinstance(hit.snippet, str) and env.run in hit.snippet
-    ]
+    return [hit.text for hit in found.hits if env.run in hit.text]
 
 
 async def _cleanup(env: _Env) -> None:

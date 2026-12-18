@@ -167,23 +167,51 @@ class TestRelationProvenanceIntegration:
         label = validate_identifier(f"Thing_{uuid4().hex[:8]}")
         rel_type = validate_identifier(f"LINKS_{uuid4().hex[:8]}")
         committed_id, pending_id, job_id = str(uuid4()), str(uuid4()), str(uuid4())
+        chunk_a, chunk_b = str(uuid4()), str(uuid4())
+        old_a = f"{chunk_a} Mara Voss signed the lease in March."
+        kept_b = f"{chunk_b} Tomas Reyes kept the spare key."
+        new_a = f"{chunk_a} Mara Voss renewed the lease in June."
+
+        async def _stored_values() -> list[object]:
+            nodes = await store.execute_read(
+                f"MATCH (n:{label}) RETURN properties(n) AS properties"
+            )
+            edges = await store.execute_read(
+                f"MATCH ()-[r:{rel_type}]->() RETURN properties(r) AS properties"
+            )
+            return [
+                value
+                for row in [*nodes, *edges]
+                for value in row["properties"].values()
+            ]
+
+        def _holds(values: list[object], needle: str) -> bool:
+            return any(
+                isinstance(item, str) and needle in item
+                for value in values
+                for item in (value if isinstance(value, list) else [value])
+            )
 
         try:
             await store.execute_write(
                 f"CREATE (a:_Node:{label} {{id: $a}}), (b:_Node:{label} {{id: $b}}), "
                 f"(a)-[:{rel_type} {{id: $committed, confidence: 0.4, "
-                "extractors: ['gliner']}]->(b), "
+                "extractors: ['gliner'], quotes: $committed_quotes}]->(b), "
                 f"(a)-[:{rel_type} {{id: $pending, _pending_job_id: $job, "
                 "_canonical_id: $committed, confidence: 0.7, "
-                "extractors: ['llm']}]->(b)",
+                "extractors: ['llm'], quotes: $pending_quotes}]->(b)",
                 {
                     "a": str(uuid4()),
                     "b": str(uuid4()),
                     "committed": committed_id,
                     "pending": pending_id,
                     "job": job_id,
+                    "committed_quotes": [old_a, kept_b],
+                    "pending_quotes": [new_a],
                 },
             )
+            # The old wording must be stored before the fold, or the check is vacuous.
+            assert _holds(await _stored_values(), "signed the lease in March")
 
             await store.execute_write(
                 fold_pending_relations_query(rel_type), {"job_id": job_id}
@@ -192,11 +220,13 @@ class TestRelationProvenanceIntegration:
             rows = await store.execute_read(
                 f"MATCH ()-[r:{rel_type}]->() "
                 "RETURN r.id AS id, r.confidence AS confidence, "
-                "r.extractors AS extractors"
+                "r.extractors AS extractors, r.quotes AS quotes"
             )
             assert [row["id"] for row in rows] == [committed_id]
             assert rows[0]["confidence"] == 0.7
             assert sorted(rows[0]["extractors"]) == ["gliner", "llm"]
+            assert sorted(rows[0]["quotes"]) == sorted([new_a, kept_b])
+            assert not _holds(await _stored_values(), "signed the lease in March")
         finally:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()

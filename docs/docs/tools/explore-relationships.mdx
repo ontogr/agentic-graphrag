@@ -25,7 +25,7 @@ Use this tool when the question asks how things connect, who or what is related 
 
 Each edge is one of two kinds.
 
-- An `assertion` has at least one visible passage in scope attached to the relation. The edge lists up to three of those passages as evidence ids. [Fetch evidence](./fetch-evidence.mdx) reads them.
+- An `assertion` has at least one visible passage in scope attached to the relation. The edge lists up to three of those passages as evidence ids. Each one has a `quote` field: the words of the passage that state the relation, on one line. It is `null` when no words were stored, as in the example below. [Fetch evidence](./fetch-evidence.mdx) reads the passages.
 - A `path` means two entities are connected in the graph and no passage in scope states the relation. A conclusion drawn from a path needs its own support.
 
 The result's `root` identifies the starting entity's matched group, with its canonical `entity_id`, name, label, other names, and properties. Its depth is zero. Use `root.entity_id` when displaying an edge that starts at the root; the input `entity_id` can be a different member of the same group. `root` is `None` when the start is unavailable or the call does not reach the walk.
@@ -162,7 +162,8 @@ This is `view.model_dump_json(indent=2)` for the first example.
         {
           "evidence_id": "ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:440441fc-6865-5391-8e02-a44c3e66aa77",
           "document_key": "/home/you/acme-notes.md",
-          "location": { "char_start": null, "char_end": null, "page_numbers": [] }
+          "location": { "char_start": null, "char_end": null, "page_numbers": [] },
+          "quote": null
         }
       ]
     },
@@ -175,7 +176,8 @@ This is `view.model_dump_json(indent=2)` for the first example.
         {
           "evidence_id": "ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:440441fc-6865-5391-8e02-a44c3e66aa77",
           "document_key": "/home/you/acme-notes.md",
-          "location": { "char_start": null, "char_end": null, "page_numbers": [] }
+          "location": { "char_start": null, "char_end": null, "page_numbers": [] },
+          "quote": null
         }
       ]
     }
