@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := test
 
-.PHONY: test-unit test-cov test-ingestion test-retrieval bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: test-unit test-cov test-ingestion test-retrieval bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-changed test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -8,6 +8,7 @@ help:
 	@echo "Available make targets:"
 	@echo "  make sync             - Sync project and install dependencies"
 	@echo "  make test             - Run the fast local checks (also plain make)"
+	@echo "  make test-changed     - Run the fast checks plus tests for files changed since BASE (default origin/main)"
 	@echo "  make test-unit        - Run all unit tests without coverage"
 	@echo "  make test-cov         - Run all unit tests with coverage (used by CI)"
 	@echo "  make test-resolution  - Run focused resolution tests on Relate (AGRAG_TEST_BACKENDS=neo4j for Neo4j)"
@@ -90,6 +91,27 @@ FAST_TESTS = \
 test: AGRAG_TEST_BACKENDS = relate
 test:
 	uv run --no-sync pytest -n 0 $(FAST_TESTS)
+
+# The fast set plus the tests for what differs from BASE. Tests mirror the package,
+# so a change in agrag/<name>/ runs tests/unit/<name>. A change that does not map to
+# one folder runs every unit test.
+BASE ?= origin/main
+
+test-changed: AGRAG_TEST_BACKENDS = relate
+test-changed:
+	@changed=$$({ git diff --name-only $(BASE)...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u); \
+	paths="$(FAST_TESTS)"; sel=; whole=; \
+	for f in $$changed; do \
+	  case $$f in \
+	    tests/*/test_*.py) [ -f "$$f" ] && sel="$$sel $$f" ;; \
+	    agrag/common/*|pyproject.toml|uv.lock|tests/conftest.py|tests/unit/*conftest.py) whole=1 ;; \
+	    agrag/*/*) p=$${f#agrag/}; p=$${p%%/*}; if [ -d tests/unit/$$p ]; then sel="$$sel tests/unit/$$p"; else whole=1; fi ;; \
+	    agrag/*) whole=1 ;; \
+	  esac; \
+	done; \
+	if [ -n "$$whole" ]; then paths="$$paths tests/unit"; jobs=4; else paths="$$paths $$sel"; jobs=0; fi; \
+	echo uv run --no-sync pytest -n $$jobs $$paths; \
+	uv run --no-sync pytest -n $$jobs $$paths
 
 test-unit:
 	uv run --no-sync python .github/scripts/run_unit_tests.py

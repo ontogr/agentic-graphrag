@@ -31,7 +31,7 @@ uv run pre-commit install
 
    The Neo4j version of this command and the `neo4j-ingestion` suite reuse one disposable container per worker. After each case, the fixture deletes all nodes and relationships, drops constraints, and removes indexes other than lookup indexes. Tests that change server settings need a separate container.
 
-4. While you work, run `make` for a quick check. It runs a fixed set of resolution, merge, storage, retrieval, evidence and schema unit tests, plus six Relate scenarios. It needs no Docker or model keys. It does not cover the rest of the code, so also run the tests for what you changed.
+4. While you work, run `make` for a quick check. It runs a fixed set of resolution, merge, storage, retrieval, evidence and schema unit tests, plus six Relate scenarios. It needs no Docker or model keys. It does not cover the rest of the code. `make test-changed` adds the tests for the files that differ from `origin/main`, including uncommitted ones. Set `BASE` to compare with another commit. It maps `agrag/<name>/` to `tests/unit/<name>`, so run integration tests for your change separately unless you edited their files.
 
 5. Before you open a pull request, run the unit suite and non-mutating lint and type checks:
 
@@ -100,6 +100,7 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | --- | --- |
 | `make sync` | Install all dependencies |
 | `make` or `make test` | Run the fast local checks |
+| `make test-changed` | Run the fast checks and the tests for changed files |
 | `make test-unit` | Run all unit tests |
 | `make test-cov` | Run all unit tests with coverage |
 | `make test-ingestion` | Run ingestion tests on Relate |
