@@ -99,6 +99,7 @@ Makefile targets:
 ```bash
 make sync                  # install all dependencies with uv sync
 make                       # fast local checks, same as make test
+make test-changed          # fast checks plus tests for changed files
 make test-unit             # run all unit tests
 make test-cov              # run all unit tests with coverage, as CI does
 make test-ingestion        # ingestion tests on Relate
