@@ -93,13 +93,18 @@ def _unknown_types(
     if not unknown:
         return []
     shown = ", ".join(json.dumps(label) for label in list(unknown)[:5])
+    allowed = (
+        f"Use only: {', '.join(declared)}."
+        if declared
+        else f"The schema declares none, so send no {kind}."
+    )
     return [
         WorkResultError(
             item_id="",
             path=f"output.{kind}.label",
             message=(
                 f"label is the type, not the name. These are not types: {shown}. "
-                f"Use only: {', '.join(declared)}."
+                f"{allowed}"
             ),
         )
     ]
