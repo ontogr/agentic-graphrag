@@ -31,16 +31,18 @@ uv run pre-commit install
 
    The Neo4j version of this command and the `neo4j-ingestion` suite reuse one disposable container per worker. After each case, the fixture deletes all nodes and relationships, drops constraints, and removes indexes other than lookup indexes. Tests that change server settings need a separate container.
 
-4. Before you open a pull request, run the unit suite and non-mutating lint and type checks:
+4. While you work, run `make` for a quick check. It runs a fixed set of resolution, merge, storage, retrieval, evidence and schema unit tests, plus six Relate scenarios. It needs no Docker or model keys. It does not cover the rest of the code, so also run the tests for what you changed.
+
+5. Before you open a pull request, run the unit suite and non-mutating lint and type checks:
 
    ```bash
-   make test
+   make test-unit
    make lint-check
    make lint-typing
    ```
 
-   `make test` runs unit tests with coverage. `make lint-check` checks Ruff formatting and lint without changing files. `make lint-typing` runs `ty`. `make lint-all` runs auto-formatting and unsafe lint fixes, so it can change files. Use it only when you want those changes.
-5. Open a pull request. Use a [conventional commit](https://www.conventionalcommits.org/en/v1.0.0/) prefix in the title: `fix:`, `feat:`, `build:`, `chore:`, `ci:`, `docs:`, `style:`, `refactor:`, `perf:`, `test:`.
+   `make test-unit` runs all unit tests. CI runs them with `make test-cov`, which also measures coverage. `make lint-check` checks Ruff formatting and lint without changing files. `make lint-typing` runs `ty`. `make lint-all` runs auto-formatting and unsafe lint fixes, so it can change files. Use it only when you want those changes.
+6. Open a pull request. Use a [conventional commit](https://www.conventionalcommits.org/en/v1.0.0/) prefix in the title: `fix:`, `feat:`, `build:`, `chore:`, `ci:`, `docs:`, `style:`, `refactor:`, `perf:`, `test:`.
 
 ## Tests
 
@@ -97,7 +99,9 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | Command | Description |
 | --- | --- |
 | `make sync` | Install all dependencies |
-| `make test` | Run unit tests with coverage |
+| `make` or `make test` | Run the fast local checks |
+| `make test-unit` | Run all unit tests |
+| `make test-cov` | Run all unit tests with coverage |
 | `make test-integration` | Run the full integration suite set with external services. Pass a named suite and shard to rerun one partition |
 | `make test-e2e` | Run the full E2E suite set with Neo4j |
 | `make test-all` | Run unit, integration, and end-to-end tests |
