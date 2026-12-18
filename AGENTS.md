@@ -101,7 +101,9 @@ make sync                  # install all dependencies with uv sync
 make                       # fast local checks, same as make test
 make test-unit             # run all unit tests
 make test-cov              # run all unit tests with coverage, as CI does
-make test-integration      # run integration tests requiring external services
+make test-ingestion        # ingestion tests on Relate
+make test-retrieval        # retrieval and evidence tests on Relate
+make test-integration      # Relate integration suite; SUITE=integration runs every backend
 make lint-fmt              # format and auto-fix with Ruff
 make lint-check            # check formatting and lint, no modifications
 make lint-typing           # type check with ty

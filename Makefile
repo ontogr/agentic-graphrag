@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := test
 
-.PHONY: test-unit test-cov bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: test-unit test-cov test-ingestion test-retrieval bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -11,7 +11,9 @@ help:
 	@echo "  make test-unit        - Run all unit tests without coverage"
 	@echo "  make test-cov         - Run all unit tests with coverage (used by CI)"
 	@echo "  make test-resolution  - Run focused resolution tests on Relate (AGRAG_TEST_BACKENDS=neo4j for Neo4j)"
-	@echo "  make test-integration - Run the full integration suite set (requires network)"
+	@echo "  make test-ingestion   - Run ingestion tests on Relate"
+	@echo "  make test-retrieval   - Run retrieval and evidence tests on Relate"
+	@echo "  make test-integration - Run the Relate integration suite (SUITE=integration for all backends)"
 	@echo "  make test-e2e         - Run the full E2E suite set (requires Neo4j)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
 	@echo "  make bench-lite DOMAIN=<name> - Run a benchmark on its lite set (requires Docker, Neo4j and an LLM key)"
@@ -99,9 +101,17 @@ test-cov:
 		--cov-report=xml \
 		--junitxml=pytest-results.xml
 
-# Run every integration suite by default. Set SHARD=N/M to run one partition
-# of a named suite, for example SUITE=neo4j-graphdb SHARD=1/3.
-SUITE ?= integration
+test-ingestion test-retrieval: AGRAG_TEST_BACKENDS = relate
+test-ingestion:
+	uv run --no-sync pytest -n 4 tests/unit/ingestion tests/integration/ingestion
+
+test-retrieval:
+	uv run --no-sync pytest -n 4 tests/unit/retrieval tests/unit/evidence tests/integration/retrieval
+
+# The default suite needs no Docker. SUITE=integration runs every suite. Set
+# SHARD=N/M to run one partition of a named suite, for example
+# SUITE=neo4j-graphdb SHARD=1/3.
+SUITE ?= relate-graphdb
 SHARD_ARGS = $(if $(SHARD),--shard $(SHARD),)
 
 test-integration:

@@ -38,7 +38,7 @@ from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
-from tests.integration._backend import build_test_store
+from tests.integration._backend import build_test_store, selected_backend
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT_V2,
@@ -641,6 +641,8 @@ class TestLegacyChunkIndex:
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
     ) -> None:
         """A text-only index is not ready, and graph open restores both matches."""
+        if selected_backend() == "relate":
+            pytest.skip("Relate cannot drop a full-text index by label")
         store = evidence_env.store
         if isinstance(store, Neo4jGraphStore):
             await store.execute_write(
