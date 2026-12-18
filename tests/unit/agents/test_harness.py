@@ -1,14 +1,9 @@
-"""Tests for the DeepAgents harness profile registration.
-
-Mocks ``register_harness_profile`` at the deepagents boundary and asserts
-the per-provider dedup and that importing the module never requires
-deepagents to be installed.
-"""
+"""Check optional DeepAgents imports and per-provider registration."""
 
 import subprocess
 import sys
 from collections.abc import Iterator
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,49 +26,34 @@ def _clean_guard() -> Iterator[None]:
 class TestHarness:
     """Tests DeepAgents profile registration and provider-key mapping."""
 
-    def test_registers_once_per_provider(self) -> None:
-        """A second call for the same provider is a no-op."""
-        register = MagicMock()
-        monkeydeep = MagicMock(
-            HarnessProfile=MagicMock(),
-            GeneralPurposeSubagentProfile=MagicMock(),
-            register_harness_profile=register,
+    def test_registers_one_restricted_profile_per_provider(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Repeated setup leaves each provider with one restricted profile."""
+        profiles: dict[str, SimpleNamespace] = {}
+
+        def register(provider: str, profile: SimpleNamespace) -> None:
+            if provider in profiles:
+                raise ValueError(f"Duplicate profile for {provider}")
+            profiles[provider] = profile
+
+        monkeypatch.setitem(
+            sys.modules,
+            "deepagents",
+            SimpleNamespace(
+                HarnessProfile=SimpleNamespace,
+                GeneralPurposeSubagentProfile=SimpleNamespace,
+                register_harness_profile=register,
+            ),
         )
-        original = sys.modules.get("deepagents")
-        sys.modules["deepagents"] = monkeydeep
-        try:
-            ensure_harness_profile("openai")
-            ensure_harness_profile("openai")
-        finally:
-            if original is None:
-                del sys.modules["deepagents"]
-            else:
-                sys.modules["deepagents"] = original
+        ensure_harness_profile("openai")
+        ensure_harness_profile("anthropic")
+        ensure_harness_profile("openai")
 
-        assert register.call_count == 1
-
-    def test_registers_separately_per_distinct_provider(self) -> None:
-        """Each provider gets its own first registration."""
-        register = MagicMock()
-        monkeydeep = MagicMock(
-            HarnessProfile=MagicMock(),
-            GeneralPurposeSubagentProfile=MagicMock(),
-            register_harness_profile=register,
-        )
-        original = sys.modules.get("deepagents")
-        sys.modules["deepagents"] = monkeydeep
-        try:
-            ensure_harness_profile("openai")
-            ensure_harness_profile("anthropic")
-        finally:
-            if original is None:
-                del sys.modules["deepagents"]
-            else:
-                sys.modules["deepagents"] = original
-
-        assert register.call_count == 2
-        registered_keys = [call.args[0] for call in register.call_args_list]
-        assert registered_keys == ["openai", "anthropic"]
+        assert set(profiles) == {"openai", "anthropic"}
+        for profile in profiles.values():
+            assert "execute" in profile.excluded_tools
+            assert profile.general_purpose_subagent.enabled is False
 
     def test_importable_without_deepagents_installed(self) -> None:
         """Importing the module never imports deepagents."""

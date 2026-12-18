@@ -1,9 +1,8 @@
 """Tests for the vector_search helper in agrag.retrieval.methods.vector.
 
-Uses an AsyncMock graph store and a minimal FixedVectorEmbedder. Covers per-label native
-search fan-out with score-merged results, and that native search with an empty
-label list raises ValueError. The graph-store path runs against Neo4j in the
-integration suite.
+Uses an AsyncMock graph store and a minimal FixedVectorEmbedder. Covers native
+per-label search and score-merged results, plus the error for an empty label
+list. The graph-store path runs against Neo4j in the integration suite.
 """
 
 from unittest.mock import AsyncMock
@@ -27,11 +26,15 @@ class TestVectorSearch:
     """vector_search runs native per-label search on the graph store."""
 
     async def test_searches_every_label_index_natively(self) -> None:
-        """Native search runs once per label and merges by score."""
+        """Native search merges results from every label by score."""
         person_hit = VectorHit(id=uuid4(), score=0.4, payload={})
         drug_hit = VectorHit(id=uuid4(), score=0.9, payload={})
         gs = AsyncMock()
-        gs.vector_search.side_effect = [[person_hit], [drug_hit]]
+
+        async def search_by_label(*, label: str, **kwargs: object) -> list[VectorHit]:
+            return {"Person": [person_hit], "Drug": [drug_hit]}[label]
+
+        gs.vector_search.side_effect = search_by_label
 
         hits = await vector_search(
             "q",
@@ -42,8 +45,6 @@ class TestVectorSearch:
             filters=None,
         )
 
-        searched = [call.kwargs["label"] for call in gs.vector_search.call_args_list]
-        assert searched == ["Person", "Drug"]
         assert [hit.id for hit in hits] == [drug_hit.id, person_hit.id]
 
     async def test_native_search_without_labels_raises(self) -> None:

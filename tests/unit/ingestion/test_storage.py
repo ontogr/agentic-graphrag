@@ -5,6 +5,7 @@ error policy decides whether it raises or is recorded. The empty-chunk path uses
 the same writes, so it follows the same policy.
 """
 
+import asyncio
 from collections.abc import Sequence
 from typing import Any
 from unittest.mock import AsyncMock
@@ -51,13 +52,17 @@ def _relation() -> RelationRecord:
     )
 
 
-def _store_failing_on(*labels: str) -> AsyncMock:
+def _store_failing_on(*labels: str, completed: set[str] | None = None) -> AsyncMock:
     """Build a store whose node writes for the given labels raise."""
     store = AsyncMock()
 
     async def _upsert_nodes(
         node_label: str, records: Sequence[Any], **kwargs: Any
     ) -> UpsertResult:
+        if completed is not None:
+            if node_label not in labels:
+                await asyncio.sleep(0)
+            completed.add(node_label)
         if node_label in labels:
             raise RuntimeError(f"{node_label} write failed")
         return UpsertResult(written=len(records))
@@ -113,13 +118,14 @@ class TestWriteNodes:
         self,
     ) -> None:
         """A failed chunk write does not cancel the document write."""
-        store = _store_failing_on("Chunk")
+        completed: set[str] = set()
+        store = _store_failing_on("Chunk", completed=completed)
 
         with pytest.raises(RuntimeError, match="Chunk write failed"):
             await _write(store, ErrorPolicy.RAISE)
 
-        labels = [call.args[0] for call in store.upsert_nodes.await_args_list]
-        assert DOCUMENT_LABEL in labels
+        assert "Chunk" in completed
+        assert DOCUMENT_LABEL in completed
 
 
 class TestWriteStructureLabels:
@@ -160,14 +166,15 @@ class TestWriteStructureLabels:
         self,
     ) -> None:
         """RAISE waits for every label, then re-raises the first failure in order."""
-        store = _store_failing_on(SECTION_LABEL, FIGURE_LABEL)
+        completed: set[str] = set()
+        store = _store_failing_on(SECTION_LABEL, FIGURE_LABEL, completed=completed)
 
         with pytest.raises(RuntimeError, match="Section write failed"):
             await self._write_structure(store, ErrorPolicy.RAISE)
 
-        labels = [call.args[0] for call in store.upsert_nodes.await_args_list]
-        assert TABLE_LABEL in labels
-        assert FIGURE_LABEL in labels
+        assert SECTION_LABEL in completed
+        assert TABLE_LABEL in completed
+        assert FIGURE_LABEL in completed
 
 
 class TestNextChunkWrites:
