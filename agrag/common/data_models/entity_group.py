@@ -1,5 +1,6 @@
 """The matched entities that stand for one thing, and the name they are shown by."""
 
+from collections import Counter
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -22,9 +23,12 @@ class GroupMember(BaseModel):
 class EntityGroup(BaseModel):
     """Entities that matches join into one thing. A lone entity is a group of one.
 
+    Each member is one name in one passage, so the same name can appear on several
+    members. The order ranks a name by the passages of all members with that name.
+
     Attributes:
-        members: The entities, the shown one first: most passages, then the longer
-            name, then the lower id.
+        members: The entities, the shown one first: most passages of its name, then
+            the longer name, then the most passages of the member, then the lower id.
     """
 
     members: list[GroupMember] = Field(min_length=1)
@@ -32,11 +36,15 @@ class EntityGroup(BaseModel):
     @field_validator("members")
     @classmethod
     def _order(cls, members: list[GroupMember]) -> list[GroupMember]:
+        passages_by_name = Counter[str]()
+        for member in members:
+            passages_by_name[member.name] += member.passage_count
         return sorted(
             members,
             key=lambda member: (
-                -member.passage_count,
+                -passages_by_name[member.name],
                 -len(member.name),
+                -member.passage_count,
                 str(member.id),
             ),
         )

@@ -16,11 +16,8 @@ no attested chunks contributes weight 0.0, so an unsupported edge
 cannot inflate clustering or a community report importance. Two
 entities connected by more than one distinct relation type contribute
 one edge tuple per type. graspologic_native sums parallel-edge
-weights when it builds its own adjacency.
-
-Only relations whose type is declared in the schema and whose endpoints
-both carry a declared entity label are read. Pages by keyset on
-`(a.id, b.id, type(r), r.id)`.
+weights when it builds its own adjacency. Ends are raw entity ids;
+use `fetch_group_edges` to cluster joined mentions as one point.
 
 **Parameters:**
 

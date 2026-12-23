@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import SourceName
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -309,17 +311,19 @@ def validate_extraction(
     built-in ``description`` plus only the property keys that EntityType
     declares. A relation survives only when both
     of its entities survive and ``schema.allows`` accepts its label and
-    resolved (source label, target label) pair. Undeclared property keys are
-    removed and counted. Relation indices are remapped to the surviving
-    entities. A drop is logged with a count.
+    resolved (source label, target label) pair. A claim survives only when
+    every entity it is about and its holder survive; a claim that names a
+    removed entity is dropped whole and counted. Undeclared property keys are
+    removed and counted. Relation and claim indices are remapped to the
+    surviving entities. A drop is logged with a count.
 
     Args:
         result: The extractor's result, before schema validation.
         schema: The schema entities and relations are validated against.
 
     Returns:
-        A copy of ``result`` holding only schema-declared entities and
-        relations, with relation indices remapped, each entity's properties
+        A copy of ``result`` holding only schema-declared entities, relations
+        and claims, with their indices remapped, each entity's properties
         limited to ``description`` and its declared keys, and a count for
         every removed item. ``needs_properties`` is preserved.
     """
@@ -383,6 +387,34 @@ def validate_extraction(
             )
         )
 
+    valid_claims: list[ExtractedClaim] = []
+    for claim in result.claims:
+        referenced = [
+            *claim.about_indexes,
+            *([] if claim.holder_index is None else [claim.holder_index]),
+        ]
+        if any(index not in index_remap for index in referenced):
+            dropped.append(
+                DroppedCount(
+                    kind="claim",
+                    label="claim",
+                    reason="dropped_entity",
+                    count=1,
+                    chunk_id=claim.chunk_id,
+                )
+            )
+            continue
+        valid_claims.append(
+            claim.model_copy(
+                update={
+                    "about_indexes": [index_remap[i] for i in claim.about_indexes],
+                    "holder_index": None
+                    if claim.holder_index is None
+                    else index_remap[claim.holder_index],
+                }
+            )
+        )
+
     dropped_entities = len(result.entities) - len(valid_entities)
     dropped_relations = len(result.relations) - len(valid_relations)
     dropped.extend(
@@ -428,6 +460,7 @@ def validate_extraction(
         update={
             "entities": valid_entities,
             "relations": valid_relations,
+            "claims": valid_claims,
             "dropped": dropped,
         }
     )
@@ -590,6 +623,72 @@ def _matches_source(name: str, source: SourceName | None) -> bool:
     name_tokens = set(re.findall(token, name.casefold()))
     return bool(name_tokens & source_tokens) and all(
         number in source_tokens for number in name_tokens if number.isdigit()
+    )
+
+
+def with_extraction_id(result: ExtractionResult) -> ExtractionResult:
+    """Return the final result of one passage with one extraction id on its entities.
+
+    The id hashes the passage id, entities, relations and claims, so the same
+    passage with the same content always gets the same id, and a changed
+    extraction gets a new one. Scores, timing, extractor names and drop
+    counts are left out.
+
+    Args:
+        result: The settled result of one passage, with relation indices into
+            its own entity list.
+
+    Returns:
+        A copy of the result whose entities all carry the id. A result without
+        entities is returned unchanged.
+    """
+    if not result.entities:
+        return result
+    canonical = json.dumps(
+        {
+            "chunk_id": str(result.entities[0].chunk_id),
+            "entities": [
+                {
+                    "label": entity.label,
+                    "text": entity.text,
+                    "occurrence": entity.occurrence,
+                    "properties": entity.properties,
+                    "aliases": entity.extracted_aliases,
+                }
+                for entity in result.entities
+            ],
+            "relations": [
+                {
+                    "label": relation.label,
+                    "source_index": relation.source_index,
+                    "target_index": relation.target_index,
+                    "quote": relation.quote,
+                }
+                for relation in result.relations
+            ],
+            "claims": [
+                {
+                    "text": claim.text,
+                    "about_indexes": claim.about_indexes,
+                    "holder_index": claim.holder_index,
+                    "polarity": claim.polarity,
+                    "modality": claim.modality,
+                    "spans": [list(span) for span in claim.spans],
+                }
+                for claim in result.claims
+            ],
+        },
+        sort_keys=True,
+        default=str,
+    )
+    extraction_id = hashlib.sha256(canonical.encode()).hexdigest()[:16]
+    return result.model_copy(
+        update={
+            "entities": [
+                entity.model_copy(update={"extraction_id": extraction_id})
+                for entity in result.entities
+            ]
+        }
     )
 
 

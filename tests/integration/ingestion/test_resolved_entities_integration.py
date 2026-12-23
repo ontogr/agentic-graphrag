@@ -352,18 +352,32 @@ class TestMatchRebuildIntegration:
             }
             assert all(row["decided_at"] == newer.isoformat() for row in rows)
 
-            pruned = await prune_orphaned_entities(
-                [first.id], graph_store=store, schema=schema
-            )
+            pruned = await prune_orphaned_entities([first.id], graph_store=store)
 
             assert pruned.removed_entity_ids == [first.id]
-            assert pruned.removed_resolved_entity_ids == [original]
-            (replacement,) = pruned.rebuilt_entities
+            assert set(pruned.seed_ids) == {second.id, third.id}
+            results = await rebuild_resolved_entities(
+                pruned.seed_ids, graph_store=store, schema=schema
+            )
+            assert [
+                removed for result in results for removed in result.removed_entity_ids
+            ] == [original]
+            (replacement,) = [
+                resolved for result in results for resolved in result.resolved_entities
+            ]
             assert replacement.member_ids == sorted([second.id, third.id], key=str)
             rows = await store.execute_read(
                 "MATCH (r:ResolvedEntity) RETURN r.id AS id"
             )
             assert rows == [{"id": str(replacement.id)}]
+
+            # A group that loses every member at once leaves no node behind.
+            pruned = await prune_orphaned_entities(
+                [second.id, third.id], graph_store=store
+            )
+            assert pruned.removed_resolved_entity_ids == [replacement.id]
+            rows = await store.execute_read("MATCH (r:ResolvedEntity) RETURN r.id")
+            assert rows == []
 
     async def test_deactivation_splits_a_component_without_deleting_raw_nodes(
         self,

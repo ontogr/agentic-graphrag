@@ -35,6 +35,7 @@ from agrag.cypher.vector_targets import community_ids_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
+from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.ingestion.reports import CommunityDetectionReport
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.loaders.types import ErrorPolicy
@@ -100,20 +101,17 @@ class CommunityDetectionMissingExtraError(Exception):
         )
 
 
-async def fetch_relation_edges(
+_RawRelationEdge = tuple[str, str, set[str], str]
+"""One relation as (source_id, target_id, supporting chunk ids, rel_type)."""
+
+
+async def _fetch_raw_relation_edges(
     graph_store: GraphStore | GraphStoreTransaction,
     *,
     schema: GraphSchema,
     page_size: int = 5000,
-) -> list[WeightedEdge]:
-    """Return current-schema entity relations as weighted edge tuples.
-
-    Weight is len(source_chunk_ids) (attestation count). A relation with
-    no attested chunks contributes weight 0.0, so an unsupported edge
-    cannot inflate clustering or a community report importance. Two
-    entities connected by more than one distinct relation type contribute
-    one edge tuple per type. graspologic_native sums parallel-edge
-    weights when it builds its own adjacency.
+) -> list[_RawRelationEdge]:
+    """Read current-schema relations with the chunks that support them.
 
     Only relations whose type is declared in the schema and whose endpoints
     both carry a declared entity label are read. Pages by keyset on
@@ -125,9 +123,9 @@ async def fetch_relation_edges(
         page_size: Rows fetched per page.
 
     Returns:
-        Edge tuples as (source_id_str, target_id_str, weight, rel_type).
+        Raw edges as (source_id_str, target_id_str, chunk ids, rel_type).
     """
-    edges: list[WeightedEdge] = []
+    raw_edges: list[_RawRelationEdge] = []
     last_a = ""
     last_b = ""
     last_type = ""
@@ -154,12 +152,11 @@ async def fetch_relation_edges(
         if not rows:
             break
         for row in rows:
-            source_chunk_ids = row.get("source_chunk_ids") or []
-            edges.append(
+            raw_edges.append(
                 (
                     str(row["source_id"]),
                     str(row["target_id"]),
-                    float(len(source_chunk_ids)),
+                    {str(chunk_id) for chunk_id in row.get("source_chunk_ids") or []},
                     str(row["rel_type"]),
                 )
             )
@@ -169,7 +166,126 @@ async def fetch_relation_edges(
         last_b = str(rows[-1]["target_id"])
         last_type = str(rows[-1]["rel_type"])
         last_rel_id = str(rows[-1]["rel_id"])
-    return edges
+    return raw_edges
+
+
+async def fetch_relation_edges(
+    graph_store: GraphStore | GraphStoreTransaction,
+    *,
+    schema: GraphSchema,
+    page_size: int = 5000,
+) -> list[WeightedEdge]:
+    """Return current-schema entity relations as weighted edge tuples.
+
+    Weight is len(source_chunk_ids) (attestation count). A relation with
+    no attested chunks contributes weight 0.0, so an unsupported edge
+    cannot inflate clustering or a community report importance. Two
+    entities connected by more than one distinct relation type contribute
+    one edge tuple per type. graspologic_native sums parallel-edge
+    weights when it builds its own adjacency. Ends are raw entity ids;
+    use ``fetch_group_edges`` to cluster joined mentions as one point.
+
+    Args:
+        graph_store: Where the relations are read from.
+        schema: The active entity and relation types for this graph.
+        page_size: Rows fetched per page.
+
+    Returns:
+        Edge tuples as (source_id_str, target_id_str, weight, rel_type).
+    """
+    return [
+        (source, target, float(len(chunk_ids)), rel_type)
+        for source, target, chunk_ids, rel_type in await _fetch_raw_relation_edges(
+            graph_store, schema=schema, page_size=page_size
+        )
+    ]
+
+
+async def fetch_group_edges(
+    graph_store: GraphStore | GraphStoreTransaction,
+    *,
+    schema: GraphSchema,
+    page_size: int = 5000,
+) -> tuple[list[WeightedEdge], dict[str, set[str]]]:
+    """Return current-schema relations collapsed onto their entity groups.
+
+    Each raw end is replaced by the shown id of the group its entity belongs
+    to. A relation whose two ends land in one group is dropped. Raw relations
+    landing on the same ordered pair of groups with the same type become one
+    edge, weighted by the number of distinct chunk ids supporting any of them,
+    so a passage counts once.
+
+    Args:
+        graph_store: Where the relations and groups are read from.
+        schema: The active entity and relation types for this graph.
+        page_size: Rows fetched per page of relations.
+
+    Returns:
+        The weighted edges between group shown ids, and each group's raw
+        member ids keyed by its shown id.
+    """
+    raw_edges = await _fetch_raw_relation_edges(
+        graph_store, schema=schema, page_size=page_size
+    )
+    raw_ids = {
+        UUID(raw_id)
+        for source, target, _chunk_ids, _rel_type in raw_edges
+        for raw_id in (source, target)
+    }
+    groups = await read_entity_groups(graph_store, list(raw_ids))
+    shown_of: dict[str, str] = {}
+    members_by_shown: dict[str, set[str]] = {}
+    for group in groups.values():
+        shown = str(group.shown_id)
+        members_by_shown.setdefault(shown, set()).update(
+            str(member_id) for member_id in group.member_ids
+        )
+        for member_id in group.member_ids:
+            shown_of[str(member_id)] = shown
+    for raw_id in raw_ids:
+        key = str(raw_id)
+        shown_of.setdefault(key, key)
+        members_by_shown.setdefault(key, {key})
+
+    chunk_ids_by_pair: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for source, target, chunk_ids, rel_type in raw_edges:
+        shown_source = shown_of[source]
+        shown_target = shown_of[target]
+        if shown_source == shown_target:
+            continue
+        chunk_ids_by_pair[(shown_source, shown_target, rel_type)].update(chunk_ids)
+
+    edges: list[WeightedEdge] = [
+        (source, target, float(len(chunk_ids)), rel_type)
+        for (source, target, rel_type), chunk_ids in chunk_ids_by_pair.items()
+    ]
+    return edges, members_by_shown
+
+
+def _expand_community_members(
+    communities: list[Community], members_by_shown: Mapping[str, set[str]]
+) -> None:
+    """List every raw member of each group a community contains.
+
+    Detection clusters group shown ids. Reports and required-member reads need
+    every mention, so each shown id is followed by the other raw members of
+    its group.
+
+    Args:
+        communities: The communities to expand, mutated in place.
+        members_by_shown: Raw member ids keyed by group shown id.
+    """
+    for community in communities:
+        expanded: list[UUID] = []
+        for member_id in community.member_ids:
+            shown = str(member_id)
+            expanded.append(member_id)
+            expanded.extend(
+                UUID(raw_id)
+                for raw_id in sorted(members_by_shown.get(shown, ()))
+                if raw_id != shown
+            )
+        community.member_ids = expanded
 
 
 def compute_communities(
@@ -939,7 +1055,7 @@ async def detect_communities(
             installed.
     """
     with get_tracer(tracer).start_as_current_span("agrag.ingestion.detect_communities"):
-        edges = await fetch_relation_edges(graph_store, schema=schema)
+        edges, members_by_shown = await fetch_group_edges(graph_store, schema=schema)
         if not edges:
             if not apply:
                 return CommunityDetectionReport(
@@ -955,6 +1071,7 @@ async def detect_communities(
             resolution=resolution,
             seed=seed,
         )
+        _expand_community_members(communities, members_by_shown)
         if not apply:
             return CommunityDetectionReport(
                 communities=communities, applied=False, failures=[]

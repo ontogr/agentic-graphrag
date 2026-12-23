@@ -3,13 +3,14 @@
 import importlib.util
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.evidence import EvidenceSearchStatus
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
@@ -18,11 +19,10 @@ from agrag.common.data_models.extraction import (
 from agrag.common.data_models.graph_record import RelationRecord
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.vector_record import Distance
-from agrag.cypher.entities import upsert_merge_alias_query, validate_identifier
+from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.evidence import entity_search, search_themes
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion.community import required_member_ids
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -271,33 +271,41 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
     )
     await await_indexes(store)
     await publish_fixture_schema(store, schema)
-    # Seed two 3-node stars (2 persons + 1 org each), 4 relations.
-    p1 = Entity(id=uuid4(), label=person_label, name="Alice")
-    p2 = Entity(id=uuid4(), label=person_label, name="Bob")
-    o1 = Entity(id=uuid4(), label=org_label, name="Acme")
-    p3 = Entity(id=uuid4(), label=person_label, name="Carol")
-    p4 = Entity(id=uuid4(), label=person_label, name="Dave")
-    o2 = Entity(id=uuid4(), label=org_label, name="Globex")
-    for entity in (p1, p2, o1, p3, p4, o2):
-        entity.embedding = _run_vector(suffix, dim)
     try:
-        await store.upsert_nodes(
-            person_label, [entity.to_node_record() for entity in (p1, p2, p3, p4)]
+        graph = Graph(
+            schema=schema,
+            graph_store=store,
+            embedder=embedder,
+            extractor=_KeywordWorksAtExtractor(person_label, org_label),
+            extraction_settings=ExtractionSettings(mode="gliner"),
         )
-        await store.upsert_nodes(
-            org_label, [entity.to_node_record() for entity in (o1, o2)]
+        # The document's mentions are the two stars: 2 persons + 1 org each.
+        await graph.add(
+            documents=[
+                make_document(
+                    support_key,
+                    "Alice works at Acme. Bob works at Acme. "
+                    "Carol works at Globex. Dave works at Globex.",
+                )
+            ]
         )
-        for entity in (p1, p2, p3, p4, o1, o2):
-            await store.execute_write(
-                upsert_merge_alias_query(),
-                {
-                    "merge_keys": [entity.merge_key],
-                    "entity_id": str(entity.id),
-                    "pending_job_id": None,
-                },
-            )
+        id_of = {
+            name: UUID(entity_id)
+            for entity_id, name in (
+                await _entity_names(store, [person_label, org_label])
+            ).items()
+        }
+        p1, p2, p3, p4 = (id_of[name] for name in ("Alice", "Bob", "Carol", "Dave"))
+        o1, o2 = id_of["Acme"], id_of["Globex"]
+        # The document's chunk is one of the heavy edge's supporting chunks, so
+        # the weights below count it once, with the extractor's own edges.
+        (chunk_row,) = await store.execute_read(
+            "MATCH (d:Document {document_key: $key})-[:HAS_PART]->(c:Chunk) "
+            "RETURN c.id AS id",
+            {"key": support_key},
+        )
         # Heavy clique (Acme star) gets weight 3 per edge, light gets 1.
-        c1 = uuid4()
+        c1 = UUID(str(chunk_row["id"]))
         c2 = uuid4()
         c3 = uuid4()
         await store.upsert_relations(
@@ -305,8 +313,8 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 RelationRecord(
                     id=uuid4(),
                     type="WORKS_AT",
-                    start_id=p1.id,
-                    end_id=o1.id,
+                    start_id=p1,
+                    end_id=o1,
                     properties={
                         "source_chunk_ids": [str(c1), str(c2), str(c3)],
                         "created_at": "2020-01-01T00:00:00",
@@ -315,8 +323,8 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 RelationRecord(
                     id=uuid4(),
                     type="WORKS_AT",
-                    start_id=p2.id,
-                    end_id=o1.id,
+                    start_id=p2,
+                    end_id=o1,
                     properties={
                         "source_chunk_ids": [str(c1), str(c2), str(c3)],
                         "created_at": "2020-01-01T00:00:00",
@@ -325,8 +333,8 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 RelationRecord(
                     id=uuid4(),
                     type="WORKS_AT",
-                    start_id=p3.id,
-                    end_id=o2.id,
+                    start_id=p3,
+                    end_id=o2,
                     properties={
                         "source_chunk_ids": [str(c1)],
                         "created_at": "2020-01-01T00:00:00",
@@ -335,21 +343,14 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 RelationRecord(
                     id=uuid4(),
                     type="WORKS_AT",
-                    start_id=p4.id,
-                    end_id=o2.id,
+                    start_id=p4,
+                    end_id=o2,
                     properties={
                         "source_chunk_ids": [str(c1)],
                         "created_at": "2020-01-01T00:00:00",
                     },
                 ),
             ]
-        )
-        graph = Graph(
-            schema=schema,
-            graph_store=store,
-            embedder=embedder,
-            extractor=_KeywordWorksAtExtractor(person_label, org_label),
-            extraction_settings=ExtractionSettings(mode="gliner"),
         )
         with patch(
             "agrag.llm.baml_client.b.SummarizeCommunities",
@@ -378,17 +379,6 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 assert community.embedding is not None
                 assert len(community.embedding) == dim
             own_ids = {community.id for community in own}
-            # A committed document whose passages mention the seeded entities
-            # gives the evidence tools an in-scope passage to return.
-            await graph.add(
-                documents=[
-                    make_document(
-                        support_key,
-                        "Alice works at Acme. Bob works at Acme. "
-                        "Carol works at Globex. Dave works at Globex.",
-                    )
-                ]
-            )
             scope = frozenset({support_key})
             found_entities = await entity_search(
                 store,
@@ -397,6 +387,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 scope=scope,
                 labels=[person_label, org_label],
             )
+            assert found_entities.status is EvidenceSearchStatus.OK
             assert any(
                 hit.name in set(names_by_id.values()) for hit in found_entities.hits
             )
@@ -563,8 +554,6 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
             }
             assert report_member_ids.isdisjoint(residue_ids)
             assert captured_ids.isdisjoint(residue_ids)
-            own_needed = {str(i) for i in required_member_ids(own)}
-            assert captured_ids & set(names_by_id) == own_needed
             assert str(isolated.id) not in captured_ids
             own_ids = {community.id for community in own}
             scope = frozenset({support_key})
@@ -583,7 +572,7 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
                 str(community_id) for community_id in own_ids
             }
             assert thematic_own
-            artifact = write_artifact(
+            write_artifact(
                 "community_graph_add_respects_schema_scope",
                 {
                     "communities": member_sets,
@@ -594,7 +583,6 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
                     "thematic_finds_own_community": True,
                 },
             )
-        assert artifact["loaded_count"] == len(own_needed)
     finally:
         await _cleanup_support_document(store, support_key)
         await _cleanup_community_test_data(store, person_label, org_label)

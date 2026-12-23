@@ -21,11 +21,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agrag.chunking.chunker import ChunkPlacement
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.claim import CLAIM_LABEL, Claim
 from agrag.common.data_models.client_work import ChunkLlmWork
 from agrag.common.data_models.document import Document, SourceName
 from agrag.common.data_models.dropped import DroppedCount, sum_dropped
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -58,10 +60,16 @@ from agrag.ingestion._resolve_stage import resolve_stage
 from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion._storage import (
     WriteOutcome,
+    write_claims_stage,
     write_nodes_stage,
     write_relations_stage,
 )
-from agrag.ingestion.extract import Extractor, LLMExtractor, validate_extraction
+from agrag.ingestion.extract import (
+    Extractor,
+    LLMExtractor,
+    validate_extraction,
+    with_extraction_id,
+)
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS, MatchComponent
@@ -343,6 +351,7 @@ class ExtractionBatch(BaseModel):
     Attributes:
         entities: The mentions of every chunk that extracted, in chunk order.
         relations: The relations, with indices shifted by the batch offset.
+        claims: The claims, with indices shifted by the batch offset.
         failures: One StageFailure per chunk, escalation call or relation that
             failed. The first extractor's failures come first.
         report: How the escalation tier treated the batch.
@@ -355,6 +364,7 @@ class ExtractionBatch(BaseModel):
 
     entities: list[ExtractedEntity]
     relations: list[ExtractedRelation]
+    claims: list[ExtractedClaim] = Field(default_factory=list)
     failures: list[StageFailure]
     report: EscalationReport
     dropped: list[DroppedCount] = Field(default_factory=list)
@@ -524,6 +534,7 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
     )
     entities: list[ExtractedEntity] = []
     relations: list[ExtractedRelation] = []
+    claims: list[ExtractedClaim] = []
     failures: list[StageFailure] = []
     dropped: list[DroppedCount] = []
     for chunk, outcome in zip(chunks, outcomes, strict=True):
@@ -531,10 +542,11 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             if mode != "llm":
                 failures.append(outcome)
             continue
+        settled = with_extraction_id(outcome)
         offset = start_index + len(entities)
-        entities.extend(outcome.entities)
-        dropped.extend(outcome.dropped)
-        for relation in outcome.relations:
+        entities.extend(settled.entities)
+        dropped.extend(settled.dropped)
+        for relation in settled.relations:
             try:
                 shifted_relation = ExtractedRelation(
                     chunk_id=relation.chunk_id,
@@ -564,10 +576,45 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
                 )
                 continue
             relations.append(shifted_relation)
+        for claim in settled.claims:
+            try:
+                shifted_claim = ExtractedClaim(
+                    chunk_id=claim.chunk_id,
+                    text=claim.text,
+                    about_indexes=[index + offset for index in claim.about_indexes],
+                    holder_index=(
+                        None
+                        if claim.holder_index is None
+                        else claim.holder_index + offset
+                    ),
+                    polarity=claim.polarity,
+                    modality=claim.modality,
+                    spans=claim.spans,
+                )
+            except Exception as exc:  # noqa: BLE001
+                if error_policy is ErrorPolicy.RAISE:
+                    raise
+                with resolved_tracer.start_as_current_span(
+                    "agrag.extraction.remap_claims",
+                    attributes={"agrag.chunk_id": str(chunk.id)},
+                ):
+                    trace_id, span_id = record_stage_failure(exc)
+                failures.append(
+                    StageFailure(
+                        item_id=str(chunk.id),
+                        error_type=type(exc).__name__,
+                        error_message=str(exc),
+                        trace_id=trace_id,
+                        span_id=span_id,
+                    )
+                )
+                continue
+            claims.append(shifted_claim)
     failures.extend(escalation_failures)
     return ExtractionBatch(
         entities=entities,
         relations=relations,
+        claims=claims,
         failures=failures,
         report=report,
         dropped=dropped,
@@ -717,11 +764,7 @@ async def _resolve_and_merge(
             mentioned_in_records=[],
             mention_to_entity={},
         )
-    resolution = await resolve_stage(
-        entities,
-        stage_context,
-        graph_schema=graph_schema,
-    )
+    resolution = await resolve_stage(entities, stage_context)
     merge = await merge_stage(
         entities,
         relations,
@@ -752,6 +795,7 @@ async def ingest_chunks(
     tracer: Tracer | None = None,
     embed_heading_path: bool = True,
     dropped: Sequence[DroppedCount] = (),
+    claims: Sequence[ExtractedClaim] = (),
     deferred: DeferredWrites | None = None,
     reuse_chunks: bool = False,
     vector_store: VectorStore | None = None,
@@ -771,6 +815,7 @@ async def ingest_chunks(
         entities: The mentions extracted from the chunks.
         relations: The relations extracted from the chunks.
         dropped: Extractor discards for these chunks.
+        claims: The claims extracted from the chunks, indexing into ``entities``.
         extraction_failures: Failures recorded before this stage.
         graph_store: The store every stage reads and writes.
         embedder: Embeds chunks, mentions and survivors.
@@ -852,6 +897,35 @@ async def ingest_chunks(
             merge.mentioned_in_records,
             stage_context,
         )
+        claim_lookup_failures: list[StageFailure] = []
+        if reuse_chunks:
+            written_chunk_ids = {chunk.id for chunk in chunks}
+        elif nodes.chunk_writes.wrote_any:
+            written_chunk_ids = nodes.chunk_ids - nodes.chunk_writes.failed_ids
+        else:
+            written_chunk_ids, claim_lookup_failures = await _persisted_chunk_ids(
+                stage_context, nodes.chunk_ids
+            )
+        claim_list, claim_dropped = _claims_to_store(
+            claims,
+            chunks=chunks,
+            written_chunk_ids=written_chunk_ids,
+            mention_to_entity=merge.mention_to_entity,
+        )
+        claim_writes = await write_claims_stage(claim_list, stage_context)
+        claim_embeds = await _embed_and_upsert_claims(
+            [
+                claim
+                for claim in claim_list
+                if claim.id not in claim_writes.nodes.failed_ids
+            ],
+            embedder=embedder,
+            graph_store=graph_store,
+            error_policy=error_policy,
+            pending_job_id=job_uuid,
+            deferred=deferred,
+            vector_sync=vector_sync,
+        )
         survivor_embeds = await embed_survivors_stage(
             merge.survivors,
             stage_context,
@@ -863,12 +937,21 @@ async def ingest_chunks(
                 *nodes.node_failures,
                 *chunk_embeds.failures,
                 *relation_writes.failures,
+                *claim_lookup_failures,
+                *claim_writes.nodes.failures,
+                *claim_writes.relations.failures,
+                *claim_embeds,
                 *survivor_embeds.failures,
             ]
         )
         storage = StorageStats(
-            nodes_written=nodes.nodes_written + len(merge.survivors),
-            relationships_written=relation_writes.written,
+            nodes_written=(
+                nodes.nodes_written + len(merge.survivors) + claim_writes.nodes.written
+            ),
+            relationships_written=(
+                relation_writes.written + claim_writes.relations.written
+            ),
+            claims_written=claim_writes.nodes.written,
             failures=storage_capped.items,
             failures_total=storage_capped.total,
             failures_truncated=storage_capped.truncated,
@@ -879,7 +962,8 @@ async def ingest_chunks(
         chunks_processed=len(chunks),
         entities_extracted=len(entities),
         relations_extracted=len(relations),
-        dropped=sum_dropped([dropped]),
+        claims_extracted=len(claims),
+        dropped=sum_dropped([dropped, claim_dropped]),
         failures=extraction_failures_capped.items,
         failures_total=extraction_failures_capped.total,
         failures_truncated=extraction_failures_capped.truncated,
@@ -1090,6 +1174,163 @@ async def _embed_and_upsert_chunks(
         return [
             StageFailure(
                 item_id="chunk_embeddings",
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                trace_id=trace_id,
+                span_id=span_id,
+            )
+        ]
+    return []
+
+
+def _claims_to_store(
+    claims: Sequence[ExtractedClaim],
+    *,
+    chunks: Sequence[Chunk],
+    written_chunk_ids: set[UUID],
+    mention_to_entity: Mapping[int, UUID],
+) -> tuple[list[Claim], list[DroppedCount]]:
+    """Return the stored claims of a batch and the count of those left out.
+
+    A claim is kept when its chunk is in ``written_chunk_ids`` and every mention
+    it names resolved to an entity. Claims that share an id are stored once.
+
+    Args:
+        claims: The extracted claims of the batch.
+        chunks: The chunks of the batch, which give each claim's document.
+        written_chunk_ids: The chunks whose claims may be stored.
+        mention_to_entity: The entity id of each mention index.
+
+    Returns:
+        The distinct claims to store, and one ``dropped_entity`` count for the
+        claims whose mentions did not resolve, when there are any.
+    """
+    document_ids = {
+        chunk.id: chunk.document_node_id
+        for chunk in chunks
+        if chunk.id in written_chunk_ids
+    }
+    stored: dict[UUID, Claim] = {}
+    unresolved = 0
+    for extracted in claims:
+        document_node_id = document_ids.get(extracted.chunk_id)
+        if document_node_id is None:
+            continue
+        claim = Claim.from_extracted(
+            extracted,
+            document_node_id=document_node_id,
+            entity_ids=mention_to_entity,
+        )
+        if claim is None:
+            unresolved += 1
+        else:
+            stored.setdefault(claim.id, claim)
+    dropped = (
+        [
+            DroppedCount(
+                kind="claim", label="claim", reason="dropped_entity", count=unresolved
+            )
+        ]
+        if unresolved
+        else []
+    )
+    return list(stored.values()), dropped
+
+
+async def _embed_and_upsert_claims(
+    claims: list[Claim],
+    *,
+    embedder: Embedder,
+    graph_store: GraphStore,
+    error_policy: ErrorPolicy,
+    pending_job_id: UUID | str | None = None,
+    deferred: DeferredWrites | None = None,
+    vector_sync: VectorSync | None = None,
+) -> list[StageFailure]:
+    """Embed each claim's text and write the vectors back onto the Claim nodes.
+
+    On failure, clears any embedding already written to the claim nodes, guarded
+    by ``expected_text`` the same way ``_embed_and_upsert_chunks`` does. The
+    error policy and job-level error handling match the chunk path.
+
+    Args:
+        claims: The claims whose nodes this call wrote already.
+        embedder: Produces one vector per claim text.
+        graph_store: Where the embedding, and on failure the cleared
+            embedding property, are written.
+        error_policy: RAISE propagates the failure after clearing; any
+            other policy returns it instead. A fence error always propagates.
+        pending_job_id: The in-flight job's id, written onto each claim's
+            embedding until that job commits. None writes untagged embeddings.
+        deferred: Receives the vector writes over committed claims. None
+            outside a job.
+        vector_sync: Mirrors the guarded claim vectors to an external store.
+
+    Returns:
+        One StageFailure when the embed or write step raised, else an empty list.
+
+    Raises:
+        Exception: Whatever embed() or the write raised, when
+            error_policy is RAISE.
+        GraphStoreFenceError: The job no longer holds a live lease. Raised under
+            every error policy.
+    """
+    if not claims:
+        return []
+    job_id_text = str(pending_job_id) if pending_job_id is not None else None
+    try:
+        if vector_sync is not None:
+            await vector_sync.upsert_owned(
+                VectorKind.CLAIM,
+                [
+                    (claim.id, [CLAIM_LABEL], claim.text, {"expected_text": claim.text})
+                    for claim in claims
+                ],
+                job_id=pending_job_id,
+                deferred=deferred,
+            )
+            return []
+        vectors = await embedder.embed([claim.text for claim in claims])
+        records = [
+            {
+                "id": str(claim.id),
+                "pending_job_id": job_id_text,
+                "vector": vector,
+                "expected_text": claim.text,
+            }
+            for claim, vector in zip(claims, vectors, strict=True)
+        ]
+        await write_or_defer(
+            graph_store,
+            set_chunk_embedding_query(
+                "embedding", vector_value=graph_store.vector_value("record.vector")
+            ),
+            records,
+            deferred=deferred,
+            pending_job_id=job_id_text,
+        )
+    except Exception as exc:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            await graph_store.execute_write(
+                clear_chunk_embedding_query("embedding"),
+                {
+                    "records": [
+                        {
+                            "id": str(claim.id),
+                            "pending_job_id": job_id_text,
+                            "expected_text": claim.text,
+                        }
+                        for claim in claims
+                    ],
+                    "pending_job_id": job_id_text,
+                },
+            )
+        if error_policy is ErrorPolicy.RAISE or isinstance(exc, _JOB_LEVEL_ERRORS):
+            raise
+        trace_id, span_id = record_stage_failure(exc)
+        return [
+            StageFailure(
+                item_id="claim_embeddings",
                 error_type=type(exc).__name__,
                 error_message=str(exc),
                 trace_id=trace_id,

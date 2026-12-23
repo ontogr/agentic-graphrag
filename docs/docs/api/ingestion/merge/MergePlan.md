@@ -17,7 +17,7 @@ Computed result of merging zero or more entities and mentions.
   merge_count_delta atomically instead, so a concurrent writer's
   own contribution to the same node is never overwritten.
 - [**conflicts**](#agrag-ingestion-merge-MergePlan-conflicts) (<code>list\[[ConflictRecord](ConflictRecord.md)\]</code>) – Every field that had more than one candidate value.
-- [**accepted_merge_keys**](#agrag-ingestion-merge-MergePlan-accepted_merge_keys) (<code>list\[str\]</code>) – Every normalized merge_key this merge
+- [**accepted_merge_keys**](#agrag-ingestion-merge-MergePlan-accepted_merge_keys) (<code>list\[str\]</code>) – Every raw entity key this merge
   accepted, from existing_entities and mentions alike, not only
   the survivor's own chosen name. A later mention of any
   accepted name resolves back to this entity instead of creating

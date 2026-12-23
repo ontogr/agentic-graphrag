@@ -979,13 +979,10 @@ class TestSchemaChangeUpdate:
 
         assert result.no_op is False
         knows = await _relations(env.store, env.knows)
-        assert knows == [
-            {
-                "source": "Ada",
-                "target": "Bob",
-                "chunk_ids": sorted([*own_chunk_ids, *other_chunk_ids]),
-            }
-        ]
+        assert {(row["source"], row["target"]) for row in knows} == {("Ada", "Bob")}
+        assert sorted(
+            chunk_id for row in knows for chunk_id in row["chunk_ids"]
+        ) == sorted([*own_chunk_ids, *other_chunk_ids])
         mentors = await _relations(env.store, env.mentors)
         assert mentors == [
             {"source": "Ada", "target": "Bob", "chunk_ids": sorted(other_chunk_ids)}

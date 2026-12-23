@@ -8,6 +8,7 @@ from uuid import UUID
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.claim import Claim
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites
@@ -31,6 +32,7 @@ from agrag.cypher.resolution_write import set_resolved_entity_sync_status_query
 from agrag.cypher.vector_targets import (
     committed_vector_ids_query,
     existing_ids_query,
+    load_claims_by_id_query,
     node_labels_query,
     vector_target_check_query,
 )
@@ -328,7 +330,7 @@ class VectorSync:
 
     async def _load(
         self, kind: VectorKind, ids: Sequence[UUID]
-    ) -> dict[UUID, Chunk | Entity | ResolvedEntity | Community]:
+    ) -> dict[UUID, Chunk | Claim | Entity | ResolvedEntity | Community]:
         """Load committed models needed to rebuild one collection batch."""
         id_strings = [str(item_id) for item_id in ids]
         if kind is VectorKind.CHUNK:
@@ -340,6 +342,15 @@ class VectorSync:
                 for row in rows
                 if (chunk := parse_chunk_node(row.get("n"))) is not None
                 and chunk.id is not None
+            }
+        if kind is VectorKind.CLAIM:
+            rows = await self.graph_store.execute_read(
+                load_claims_by_id_query(), {"ids": id_strings}
+            )
+            return {
+                claim.id: claim
+                for row in rows
+                if (claim := _parse_claim(row.get("n"))) is not None
             }
         if kind is VectorKind.ENTITY:
             entities = await load_entities(self.graph_store, ids, tracer=self.tracer)
@@ -377,7 +388,7 @@ class VectorSync:
     def _vector_item(
         self,
         kind: VectorKind,
-        model: Chunk | Entity | ResolvedEntity | Community,
+        model: Chunk | Claim | Entity | ResolvedEntity | Community,
         labels: list[str],
     ) -> VectorItem:
         """Build a guarded sync item from one loaded graph model."""
@@ -386,6 +397,8 @@ class VectorSync:
                 raise ValueError("Stored chunk is missing its id")
             text = model.contextual_text if self.embed_heading_path else model.text
             return model.id, labels, text, {"expected_text": model.text}
+        if kind is VectorKind.CLAIM and isinstance(model, Claim):
+            return model.id, labels, model.text, {"expected_text": model.text}
         if kind is VectorKind.ENTITY and isinstance(model, Entity):
             description = model.properties.get("description")
             return (
@@ -494,6 +507,14 @@ def parse_resolved_entity(row: object) -> ResolvedEntity | None:
     }
     try:
         return ResolvedEntity.model_validate(values)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_claim(row: object) -> Claim | None:
+    """Parse a claim node row for external vector synchronization."""
+    try:
+        return Claim.model_validate(node_properties(row))
     except (TypeError, ValueError):
         return None
 

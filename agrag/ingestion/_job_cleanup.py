@@ -19,7 +19,6 @@ from agrag.common.data_models.vector_record import (
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion._resolution_maintenance import reconcile_created_entities
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
@@ -51,20 +50,23 @@ async def finish_job(
     """Run the cleanup phase of one committed Cutover Job.
 
     A pending job never deletes the resolved entity it supersedes, so
-    after the commit this rebuilds the resolved entity of each component
-    the job rebuilt, prunes the entities that lost their last evidence and
-    removes their vectors, then resolves the entities the job created
-    against the entities that remain. Pruned entities are gone before the
-    candidate search, so they cannot take candidate slots from live ones.
-    The live calls and crash recovery both run it, with the lists the job
-    recorded. Running it again changes nothing.
+    after the commit this prunes the entities that lost their last evidence,
+    then rebuilds and embeds the resolved entity of each component the job
+    rebuilt, together with the groups the pruned entities left behind. It
+    removes the vectors of what it deleted and then asks the match questions
+    that the created and affected entities make possible (see
+    ``advance_matching``). Pruned entities are gone before the candidate
+    search, so they cannot take candidate slots from live ones. The live
+    calls and crash recovery both run it, with the lists the job recorded.
+    Running it again changes nothing.
 
     Args:
         affected_entity_ids: Entities that may have lost their last
             evidence; the only ones pruning may remove.
         component_seed_ids: One member id per component to rebuild.
-        created_entity_ids: Entities the job created, to resolve against
-            the committed graph. A failure here is recorded, never raised.
+        created_entity_ids: Entities the job created. Their questions are
+            asked against the committed graph. A failure here is recorded,
+            never raised.
         vector_work: Vector writes and deletes recorded by the commit plan.
         graph_store: The store the job wrote to.
         schema: The graph schema.
@@ -82,8 +84,9 @@ async def finish_job(
     Returns:
         The failures recorded while rebuilding and reconciling.
     """
+    pruned = await prune_orphaned_entities(affected_entity_ids, graph_store=graph_store)
     failures, removed_resolved_entity_ids = await rebuild_seeded_components(
-        component_seed_ids,
+        list(dict.fromkeys([*component_seed_ids, *pruned.seed_ids])),
         graph_store=graph_store,
         schema=schema,
         embedder=embedder,
@@ -91,14 +94,7 @@ async def finish_job(
         error_policy=error_policy,
         vector_sync=vector_sync,
     )
-    removed_resolved_entity_ids.extend(
-        await prune_document_entities(
-            affected_entity_ids,
-            graph_store=graph_store,
-            schema=schema,
-            tracer=tracer,
-        )
-    )
+    removed_resolved_entity_ids.extend(pruned.removed_resolved_entity_ids)
     if vector_sync is not None:
         deletes: dict[VectorKind, list[UUID]] = {}
         for target in vector_work.deletes:
@@ -119,19 +115,6 @@ async def finish_job(
                         [VectorTarget(kind=kind, id=vector_id) for vector_id in ids],
                     )
                 )
-    failures.extend(
-        await reconcile_created_entities(
-            created_entity_ids,
-            schema=schema,
-            graph_store=graph_store,
-            embedder=embedder,
-            tracer=tracer,
-            llm_concurrency=llm_concurrency,
-            vector_store=vector_store,
-            vector_sync=vector_sync,
-            llm_enabled=llm_enabled,
-        )
-    )
     if vector_sync is not None:
         try:
             failures.extend(await vector_sync.sync_committed(vector_work.targets))
@@ -223,33 +206,3 @@ async def rebuild_seeded_components(
             )
         )
         return failures, list(dict.fromkeys(removed_entity_ids))
-
-
-async def prune_document_entities(
-    candidates: list[UUID],
-    *,
-    graph_store: GraphStore,
-    schema: GraphSchema,
-    tracer: Tracer,
-) -> list[UUID]:
-    """Prune entities that lost their last evidence.
-
-    Args:
-        candidates: Entity ids that may have lost their last evidence.
-            Empty skips the pruning pass entirely.
-        graph_store: The store the job wrote to.
-        schema: The graph schema.
-        tracer: A tracer to record spans.
-
-    Returns:
-        Resolved-entity ids removed while pruning.
-    """
-    if not candidates:
-        return []
-    result = await prune_orphaned_entities(
-        candidates,
-        graph_store=graph_store,
-        schema=schema,
-        tracer=tracer,
-    )
-    return result.removed_resolved_entity_ids

@@ -25,6 +25,7 @@ from agrag.common.data_models.document import (
 )
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -381,6 +382,38 @@ async def _cleanup(store: GraphStore, keys: list[str], name: str) -> None:
     )
 
 
+class _ClaimExtractor(_ProbeGraphExtractor):
+    """Add one claim about the probe person, held by the organization."""
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return the probe result with a claim whose text is the passage."""
+        result = await super().extract(chunk, schema)
+        if not result.entities:
+            return result
+        claim = ExtractedClaim(
+            chunk_id=chunk.id,  # type: ignore[arg-type]
+            text=chunk.text,
+            about_indexes=[0],
+            holder_index=1,
+            modality="reported",
+            spans=[(0, len(chunk.text))],
+        )
+        return result.model_copy(update={"claims": [claim]})
+
+
+async def _claims(store: GraphStore, key: str) -> list[tuple[str, int, int]]:
+    """Return text, owner edges and entity edges of each claim of one document."""
+    rows = await store.execute_read(
+        "MATCH (claim:Claim {document_node_id: $id}) "
+        "OPTIONAL MATCH (:Chunk)-[owns:HAS_CLAIM]->(claim) "
+        "WITH claim, count(owns) AS owners "
+        "OPTIONAL MATCH (claim)-[about:CLAIM_ABOUT]->() "
+        "RETURN claim.text AS text, owners, count(about) AS links ORDER BY text",
+        {"id": str(Document.node_id_for(document_key=key))},
+    )
+    return [(row["text"], row["owners"], row["links"]) for row in rows]
+
+
 class TestDocumentPurge:
     """Purge removes every version's content and evidence and nothing else."""
 
@@ -662,74 +695,59 @@ class TestDocumentPurge:
             await _cleanup(store, [key, other_key], probe)
             await store.close()
 
-    async def test_quote_follows_its_passage_through_update_delete_and_purge(
+    async def test_claims_follow_their_passage_and_stay_out_of_entity_reads(
         self,
     ) -> None:
-        """Each passage's quote is shown, replaced, hidden and then purged with it.
-
-        Two documents state the same relation in different words. Updating one
-        replaces its quote and leaves the other alone. Soft deleting it hides its
-        quote. Adding the same text again shows the newer quote only, and a
-        re-extraction that finds no relation hides the quote. Purging it removes
-        every quote text from the store.
-        """
+        """A retry keeps one claim, a new version adds one, and a purge removes all."""
         store = build_test_store()
         await store.connect()
         probe = f"purgeprobe{uuid4().hex[:8]}"
         key = f"purge://{uuid4().hex}"
-        other_key = f"purge://{uuid4().hex}"
-        keys = frozenset({key, other_key})
-        first_quote = f"Mara Voss keeps the books for the harbor office {uuid4().hex}."
-        other_quote = f"The harbor office employs Mara Voss as clerk {uuid4().hex}."
-        token_a, token_b = uuid4().hex, uuid4().hex
-        sentence_a = f"Mara Voss audits the accounts {token_a}."
-        sentence_b = f"The harbor office trusts the audit {token_b}."
-        revised = f"{probe} {sentence_a} {sentence_b}"
-        extractor = _QuoteGraphExtractor(probe)
-        graph = await _open_quote_graph(store, extractor)
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=_ClaimExtractor(probe, (probe,)),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(size=400),
+        )
+        await await_indexes(store)
+        first = _prose_document(key, f"{probe} first record.")
         try:
-            await graph.add(
-                documents=[
-                    _prose_document(key, f"{probe} {first_quote}"),
-                    _prose_document(other_key, f"{probe} {other_quote}"),
-                ]
-            )
-            assert await _quotes_by_document(store, probe, keys) == sorted(
-                [(key, first_quote), (other_key, other_quote)]
-            )
+            added = await graph.add(documents=[first])
+            await graph.add(documents=[first])
+            assert added.storage.claims_written == 1
+            assert await _claims(store, key) == [(f"{probe} first record.", 1, 2)]
 
-            extractor.quote = sentence_a
-            await graph.add(documents=[_prose_document(key, revised)])
-            assert await _quotes_by_document(store, probe, keys) == sorted(
-                [(key, sentence_a), (other_key, other_quote)]
+            found = await entity_search(
+                store,
+                BagOfWordsEmbedder(),
+                f"Zzxqy {probe}",
+                scope=frozenset({key}),
+                mode=EvidenceSearchMode.LEXICAL,
+                limit=10,
             )
+            assert {hit.label for hit in found.hits} == {"Person", "Organization"}
+            for hit in found.hits:
+                explored = await explore_relationships(
+                    store, hit.entity_id, scope=frozenset({key})
+                )
+                assert {edge.relation_type for edge in explored.edges} == {"WORKS_FOR"}
 
-            await graph.delete_document(key)
-            assert await _quotes_by_document(store, probe, keys) == [
-                (other_key, other_quote)
+            await graph.add(documents=[_prose_document(key, f"{probe} second record.")])
+            # The closed version keeps its claim with its chunk, without the links
+            # to the entities that the update pruned.
+            assert await _claims(store, key) == [
+                (f"{probe} first record.", 1, 0),
+                (f"{probe} second record.", 1, 2),
             ]
 
-            extractor.quote = sentence_b
-            await graph.add(documents=[_prose_document(key, revised)])
-            assert await _quotes_by_document(store, probe, keys) == sorted(
-                [(key, sentence_b), (other_key, other_quote)]
-            )
-
-            extractor.relate = False
-            await graph.update(key, document=_prose_document(key, revised), force=True)
-            assert await _quotes_by_document(store, probe, keys) == [
-                (other_key, other_quote)
-            ]
-
-            await graph.delete_document(key)
             await graph.purge_document(key)
-
-            assert await _quotes_by_document(store, probe, keys) == [
-                (other_key, other_quote)
-            ]
-            for quote in (first_quote, token_a, token_b):
-                assert await _text_hits(store, quote) == 0
-            assert await _text_hits(store, other_quote) > 0
+            assert await _claims(store, key) == []
         finally:
-            await _cleanup(store, [key, other_key], probe)
+            await store.execute_write(
+                "MATCH (c:Claim) WHERE c.text CONTAINS $probe DETACH DELETE c",
+                {"probe": probe},
+            )
+            await _cleanup(store, [key], probe)
             await store.close()

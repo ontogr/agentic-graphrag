@@ -10,6 +10,7 @@ from typing import Literal, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.claim import CLAIM_ABOUT, CLAIM_LABEL, HAS_CLAIM
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.decision import DECISION_LABEL, SUPPORT_LABEL
@@ -52,8 +53,14 @@ _RESERVED_ENTITY_PROPERTY_NAMES = frozenset(
         "id",
         "name",
         "merge_key",
+        "name_key",
         "merge_count",
+        "occurrence",
+        "extracted_aliases",
+        "alias_keys",
+        "extraction_id",
         "merge_write_id",
+        "match_searched",
         "source_chunk_ids",
         "created_at",
         "embedding",
@@ -65,6 +72,7 @@ RESERVED_ENTITY_LABELS = frozenset(
     {
         DOCUMENT_LABEL,
         CHUNK_LABEL,
+        CLAIM_LABEL,
         SECTION_LABEL,
         TABLE_LABEL,
         FIGURE_LABEL,
@@ -113,6 +121,8 @@ RESERVED_RELATION_TYPES = frozenset(
         "MATCHES",
         "RESOLVED_AS",
         "KEEP_APART",
+        HAS_CLAIM,
+        CLAIM_ABOUT,
         UNVERIFIED_MATCH,
     }
 )
@@ -270,8 +280,9 @@ class EntityType(BaseModel):
         properties: Property names mapped to their ``PropertySpec``. Properties
             are not inherited from parents. ``label``, ``text`` and the keys
             the graph writes itself (``id``, ``name``, ``merge_key``,
-            ``merge_count``, ``merge_write_id``, ``source_chunk_ids``,
-            ``created_at``, ``embedding``) are rejected as names.
+            ``merge_count``, ``merge_write_id``, ``match_searched``,
+            ``source_chunk_ids``, ``created_at``, ``embedding``) are rejected as
+            names.
     """
 
     model_config = ConfigDict(extra="forbid")

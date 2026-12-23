@@ -15,11 +15,10 @@ from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 from pydantic import BaseModel
 
-from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.entity import Entity, raw_entity_key
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.structure import HAS_PART
-from agrag.common.text import normalize_text
 
 
 if TYPE_CHECKING:
@@ -80,7 +79,7 @@ class MergePlan(BaseModel):
             merge_count_delta atomically instead, so a concurrent writer's
             own contribution to the same node is never overwritten.
         conflicts: Every field that had more than one candidate value.
-        accepted_merge_keys: Every normalized merge_key this merge
+        accepted_merge_keys: Every raw entity key this merge
             accepted, from existing_entities and mentions alike, not only
             the survivor's own chosen name. A later mention of any
             accepted name resolves back to this entity instead of creating
@@ -287,7 +286,7 @@ def _stored_labels(schema: GraphSchema, label: str) -> list[str]:
     return [label]
 
 
-def _new_survivor_id(label: str, name: str, job_id: UUID | str | None) -> UUID:
+def _new_survivor_id(merge_key: str, job_id: UUID | str | None) -> UUID:
     """Return the id for a brand-new merge survivor.
 
     Inside a Cutover Job the id derives from (job_id, merge_key), so
@@ -295,8 +294,7 @@ def _new_survivor_id(label: str, name: str, job_id: UUID | str | None) -> UUID:
     minting a duplicate. Outside a job it stays random.
 
     Args:
-        label: The survivor's entity label.
-        name: The survivor's resolved name.
+        merge_key: The raw entity key of the survivor, from ``raw_entity_key``.
         job_id: The Cutover Job id, or None outside a job.
 
     Returns:
@@ -304,7 +302,6 @@ def _new_survivor_id(label: str, name: str, job_id: UUID | str | None) -> UUID:
     """
     if job_id is None:
         return uuid4()
-    merge_key = f"{label}:{normalize_text(name)}"
     return uuid5(NAMESPACE_OID, f"CutoverJob:{job_id}:{merge_key}")
 
 
@@ -368,6 +365,16 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         survivor_base = existing_entities[0]
     else:
         survivor_base = None
+    occurrence = (
+        survivor_base.occurrence
+        if survivor_base is not None
+        else mentions[0].occurrence
+    )
+    extraction_id = (
+        survivor_base.extraction_id
+        if survivor_base is not None
+        else mentions[0].extraction_id
+    )
 
     field_sources: list[dict[str, object]] = []
     for entity in existing_entities:
@@ -399,7 +406,16 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     survivor_id = (
         survivor_base.id
         if survivor_base is not None
-        else _new_survivor_id(label, name, job_id)
+        else _new_survivor_id(
+            raw_entity_key(
+                label,
+                name,
+                mentions[0].chunk_id,
+                occurrence,
+                extraction_id=extraction_id,
+            ),
+            job_id,
+        )
     )
     base_merge_count = survivor_base.merge_count if survivor_base is not None else 0
     merge_count = base_merge_count + len(mentions)
@@ -420,11 +436,25 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     # overwrite from a snapshot taken before either write landed.
     new_source_chunk_ids = list(dict.fromkeys(mention.chunk_id for mention in mentions))
     merge_count_delta = len(mentions)
+    extracted_aliases = list(
+        dict.fromkeys(
+            alias for mention in mentions for alias in mention.extracted_aliases
+        )
+    )
 
     accepted_merge_keys = list(
         dict.fromkeys(
             [entity.merge_key for entity in existing_entities]
-            + [f"{label}:{normalize_text(mention.text)}" for mention in mentions]
+            + [
+                raw_entity_key(
+                    label,
+                    mention.text,
+                    mention.chunk_id,
+                    mention.occurrence,
+                    extraction_id=mention.extraction_id,
+                )
+                for mention in mentions
+            ]
         )
     )
 
@@ -439,6 +469,9 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             properties=properties,
             merge_count=merge_count,
             source_chunk_ids=source_chunk_ids,
+            occurrence=occurrence,
+            extraction_id=extraction_id,
+            extracted_aliases=extracted_aliases,
         )
     else:
         survivor = Entity(
@@ -448,6 +481,9 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
             properties=properties,
             merge_count=merge_count,
             source_chunk_ids=source_chunk_ids,
+            occurrence=occurrence,
+            extraction_id=extraction_id,
+            extracted_aliases=extracted_aliases,
         )
 
     return MergePlan(

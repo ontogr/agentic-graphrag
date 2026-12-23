@@ -401,7 +401,7 @@ def purge_relation_evidence_query() -> str:
     )
 
 
-def purge_entity_descriptions_query() -> str:
+def purge_entity_descriptions_query(copy_set: str = "") -> str:
     """Build Cypher clearing the descriptions of entities the document mentions.
 
     A description summarizes every mention of an entity, and the graph does
@@ -409,6 +409,10 @@ def purge_entity_descriptions_query() -> str:
     it whole rather than keep text from the purged document. The entity node
     and its other properties stay. Must run before the chunks are deleted,
     since it walks their MENTIONED_IN edges.
+
+    Args:
+        copy_set: Clauses that clear the search copy of the description, from
+            ``GraphStore.fulltext_copy_set``. Empty by default.
 
     Returns:
         Parameterized Cypher expecting ``$document_node_id``. Returns
@@ -419,7 +423,7 @@ def purge_entity_descriptions_query() -> str:
         "{document_node_id: $document_node_id})"
         f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
         "WHERE e.description IS NOT NULL "
-        "SET e.description = null "
+        f"SET e.description = null {copy_set} "
         "RETURN count(DISTINCT e) AS cleared"
     )
 

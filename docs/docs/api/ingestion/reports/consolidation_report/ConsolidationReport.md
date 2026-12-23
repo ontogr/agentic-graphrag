@@ -11,8 +11,8 @@ Report from Graph.consolidate().
 
 **Attributes:**
 
-- [**would_match**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-would_match) (<code>list\[[MatchDecision](../../resolved_entities/MatchDecision.md)\]</code>) – Non-exact matches from near-identical names and server LLM
-  answers, whether applied or not.
+- [**would_match**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-would_match) (<code>list\[[MatchDecision](../../resolved_entities/MatchDecision.md)\]</code>) – Matches the server LLM chose in this pass, whether applied
+  or not.
 - [**applied**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-applied) (<code>bool</code>) – Whether the matches were applied.
 - [**failures**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Failures reading the candidates of an entity, which that
   entity then skips, and failures writing a match graph or

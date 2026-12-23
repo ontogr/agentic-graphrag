@@ -7,11 +7,14 @@ sidebar_label: VectorKind
 
 Bases: <code>StrEnum</code>
 
-Collections for chunks, raw entities, resolved entities and communities.
+Collections for chunks, claims, raw entities, resolved entities and communities.
+
+Each member names the external collection that holds one kind of vector.
 
 **Attributes:**
 
 - [**CHUNK**](#agrag-common-data_models-vector_record-VectorKind-CHUNK) –
+- [**CLAIM**](#agrag-common-data_models-vector_record-VectorKind-CLAIM) –
 - [**COMMUNITY**](#agrag-common-data_models-vector_record-VectorKind-COMMUNITY) –
 - [**ENTITY**](#agrag-common-data_models-vector_record-VectorKind-ENTITY) –
 - [**RESOLVED_ENTITY**](#agrag-common-data_models-vector_record-VectorKind-RESOLVED_ENTITY) –
@@ -20,6 +23,12 @@ Collections for chunks, raw entities, resolved entities and communities.
 
 ```python
 CHUNK = 'chunks'
+```
+
+## `CLAIM` \{#agrag-common-data_models-vector_record-VectorKind-CLAIM}
+
+```python
+CLAIM = 'claims'
 ```
 
 ## `COMMUNITY` \{#agrag-common-data_models-vector_record-VectorKind-COMMUNITY}

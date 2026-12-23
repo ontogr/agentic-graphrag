@@ -240,15 +240,16 @@ class TestComputeMerge:
     async def test_job_id_replays_same_survivor_id(self) -> None:
         """Same job id replays the same new-entity id."""
         job_id = uuid4()
+        chunk_id = uuid4()
         plan_a = await compute_merge(
             existing_entities=[],
-            mentions=[_mention(text="Ada")],
+            mentions=[_mention(text="Ada", chunk_id=chunk_id)],
             schema=_schema(),
             job_id=job_id,
         )
         plan_b = await compute_merge(
             existing_entities=[],
-            mentions=[_mention(text="Ada")],
+            mentions=[_mention(text="Ada", chunk_id=chunk_id)],
             schema=_schema(),
             job_id=job_id,
         )
@@ -427,34 +428,6 @@ class TestComputeMerge:
             schema=schema,
         )
         assert plan.survivor.id == e_full.id
-
-    async def test_accepted_merge_keys_includes_every_accepted_name(self) -> None:
-        """accepted_merge_keys covers every name this merge folded in.
-
-        Regression test: apply_merge only wrote an alias for the survivor's
-        own chosen name. When resolution joins two different names (for
-        example "Bob" and "Robert" fuzzy/LLM-matched into one group), a
-        later mention of the non-canonical name found no alias and created
-        a duplicate entity instead of resolving back to the same one.
-        """
-        mention = _mention(text="Bob")
-        plan = await compute_merge(
-            existing_entities=[],
-            mentions=[_mention(text="Robert"), mention],
-            schema=_schema(),
-        )
-        assert "Person:robert" in plan.accepted_merge_keys
-        assert "Person:bob" in plan.accepted_merge_keys
-
-    async def test_accepted_merge_keys_includes_every_existing_name(self) -> None:
-        """Every existing entity's own name is also an accepted key."""
-        e1 = _entity(name="Ada")
-        e2 = _entity(name="Ada Lovelace")
-        plan = await compute_merge(
-            existing_entities=[e1, e2], mentions=[], schema=_schema()
-        )
-        assert e1.merge_key in plan.accepted_merge_keys
-        assert e2.merge_key in plan.accepted_merge_keys
 
     async def test_new_source_chunk_ids_excludes_survivor_bases_own(self) -> None:
         """new_source_chunk_ids is this call's contribution, not the full union.

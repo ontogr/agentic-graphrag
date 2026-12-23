@@ -28,6 +28,13 @@ which ExtractedEntity mentions refer to the same real-world thing.
   name. Empty for an extractor that only reports spans. The LLM
   extractor keeps only the keys that the schema declares for this
   mention's label.
+- [**occurrence**](#agrag-common-data_models-extraction-ExtractedEntity-occurrence) (<code>int</code>) – Which entity of this label and name in the reply this is.
+  The first is 1, and its raw key has no occurrence suffix.
+- [**extracted_aliases**](#agrag-common-data_models-extraction-ExtractedEntity-extracted_aliases) (<code>list\[str\]</code>) – Other names the passage gives this mention, each
+  found in the chunk text.
+- [**extraction_id**](#agrag-common-data_models-extraction-ExtractedEntity-extraction_id) (<code>str | None</code>) – The id of the settled extraction of the passage this
+  mention belongs to. A mention built outside an extraction gets an
+  id derived from its passage alone.
 
 ## `char_end` \{#agrag-common-data_models-extraction-ExtractedEntity-char_end}
 
@@ -53,10 +60,28 @@ chunk_id: UUID
 confidence: float | None = None
 ```
 
+## `extracted_aliases` \{#agrag-common-data_models-extraction-ExtractedEntity-extracted_aliases}
+
+```python
+extracted_aliases: list[str] = Field(default_factory=list)
+```
+
+## `extraction_id` \{#agrag-common-data_models-extraction-ExtractedEntity-extraction_id}
+
+```python
+extraction_id: str | None = None
+```
+
 ## `label` \{#agrag-common-data_models-extraction-ExtractedEntity-label}
 
 ```python
 label: str
+```
+
+## `occurrence` \{#agrag-common-data_models-extraction-ExtractedEntity-occurrence}
+
+```python
+occurrence: int = 1
 ```
 
 ## `properties` \{#agrag-common-data_models-extraction-ExtractedEntity-properties}

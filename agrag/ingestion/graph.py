@@ -19,6 +19,7 @@ from agrag.common.data_models.chunk import (
     CHUNK_LABEL,
     Chunk,
 )
+from agrag.common.data_models.claim import CLAIM_FULLTEXT_PROPERTIES, CLAIM_LABEL
 from agrag.common.data_models.client_enrichment import EnrichmentKind, ItemStatus
 from agrag.common.data_models.client_work import (
     RESULT_ENVELOPE_INSTRUCTION,
@@ -76,6 +77,7 @@ from agrag.cypher.client_work import (
     pending_chunks_query,
 )
 from agrag.cypher.documents import document_list_query
+from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
@@ -143,6 +145,7 @@ from agrag.ingestion.client_work.extraction import (
     validate_extraction_reply,
 )
 from agrag.ingestion.community import detect_communities
+from agrag.ingestion.errors import GraphNeedsRebuildError
 from agrag.ingestion.extract import (
     BAMLExtractor,
     Extractor,
@@ -153,6 +156,7 @@ from agrag.ingestion.extract import (
     load_extraction_llm_settings,
     render_extraction_prompt,
     validate_extraction,
+    with_extraction_id,
 )
 from agrag.ingestion.match_blocks import lift_keep_apart
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
@@ -241,6 +245,16 @@ def _section_heading(heading_path: object) -> str | None:
         return None
     headings = [heading for heading in heading_path if isinstance(heading, str)]
     return Chunk.model_construct(heading_path=headings).section_label()
+
+
+# A raw entity that a passage mentions has an extraction id. One written before
+# extraction ids has none, and its key cannot be compared with new ones.
+_UNKEYED_RAW_ENTITY_QUERY = (
+    f"MATCH (chunk:{NODE_IDENTITY_LABEL}:Chunk)-[:MENTIONED_IN]->"
+    f"(n:{NODE_IDENTITY_LABEL}) "
+    "WHERE n.merge_key IS NOT NULL AND n.extraction_id IS NULL "
+    "RETURN n.id AS id LIMIT 1"
+)
 
 
 class _ResultNotAppliedError(Exception):
@@ -760,6 +774,8 @@ class Graph:
                     raise StaleSchemaError(
                         expected=expected_fingerprint, current=stored_fingerprint
                     )
+                if await graph_store.execute_read(_UNKEYED_RAW_ENTITY_QUERY, {}):
+                    raise GraphNeedsRebuildError
                 expected_fingerprint = (
                     NO_SCHEMA_FINGERPRINT
                     if require_no_stored_schema
@@ -787,6 +803,7 @@ class Graph:
                     [
                         *entity_labels,
                         CHUNK_LABEL,
+                        CLAIM_LABEL,
                         COMMUNITY_LABEL,
                         DOCUMENT_ACTIVATION_LABEL,
                         DOCUMENT_LABEL,
@@ -826,6 +843,7 @@ class Graph:
                 else:
                     for label in [
                         CHUNK_LABEL,
+                        CLAIM_LABEL,
                         COMMUNITY_LABEL,
                         RESOLVED_ENTITY_LABEL,
                     ]:
@@ -845,6 +863,10 @@ class Graph:
                 await graph_store.ensure_fulltext_index(
                     label=CHUNK_LABEL,
                     properties=list(CHUNK_FULLTEXT_PROPERTIES),
+                )
+                await graph_store.ensure_fulltext_index(
+                    label=CLAIM_LABEL,
+                    properties=list(CLAIM_FULLTEXT_PROPERTIES),
                 )
                 await validate_placement(
                     graph_store,
@@ -2016,6 +2038,7 @@ class Graph:
             merged = keep_primary(primary, escalated)
         else:
             merged = escalated
+        merged = with_extraction_id(merged)
         rank_group = row.get("llm_rank_group")
         rank_score = row.get("llm_rank_score")
         applied = ChunkLlmWork(
@@ -2066,6 +2089,7 @@ class Graph:
                 job_id=job_id,
                 deferred=deferred,
                 dropped=merged.dropped,
+                claims=list(merged.claims),
                 rebuilt_components=components,
                 reuse_chunks=True,
                 vector_store=self._vector_store,

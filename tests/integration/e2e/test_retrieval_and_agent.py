@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
-from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.evidence import EvidenceSearchMode, EvidenceSearchStatus
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractionResult,
@@ -266,6 +266,7 @@ class TestRetrievalE2E:
             mode=EvidenceSearchMode.LEXICAL,
         )
 
+        assert found.status is EvidenceSearchStatus.OK
         own = await self._own_entities()
         names = sorted(hit.name for hit in found.hits if hit.entity_id in own)
         assert names == ["Aspirin"]

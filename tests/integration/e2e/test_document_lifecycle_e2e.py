@@ -188,10 +188,13 @@ class _Env:
         return f"{body} Reference {self.run}."
 
     async def entity_names(self) -> list[str]:
-        """Return the sorted entity names of this run's labels."""
+        """Return the sorted distinct entity names of this run's labels.
+
+        A name that two passages mention is one entity, so it is listed once.
+        """
         rows = await self.store.execute_read(
             "MATCH (n) WHERE $drug IN labels(n) OR $condition IN labels(n) "
-            "RETURN n.name AS name",
+            "RETURN DISTINCT n.name AS name",
             {"drug": self.drug_label, "condition": self.condition_label},
         )
         return sorted(str(row["name"]) for row in rows)

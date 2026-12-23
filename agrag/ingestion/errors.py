@@ -18,3 +18,14 @@ class DocumentRunInProgressError(Exception):
             f"document {status.document_key!r} has an unfinished run "
             f"({status.state}); {status.next_call}"
         )
+
+
+class GraphNeedsRebuildError(Exception):
+    """The graph holds raw entities without extraction ids and must be built again."""
+
+    def __init__(self) -> None:
+        """Say why the graph cannot be opened for writing and what to do."""
+        super().__init__(
+            "this graph stores raw entities without an extraction id, from an older "
+            "version; build it again from its documents"
+        )

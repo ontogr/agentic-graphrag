@@ -15,6 +15,7 @@ class ExtractionStats(BaseModel):
         chunks_processed: Chunks the stage processed.
         entities_extracted: Entities the extractor returned.
         relations_extracted: Relations the extractor returned.
+        claims_extracted: Claims the extractor returned.
         dropped: Extractor discards counted by kind, label and reason.
         failures: Per-item failures, capped per call.
         failures_total: Failures recorded before capping.
@@ -24,6 +25,7 @@ class ExtractionStats(BaseModel):
     chunks_processed: int = 0
     entities_extracted: int = 0
     relations_extracted: int = 0
+    claims_extracted: int = 0
     dropped: list[DroppedCount] = Field(default_factory=list)
     failures: list[StageFailure] = Field(default_factory=list)
     failures_total: int = 0

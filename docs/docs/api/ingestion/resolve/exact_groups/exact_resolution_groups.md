@@ -9,9 +9,9 @@ sidebar_label: exact_resolution_groups
 exact_resolution_groups(mentions:list[ExtractedEntity], exact_matches:dict[int, Entity]) -> list[ResolutionGroup]
 ```
 
-Group mentions only when they share exact raw-entity identity.
+Group mentions that share one raw entity.
 
 A mention with a persisted exact match joins every other mention that
 resolves to the same raw Entity. Other mentions join only when their
-labels and normalized names match. Semantic matches deliberately remain
-separate raw records and become resolved entities through `MATCHES` later.
+labels, normalized names and passages match. Mentions of the same name in
+different passages stay apart until matches join them.

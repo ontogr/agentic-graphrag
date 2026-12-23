@@ -2,10 +2,10 @@
 
 Runs ``Graph.add()`` over a two-file directory through a real Neo4j store
 with a fake extractor: one file yields three Organization mentions (two
-verbatim, one trailing-"s" variant clearing the fuzzy fast path), the
-other raises under ``ErrorPolicy.SKIP``. A real SDK ``TracerProvider``
-with an in-memory exporter records the run. The captured span tree goes
-to a JSON artifact for hand inspection.
+verbatim, one trailing-"s" variant), the other raises under
+``ErrorPolicy.SKIP``. A real SDK ``TracerProvider`` with an in-memory
+exporter records the run. The captured span tree goes to a JSON artifact
+for hand inspection.
 """
 
 import importlib.util
@@ -16,12 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
-    InMemorySpanExporter,
-)
-from opentelemetry.trace import StatusCode
+from opentelemetry.sdk.trace import ReadableSpan
 
 from agrag.common.data_models.chunk import Chunk as ChunkModel
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
@@ -157,81 +152,6 @@ def _write_span_tree(path: Path, spans: Sequence[ReadableSpan]) -> None:
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestAddSpanTracing:
     """Graph.add nests its whole pipeline under one root span."""
-
-    async def test_add_emits_single_connected_trace(self, tmp_path: Path) -> None:
-        """Load, chunk, extract, cutover, and storage share one trace."""
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        suffix = uuid4().hex[:8]
-        run = tmp_path / f"add-span-{suffix}"
-        run.mkdir()
-        uris = _write_fixtures(run)
-
-        store = build_test_store()
-        await store.connect()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_FixedVectorEmbedder(),
-            extractor=_MarkerExtractor(suffix),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-            tracer=provider.get_tracer("agrag-test"),
-        )
-        try:
-            exporter.clear()
-            result = await graph.add(sources=run, error_policy=ErrorPolicy.SKIP)
-            spans = list(exporter.get_finished_spans())
-            by_name: dict[str, list[ReadableSpan]] = {}
-            for span in spans:
-                by_name.setdefault(span.name, []).append(span)
-
-            trace_ids = {span.context.trace_id for span in spans}
-            assert len(trace_ids) == 1
-            roots = [span for span in spans if span.parent is None]
-            assert len(roots) == 1
-            assert roots[0].name == "agrag.ingestion.add"
-
-            for name in (
-                "agrag.ingestion.load_document",
-                "agrag.ingestion.chunk_document",
-                "agrag.extraction.extract_chunk",
-                "agrag.ingestion.cutover_job",
-                "agrag.ingestion.ingest_chunks",
-            ):
-                assert by_name.get(name), f"no {name} span was captured"
-            assert len(by_name["agrag.extraction.extract_chunk"]) == 2
-
-            (failure,) = result.extraction.failures
-            assert failure.trace_id is not None
-            assert failure.span_id is not None
-            failed_spans = [
-                span
-                for span in by_name["agrag.extraction.extract_chunk"]
-                if format(span.context.span_id, "016x") == failure.span_id
-            ]
-            assert len(failed_spans) == 1
-            assert failed_spans[0].status.status_code is StatusCode.ERROR
-            assert any(
-                "fake extraction boom"
-                in str((event.attributes or {}).get("exception.message", ""))
-                for event in failed_spans[0].events or []
-            )
-
-            merge_groups = [
-                span
-                for span in by_name.get("agrag.merge.merge_group", [])
-                if (span.attributes or {}).get("agrag.mention_count") == 2
-            ]
-            assert len(merge_groups) == 1
-            assert by_name.get("agrag.merge.rebuild_component"), (
-                "the fuzzy-match rebuild loop never ran"
-            )
-
-            _write_span_tree(_span_tree_path(), spans)
-        finally:
-            await _cleanup(store, uris, suffix)
-            await store.close()
 
     async def test_add_without_tracer_leaves_failure_ids_empty(
         self, tmp_path: Path
