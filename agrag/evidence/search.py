@@ -58,7 +58,6 @@ from agrag.vectordb.base import VectorStore
 _LOGGER = logging.getLogger(__name__)
 _LEG_FAILED_MESSAGE = "search leg failed"
 _RERANK_FAILED_MESSAGE = "rerank failed"
-# The most candidates one index read asks for.
 _MAX_CANDIDATES = 1000
 _FULLTEXT_TYPE = "FULLTEXT"
 _VECTOR_TYPE = "VECTOR"
@@ -131,12 +130,11 @@ async def search_evidence(  # noqa: PLR0911
     Every mode reads each index once, at the same candidate depth for every
     limit. Passages with equal scores are ordered by evidence id before a page
     is cut and before fusion, so a smaller limit gives the start of the same
-    ranking.
+    ranking. In hybrid mode with an external store, passages with equal scores
+    keep the order the store returned.
 
     The tie rule covers only the candidates that were read. When equal scores
-    cross the candidate ceiling, the index chooses which of them it returns. An
-    external store that fuses the two searches itself also applies its own
-    order inside its fusion, and the rule orders only the scores it returns.
+    cross the candidate ceiling, the index chooses which of them it returns.
 
     Hybrid mode with a reranker reorders the top fused hits with the
     cross-encoder, and lexical and semantic modes never rerank. Search returns
@@ -239,11 +237,7 @@ async def search_evidence(  # noqa: PLR0911
     status = _result_status(leg_failures, len(legs), semantic_failure, fused)
 
     reranked = False
-    if (
-        mode is EvidenceSearchMode.HYBRID
-        and reranker is not None
-        and min(len(fused), retrieval.rerank_candidates) >= 2
-    ):
+    if mode is EvidenceSearchMode.HYBRID and reranker is not None and len(fused) >= 2:
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
     hits = [_hit(entry) for entry in fused[:limit]]
@@ -575,6 +569,11 @@ async def _run_external_semantic_leg(
         )
     if not store_hits:
         return [], False
+    # A fused store list is ranked, so its order breaks ties between equal scores.
+    positions: dict[str, int] = {}
+    if mode is EvidenceSearchMode.HYBRID:
+        for position, hit in enumerate(store_hits):
+            positions.setdefault(str(hit.id), position)
     rows = await store.execute_read(
         semantic_candidates_from_rows_query(),
         {
@@ -584,7 +583,7 @@ async def _run_external_semantic_leg(
         },
         timeout=timeout,
     )
-    return _visible_rows(rows), len(store_hits) >= ceiling
+    return _visible_rows(rows, positions), len(store_hits) >= ceiling
 
 
 def _candidate_count(rows: Sequence[Mapping[str, Any]]) -> int:
@@ -592,36 +591,43 @@ def _candidate_count(rows: Sequence[Mapping[str, Any]]) -> int:
     return len({row["chunk_id"] for row in rows})
 
 
-def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
+def _visible_rows(
+    rows: Sequence[Mapping[str, Any]], positions: Mapping[str, int] | None = None
+) -> list[_VisibleChunk]:
     """Return the visible passages among candidate rows, best first and unique.
 
     A candidate is visible when the query found its document. Other rows
     have null document fields and are skipped. Equal scores are ordered by
-    evidence id. Two rows of one evidence id keep the better one, so a passage
-    takes one place and casts one vote.
+    the chunk's position in ``positions``, then by evidence id. Two rows of
+    one evidence id keep the better one, so a passage takes one place and
+    casts one vote.
     """
-    visible: list[_VisibleChunk] = []
+    positions = positions or {}
+    visible: list[tuple[int, _VisibleChunk]] = []
     for row in rows:
         if row["document_key"] is None:
             continue
         chunk = chunk_from_row(row["chunk"])
         visible.append(
-            _VisibleChunk(
-                evidence_id=encode_evidence_id(chunk_reference(chunk)),
-                chunk=chunk,
-                document_key=row["document_key"],
-                title=row["title"] or "",
-                published_at=(
-                    date.fromisoformat(row["published_at"])
-                    if row.get("published_at")
-                    else None
+            (
+                positions.get(str(row["chunk_id"]), 0),
+                _VisibleChunk(
+                    evidence_id=encode_evidence_id(chunk_reference(chunk)),
+                    chunk=chunk,
+                    document_key=row["document_key"],
+                    title=row["title"] or "",
+                    published_at=(
+                        date.fromisoformat(row["published_at"])
+                        if row.get("published_at")
+                        else None
+                    ),
+                    score=float(row["score"]),
                 ),
-                score=float(row["score"]),
             )
         )
-    visible.sort(key=lambda item: (-item.score, item.evidence_id))
+    visible.sort(key=lambda pair: (-pair[1].score, pair[0], pair[1].evidence_id))
     best: dict[str, _VisibleChunk] = {}
-    for item in visible:
+    for _, item in visible:
         best.setdefault(item.evidence_id, item)
     return list(best.values())
 
