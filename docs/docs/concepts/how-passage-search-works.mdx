@@ -17,7 +17,7 @@ import Diagram from '@site/src/components/Diagram';
 1. The call checks the scope. An empty scope returns `empty_scope` without a search.
 2. The call checks that each index the mode needs exists and is online. A missing or offline index returns `index_not_ready`. Lexical search needs the full-text index on chunk text and heading path, and semantic search needs the vector index on chunk embeddings. `Graph.open` creates both indexes.
 3. Each search asks its index for up to 1000 candidates once, whatever `limit` is, and drops the chunks that are not visible. With an external vector store, the semantic search uses the store's `max_results` when that is lower than 1000.
-4. The result sets `truncated` when a search filled its candidate read and the call returns fewer than `limit` hits.
+4. The result sets `coverage` from the candidate reads. It sets `truncated` when a search filled its candidate read and the call returns fewer than `limit` hits. `has_more` is true when more visible passages were found after the returned hits. [Passage search](../tools/passage-search.mdx#result) lists the values.
 5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands, with equal scores ordered by evidence id.
 6. The call builds one hit for each chunk, with the evidence id, the document key, the title, the location, the whole passage text, the score, and the searches that found it.
 

@@ -13,6 +13,12 @@ A search result as a tool reply, with the owner's embedding readiness.
 
 - [**embedding**](#agrag-common-data_models-evidence-EvidenceSearchReply-embedding) (<code>[OwnerReadinessState](../owner_readiness/OwnerReadinessState.md)</code>) – The embedding readiness of the owner that ran the search.
 
+## `coverage` \{#agrag-common-data_models-evidence-EvidenceSearchReply-coverage}
+
+```python
+coverage: EvidenceCoverage = EvidenceCoverage.UNKNOWN
+```
+
 ## `embedding` \{#agrag-common-data_models-evidence-EvidenceSearchReply-embedding}
 
 ```python
@@ -23,6 +29,12 @@ embedding: OwnerReadinessState
 
 ```python
 failures: list[LegFailure] = Field(default_factory=list)
+```
+
+## `has_more` \{#agrag-common-data_models-evidence-EvidenceSearchReply-has_more}
+
+```python
+has_more: bool = False
 ```
 
 ## `hits` \{#agrag-common-data_models-evidence-EvidenceSearchReply-hits}

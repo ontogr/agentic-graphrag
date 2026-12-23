@@ -52,8 +52,9 @@ def _candidate_tail() -> str:
         "AS chunk, score, "
         "document.document_key AS document_key, document.title AS title, "
         "document.published_at AS published_at, "
-        "document.current_content_hash AS current_content_hash "
-        "ORDER BY score DESC, chunk_id"
+        "document.current_content_hash AS current_content_hash, "
+        "part.version_id AS version_id "
+        "ORDER BY score DESC, chunk_id, version_id"
     )
 
 

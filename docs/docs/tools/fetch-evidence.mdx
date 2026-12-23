@@ -152,6 +152,7 @@ An outcome has these fields.
 | `document_metadata` | The current document record’s scalar metadata as strings, or an empty object. Only `latest_ingest` outcomes get metadata. An `earlier_ingest` outcome gives an empty object. |
 | `heading_path` | The headings above the text, from the outermost to the innermost. For a span, the heading path of the chunk where the range starts. |
 | `content_hash` | The full content hash of the version. |
+| `version_id` | The id of the document version. It also changes when the same content is stored with another section structure or schema. |
 | `version_status` | `latest_ingest` for the current text or `earlier_ingest` when the same document has been re-ingested since this text was written. |
 | `covered_range` | The offsets of the returned text, when it is a range. |
 | `partial` | True when the requested range was not fully covered. |
@@ -170,7 +171,7 @@ A `partial` result shows only the covered part of the id's range. Narrow the spa
 <details>
 <summary>Full JSON of the first outcome</summary>
 
-This is `outcomes[0].model_dump_json(indent=2)` for the first example.
+This is `outcomes[0].model_dump_json(indent=2)` for the first example. Values in angle brackets are placeholders.
 
 ```json
 {
@@ -200,6 +201,7 @@ This is `outcomes[0].model_dump_json(indent=2)` for the first example.
   },
   "heading_path": ["Acme Robotics engineering notes", "Data retention"],
   "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
+  "version_id": "<version id>",
   "version_status": "latest_ingest",
   "observed_activation_sequence": 1,
   "covered_range": null,

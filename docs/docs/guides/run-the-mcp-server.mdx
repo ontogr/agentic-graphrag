@@ -27,7 +27,7 @@ Each entry is an exact document key, a folder prefix that ends in `/`, or `*` fo
 
 The scope does not limit crash recovery. A write that opens the graph, which is the first write and the first write after the stored schema changes, finishes or rolls back every unfinished write job, including jobs for documents outside the scope. Recovery only completes work that was already started, returns nothing to the caller, and a recovery error does not fail the write.
 
-A document whose add stopped partway is searchable. Its `agrag_search_evidence` hits and its `agrag_list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete.
+A document whose add stopped partway is searchable. Its `agrag_search_evidence` hits and its `agrag_list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete. In an `agrag_search_evidence` reply, `run` is also `null` when the server could not read the run status, and `failures` then lists the leg `run_status`.
 
 The server refuses to start when the list holds no key. Blank entries and entries that hold only spaces do not count. The server writes this line to stderr and exits with status 2:
 
@@ -126,7 +126,7 @@ These tools work with only a document scope. Each tool reads the documents you l
 | `agrag_explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
 | `agrag_check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
 
-`agrag_search_evidence` returns 5 passages by default. Pass `limit` to ask for more, up to `MCP_MAX_HITS`. If the reply is larger than `MCP_MAX_RESPONSE_CHARS`, the server drops the lowest-ranked passages from the end and sets `truncated` to `true`. If not even the first passage fits, the call returns a tool error that names the passage and says to raise `MCP_MAX_RESPONSE_CHARS` or ingest the document with smaller chunks. `agrag_fetch_evidence` follows the same rule. Its error also says that the other ids can be fetched without the one that does not fit.
+`agrag_search_evidence` returns 5 passages by default. Pass `limit` to ask for more, up to `MCP_MAX_HITS`. The server caps a larger `limit` and sets `truncated` to `true`. If the reply is larger than `MCP_MAX_RESPONSE_CHARS`, the server drops the lowest-ranked passages from the end and sets `truncated` to `true`. If not even the first passage fits, the call returns a tool error that names the passage and says to raise `MCP_MAX_RESPONSE_CHARS` or ingest the document with smaller chunks. `agrag_fetch_evidence` follows the same rule. Its error also says that the other ids can be fetched without the one that does not fit.
 
 A typical session starts with `agrag_search_evidence`, fetches the best hits with `agrag_fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `agrag_entity_search` and `agrag_explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `agrag_check_citations`. Use its rendered answer and check the summary for uncited sentences.
 

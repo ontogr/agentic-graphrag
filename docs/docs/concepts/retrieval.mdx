@@ -214,7 +214,7 @@ Passage search belongs in every sequence that ends in a citation. Entity search 
 ## Rules for every evidence tool
 
 - A search finds only the current version of each document. Fetch and navigation can still read an older version, and they label it `superseded`.
-- Every tool limits how many results it returns, and search, navigation, and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short.
+- Every tool limits how many results it returns, and search, navigation, and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short. A full page of passage search results is not cut short, and `has_more` reports further passages found after it.
 - A failed search says so. If one half of a hybrid search fails, the status is `partial` and the result names the failed half. An empty list means that the search ran and found nothing.
 - A score orders the matches of one call. You cannot compare scores from different modes or different tools.
 - An empty result does not prove that the answer is missing. It means that no current passage matched this query.

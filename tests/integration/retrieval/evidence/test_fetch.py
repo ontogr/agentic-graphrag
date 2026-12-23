@@ -20,6 +20,7 @@ from agrag.common.data_models.evidence import (
     CitationVerdict,
     EvidenceKind,
     EvidenceReference,
+    EvidenceSearchHit,
     EvidenceSearchMode,
     FetchOutcome,
     FetchStatus,
@@ -205,7 +206,26 @@ class TestExactFetch:
         """Old and new ids return their exact text and respective version status."""
         start, end = locate(HARBOR_TEXT, HARBOR_SENTENCE)
         old_id = span_evidence_id(evidence_env.harbor, HARBOR_TEXT, start, end)
+
+        async def first_hit() -> EvidenceSearchHit:
+            result = await search_evidence(
+                evidence_env.store,
+                BagOfWordsEmbedder(),
+                "lantern gasket",
+                mode=EvidenceSearchMode.LEXICAL,
+                scope=frozenset({evidence_env.harbor}),
+            )
+            return result.hits[0]
+
+        old_hit = await first_hit()
+        before = await _fetch_one(evidence_env, old_hit.evidence_id)
         await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
+        after = await _fetch_one(evidence_env, old_hit.evidence_id)
+
+        assert old_hit.version_id
+        assert before.version_id == old_hit.version_id
+        assert after.version_id == old_hit.version_id
+        assert (await first_hit()).version_id != old_hit.version_id
 
         outcome = await _fetch_one(evidence_env, old_id)
 

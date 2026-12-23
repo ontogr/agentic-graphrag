@@ -3,7 +3,10 @@
 from collections.abc import Sequence
 from uuid import UUID, uuid4
 
+import pytest
+
 from agrag.common.data_models.evidence import (
+    EvidenceCoverage,
     EvidenceSearchLeg,
     EvidenceSearchMode,
     EvidenceSearchStatus,
@@ -279,3 +282,37 @@ class TestExternalEvidence:
         assert len(whole) == len(set(whole))
         assert first == whole[:3]
         assert flipped == whole[::-1]
+
+    @pytest.mark.parametrize(
+        ("limit", "expected_hits", "has_more", "truncated"),
+        [(2, 2, True, False), (4, 4, False, False), (50, 4, False, True)],
+    )
+    async def test_a_filled_store_read_reports_a_candidate_ceiling(
+        self,
+        evidence_env: EvidenceEnv,
+        limit: int,
+        expected_hits: int,
+        has_more: bool,
+        truncated: bool,
+    ) -> None:
+        """A store that returns all it may be asked for can hold more matches."""
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        vector_store.max_results = 4
+        try:
+            await _populate_chunks(evidence_env, vector_store)
+            result = await search_evidence(
+                evidence_env.store,
+                BagOfWordsEmbedder(),
+                "keep upload activity database",
+                limit=limit,
+                scope=frozenset({evidence_env.key("")}),
+                vector_store=vector_store,
+            )
+        finally:
+            await vector_store.close()
+
+        assert result.status is EvidenceSearchStatus.OK
+        assert len(result.hits) == expected_hits
+        assert result.has_more is has_more
+        assert result.truncated is truncated
+        assert result.coverage is EvidenceCoverage.CEILING

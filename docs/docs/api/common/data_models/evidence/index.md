@@ -19,6 +19,7 @@ here are the values that the evidence operations exchange with callers.
 - [**CitationSource**](CitationSource.md) – One numbered source shared by passages of the same document version.
 - [**CitationSummary**](CitationSummary.md) – The answer status, uncited sentences and numbered source details.
 - [**CitationVerdict**](CitationVerdict.md) – Whether a citation traces to evidence the caller fetched.
+- [**EvidenceCoverage**](EvidenceCoverage.md) – How far a search read the candidates of its indexes.
 - [**EvidenceKind**](EvidenceKind.md) – The two forms of evidence reference.
 - [**EvidenceLocation**](EvidenceLocation.md) – Where a passage sits in its source.
 - [**EvidenceReference**](EvidenceReference.md) – A stable pointer to passage text of one version of a document.
