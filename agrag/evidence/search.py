@@ -50,9 +50,9 @@ from agrag.evidence._shared import (
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
 from agrag.evidence.cursors import (
     SearchCursorError,
-    _digest,
     _read_cursor,
     _write_cursor,
+    digest,
 )
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
@@ -197,7 +197,7 @@ async def search_evidence(  # noqa: PLR0911, PLR0912
     retrieval = settings or RetrievalSettings()
     if limit <= 0:
         raise ValueError(f"limit must be positive, got {limit}")
-    request = _digest([query, mode.value, sorted(scope)])
+    request = digest([query, mode.value, sorted(scope)])
     offset, expected_ranking = _read_cursor(cursor, request)
     if not scope:
         return EvidenceSearchResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
@@ -269,7 +269,7 @@ async def search_evidence(  # noqa: PLR0911, PLR0912
     if mode is EvidenceSearchMode.HYBRID and reranker is not None and len(fused) >= 2:
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
-    ranking = _digest(
+    ranking = digest(
         [
             [
                 entry.visible.evidence_id,

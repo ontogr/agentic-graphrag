@@ -1063,7 +1063,7 @@ async def _load_visible(
             visible[entity_id] = entry
         if row["visible"]:
             stored = stored_chunk(row)
-            entry.supports.append(_passage(stored.chunk, stored.document_key))
+            entry.supports.append(supporting_passage(stored.chunk, stored.document_key))
     return visible
 
 
@@ -1199,7 +1199,7 @@ def _properties(entity: Mapping[str, Any]) -> dict[str, object]:
     }
 
 
-def _passage(
+def supporting_passage(
     chunk: Chunk, document_key: str, quote: str | None = None
 ) -> SupportingPassage:
     """Build the public support entry for a visible chunk."""
@@ -1632,7 +1632,9 @@ def _edge(row: Mapping[str, Any], kind: EdgeKind) -> ExplorationEdge:
     """Build the public edge for one relation row."""
     quotes = quotes_by_chunk(row.get("quotes") or [])
     evidence = [
-        _passage(stored.chunk, stored.document_key, quotes.get(str(stored.chunk.id)))
+        supporting_passage(
+            stored.chunk, stored.document_key, quotes.get(str(stored.chunk.id))
+        )
         for stored in (stored_chunk(support) for support in row["supports"])
     ]
     return ExplorationEdge(

@@ -14,9 +14,14 @@ from agrag.common.data_models.extraction import (
     ClaimModality,
     ExtractedClaim,
     ExtractedEntity,
+    ExtractedRelation,
     ExtractionResult,
 )
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.graph_schema import (
+    EntityType,
+    GraphSchema,
+    RelationType,
+)
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
@@ -34,6 +39,7 @@ OPEN_SCOPE = frozenset({NOTES})
 FULL_SCOPE = frozenset({NOTES, LEDGER})
 
 CRACKED = "Ada Brook said that the mill wheel is cracked."
+NEIGHBOURS = "Ada Brook and Ren Hale are neighbours."
 
 SCHEMA = GraphSchema(
     name="mill",
@@ -42,7 +48,19 @@ SCHEMA = GraphSchema(
         EntityType(label="Person", description="A person."),
         EntityType(label="Thing", description="A thing."),
     ],
-    relations=[],
+    relations=[
+        RelationType(
+            label="NEIGHBOUR_OF",
+            description="The two people are neighbours.",
+            patterns=[("Person", "Person")],
+            symmetric=True,
+        ),
+        RelationType(
+            label="TRUSTS",
+            description="The first person trusts the second.",
+            patterns=[("Person", "Person")],
+        ),
+    ],
 )
 
 
@@ -73,17 +91,28 @@ class Facts:
         text: The text.
         entities: The names in the text with their types.
         claims: The claims of the text.
+        relations: The type, source, target and quote of each relation.
     """
 
     text: str
     entities: dict[str, str]
     claims: Sequence[Statement] = field(default_factory=tuple)
+    relations: Sequence[tuple[str, str, str, str]] = field(default_factory=tuple)
 
 
 DOCUMENTS = {
     NOTES: Facts(
-        text=f"{CRACKED} The miller was away that week.",
-        entities={"Ada Brook": "Person", "mill wheel": "Thing"},
+        text=(
+            f"{CRACKED} {NEIGHBOURS} Ada Brook trusts Ren Hale. "
+            "Ren Hale trusts Ada Brook."
+        ),
+        entities={"Ada Brook": "Person", "Ren Hale": "Person", "mill wheel": "Thing"},
+        relations=(
+            ("NEIGHBOUR_OF", "Ada Brook", "Ren Hale", NEIGHBOURS),
+            ("NEIGHBOUR_OF", "Ren Hale", "Ada Brook", NEIGHBOURS),
+            ("TRUSTS", "Ada Brook", "Ren Hale", "Ada Brook trusts Ren Hale."),
+            ("TRUSTS", "Ren Hale", "Ada Brook", "Ren Hale trusts Ada Brook."),
+        ),
         claims=(
             Statement(
                 "The mill wheel is cracked.",
@@ -95,8 +124,9 @@ DOCUMENTS = {
         ),
     ),
     LEDGER: Facts(
-        text="Ren Hale bought the mill wheel.",
-        entities={"Ren Hale": "Person", "mill wheel": "Thing"},
+        text="Ren Hale bought the mill wheel. Ren Hale trusts Ira Moss.",
+        entities={"Ren Hale": "Person", "Ira Moss": "Person", "mill wheel": "Thing"},
+        relations=(("TRUSTS", "Ren Hale", "Ira Moss", "Ren Hale trusts Ira Moss."),),
         claims=(
             Statement(
                 "Ren Hale owns the mill wheel.",
@@ -119,7 +149,7 @@ class ScriptedExtractor(Extractor):
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
-        """Return the entities and claims whose words are in the chunk."""
+        """Return the entities, relations and claims whose words are in the chunk."""
         facts = self._facts[chunk.document_node_id]
         names = [name for name in facts.entities if name in chunk.text]
         return ExtractionResult(
@@ -151,7 +181,17 @@ class ScriptedExtractor(Extractor):
                 for claim in facts.claims
                 if claim.cites in chunk.text
             ],
-            relations=[],
+            relations=[
+                ExtractedRelation(
+                    chunk_id=chunk.id,
+                    label=label,
+                    source_index=names.index(source),
+                    target_index=names.index(target),
+                    quote=quote,
+                )
+                for label, source, target, quote in facts.relations
+                if quote in chunk.text
+            ],
             extractor_name="scripted",
         )
 
@@ -164,7 +204,7 @@ async def open_mill(store: GraphStore) -> Graph:
         embedder=BagOfWordsEmbedder(),
         extractor=ScriptedExtractor(),
         extraction_settings=ExtractionSettings(mode="gliner"),
-        chunker=Chunker(size=200),
+        chunker=Chunker(size=400),
     )
     await await_indexes(store)
     await graph.add(

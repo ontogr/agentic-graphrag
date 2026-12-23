@@ -1,0 +1,107 @@
+"""Cypher for every entity and asserted relation that is in a document scope."""
+
+from typing import Literal
+
+from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.document import DOCUMENT_LABEL
+from agrag.common.data_models.relation import QUOTES_PROPERTY
+from agrag.common.data_models.structure import HAS_PART
+from agrag.cypher._pending_filter import pending_filter_clause
+from agrag.cypher.entities import NODE_IDENTITY_LABEL
+from agrag.cypher.evidence import CHUNK_FIELDS
+
+
+RelationChoice = Literal["id", "between"]
+_CHOSEN_RELATIONS: dict[RelationChoice | None, str] = {
+    None: "",
+    "id": "AND relation.id IN $ids ",
+    "between": "AND source.id IN $ids AND target.id IN $ids ",
+}
+
+
+def scoped_entities_query(*, by_id: bool = False, vectors: bool = True) -> str:
+    """Build the query that returns the committed entities a scope mentions.
+
+    Superseded passages count, as they do in entity search. The caller marks an
+    entity that has no current passage.
+
+    Args:
+        by_id: Whether to return only the entities in $entity_ids.
+        vectors: Whether to return the embeddings, or null in their place.
+
+    Returns:
+        Parameterized Cypher expecting $scope_ids and $all_documents. Each row holds
+        ``entity_id``, ``name``, ``description``, ``aliases`` and ``embedding``.
+    """
+    chosen = "AND entity.id IN $entity_ids " if by_id else ""
+    return (
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
+        f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
+        f"-[mention:MENTIONED_IN]->(entity:{NODE_IDENTITY_LABEL}) "
+        "WHERE entity.merge_key IS NOT NULL "
+        f"{chosen}"
+        "AND ($all_documents OR document.id IN $scope_ids) "
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('chunk')} "
+        f"AND {pending_filter_clause('mention')} "
+        f"AND {pending_filter_clause('entity')} "
+        "WITH DISTINCT entity "
+        "RETURN entity.id AS entity_id, entity.name AS name, "
+        "entity.description AS description, "
+        "coalesce(entity.extracted_aliases, []) AS aliases, "
+        f"{'entity.embedding' if vectors else 'null'} AS embedding ORDER BY entity_id"
+    )
+
+
+def asserted_relations_query(
+    choice: RelationChoice | None = None,
+) -> str:
+    """Build the query that returns the relations that current passages state.
+
+    A relation counts when it is committed, is not derived by a rule, joins two
+    committed entities, has a type in ``$relation_types``, and names a visible
+    passage in scope as its source. A passage is visible under the rules of
+    passage search.
+
+    Args:
+        choice: Which relations to return. ``id`` keeps the relations in $ids, and
+            ``between`` those with both ends in $ids. None keeps every relation.
+
+    Returns:
+        Parameterized Cypher expecting $relation_types, $scope_ids and
+        $all_documents, and $ids with a choice. There is one row for each relation
+        and supporting passage, with ``relation_id``, ``relation_type``,
+        ``source_id``, ``target_id``, ``quotes``, ``stored`` (every property of the
+        relation), ``chunk``, ``document_key`` and ``version_id``.
+    """
+    return (
+        f"MATCH (source:{NODE_IDENTITY_LABEL})-[relation]->"
+        f"(target:{NODE_IDENTITY_LABEL}) "
+        "WHERE type(relation) IN $relation_types "
+        "AND source.merge_key IS NOT NULL AND target.merge_key IS NOT NULL "
+        "AND coalesce(relation.derived, false) = false "
+        f"{_CHOSEN_RELATIONS[choice]}"
+        f"AND {pending_filter_clause('relation')} "
+        f"AND {pending_filter_clause('source')} "
+        f"AND {pending_filter_clause('target')} "
+        "UNWIND coalesce(relation.source_chunk_ids, []) AS chunk_id "
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
+        f"-[part:{HAS_PART}]->"
+        f"(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: chunk_id}}) "
+        "WHERE part.invalid_at IS NULL "
+        "AND chunk.content_hash = document.current_content_hash "
+        "AND ($all_documents OR document.id IN $scope_ids) "
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('chunk')} "
+        "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
+        "source.id AS source_id, target.id AS target_id, "
+        f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
+        "properties(relation) AS stored, "
+        f"chunk {CHUNK_FIELDS} AS chunk, "
+        "document.document_key AS document_key, chunk.index AS position, "
+        # A chunk can have an open edge for more than one version.
+        "chunk.id AS chunk_id, min(part.version_id) AS version_id "
+        "ORDER BY relation_id, document_key, position, chunk_id"
+    )
