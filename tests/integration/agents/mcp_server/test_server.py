@@ -34,6 +34,7 @@ from agrag.common.data_models.evidence import (
     LegFailure,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.cypher.document_runs import runs_progress_query
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
 from agrag.embedding.base import Embedder
 from agrag.evidence import check_citations, fetch_evidence, search_evidence
@@ -470,6 +471,38 @@ class TestEquivalenceWithDirectCalls:
         exclude = {"hits": {"__all__": {"score"}}}
         assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
 
+    async def test_failed_run_status_read_is_not_a_failed_search(
+        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Return the hits of a good search when only the run status is lost."""
+        env = evidence_env
+        original_execute_read = env.store.execute_read
+
+        async def execute_read(
+            query: str,
+            parameters: Mapping[str, Any] | None = None,
+            *,
+            timeout: float | None = None,
+        ) -> list[dict[str, Any]]:
+            if query == runs_progress_query():
+                raise TimeoutError("run status read timed out")
+            return await original_execute_read(query, parameters, timeout=timeout)
+
+        async with Client(_server(env.store, env)) as client:
+            monkeypatch.setattr(env.store, "execute_read", execute_read)
+            structured = await _structured(
+                client,
+                "agrag_search_evidence",
+                {"query": _LEXICAL_QUERY, "mode": "lexical"},
+            )
+
+        result = EvidenceSearchResult.model_validate(structured)
+        assert result.status is EvidenceSearchStatus.OK
+        assert result.hits
+        assert [failure.leg for failure in result.failures] == [
+            EvidenceSearchLeg.RUN_STATUS
+        ]
+
     async def test_search_result_carries_heading_path(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -762,6 +795,8 @@ class TestOutputLimits:
         assert [h.evidence_id for h in capped.hits] == [full.hits[0].evidence_id]
         assert capped.hits == full.hits[:1]
         assert capped.truncated is True
+        assert full.has_more is False
+        assert capped.has_more is True
         assert 2 * len(capped.model_dump_json()) <= budget
 
     async def test_passage_too_large_for_the_budget_is_a_named_error(

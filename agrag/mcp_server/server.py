@@ -341,7 +341,8 @@ def build_server(  # noqa: PLR0915
                 retrieval.
 
         Returns:
-            The hits and the status of the search. In hybrid mode, mismatched
+            The hits and the status of the search. Hits dropped to meet the size
+            limit set has_more and truncated. In hybrid mode, mismatched
             vector dimensions give lexical hits and a failed semantic leg.
 
         Raises:
@@ -393,6 +394,7 @@ def build_server(  # noqa: PLR0915
         delivered = result.model_copy(
             update={
                 "hits": kept,
+                "has_more": result.has_more or dropped,
                 "truncated": result.truncated
                 or (limit_was_explicit and limit > settings.max_hits)
                 or dropped,

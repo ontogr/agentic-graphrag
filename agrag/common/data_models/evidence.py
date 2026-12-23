@@ -156,11 +156,14 @@ class EvidenceSearchLeg(StrEnum):
         SEMANTIC: Vector search over stored embeddings.
         RERANK: The cross-encoder stage that reorders fused hits; it appears
             in failures, never in a hit's legs.
+        RUN_STATUS: The read of the runs that save the documents of the hits. It
+            appears in failures, never in a hit's legs.
     """
 
     LEXICAL = "lexical"
     SEMANTIC = "semantic"
     RERANK = "rerank"
+    RUN_STATUS = "run_status"
 
 
 class EvidenceSearchStatus(StrEnum):
@@ -182,6 +185,32 @@ class EvidenceSearchStatus(StrEnum):
     EMPTY_SCOPE = "empty_scope"
     INDEX_NOT_READY = "index_not_ready"
     FAILED = "failed"
+
+
+class EvidenceCoverage(StrEnum):
+    """How far a search read the candidates of its indexes.
+
+    It does not say whether more passages follow the returned hits. See
+    ``EvidenceSearchResult.has_more`` for that.
+
+    Attributes:
+        EXHAUSTED: Every leg ran, and each index returned fewer candidates than
+            the search asked for. The semantic leg covers only passages with a
+            stored embedding, and an approximate vector index can still miss one.
+        CEILING: Every leg ran, and at least one index returned as many
+            candidates as the search may ask for. More passages may match.
+            Nothing shows whether they do.
+        INTERRUPTED: A leg failed or could not run, so its passages are unknown.
+            ``EvidenceSearchResult.failures`` names it.
+        UNKNOWN: The search stopped before it read an index, or the query had no
+            terms for a lexical search. The result says nothing about the
+            passages.
+    """
+
+    EXHAUSTED = "exhausted"
+    CEILING = "ceiling"
+    INTERRUPTED = "interrupted"
+    UNKNOWN = "unknown"
 
 
 class IndexState(StrEnum):
@@ -263,6 +292,8 @@ class EvidenceSearchHit(BaseModel):
         title: The title of that document.
         published_at: The publication date of that document, when available.
         content_hash: The full sha256 content hash of the current version.
+        version_id: The id of that version. It also changes when the same content
+            is stored with another section structure or schema.
         location: The offsets or pages of the passage. The passage is a whole
             chunk, so the range can be wider than the text that matched.
         heading_path: The headings above the passage, from the outermost to the
@@ -273,9 +304,10 @@ class EvidenceSearchHit(BaseModel):
             passage supports a claim. Its scale depends on the legs that found
             the passage.
         legs: The legs that found the passage.
-        run: The run that saves the document, or None when it has none. The
-            status gives the chunks done, left and failed, so a reader can tell
-            whether the document is still being saved.
+        run: The run that saves the document, or None when it has none or when
+            ``EvidenceSearchResult.failures`` names ``run_status``. The status
+            gives the chunks done, left and failed, so a reader can tell whether
+            the document is still being saved.
     """
 
     evidence_id: str
@@ -283,6 +315,7 @@ class EvidenceSearchHit(BaseModel):
     title: str
     published_at: date | None = None
     content_hash: str
+    version_id: str | None = None
     location: EvidenceLocation
     heading_path: list[str] = Field(default_factory=list)
     text: str
@@ -310,12 +343,17 @@ class EvidenceSearchResult(BaseModel):
         status: The overall outcome. A failed leg never shows as NO_MATCH.
         hits: The visible passages, best first. Empty unless status is OK or
             PARTIAL.
+        has_more: True when the search found visible passages that are not in
+            ``hits``. False does not show that no other passage matches. Read
+            ``coverage`` for that.
+        coverage: How far the candidates of the indexes were read.
         truncated: True when the search reached its candidate ceiling before it
-            found ``limit`` visible passages, so more passages may exist.
+            found ``limit`` visible passages, or when a serving layer capped the
+            limit or dropped hits to meet a size limit.
         index_state: Whether the needed indexes were ready. None when no index
             was checked, which happens for an empty scope.
-        failures: Failed legs, and a failed rerank stage. A failed rerank does
-            not change the status.
+        failures: Failed legs, a failed rerank stage and a failed run status
+            read. A failed rerank or run status read does not change the status.
         reranked: True when a reranker reordered the hits. Each hit's score is
             then the cross-encoder score, whose scale differs from the fused
             score.
@@ -325,6 +363,8 @@ class EvidenceSearchResult(BaseModel):
 
     status: EvidenceSearchStatus
     hits: list[EvidenceSearchHit] = Field(default_factory=list)
+    has_more: bool = False
+    coverage: EvidenceCoverage = EvidenceCoverage.UNKNOWN
     truncated: bool = False
     index_state: IndexState | None = None
     failures: list[LegFailure] = Field(default_factory=list)
@@ -400,6 +440,7 @@ class FetchOutcome(BaseModel):
             innermost. For a span, the headings of the chunk where the range
             starts. Empty when there are none.
         content_hash: The full content hash of the version the text came from.
+        version_id: The id of the version the text came from.
         version_status: Whether the text comes from the latest ingest, when text is
             returned.
         observed_activation_sequence: The document activation sequence observed in
@@ -426,6 +467,7 @@ class FetchOutcome(BaseModel):
     location: EvidenceLocation | None = None
     heading_path: list[str] = Field(default_factory=list)
     content_hash: str | None = None
+    version_id: str | None = None
     version_status: VersionStatus | None = None
     observed_activation_sequence: int | None = None
     covered_range: tuple[int, int] | None = None

@@ -16,6 +16,7 @@ from typing import Any
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.evidence import (
+    EvidenceCoverage,
     EvidenceSearchHit,
     EvidenceSearchLeg,
     EvidenceSearchMode,
@@ -58,6 +59,7 @@ from agrag.vectordb.base import VectorStore
 _LOGGER = logging.getLogger(__name__)
 _LEG_FAILED_MESSAGE = "search leg failed"
 _RERANK_FAILED_MESSAGE = "rerank failed"
+_RUN_STATUS_FAILED_MESSAGE = "run status read failed"
 # The most candidates one index read asks for.
 _MAX_CANDIDATES = 1000
 _FULLTEXT_TYPE = "FULLTEXT"
@@ -72,6 +74,7 @@ class _VisibleChunk:
     evidence_id: str
     chunk: Chunk
     document_key: str
+    version_id: str | None
     title: str
     published_at: date | None
     score: float
@@ -163,8 +166,13 @@ async def search_evidence(  # noqa: PLR0911
 
     Returns:
         The hits, best first, with the status, truncation flag, index state and
-        any failed legs. A failed rerank stage is recorded in the failures and
-        leaves the status and the fused order unchanged.
+        any failed legs. ``has_more`` says whether the search found more visible
+        passages than it returned, and ``coverage`` says how far the index
+        candidates were read. A result that stopped before reading an index has
+        coverage ``unknown``. A failed rerank stage is recorded in the failures
+        and leaves the status and the fused order unchanged. A failed run status
+        read is recorded in the failures and leaves the status and the hits
+        unchanged, with ``run`` set to None.
 
     Raises:
         ValueError: ``limit`` is not positive.
@@ -247,12 +255,29 @@ async def search_evidence(  # noqa: PLR0911
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
     hits = [_hit(entry) for entry in fused[:limit]]
-    runs = await run_statuses(store, [hit.document_key for hit in hits])
+    try:
+        runs = await run_statuses(store, [hit.document_key for hit in hits])
+    except Exception:
+        _LOGGER.exception("Evidence run status read failed")
+        failures.append(
+            LegFailure(
+                leg=EvidenceSearchLeg.RUN_STATUS, message=_RUN_STATUS_FAILED_MESSAGE
+            )
+        )
+        runs = {}
     return EvidenceSearchResult(
         status=status,
         hits=[
             hit.model_copy(update={"run": runs.get(hit.document_key)}) for hit in hits
         ],
+        has_more=len(fused) > len(hits),
+        coverage=_coverage(
+            interrupted=bool(leg_failures) or semantic_failure is not None,
+            no_index_read=(
+                mode is EvidenceSearchMode.LEXICAL and not lucene_terms(query)
+            ),
+            at_ceiling=at_ceiling,
+        ),
         truncated=at_ceiling and len(hits) < limit,
         index_state=index_state,
         failures=failures,
@@ -384,6 +409,17 @@ def _result_status(
     if fused:
         return EvidenceSearchStatus.OK
     return EvidenceSearchStatus.NO_MATCH
+
+
+def _coverage(
+    *, interrupted: bool, no_index_read: bool, at_ceiling: bool
+) -> EvidenceCoverage:
+    """Return how far a search that ran its legs read the index candidates."""
+    if interrupted:
+        return EvidenceCoverage.INTERRUPTED
+    if no_index_read:
+        return EvidenceCoverage.UNKNOWN
+    return EvidenceCoverage.CEILING if at_ceiling else EvidenceCoverage.EXHAUSTED
 
 
 async def _rerank(
@@ -610,6 +646,7 @@ def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
                 evidence_id=encode_evidence_id(chunk_reference(chunk)),
                 chunk=chunk,
                 document_key=row["document_key"],
+                version_id=row["version_id"],
                 title=row["title"] or "",
                 published_at=(
                     date.fromisoformat(row["published_at"])
@@ -666,6 +703,7 @@ def _hit(entry: _Fused) -> EvidenceSearchHit:
     return EvidenceSearchHit(
         evidence_id=entry.visible.evidence_id,
         document_key=entry.visible.document_key,
+        version_id=entry.visible.version_id,
         title=entry.visible.title,
         published_at=entry.visible.published_at,
         content_hash=chunk.content_hash,

@@ -7,7 +7,11 @@ SEARCH_EVIDENCE = (
     "Search agrag passages from the latest ingest of each document by keyword, "
     "meaning, or both. Each hit includes an evidence id, the whole passage text, "
     "heading path, publication date and source lines when known. Scores order "
-    "hits. A search with no hits does not prove that a passage is absent. "
+    "hits. has_more true means more matching passages were found than returned. "
+    "coverage is exhausted when every index ran out of candidates, ceiling when "
+    "an index reached the candidate maximum, interrupted when part of the search "
+    "failed, and unknown when no index was read. "
+    "A search with no hits does not prove that a passage is absent. "
     "Next: agrag_fetch_evidence for passages you will rely on."
 )
 FETCH_EVIDENCE = (

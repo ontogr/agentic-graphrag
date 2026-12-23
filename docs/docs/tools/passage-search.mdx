@@ -117,9 +117,11 @@ A call returns an `EvidenceSearchResult`.
 |---|---|
 | `status` | The outcome. See the status table. |
 | `hits` | The chunks, best first. |
-| `truncated` | True when a search reached its candidate ceiling, or when the MCP server dropped hits to meet its response size limit. |
+| `has_more` | True when more visible passages were found after these hits. False does not prove that no other passage matches. |
+| `coverage` | How far the search read the candidates of its indexes. See the coverage table. |
+| `truncated` | True when a search reached its candidate ceiling before it found `limit` hits, or when the MCP server dropped hits or capped the limit. A full page from the Python library is not truncated. |
 | `index_state` | `ready` or `not_ready`. |
-| `failures` | The searches that failed, each with the mode and a message. |
+| `failures` | The searches that failed, each with the mode and a message. If reading the ingestion run status fails, the hits are kept, their `run` is `null`, and a failure with leg `run_status` is listed. |
 | `reranked` | True when a cross-encoder reordered the hits. See [How passage search works](../concepts/how-passage-search-works.mdx#hybrid-fusion). |
 | `unmatched_scope` | Scope keys and folder prefixes that matched no stored document. An empty list can also mean a wrong key. |
 
@@ -131,11 +133,20 @@ Each hit has these fields.
 | `document_key` | The key of the document. |
 | `title` | The stored document title. |
 | `content_hash` | The content hash of the version the chunk belongs to. |
+| `version_id` | The id of the document version. It also changes when the same content is stored with another section structure or schema. |
 | `location` | `page_numbers` for a paged source, `char_start` and `char_end` when the loader recorded offsets, and `line_start` and `line_end` for a text source. For the Markdown file in the example, the offsets are `null` and the line numbers give the lines of the passage. |
 | `heading_path` | The headings above the chunk, from the outermost to the innermost. Empty when there are none. |
 | `text` | The whole text of the passage. |
 | `score` | An ordering value for this call. It is not a confidence. |
 | `legs` | The searches that found the chunk, `lexical`, `semantic`, or both. |
+| `run` | The ingestion run that saves the document. `null` when the document has no run or the run status could not be read. |
+
+| Coverage | Meaning |
+|---|---|
+| `exhausted` | Every search ran, and each index returned fewer candidates than the search asked for. Passages without a stored embedding are not in semantic search, and an approximate vector index can miss one, so this value does not prove that no other passage matches. |
+| `ceiling` | An index returned as many candidates as the search may ask for (up to 1000, or a smaller vector store `max_results`). More passages may match. |
+| `interrupted` | A search failed or could not run. |
+| `unknown` | No index was read, for example with an empty scope or a lexical query with no words. |
 
 | Status | Meaning | Next step |
 |---|---|---|
@@ -149,7 +160,7 @@ Each hit has these fields.
 <details>
 <summary>Full JSON of the hybrid search result</summary>
 
-This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
+This is `found.model_dump_json(indent=2)` for the question above with `limit=2`. Values in angle brackets are placeholders.
 
 ```json
 {
@@ -160,6 +171,7 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
       "document_key": "/home/you/acme-notes.md",
       "title": "Acme Robotics engineering notes",
       "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
+      "version_id": "<version id>",
       "location": {
         "char_start": null,
         "char_end": null,
@@ -177,6 +189,7 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
       "document_key": "/home/you/acme-notes.md",
       "title": "Acme Robotics engineering notes",
       "content_hash": "c174f9d9eba7d79cd7977a4ed29bc23b0cd2ad6a91d7ebf98162c554ba82601d",
+      "version_id": "<version id>",
       "location": {
         "char_start": null,
         "char_end": null,
@@ -186,17 +199,19 @@ This is `found.model_dump_json(indent=2)` for the question above with `limit=2`.
       },
       "heading_path": ["Acme Robotics engineering notes"],
       "text": "Acme Robotics engineering notes\n\nRoute planning\n\nMaria Chen works for Acme Robotics and wrote the Orion Planner. The Orion Planner schedules delivery routes for the warehouse robots in the Berlin warehouse. It replans a route within two seconds when an aisle is blocked.\n\nDependencies\n\nThe Orion Planner depends on Orion Maps, a map service that Daniel Okafor maintains. Daniel Okafor also works for Acme Robotics. Orion Maps supplies the floor plans that the planner uses to find free aisles.",
-      "score": 0.016129032258064516,
-      "legs": ["lexical"]
+      "score": 0.03200204813108039,
+      "legs": ["lexical", "semantic"]
     }
   ],
+  "has_more": true,
+  "coverage": "exhausted",
   "truncated": false,
   "index_state": "ready",
   "failures": []
 }
 ```
 
-The first score is 1/61 + 1/61, because both searches ranked the chunk first. The second score is 1/62, because only the lexical search found the chunk, at rank 2. With `limit=2` each search keeps only its top two chunks, so the semantic search, which ranked this chunk third in the example above, does not count it. That is why its score differs from the 0.0320 of the three-hit example. Reciprocal rank fusion adds `1 / (60 + rank)` for each search that found a chunk.
+The first score is 1/61 + 1/61, because both searches ranked the chunk first. The second score is 1/62 + 1/63, because the lexical search ranked the chunk second and the semantic search ranked it third. The limit does not change a score, so it is the same as in the three-hit example. Reciprocal rank fusion adds `1 / (60 + rank)` for each search that found a chunk.
 
 </details>
 

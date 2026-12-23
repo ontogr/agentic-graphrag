@@ -19,6 +19,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from agrag.chunking import Chunker
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.evidence import (
+    EvidenceCoverage,
     EvidenceSearchHit,
     EvidenceSearchLeg,
     EvidenceSearchMode,
@@ -29,6 +30,7 @@ from agrag.common.data_models.evidence import (
     LegFailure,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.cypher.document_runs import runs_progress_query
 from agrag.cypher.schema import (
     FULLTEXT_COPY_PREFIX,
     fulltext_index_name,
@@ -191,6 +193,8 @@ class TestLexicalSearch:
         assert result.status is EvidenceSearchStatus.NO_MATCH
         assert result.failures == []
         assert result.index_state is IndexState.READY
+        assert result.has_more is False
+        assert result.coverage is EvidenceCoverage.EXHAUSTED
 
     async def test_query_without_any_term_is_no_match(
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
@@ -208,6 +212,7 @@ class TestLexicalSearch:
         assert result.hits == []
         assert result.status is EvidenceSearchStatus.NO_MATCH
         assert result.failures == []
+        assert result.coverage is EvidenceCoverage.UNKNOWN
 
 
 class TestHeadingPaths:
@@ -403,6 +408,8 @@ class TestHeadedChunks:
         assert fetched.outcomes[0].text is not None
         assert fetched.outcomes[0].text.startswith(HEADED_HEADING)
         assert hit.text == fetched.outcomes[0].text
+        assert hit.version_id
+        assert fetched.outcomes[0].version_id == hit.version_id
 
 
 class _FailingEmbedder(BagOfWordsEmbedder):
@@ -438,6 +445,7 @@ class TestHybridSearch:
         positions = _gold_positions(result.hits, evidence_env.keep)
         assert len(positions) == 1
         assert result.hits[positions[0]].legs == [EvidenceSearchLeg.LEXICAL]
+        assert result.coverage is EvidenceCoverage.INTERRUPTED
         assert "10.0.0.5" not in result.model_dump_json()
 
 
@@ -561,23 +569,36 @@ class TestScope:
 
         assert result.hits == []
         assert result.status is EvidenceSearchStatus.EMPTY_SCOPE
+        assert result.coverage is EvidenceCoverage.UNKNOWN
 
-    async def test_returns_all_visible_matches_up_to_the_limit(
-        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    @pytest.mark.parametrize(
+        ("limit", "expected_hits", "has_more"),
+        [(3, 3, True), (4, 4, False), (1500, 4, False)],
+    )
+    async def test_returns_visible_matches_up_to_the_limit_and_says_if_more_follow(
+        self,
+        evidence_env: EvidenceEnv,
+        embedder: BagOfWordsEmbedder,
+        limit: int,
+        expected_hits: int,
+        has_more: bool,
     ) -> None:
-        """Every visible lighthouse chunk of the one document is returned."""
+        """The document has four lighthouse chunks, and a full page is not cut."""
         result = await search_evidence(
             evidence_env.store,
             embedder,
             "lighthouse",
             mode=EvidenceSearchMode.LEXICAL,
-            limit=4,
+            limit=limit,
             scope=frozenset({evidence_env.harbor}),
         )
 
         assert result.status is EvidenceSearchStatus.OK
-        assert len(result.hits) == 4
+        assert len(result.hits) == expected_hits
         assert {hit.document_key for hit in result.hits} == {evidence_env.harbor}
+        assert result.has_more is has_more
+        assert result.truncated is False
+        assert result.coverage is EvidenceCoverage.EXHAUSTED
 
 
 @pytest.mark.neo4j_only
@@ -800,7 +821,7 @@ class TestHistory:
 
 
 class TestSearchFailures:
-    """Read errors and oversized requests stay inside search's contract."""
+    """Read errors stay inside search's contract."""
 
     @pytest.mark.neo4j_only
     async def test_index_state_read_error_returns_a_failed_result(
@@ -838,16 +859,27 @@ class TestSearchFailures:
         assert result.hits == []
         assert "10.0.0.9" not in result.model_dump_json()
 
-    async def test_limit_above_the_candidate_ceiling_never_sends_a_larger_k(
+    async def test_failed_run_status_read_keeps_the_hits_and_reports_it(
         self,
         evidence_env: EvidenceEnv,
         embedder: BagOfWordsEmbedder,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A limit of 1500 is served with candidate counts of at most 1000."""
+        """Only the run status is lost, so the hits and the status stand."""
         store = evidence_env.store
+
+        async def search() -> EvidenceSearchResult:
+            return await search_evidence(
+                store,
+                embedder,
+                _QUERY,
+                mode=EvidenceSearchMode.LEXICAL,
+                limit=5,
+                scope=frozenset({evidence_env.keep}),
+            )
+
+        healthy = await search()
         original_execute_read = store.execute_read
-        requested: list[int] = []
 
         async def execute_read(
             query: str,
@@ -855,25 +887,23 @@ class TestSearchFailures:
             *,
             timeout: float | None = None,
         ) -> list[dict[str, Any]]:
-            if parameters and "k" in parameters:
-                requested.append(int(parameters["k"]))
+            if query == runs_progress_query():
+                raise RuntimeError("connection reset by peer at 10.0.0.9")
             return await original_execute_read(query, parameters, timeout=timeout)
 
         monkeypatch.setattr(store, "execute_read", execute_read)
 
-        result = await search_evidence(
-            store,
-            embedder,
-            "lighthouse",
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=1500,
-            scope=frozenset({evidence_env.harbor}),
-        )
+        result = await search()
 
-        assert requested
-        assert max(requested) <= 1000
         assert result.status is EvidenceSearchStatus.OK
-        assert len(result.hits) == 4
+        assert result.hits
+        assert [hit.evidence_id for hit in result.hits] == [
+            hit.evidence_id for hit in healthy.hits
+        ]
+        assert [failure.leg for failure in result.failures] == [
+            EvidenceSearchLeg.RUN_STATUS
+        ]
+        assert "10.0.0.9" not in result.model_dump_json()
 
     @pytest.mark.neo4j_only
     async def test_index_with_the_right_name_but_another_label_is_not_ready(
@@ -1020,6 +1050,7 @@ class TestDimensionMismatch:
         positions = _gold_positions(result.hits, evidence_env.keep)
         assert positions
         assert result.hits[positions[0]].legs == [EvidenceSearchLeg.LEXICAL]
+        assert result.coverage is EvidenceCoverage.INTERRUPTED
 
     async def test_semantic_fails_with_the_mismatch_message(
         self, evidence_env: EvidenceEnv
@@ -1036,6 +1067,7 @@ class TestDimensionMismatch:
 
         assert result.status is EvidenceSearchStatus.FAILED
         assert result.hits == []
+        assert result.coverage is EvidenceCoverage.UNKNOWN
         assert result.failures == [
             LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_EMBEDDING_MISMATCH)
         ]

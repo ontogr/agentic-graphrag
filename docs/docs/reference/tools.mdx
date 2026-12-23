@@ -165,7 +165,7 @@ Searches the text of current document versions in scope and returns ranked passa
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | `hybrid` runs both searches and fuses them. |
 | `limit` | integer | 10 (MCP 5) | Agent 1 to 50. MCP at least 1, capped at `MCP_MAX_HITS` (default 10). Python any positive integer. |
 
-Returns an `EvidenceSearchResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `location`, `text`, `score`, and `legs`. `text` is the whole passage.
+Returns an `EvidenceSearchResult` with `status`, `hits`, `has_more`, `coverage`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `version_id`, `location`, `text`, `score`, and `legs`. `text` is the whole passage.
 
 ### Fetch
 
@@ -175,7 +175,7 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 |---|---|---|---|
 | `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. On MCP, at most `MCP_MAX_FETCH_IDS`, default 20. |
 
-Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_status`, `partial`, and `citation_markdown`.
+Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_id`, `version_status`, `partial`, and `citation_markdown`.
 
 ### Document tree navigation
 

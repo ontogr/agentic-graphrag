@@ -154,7 +154,7 @@ Main features:
 
 ### How passage search runs
 
-Passage search reads the text of chunks, using the full-text index for lexical mode and the vector index for semantic mode. Hybrid mode fuses the two ranked lists with reciprocal rank fusion, using the constant 60, and a reranker, when one is set up, reorders the top 30 fused chunks. Each search asks its index for twice the number of visible chunks it needs, so hidden chunks and chunks outside the scope do not use result slots. The result is a list of hits, each with an evidence id, the whole passage, a score, and a status for the call, and `limit` sets how many hits return, with a default of 10 (5 on the MCP server). A rerank that runs past 5 seconds keeps the fused order. [How passage search works](./how-passage-search-works.mdx) covers the steps and the arithmetic.
+Passage search reads the text of chunks, using the full-text index for lexical mode and the vector index for semantic mode. Hybrid mode fuses the two ranked lists with reciprocal rank fusion, using the constant 60, and a reranker, when one is set up, reorders the top 30 fused chunks. Each search asks its index for up to 1000 candidates, whatever the limit is, so hidden chunks and chunks outside the scope do not use result slots. The result is a list of hits, each with an evidence id, the whole passage, a score, and a status for the call, and `limit` sets how many hits return, with a default of 10 (5 on the MCP server). A rerank that runs past 5 seconds keeps the fused order. [How passage search works](./how-passage-search-works.mdx) covers the steps and the arithmetic.
 
 ### How entity search runs
 
@@ -214,7 +214,7 @@ Passage search belongs in every sequence that ends in a citation. Entity search 
 ## Rules for every evidence tool
 
 - A search finds only the current version of each document. Fetch and navigation can still read an older version, and they label it `superseded`.
-- Every tool limits how many results it returns, and search, navigation, and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short.
+- Every tool limits how many results it returns, and search, navigation, and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short. A full page of passage search results is not cut short, and `has_more` reports further passages found after it.
 - A failed search says so. If one half of a hybrid search fails, the status is `partial` and the result names the failed half. An empty list means that the search ran and found nothing.
 - A score orders the matches of one call. You cannot compare scores from different modes or different tools.
 - An empty result does not prove that the answer is missing. It means that no current passage matched this query.
