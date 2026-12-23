@@ -12,14 +12,20 @@ class ReplyEntity(BaseModel):
         description: One sentence about the entity, or "" when the model gave
             none.
         properties: Property values keyed by name, when the model supplies them.
+        ref: A short label unique in the reply, used to point relations at this
+            entity when its name is shared with another entity.
         is_source_document: Whether the entity names the passage's own document.
+        aliases: Other names the passage says this entity is called by, or an
+            empty list when the model gave none.
     """
 
     label: str = ""
     text: str = ""
     description: str = ""
     properties: dict[str, object] = Field(default_factory=dict)
+    ref: str = ""
     is_source_document: bool = False
+    aliases: list[str] = Field(default_factory=list)
 
 
 class ReplyRelation(BaseModel):
@@ -29,6 +35,8 @@ class ReplyRelation(BaseModel):
         label: The relation type the model chose, or "" when it gave none.
         source_text: The source endpoint's surface form, or "" when it gave none.
         target_text: The target endpoint's surface form, or "" when it gave none.
+        source_ref: The ref of the source entity, or "" when it gave none.
+        target_ref: The ref of the target entity, or "" when it gave none.
         quote: The words of the passage that state the relation, or "" when it
             gave none.
     """
@@ -36,6 +44,8 @@ class ReplyRelation(BaseModel):
     label: str = ""
     source_text: str = ""
     target_text: str = ""
+    source_ref: str = ""
+    target_ref: str = ""
     quote: str = ""
 
 

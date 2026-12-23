@@ -89,7 +89,7 @@ class BAMLExtractedEntityAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractedEntity")
-        self._properties: typing.Set[str] = set([  "label",  "text",  "description",  "is_source_document",  ])
+        self._properties: typing.Set[str] = set([  "label",  "text",  "description",  "entity_ref",  "is_source_document",  "aliases",  ])
         self._props = BAMLExtractedEntityProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -147,8 +147,16 @@ class BAMLExtractedEntityProperties:
         return self.__bldr.property("description")
     
     @property
+    def entity_ref(self) -> baml_py.ClassPropertyBuilder:
+        return self.__bldr.property("entity_ref")
+    
+    @property
     def is_source_document(self) -> baml_py.ClassPropertyBuilder:
         return self.__bldr.property("is_source_document")
+    
+    @property
+    def aliases(self) -> baml_py.ClassPropertyBuilder:
+        return self.__bldr.property("aliases")
     
     
 
@@ -157,7 +165,7 @@ class BAMLExtractedRelationAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractedRelation")
-        self._properties: typing.Set[str] = set([  "label",  "source_text",  "target_text",  "quote",  ])
+        self._properties: typing.Set[str] = set([  "label",  "source_text",  "target_text",  "source_ref",  "target_ref",  "quote",  ])
         self._props = BAMLExtractedRelationProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -196,6 +204,14 @@ class BAMLExtractedRelationProperties:
     @property
     def target_text(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("target_text"))
+    
+    @property
+    def source_ref(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("source_ref"))
+    
+    @property
+    def target_ref(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("target_ref"))
     
     @property
     def quote(self) -> type_builder.ClassPropertyViewer:

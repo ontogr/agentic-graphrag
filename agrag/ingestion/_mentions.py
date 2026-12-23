@@ -82,13 +82,22 @@ def mention_key(text: str) -> str:
     return " ".join(text.split())
 
 
-def _occurrences(key: str, chunk_text: str) -> list[tuple[int, int]]:
-    """Return the (start, end) of the name in each whole-word match of key."""
+def occurrences(key: str, chunk_text: str) -> list[tuple[int, int]]:
+    """Return the (start, end) of the name in each whole-word match of key.
+
+    Both edges need a non-word neighbor, even when the mention edge is
+    punctuation, so "U.S." does not match inside "U.S.A.". Underscores are word
+    characters, so Markdown emphasis ("_Name_", "__Name__") is allowed as the
+    same number of underscores on both sides, and the span excludes it.
+
+    Args:
+        key: The mention text, with single spaces between words.
+        chunk_text: The text to search.
+
+    Returns:
+        The span of each match, in order of appearance.
+    """
     body = r"\s+".join(re.escape(word) for word in key.split(" "))
-    # Both edges need a non-word neighbor, even when the mention edge is
-    # punctuation, so "U.S." does not match inside "U.S.A.". Underscores are
-    # word characters, so Markdown emphasis ("_Name_", "__Name__") is allowed
-    # as the same number of underscores on both sides, and the span excludes it.
     pattern = r"(?<!\w)(?P<emphasis>_{0,3})(?P<name>" + body + r")(?P=emphasis)(?!\w)"
     return [match.span("name") for match in re.finditer(pattern, chunk_text)]
 
@@ -104,7 +113,7 @@ def quoted_text(quote: str, chunk_text: str) -> str:
         The matching text of the chunk on one line.
     """
     key = mention_key(quote)
-    spans = _occurrences(key, chunk_text) if key else []
+    spans = occurrences(key, chunk_text) if key else []
     return mention_key(chunk_text[slice(*spans[0])]) if spans else ""
 
 
@@ -139,7 +148,7 @@ def locate_mentions(
             spans.append(None)
             continue
         if key not in found_by_key:
-            found_by_key[key] = _occurrences(key, chunk_text)
+            found_by_key[key] = occurrences(key, chunk_text)
         nth = listed.get((label, key), 0)
         listed[(label, key)] = nth + 1
         found = found_by_key[key]

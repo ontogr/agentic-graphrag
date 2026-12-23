@@ -19,6 +19,14 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.fingerprint import fingerprint_of
 
 
+def _reply_aliases(item: Mapping[str, object]) -> list[str]:
+    """Return the non-empty string aliases of one reply entity."""
+    aliases = item.get("aliases")
+    if not isinstance(aliases, list):
+        return []
+    return [alias for alias in aliases if isinstance(alias, str) and alias.strip()]
+
+
 def _reply_text(item: Mapping[str, object], name: str) -> str:
     """Return one reply field as text, or "" when it is absent or not text."""
     value = item.get(name)
@@ -186,6 +194,8 @@ def validate_extraction_reply(
                     text=_reply_text(item, "text"),
                     description=_reply_text(item, "description"),
                     properties=_reply_properties(item),
+                    ref=_reply_text(item, "ref"),
+                    aliases=_reply_aliases(item),
                     is_source_document=item.get("is_source_document") is True,
                 )
                 for item in map(_reply_mapping, lists["entities"])
@@ -195,6 +205,8 @@ def validate_extraction_reply(
                     label=_reply_text(item, "label"),
                     source_text=_reply_text(item, "source_text"),
                     target_text=_reply_text(item, "target_text"),
+                    source_ref=_reply_text(item, "source_ref"),
+                    target_ref=_reply_text(item, "target_ref"),
                     quote=_reply_text(item, "quote"),
                 )
                 for item in map(_reply_mapping, lists["relations"])

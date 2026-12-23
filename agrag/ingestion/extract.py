@@ -38,11 +38,13 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     PropertySpec,
 )
+from agrag.common.text import normalize_text
 from agrag.ingestion._gliner_decode import decode_gliner
 from agrag.ingestion._mentions import (
     endpoint_key,
     locate_mentions,
     mention_key,
+    occurrences,
     quoted_text,
 )
 from agrag.ingestion.settings import ExtractionSettings
@@ -270,26 +272,45 @@ def _log_missing_required_properties(
             )
 
 
-def _first_pair_matching(
-    relation: ReplyRelation,
+def _resolve_end(
+    text: str,
+    ref: str,
     text_index: dict[str, list[int]],
-    located: list[tuple[ReplyEntity, int | None, int | None]],
+    ref_index: dict[str, list[int]],
+    located: list[tuple[ReplyEntity, int | None, int | None, int]],
+) -> tuple[list[int], DroppedReason | None]:
+    """Return the kept entities one relation end may name, in preference order.
+
+    A ref is authoritative: a ref that names no entity, names two, or names
+    one whose text differs from the end's text is ``bad_ref`` and never falls
+    back to the text. Without a ref the text decides, with an exact spelling
+    first; a text that fits two entities that both carry refs is
+    ``ambiguous_endpoint``.
+    """
+    if ref:
+        candidates = ref_index.get(ref, [])
+        if len(candidates) != 1 or endpoint_key(located[candidates[0]][0].text) != (
+            endpoint_key(text)
+        ):
+            return [], "bad_ref"
+        return candidates, None
+    candidates = text_index.get(endpoint_key(text), [])
+    if sum(1 for index in candidates if located[index][0].ref) >= 2:
+        return [], "ambiguous_endpoint"
+    return sorted(candidates, key=lambda index: located[index][0].text != text), None
+
+
+def _first_pair_matching(
+    source_candidates: list[int],
+    target_candidates: list[int],
+    located: list[tuple[ReplyEntity, int | None, int | None, int]],
     accept: Callable[[str, str], bool],
 ) -> tuple[int, int] | None:
-    """Return the first non-self mention pair whose labels pass ``accept``.
+    """Return the first non-self pair whose labels pass ``accept``.
 
-    Endpoints are named by surface text, compared with ``endpoint_key`` so case
-    and whitespace do not matter. Exact matches come first, so a normalized
-    match never outranks the mention the model named.
+    Two mentions of one name still form a relation when no ref tells them
+    apart, so the same index is skipped rather than ending the search.
     """
-    source_candidates = sorted(
-        text_index.get(endpoint_key(relation.source_text), []),
-        key=lambda index: located[index][0].text != relation.source_text,
-    )
-    target_candidates = sorted(
-        text_index.get(endpoint_key(relation.target_text), []),
-        key=lambda index: located[index][0].text != relation.target_text,
-    )
     for source_index in source_candidates:
         for target_index in target_candidates:
             if source_index == target_index:
@@ -563,8 +584,12 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
                 label=entity.label or "",
                 text=entity.text or "",
                 description=entity.description or "",
+                ref=getattr(entity, "entity_ref", None) or "",
                 is_source_document=entity.is_source_document is True,
                 properties=_raw_properties(entity),
+                aliases=[
+                    alias for alias in getattr(entity, "aliases", None) or [] if alias
+                ],
             )
             for entity in getattr(raw, "entities", []) or []
         ],
@@ -573,6 +598,8 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
                 label=relation.label or "",
                 source_text=relation.source_text or "",
                 target_text=relation.target_text or "",
+                source_ref=getattr(relation, "source_ref", None) or "",
+                target_ref=getattr(relation, "target_ref", None) or "",
                 quote=relation.quote or "",
             )
             for relation in (getattr(raw, "relations", []) or [])
@@ -710,24 +737,49 @@ def convert_reply(  # noqa: PLR0912, PLR0915
         source_entity.text, source_name
     ):
         source_entity = None
-    located: list[tuple[ReplyEntity, int | None, int | None]] = []
+    checked: list[tuple[ReplyEntity, int | None, int | None]] = []
     for entity, span in zip(reply.entities, spans, strict=True):
         if not entity.text.strip():
             dropped[("entity", entity.label, "missing_field")] += 1
             continue
         if not entity.label.strip() or entity.label not in declared_entity_labels:
             dropped[("entity", entity.label, "unknown_label")] += 1
-        elif span is not None:
-            located.append((entity, span[0], span[1]))
-        elif entity is source_entity:
-            located.append((entity, None, None))
-        else:
+            continue
+        if span is None and entity is not source_entity:
             dropped[("entity", entity.label, "not_in_text")] += 1
+            continue
+        start, end = span if span is not None else (None, None)
+        checked.append((entity, start, end))
+    refs_by_name: dict[tuple[str, str], set[str]] = {}
+    for entity, _, _ in checked:
+        if entity.ref:
+            name = (entity.label, normalize_text(entity.text))
+            refs_by_name.setdefault(name, set()).add(entity.ref)
+    located: list[tuple[ReplyEntity, int | None, int | None, int]] = []
+    name_counts: Counter[tuple[str, str]] = Counter()
+    identities: set[tuple[str, str, str]] = set()
+    for entity, start, end in checked:
+        name = (entity.label, normalize_text(entity.text))
+        refs = refs_by_name.get(name, set())
+        # An entry without a ref cannot be placed once its name has a ref, so
+        # it is dropped and counted, whichever entry comes first.
+        if not entity.ref and refs:
+            dropped[("entity", entity.label, "ambiguous_endpoint")] += 1
+            continue
+        if (*name, entity.ref) in identities:
+            continue
+        identities.add((*name, entity.ref))
+        name_counts[name] += 1
+        located.append((entity, start, end, name_counts[name]))
     entities: list[ExtractedEntity] = []
-    for entity, start, end in located:
+    for entity, start, end, occurrence in located:
         properties = dict(entity.properties)
         if entity.description.strip():
             properties["description"] = entity.description
+        aliases = [mention_key(alias) for alias in entity.aliases]
+        grounded = [a for a in aliases if a and occurrences(a, chunk.text)]
+        if missing := len([a for a in aliases if a]) - len(grounded):
+            dropped[("property", entity.label, "ungrounded_alias")] += missing
         entities.append(
             ExtractedEntity(
                 chunk_id=chunk_id,
@@ -736,96 +788,46 @@ def convert_reply(  # noqa: PLR0912, PLR0915
                 char_start=start,
                 char_end=end,
                 properties=properties,
+                occurrence=occurrence,
+                extracted_aliases=list(dict.fromkeys(grounded)),
             )
         )
     _log_missing_required_properties(chunk_id, entities, schema)
     text_index: dict[str, list[int]] = {}
-    for index, (entity, _, _) in enumerate(located):
+    ref_index: dict[str, list[int]] = {}
+    for index, (entity, _, _, _) in enumerate(located):
         text_index.setdefault(endpoint_key(entity.text), []).append(index)
-
-    def resolve_endpoint(name: str) -> tuple[str | None, str | None, bool]:
-        """Return an endpoint's label, chunk text and whether it is in the chunk.
-
-        The text is None when no kept entity has the name. The flag says
-        whether the name was located in the chunk at all.
-        """
-        key = endpoint_key(name)
-        indexes = text_index.get(key, [])
-        if not indexes:
-            return None, None, key in present
-        spelling = mention_key(name)
-        exact = next(
-            (
-                index
-                for index in indexes
-                if mention_key(located[index][0].text) == spelling
-            ),
-            None,
-        )
-        index = exact if exact is not None else indexes[0]
-        return located[index][0].label, entities[index].text, True
+        if entity.ref:
+            ref_index.setdefault(entity.ref, []).append(index)
 
     relations: list[ExtractedRelation] = []
-    seen_relations: set[tuple[str, str, str]] = set()
     seen_edges: set[tuple[str, int, int]] = set()
-    seen_rejections: set[tuple[str, str | None, str, str | None, str]] = set()
+    seen_rejections: set[tuple[str, str, str, str, str]] = set()
     declared = {relation.label for relation in schema.relations}
     # A repeated relation can hold the only quote that is really in the chunk.
-    quotes: dict[tuple[str, str, str], str] = {}
+    quotes: dict[tuple[str, int, int], str] = {}
+    parsed: list[tuple[str, int, int]] = []
     for relation in reply.relations:
-        if quote := quoted_text(relation.quote, chunk.text):
-            key = (relation.label, relation.source_text, relation.target_text)
-            quotes.setdefault(key, quote)
-    for relation in reply.relations:
-        identity = (relation.label, relation.source_text, relation.target_text)
-        if identity in seen_relations:
-            continue
-        seen_relations.add(identity)
         if not relation.source_text.strip() or not relation.target_text.strip():
             dropped[("relation", relation.label, "missing_field")] += 1
             continue
         if not relation.label.strip() or relation.label not in declared:
             dropped[("relation", relation.label, "unknown_label")] += 1
             continue
-        source_label, source_text, source_present = resolve_endpoint(
-            relation.source_text
+        source_candidates, source_failure = _resolve_end(
+            relation.source_text, relation.source_ref, text_index, ref_index, located
         )
-        target_label, target_text, target_present = resolve_endpoint(
-            relation.target_text
+        target_candidates, target_failure = _resolve_end(
+            relation.target_text, relation.target_ref, text_index, ref_index, located
         )
-        if source_text is not None and target_text is not None:
-            chosen = _first_pair_matching(
-                relation,
-                text_index,
-                located,
-                lambda source, target, label=relation.label: schema.allows(
-                    label, source, target
-                ),
-            )
-            if chosen is not None:
-                edge = (relation.label, *chosen)
-                if edge in seen_edges:
-                    continue
-                seen_edges.add(edge)
-                relations.append(
-                    ExtractedRelation(
-                        chunk_id=chunk_id,
-                        label=relation.label,
-                        source_index=chosen[0],
-                        target_index=chosen[1],
-                        extractors=["llm"],
-                        quote=quotes.get(identity, ""),
-                    )
-                )
-                continue
-        source_key = endpoint_key(relation.source_text)
-        if (
-            source_text is not None
-            and source_text == target_text
-            and len(text_index.get(source_key, [])) == 1
-        ):
+        if source_failure is not None or target_failure is not None:
+            failure = source_failure or target_failure
+            if failure is not None:
+                dropped[("relation", relation.label, failure)] += 1
             continue
-        if source_text is None or target_text is None:
+        if not source_candidates or not target_candidates:
+            source_present = endpoint_key(relation.source_text) in present
+            target_present = endpoint_key(relation.target_text) in present
             reason: DroppedReason = (
                 "unresolved_endpoint"
                 if source_present and target_present
@@ -833,20 +835,76 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             )
             dropped[("relation", relation.label, reason)] += 1
             continue
-        if source_label is None or target_label is None:
-            dropped[("relation", relation.label, "unresolved_endpoint")] += 1
+        source_key = endpoint_key(relation.source_text)
+        if (
+            source_key == endpoint_key(relation.target_text)
+            and len(text_index.get(source_key, [])) == 1
+        ):
             continue
-        rejection = (
-            relation.label,
-            source_label,
-            source_text,
-            target_label,
-            target_text,
+        chosen = _first_pair_matching(
+            source_candidates,
+            target_candidates,
+            located,
+            lambda source, target, label=relation.label: schema.allows(
+                label, source, target
+            ),
         )
-        if rejection in seen_rejections:
+        if chosen is None:
+            rejection = (
+                relation.label,
+                located[source_candidates[0]][0].label,
+                source_key,
+                located[target_candidates[0]][0].label,
+                endpoint_key(relation.target_text),
+            )
+            if rejection in seen_rejections:
+                continue
+            seen_rejections.add(rejection)
+            dropped[("relation", relation.label, "off_pattern")] += 1
             continue
-        seen_rejections.add(rejection)
-        dropped[("relation", relation.label, "off_pattern")] += 1
+        edge = (relation.label, *chosen)
+        quote = quoted_text(relation.quote, chunk.text)
+        if quote and edge not in quotes:
+            quotes[edge] = quote
+        parsed.append(edge)
+
+    for edge in parsed:
+        if edge in seen_edges:
+            continue
+        seen_edges.add(edge)
+        relations.append(
+            ExtractedRelation(
+                chunk_id=chunk_id,
+                label=edge[0],
+                source_index=edge[1],
+                target_index=edge[2],
+                extractors=["llm"],
+                quote=quotes.get(edge, ""),
+            )
+        )
+
+    used = {
+        index
+        for relation in relations
+        for index in (relation.source_index, relation.target_index)
+    }
+    kept = [
+        index
+        for index, (entity, _, _, _) in enumerate(located)
+        if not entity.is_source_document or index in used
+    ]
+    if len(kept) < len(entities):
+        new_index = {old: new for new, old in enumerate(kept)}
+        entities = [entities[index] for index in kept]
+        relations = [
+            relation.model_copy(
+                update={
+                    "source_index": new_index[relation.source_index],
+                    "target_index": new_index[relation.target_index],
+                }
+            )
+            for relation in relations
+        ]
 
     return ExtractionResult(
         entities=entities,

@@ -31,12 +31,16 @@ class BAMLExtractedEntity(BaseModel):
     label: typing.Optional[str] = Field(default=None, description='The entity type, written exactly as listed under Entity types. Never the name.')
     text: typing.Optional[str] = Field(default=None, description='The name, copied exactly from the passage. For the source document, see the instructions above.')
     description: typing.Optional[str] = None
+    entity_ref: typing.Optional[str] = Field(default=None, description='A short label unique in the reply, used to point relations at this entity when its name is shared.')
     is_source_document: typing.Optional[bool] = None
+    aliases: typing.Optional[typing.List[str]] = Field(default=None, description='Other names the passage says this thing is called by, copied exactly.')
 
 class BAMLExtractedRelation(BaseModel):
     label: typing.Optional[str] = Field(default=None, description='The relation type, written exactly as listed under Relation types.')
     source_text: typing.Optional[str] = Field(default=None, description='The text of the source entity.')
     target_text: typing.Optional[str] = Field(default=None, description='The text of the target entity.')
+    source_ref: typing.Optional[str] = Field(default=None, description='The ref of the source entity, when the relation names one by ref.')
+    target_ref: typing.Optional[str] = Field(default=None, description='The ref of the target entity, when the relation names one by ref.')
     quote: typing.Optional[str] = Field(default=None, description='The words of the passage that state this relation, copied exactly. One sentence or less.')
 
 class BAMLExtractionResult(BaseModel):
