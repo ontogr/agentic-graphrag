@@ -34,6 +34,7 @@ MAX_OTHER_NAMES = 10
 
 
 Query = Annotated[str, Field(min_length=1, max_length=MAX_QUERY_CHARS)]
+SearchCursor = Annotated[str | None, Field(max_length=100)]
 SearchLimit = Annotated[int, Field(ge=1, le=MAX_SEARCH_LIMIT)]
 SupportLimit = Annotated[int, Field(ge=1, le=MAX_SUPPORT_LIMIT)]
 ThemeLimit = Annotated[int, Field(ge=1, le=MAX_THEME_LIMIT)]
@@ -53,8 +54,9 @@ SEARCH_EVIDENCE = (
     "keyword, by meaning, or both. Hits come from the latest ingest of each "
     "document and include an evidence id, the whole passage text, heading path, "
     "publication date and source lines when known. A score orders hits and is "
-    "not a confidence. has_more true means more matching passages were found "
-    "than returned. coverage is exhausted when every index ran out of "
+    "not a confidence. When has_more is true, more matching passages rank after "
+    "these hits: pass next_cursor as cursor with the same query and mode to "
+    "read on. coverage is exhausted when every index ran out of "
     "candidates, ceiling when an index reached the candidate maximum, "
     "interrupted when part of the search failed, and unknown when no index "
     "was read. No hits does not "

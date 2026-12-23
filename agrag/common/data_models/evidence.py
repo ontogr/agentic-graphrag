@@ -343,9 +343,11 @@ class EvidenceSearchResult(BaseModel):
         status: The overall outcome. A failed leg never shows as NO_MATCH.
         hits: The visible passages, best first. Empty unless status is OK or
             PARTIAL.
-        has_more: True when the search found visible passages that are not in
-            ``hits``. False does not show that no other passage matches. Read
+        has_more: True when the search found visible passages that rank after
+            these hits. False does not show that no other passage matches. Read
             ``coverage`` for that.
+        next_cursor: Continues directly after the last hit when passed to the
+            same search. Set exactly when ``has_more`` is True.
         coverage: How far the candidates of the indexes were read.
         truncated: True when the search reached its candidate ceiling before it
             found ``limit`` visible passages, or when a serving layer capped the
@@ -364,6 +366,7 @@ class EvidenceSearchResult(BaseModel):
     status: EvidenceSearchStatus
     hits: list[EvidenceSearchHit] = Field(default_factory=list)
     has_more: bool = False
+    next_cursor: str | None = None
     coverage: EvidenceCoverage = EvidenceCoverage.UNKNOWN
     truncated: bool = False
     index_state: IndexState | None = None

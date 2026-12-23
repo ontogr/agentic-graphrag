@@ -777,16 +777,32 @@ class TestOutputLimits:
     async def test_result_over_the_size_limit_drops_hits_and_marks_truncated(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Drop trailing hits when the serialized result exceeds the size limit."""
+        """Drop hits over the size limit, and reach every one of them by cursor."""
         env = evidence_env
-        arguments = {"query": "privacy notice data", "mode": "lexical", "limit": 10}
+        arguments = {"query": "lighthouse", "mode": "lexical", "limit": 10}
         async with Client(_server(env.store, env)) as client:
             full = EvidenceSearchReply.model_validate(
                 await _structured(client, "agrag_search_evidence", arguments)
             )
+            one = EvidenceSearchReply.model_validate(
+                await _structured(
+                    client, "agrag_search_evidence", {**arguments, "limit": 1}
+                )
+            )
+
+        def size_of_reply_with(hit: EvidenceSearchHit) -> int:
+            reply = full.model_copy(
+                update={
+                    "hits": [hit],
+                    "has_more": True,
+                    "next_cursor": one.next_cursor,
+                    "truncated": False,
+                }
+            )
+            return 2 * len(reply.model_dump_json())
+
         # The budget fits exactly the first hit, so the rest must be dropped.
-        first_only = full.model_copy(update={"hits": full.hits[:1], "truncated": False})
-        budget = 2 * len(first_only.model_dump_json())
+        budget = size_of_reply_with(full.hits[0])
 
         async with Client(_server(env.store, env, max_response_chars=budget)) as client:
             structured = await _structured(client, "agrag_search_evidence", arguments)
@@ -796,8 +812,36 @@ class TestOutputLimits:
         assert capped.hits == full.hits[:1]
         assert capped.truncated is True
         assert full.has_more is False
+        assert full.next_cursor is None
         assert capped.has_more is True
+        assert capped.next_cursor is not None
         assert 2 * len(capped.model_dump_json()) <= budget
+
+        # Room for any one hit, so every page can be served. The margin covers
+        # a cursor that grows with its position.
+        budget = max(size_of_reply_with(hit) for hit in full.hits) + 100
+        read: list[EvidenceSearchHit] = []
+        cursor = None
+        dropped = False
+        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
+            for _ in full.hits:
+                page = EvidenceSearchReply.model_validate(
+                    await _structured(
+                        client,
+                        "agrag_search_evidence",
+                        {**arguments, "limit": 3, "cursor": cursor},
+                    )
+                )
+                assert 2 * len(page.model_dump_json()) <= budget
+                read.extend(page.hits)
+                dropped = dropped or page.truncated
+                cursor = page.next_cursor
+                if cursor is None:
+                    break
+
+        assert dropped is True
+        assert cursor is None
+        assert read == full.hits
 
     async def test_passage_too_large_for_the_budget_is_a_named_error(
         self, evidence_env: EvidenceEnv

@@ -30,6 +30,7 @@ from agrag.common.data_models.task import (
 from agrag.decisions import DecisionTraces
 from agrag.embedding.base import Embedder
 from agrag.evidence import (
+    SearchCursorError,
     check_citations,
     entity_search,
     explore_relationships,
@@ -62,6 +63,7 @@ from agrag.evidence.contract import (
     NavMaxChars,
     Query,
     RelationTypes,
+    SearchCursor,
     SearchLimit,
     SupportLimit,
     ThemeLimit,
@@ -164,27 +166,32 @@ def make_core_tools(  # noqa: PLR0915
     }
 
     @tool("search_evidence", description=SEARCH_EVIDENCE)
-    async def search_evidence_tool(
+    async def search_evidence_tool(  # noqa: PLR0917
         query: Query,
         mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
         limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
+        cursor: SearchCursor = None,
         attribute_to_task: str | None = None,
         callbacks: Any = None,
     ) -> str:
         """Find in-scope source passages and return their evidence ids."""
         with tool_span_context(callbacks):
-            found = await search_evidence(
-                graph_store,
-                embedder,
-                query,
-                mode=mode,
-                limit=limit,
-                scope=scope,
-                vector_store=vector_store,
-                reranker=reranker,
-                settings=retrieval_settings,
-                timeout=timeout,
-            )
+            try:
+                found = await search_evidence(
+                    graph_store,
+                    embedder,
+                    query,
+                    mode=mode,
+                    limit=limit,
+                    cursor=cursor,
+                    scope=scope,
+                    vector_store=vector_store,
+                    reranker=reranker,
+                    settings=retrieval_settings,
+                    timeout=timeout,
+                )
+            except SearchCursorError as exc:
+                return str(exc)
             run_state.retrieval_failed |= (
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated

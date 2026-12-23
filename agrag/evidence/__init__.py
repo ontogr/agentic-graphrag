@@ -5,6 +5,7 @@ their queries. Evidence ids name passage text of one version of a document.
 """
 
 from agrag.evidence.citation import check_citations
+from agrag.evidence.cursors import SearchCursorError
 from agrag.evidence.entities import entity_search, explore_relationships
 from agrag.evidence.fetch import fetch_evidence
 from agrag.evidence.navigate import navigate_document_tree
@@ -18,6 +19,7 @@ from agrag.evidence.themes import search_themes
 __all__ = [
     "CrossEncoderReranker",
     "Reranker",
+    "SearchCursorError",
     "check_citations",
     "entity_search",
     "explore_relationships",

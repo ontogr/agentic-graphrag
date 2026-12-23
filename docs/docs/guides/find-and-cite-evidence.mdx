@@ -60,7 +60,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`search_evidence` returns an `EvidenceSearchResult`. Its `status` is `ok`, `partial`, `no_match`, `empty_scope`, `index_not_ready`, or `failed`. `partial` means that one search leg failed and the other returned hits, and `truncated` is `true` when a search reached its candidate ceiling before it found `limit` hits. `has_more` reports more visible passages after the returned hits, and [`coverage`](../tools/passage-search.mdx#result) reports how far the search read its indexes. Each hit has an `evidence_id`, a `title`, a `location`, the whole passage in `text`, and a `score`.
+`search_evidence` returns an `EvidenceSearchResult`. Its `status` is `ok`, `partial`, `no_match`, `empty_scope`, `index_not_ready`, or `failed`. `partial` means that one search leg failed and the other returned hits, and `truncated` is `true` when a search reached its candidate ceiling before it found `limit` hits. `has_more` reports more visible passages after the returned hits, which you can [read with `next_cursor`](../tools/passage-search.mdx#read-the-next-page), and [`coverage`](../tools/passage-search.mdx#result) reports how far the search read its indexes. Each hit has an `evidence_id`, a `title`, a `location`, the whole passage in `text`, and a `score`.
 
 `search_evidence` takes three modes. `EvidenceSearchMode.LEXICAL` runs a lexical search, `EvidenceSearchMode.SEMANTIC` runs a semantic (vector) search, and `EvidenceSearchMode.HYBRID` runs both and combines them. Use the embedder that you used for ingestion.
 
