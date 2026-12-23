@@ -499,6 +499,7 @@ class TestEquivalenceWithDirectCalls:
         result = EvidenceSearchResult.model_validate(structured)
         assert result.status is EvidenceSearchStatus.OK
         assert result.hits
+        assert all(hit.run is None for hit in result.hits)
         assert [failure.leg for failure in result.failures] == [
             EvidenceSearchLeg.RUN_STATUS
         ]
