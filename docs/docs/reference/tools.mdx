@@ -400,13 +400,13 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 
 | Limit | Built-in agent | MCP server |
 |---|---|---|
-| Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 60000 |
+| Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 1000000 |
 | Time for each store read | none | `MCP_REQUEST_DEADLINE_SECONDS`, default 30 |
 | Stored text of one event | 32000 characters. A completed step result must fit. | 32000 characters. The event records the hash of the full text and a `truncated` flag. |
 | Request ID | Not used. | 1 to 64 characters. |
 | Tool calls in one run | `max_tool_calls`, default 20 | none |
 | Steps in one run | `recursion_limit`, default 50 | none |
 
-Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. Each hit holds a whole passage, so a large search can exceed the default 60,000-character reply budget. The server drops the lowest-ranked hits until the reply fits, and sets `truncated` to true. `next_cursor` then continues after the last hit in the reply.
+Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. Each hit holds a whole passage, so a large search can exceed a lowered reply budget. The server drops the lowest-ranked hits until the reply fits, and sets `truncated` to true. `next_cursor` then continues after the last hit in the reply.
 
-Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first hit or outcome fits, search and fetch return a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count their JSON once, plus the 35-character text block the server sends beside it, and count UTF-8 bytes. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.
+Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first hit or outcome fits, search and fetch return a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.

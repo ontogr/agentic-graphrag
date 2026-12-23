@@ -9,11 +9,6 @@ from mcp.types import CallToolResult, TextContent
 from pydantic_core import to_json, to_jsonable_python
 
 
-# The SDK sends a text block beside every structured result. This wrapper keeps
-# that block short, so structured data is sent once.
-RESULT_TEXT = "The result is in structuredContent."
-
-
 async def bounded_result(
     timeout_seconds: float,
     response_limit: int,
@@ -23,8 +18,7 @@ async def bounded_result(
 
     Args:
         timeout_seconds: The most seconds the operation may take.
-        response_limit: The most characters the sent result may take: the
-            structured JSON plus the text block.
+        response_limit: The most UTF-8 bytes of one JSON copy of the result.
         operation: The history, decision, or evidence operation to await.
 
     Returns:
@@ -41,6 +35,15 @@ async def bounded_result(
     return bounded_value(response_limit, value)
 
 
+def check_size(size: int, limit: int) -> None:
+    """Refuse a reply that is over the limit, instead of cutting it."""
+    if size > limit:
+        raise ToolError(
+            f"Nothing was returned: the reply has {size} bytes and at most {limit} "
+            "can be delivered whole. Ask for fewer items in one call."
+        )
+
+
 def bounded_value(response_limit: int, value: Any) -> CallToolResult:
     """Apply the size cap to an already-computed value and build the tool result.
 
@@ -48,11 +51,12 @@ def bounded_value(response_limit: int, value: Any) -> CallToolResult:
     after its own success checks, then attributes the delivered passages.
 
     Args:
-        response_limit: The most characters the sent result may take.
+        response_limit: The most UTF-8 bytes of one JSON copy of the result.
         value: The fully computed result.
 
     Returns:
-        The result with the value as structured content.
+        The result with the value as structured content, repeated as JSON text for
+        clients that show the model only the text block.
 
     Raises:
         ToolError: The result exceeds the configured response limit.
@@ -61,9 +65,9 @@ def bounded_value(response_limit: int, value: Any) -> CallToolResult:
     if not isinstance(structured, dict):
         # Match the wrapped output schema that the SDK advertises for lists.
         structured = {"result": structured}
-    if len(to_json(structured)) + len(RESULT_TEXT) > response_limit:
-        raise ToolError("tool result exceeds the configured response limit")
+    payload = to_json(structured)
+    check_size(len(payload), response_limit)
     return CallToolResult(
-        content=[TextContent(type="text", text=RESULT_TEXT)],
+        content=[TextContent(type="text", text=payload.decode())],
         structured_content=structured,
     )

@@ -36,10 +36,11 @@ class McpServerSettings(BaseSettings):
         max_fetch_ids: The most evidence ids one fetch or citation check takes.
             It can only lower the shared cap of 20. Env:
             ``MCP_MAX_FETCH_IDS``.
-        max_response_chars: The most characters of one result as sent. Most
-            tools send JSON once beside a short text block. Search, fetch, and
-            citation-check tools send JSON twice. Env:
-            ``MCP_MAX_RESPONSE_CHARS``.
+        max_response_chars: The size limit of one result. A result arrives as
+            structured content and as text, so it can take about twice this.
+            Most tools limit the UTF-8 bytes of one JSON copy. Search, fetch,
+            and citation-check tools limit the characters of both copies
+            together. Env: ``MCP_MAX_RESPONSE_CHARS``.
         request_deadline_seconds: The server-side timeout for each tool
             operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
         project_id: Trusted project scope for task and decision operations. Env:
@@ -68,7 +69,7 @@ class McpServerSettings(BaseSettings):
     source_link_roots: dict[str, str] = Field(default_factory=dict)
     max_hits: int = Field(default=10, ge=1)
     max_fetch_ids: int = Field(default=20, ge=1, le=20)
-    max_response_chars: int = Field(default=60000, ge=1)
+    max_response_chars: int = Field(default=1000000, ge=1)
     request_deadline_seconds: float = Field(default=30.0, gt=0)
     project_id: str = "default"
     agent_id: str = "default"

@@ -1,10 +1,11 @@
 """Unit tests for the size of task-history tool results as the SDK sends them.
 
 The result of a record_event call with a full-size payload must fit the
-default response limit once. Measuring it with the text block and structured
-copy counted twice would reject a payload the store accepts.
+default response limit. The limit counts one copy, and the result arrives twice,
+as structured content and as JSON text.
 """
 
+import json
 from datetime import UTC, datetime
 from typing import TypeVar
 from uuid import uuid4
@@ -17,7 +18,7 @@ from agrag.common.data_models.task import Event, EventKind, RecordEventResult
 from agrag.mcp_server.results import bounded_result
 
 
-_DEFAULT_RESPONSE_CHARS = 60000
+_DEFAULT_RESPONSE_CHARS = 1_000_000
 _T = TypeVar("_T")
 
 
@@ -45,12 +46,12 @@ async def _awaited(value: _T) -> _T:
 
 
 class TestBoundedResult:
-    """A task-history result is sent once and bounded by its serialized size."""
+    """A task-history result is bounded by the size of one serialized copy."""
 
     async def test_full_size_payload_event_stays_under_the_default_limit(
         self,
     ) -> None:
-        """A 32,000-character event is sent under 60,000 characters."""
+        """A 32,000-character event arrives whole in both channels."""
         response = await bounded_result(
             5.0,
             _DEFAULT_RESPONSE_CHARS,
@@ -58,11 +59,9 @@ class TestBoundedResult:
         )
 
         assert len(to_json(response.structured_content)) > 32_000
-        assert len(response.model_dump_json(by_alias=True)) < _DEFAULT_RESPONSE_CHARS
+        assert json.loads(response.content[0].text) == response.structured_content
 
     async def test_result_over_the_limit_is_refused(self) -> None:
         """A result larger than the limit raises instead of being truncated."""
-        with pytest.raises(
-            ToolError, match="tool result exceeds the configured response limit"
-        ):
+        with pytest.raises(ToolError, match="Nothing was returned"):
             await bounded_result(5.0, 100, _awaited(_recorded("y" * 200)))
