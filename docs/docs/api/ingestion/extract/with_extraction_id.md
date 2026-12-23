@@ -11,7 +11,7 @@ with_extraction_id(result:ExtractionResult) -> ExtractionResult
 
 Return the final result of one passage with one extraction id on its entities.
 
-The id hashes the passage id, entities, relations and claims, so the same
+The id hashes the passage id and the entities, relations and claims, so the same
 passage with the same content always gets the same id, and a changed
 extraction gets a new one. Scores, timing, extractor names and drop
 counts are left out.

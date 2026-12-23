@@ -11,7 +11,7 @@ The Extractor interface: reads one Chunk and produces an ExtractionResult.
 
 - [**BAMLExtractor**](BAMLExtractor.md) – Extract entities and relations with an LLM through a typed BAML function.
 - [**ExtractionLLMSettings**](ExtractionLLMSettings.md) – Env-backed LLM client configuration for the extraction role.
-- [**Extractor**](Extractor.md) – Reads one chunk and returns the entities and relations it contains.
+- [**Extractor**](Extractor.md) – Reads one chunk and returns the entities, relations and claims it contains.
 - [**ExtractorMissingExtraError**](ExtractorMissingExtraError.md) – An Extractor needs a package extra that is not installed.
 - [**GlinerExtractor**](GlinerExtractor.md) – Extracts entities and relations with a local GLiNER2.5 model.
 - [**LLMExtractor**](LLMExtractor.md) – LLM role that may receive entities found by an earlier extractor.
