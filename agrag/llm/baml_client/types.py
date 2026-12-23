@@ -41,8 +41,16 @@ def all_succeeded(checks: typing.Dict[CheckName, Check]) -> bool:
 # #########################################################################
 
 # #########################################################################
-# Generated classes (10)
+# Generated classes (11)
 # #########################################################################
+
+class BAMLExtractedClaim(BaseModel):
+    text: typing.Optional[str] = Field(default=None, description='One statement the passage makes, standing alone, with names instead of pronouns. It keeps the passage\'s negation, condition, uncertainty and who says or holds it.')
+    sentences: typing.Optional[typing.List[int]] = Field(default=None, description='The numbers of the sentences that state the claim: all it needs and no others.')
+    about: typing.Optional[typing.List[str]] = Field(default=None, description='The refs of the listed entities the claim is about. At least one.')
+    holder: typing.Optional[str] = Field(default=None, description='The ref of the entity that says, believes, plans, threatens or attempts it, when the claim is of that kind. Otherwise empty.')
+    polarity: typing.Optional[str] = Field(default=None, description='affirmed, or negated when the claim says something did not happen or is not so.')
+    modality: typing.Optional[str] = Field(default=None, description='One of: asserted, reported, believed, intended, conditional, possible.')
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
@@ -64,6 +72,7 @@ class BAMLExtractedRelation(BaseModel):
 class BAMLExtractionResult(BaseModel):
     entities: typing.List["BAMLExtractedEntity"]
     relations: typing.List["BAMLExtractedRelation"]
+    claims: typing.List["BAMLExtractedClaim"]
 
 class CandidateEntity(BaseModel):
     label: str
@@ -109,12 +118,13 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (10)
+# Model rebuilds (11)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
 # Recursive models are intentionally omitted (Pydantic resolves those lazily;
 # eagerly rebuilding them can recurse).
+BAMLExtractedClaim.model_rebuild()
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()

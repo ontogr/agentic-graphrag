@@ -19,6 +19,7 @@ from agrag.common.data_models.chunk import (
     CHUNK_LABEL,
     Chunk,
 )
+from agrag.common.data_models.claim import CLAIM_FULLTEXT_PROPERTIES, CLAIM_LABEL
 from agrag.common.data_models.client_enrichment import EnrichmentKind, ItemStatus
 from agrag.common.data_models.client_work import (
     RESULT_ENVELOPE_INSTRUCTION,
@@ -807,6 +808,7 @@ class Graph:
                     [
                         *entity_labels,
                         CHUNK_LABEL,
+                        CLAIM_LABEL,
                         COMMUNITY_LABEL,
                         DOCUMENT_ACTIVATION_LABEL,
                         DOCUMENT_LABEL,
@@ -846,6 +848,7 @@ class Graph:
                 else:
                     for label in [
                         CHUNK_LABEL,
+                        CLAIM_LABEL,
                         COMMUNITY_LABEL,
                         RESOLVED_ENTITY_LABEL,
                     ]:
@@ -865,6 +868,10 @@ class Graph:
                 await graph_store.ensure_fulltext_index(
                     label=CHUNK_LABEL,
                     properties=list(CHUNK_FULLTEXT_PROPERTIES),
+                )
+                await graph_store.ensure_fulltext_index(
+                    label=CLAIM_LABEL,
+                    properties=list(CLAIM_FULLTEXT_PROPERTIES),
                 )
                 await validate_placement(
                     graph_store,
@@ -2161,6 +2168,7 @@ class Graph:
                 job_id=job_id,
                 deferred=deferred,
                 dropped=merged.dropped,
+                claims=list(merged.claims),
                 rebuilt_components=components,
                 reuse_chunks=True,
                 vector_store=self._vector_store,

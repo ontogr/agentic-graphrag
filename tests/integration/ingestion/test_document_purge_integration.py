@@ -25,6 +25,7 @@ from agrag.common.data_models.document import (
 )
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -381,6 +382,38 @@ async def _cleanup(store: GraphStore, keys: list[str], name: str) -> None:
     )
 
 
+class _ClaimExtractor(_ProbeGraphExtractor):
+    """Add one claim about the probe person, held by the organization."""
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return the probe result with a claim whose text is the passage."""
+        result = await super().extract(chunk, schema)
+        if not result.entities:
+            return result
+        claim = ExtractedClaim(
+            chunk_id=chunk.id,  # type: ignore[arg-type]
+            text=chunk.text,
+            about_indexes=[0],
+            holder_index=1,
+            modality="reported",
+            spans=[(0, len(chunk.text))],
+        )
+        return result.model_copy(update={"claims": [claim]})
+
+
+async def _claims(store: GraphStore, key: str) -> list[tuple[str, int, int]]:
+    """Return text, owner edges and entity edges of each claim of one document."""
+    rows = await store.execute_read(
+        "MATCH (claim:Claim {document_node_id: $id}) "
+        "OPTIONAL MATCH (:Chunk)-[owns:HAS_CLAIM]->(claim) "
+        "WITH claim, count(owns) AS owners "
+        "OPTIONAL MATCH (claim)-[about:CLAIM_ABOUT]->() "
+        "RETURN claim.text AS text, owners, count(about) AS links ORDER BY text",
+        {"id": str(Document.node_id_for(document_key=key))},
+    )
+    return [(row["text"], row["owners"], row["links"]) for row in rows]
+
+
 class TestDocumentPurge:
     """Purge removes every version's content and evidence and nothing else."""
 
@@ -660,4 +693,61 @@ class TestDocumentPurge:
             assert await _text_hits(store, probe) > 0
         finally:
             await _cleanup(store, [key, other_key], probe)
+            await store.close()
+
+    async def test_claims_follow_their_passage_and_stay_out_of_entity_reads(
+        self,
+    ) -> None:
+        """A retried add keeps one claim, a new version adds its own, a purge ends all."""
+        store = build_test_store()
+        await store.connect()
+        probe = f"purgeprobe{uuid4().hex[:8]}"
+        key = f"purge://{uuid4().hex}"
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=_ClaimExtractor(probe, (probe,)),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(size=400),
+        )
+        await await_indexes(store)
+        first = _prose_document(key, f"{probe} first record.")
+        try:
+            added = await graph.add(documents=[first])
+            await graph.add(documents=[first])
+            assert added.storage.claims_written == 1
+            assert await _claims(store, key) == [(f"{probe} first record.", 1, 2)]
+
+            found = await entity_search(
+                store,
+                BagOfWordsEmbedder(),
+                f"Zzxqy {probe}",
+                scope=frozenset({key}),
+                mode=EvidenceSearchMode.LEXICAL,
+                limit=10,
+            )
+            assert {hit.label for hit in found.hits} == {"Person", "Organization"}
+            for hit in found.hits:
+                explored = await explore_relationships(
+                    store, hit.entity_id, scope=frozenset({key})
+                )
+                assert {edge.relation_type for edge in explored.edges} == {"WORKS_FOR"}
+
+            await graph.add(documents=[_prose_document(key, f"{probe} second record.")])
+            # The closed version keeps its claim with its chunk, without the links
+            # to the entities that the update pruned.
+            assert await _claims(store, key) == [
+                (f"{probe} first record.", 1, 0),
+                (f"{probe} second record.", 1, 2),
+            ]
+
+            await graph.purge_document(key)
+            assert await _claims(store, key) == []
+        finally:
+            await store.execute_write(
+                "MATCH (c:Claim) WHERE c.text CONTAINS $probe DETACH DELETE c",
+                {"probe": probe},
+            )
+            await _cleanup(store, [key], probe)
             await store.close()

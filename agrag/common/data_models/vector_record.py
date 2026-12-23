@@ -41,9 +41,13 @@ class VectorHit(BaseModel):
 
 
 class VectorKind(StrEnum):
-    """Collections for chunks, raw entities, resolved entities and communities."""
+    """Collections for chunks, claims, raw entities, resolved entities and communities.
+
+    Each member names the external collection that holds one kind of vector.
+    """
 
     CHUNK = "chunks"
+    CLAIM = "claims"
     ENTITY = "entities"
     RESOLVED_ENTITY = "resolved_entities"
     COMMUNITY = "communities"

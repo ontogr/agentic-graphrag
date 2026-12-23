@@ -7,6 +7,7 @@ identifier-validation contract shared by every Cypher builder.
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from agrag.common.data_models.claim import CLAIM_ABOUT, CLAIM_LABEL, HAS_CLAIM
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
@@ -40,6 +41,7 @@ TraversalDirection = Literal["outgoing", "incoming", "both"]
 _STRUCTURE_RELATIONS = (HAS_PART, HAS_CHILD, HAS_DOCUMENT, HAS_ACTIVATION)
 _HISTORY_RELATIONS = (HAS_EVENT, HAS_STEP)
 _STRUCTURE_LABELS = (
+    CLAIM_LABEL,
     SECTION_LABEL,
     TABLE_LABEL,
     FIGURE_LABEL,
@@ -58,13 +60,20 @@ _NON_ENTITY_RELATIONS = _cypher_string_list(
         "MENTIONED_IN",
         "MEMBER_OF",
         UNVERIFIED_MATCH,
+        HAS_CLAIM,
+        CLAIM_ABOUT,
         *_STRUCTURE_RELATIONS,
         *_HISTORY_RELATIONS,
     )
 )
 
 _DEFAULT_TRAVERSAL_EXCLUSIONS = _cypher_string_list(
-    (*_STRUCTURE_RELATIONS, *_HISTORY_RELATIONS)
+    (
+        *_STRUCTURE_RELATIONS,
+        *_HISTORY_RELATIONS,
+        HAS_CLAIM,
+        CLAIM_ABOUT,
+    )
 )
 _STRUCTURE_LABEL_EXCLUSIONS = " AND ".join(
     f"NOT neighbor:{validate_identifier(label)}" for label in _STRUCTURE_LABELS
@@ -78,9 +87,11 @@ _DIRECTION_ARROW: dict[TraversalDirection, tuple[str, str]] = {
 
 
 def _identity_path_clause(path_alias: str) -> str:
-    """Return a filter requiring every node in a path to be an entity."""
+    """Return a filter requiring every path node to be an entity, not a claim."""
     return (
-        f"ALL(path_node IN nodes({path_alias}) WHERE path_node:{NODE_IDENTITY_LABEL})"
+        f"ALL(path_node IN nodes({path_alias}) "
+        f"WHERE path_node:{NODE_IDENTITY_LABEL} "
+        f"AND NOT path_node:{CLAIM_LABEL})"
     )
 
 
@@ -271,9 +282,9 @@ def bfs_expand_query(
     Result nodes are restricted to entities that carry the identity label
     (``NODE_IDENTITY_LABEL``) and are **not** ``Chunk`` nodes: chunks are
     intermediate path nodes only, never returned as BFS results. Section,
-    Table, Figure, Source and DocumentActivation nodes are never returned
-    either. Every path node
-    must carry the identity label.
+    Table, Figure, Source, DocumentActivation and Claim nodes are never
+    returned either. Every path node must carry the identity label and must
+    not be a Claim.
 
     Args:
         depth: The maximum BFS hops. Clamped to [1, 10].
@@ -435,6 +446,7 @@ def relationship_types_from_query(
         f"MATCH (seed){left_arrow}[r{type_pattern}]{right_arrow}(neighbor) "
         f"WHERE neighbor:{NODE_IDENTITY_LABEL} "
         f"AND NOT neighbor:Chunk AND NOT neighbor:Community "
+        f"AND NOT neighbor:{CLAIM_LABEL} "
         f"AND NOT type(r) IN {_NON_ENTITY_RELATIONS} "
         f"AND {pending_filter_clause('r', 'job_id')} "
         f"RETURN DISTINCT type(r) AS rel_type"
@@ -515,7 +527,7 @@ def fetch_all_relations_query_cursor(
     derived edges and every edge an in-flight Cutover Job wrote. Schema filters limit
     both endpoints to declared entity labels and relationships to declared
     types. With no filters, the query skips mention, membership, structure
-    and history edge types, and excludes Chunk and Community
+    and history edge types, and excludes Chunk, Community and Claim
     endpoints.
 
     The relationship type and id break ties on ``(a.id, b.id)``: two
@@ -552,6 +564,7 @@ def fetch_all_relations_query_cursor(
         f"{relation_type_filter}"
         f"AND NOT a:Chunk AND NOT b:Chunk "
         f"AND NOT a:Community AND NOT b:Community "
+        f"AND NOT a:{CLAIM_LABEL} AND NOT b:{CLAIM_LABEL} "
         f"AND NOT type(r) IN {_NON_ENTITY_RELATIONS} "
         "AND NOT coalesce(r.derived, false) "
         f"AND {pending_filter_clause('r')} "

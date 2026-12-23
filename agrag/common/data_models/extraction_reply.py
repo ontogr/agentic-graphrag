@@ -49,13 +49,40 @@ class ReplyRelation(BaseModel):
     quote: str = ""
 
 
+class ReplyClaim(BaseModel):
+    """One claim a model reported, before its sentences and refs are checked.
+
+    Attributes:
+        text: The claim as the model worded it, or "" when it gave none.
+        sentences: The 1-based numbers of the passage sentences the model cited.
+            A number outside the passage refuses the claim.
+        about: The refs of the entities the claim is about. A blank ref refuses
+            the claim.
+        holder: The ref of the entity that says, believes, plans or attempts the
+            claim, "" when there is none, or None when it was not text.
+        polarity: The polarity the model gave, "" when absent, or None when it
+            was not text.
+        modality: The modality the model gave, "" when absent, or None when it
+            was not text.
+    """
+
+    text: str = ""
+    sentences: list[int] = Field(default_factory=list)
+    about: list[str] = Field(default_factory=list)
+    holder: str | None = ""
+    polarity: str | None = ""
+    modality: str | None = ""
+
+
 class ExtractionReply(BaseModel):
     """The full reply to one extraction call.
 
     Attributes:
         entities: The entities the model reported.
         relations: The relations the model reported.
+        claims: The claims the model reported.
     """
 
     entities: list[ReplyEntity] = Field(default_factory=list)
     relations: list[ReplyRelation] = Field(default_factory=list)
+    claims: list[ReplyClaim] = Field(default_factory=list)

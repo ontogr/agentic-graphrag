@@ -31,6 +31,7 @@ from agrag.common.data_models.document import (
 from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -289,6 +290,7 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
     documents: list[Document],
     entities: list[ExtractedEntity],
     relations: list[ExtractedRelation],
+    claims: Sequence[ExtractedClaim],
     extraction_failures: list[StageFailure],
     dropped: Sequence[DroppedCount] = (),
 ) -> list[
@@ -298,6 +300,7 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
         list[Document],
         list[ExtractedEntity],
         list[ExtractedRelation],
+        list[ExtractedClaim],
         list[StageFailure],
         list[DroppedCount],
     ]
@@ -369,6 +372,26 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
                 update={"source_index": source_index, "target_index": target_index}
             )
         )
+    claims_by_key: dict[str, list[ExtractedClaim]] = {key: [] for key in ordered_keys}
+    for claim in claims:
+        owner_key, _ = slice_position[claim.about_indexes[0]]
+        holder = claim.holder_index
+        indexes = [*claim.about_indexes, *([] if holder is None else [holder])]
+        if any(slice_position[index][0] != owner_key for index in indexes):
+            logger.warning("Dropping claim across slices %r.", owner_key)
+            continue
+        claims_by_key[owner_key].append(
+            claim.model_copy(
+                update={
+                    "about_indexes": sorted(
+                        slice_position[index][1] for index in claim.about_indexes
+                    ),
+                    "holder_index": (
+                        None if holder is None else slice_position[holder][1]
+                    ),
+                }
+            )
+        )
     failures_by_key: dict[str, list[StageFailure]] = {key: [] for key in ordered_keys}
     for failure in extraction_failures:
         try:
@@ -397,6 +420,7 @@ def _group_by_document(  # noqa: PLR0912,PLR0917
             documents_by_key[key],
             entities_by_key[key],
             relations_by_key[key],
+            claims_by_key[key],
             failures_by_key[key],
             dropped_by_key[key],
         )
@@ -497,6 +521,9 @@ def _merge_add_results(
             ),
             relations_extracted=sum(
                 result.extraction.relations_extracted for result in results
+            ),
+            claims_extracted=sum(
+                result.extraction.claims_extracted for result in results
             ),
             dropped=sum_dropped(result.extraction.dropped for result in results),
             failures=extraction_items,
@@ -632,6 +659,7 @@ async def _commit_batch(  # noqa: PLR0913
             list[Document],
             list[ExtractedEntity],
             list[ExtractedRelation],
+            list[ExtractedClaim],
             list[StageFailure],
             list[DroppedCount],
         ],
@@ -641,6 +669,7 @@ async def _commit_batch(  # noqa: PLR0913
             slice_documents,
             slice_entities,
             slice_relations,
+            slice_claims,
             slice_failures,
             slice_dropped,
         ) = document_slice
@@ -667,6 +696,7 @@ async def _commit_batch(  # noqa: PLR0913
                 tracer=tracer,
                 embed_heading_path=embed_heading_path,
                 dropped=slice_dropped,
+                claims=slice_claims,
                 deferred=deferred,
                 vector_store=vector_store,
                 vector_sync=vector_sync,
@@ -712,6 +742,7 @@ async def _commit_batch(  # noqa: PLR0913
         document_documents,
         document_entities,
         document_relations,
+        document_claims,
         document_failures,
         document_dropped,
     ) in _group_by_document(
@@ -719,6 +750,7 @@ async def _commit_batch(  # noqa: PLR0913
         batch_documents,
         extracted.entities,
         extracted.relations,
+        extracted.claims,
         extracted.failures,
         extracted.dropped,
     ):
@@ -739,6 +771,7 @@ async def _commit_batch(  # noqa: PLR0913
                         written_documents,
                         document_entities,
                         document_relations,
+                        document_claims,
                         document_failures,
                         document_dropped,
                     ),
@@ -852,10 +885,28 @@ def _chunk_slice(
         for relation in extracted.relations
         if relation.source_index in positions and relation.target_index in positions
     ]
+    claims = [
+        claim.model_copy(
+            update={
+                "about_indexes": sorted(
+                    positions[index] for index in claim.about_indexes
+                ),
+                "holder_index": (
+                    None
+                    if claim.holder_index is None
+                    else positions[claim.holder_index]
+                ),
+            }
+        )
+        for claim in extracted.claims
+        if all(index in positions for index in claim.about_indexes)
+        and (claim.holder_index is None or claim.holder_index in positions)
+    ]
     batch_ids = {str(batch_chunk) for batch_chunk in batch_chunk_ids}
     return ExtractionBatch(
         entities=entities,
         relations=relations,
+        claims=claims,
         failures=[
             failure
             for failure in extracted.failures
@@ -1076,6 +1127,7 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
     """
     entities: list[ExtractedEntity] = []
     relations: list[ExtractedRelation] = []
+    claims: list[ExtractedClaim] = []
     failures: list[StageFailure] = []
     reports: list[EscalationReport] = []
     dropped: list[DroppedCount] = []
@@ -1092,6 +1144,19 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
             )
             for relation in batch.relations
         )
+        claims.extend(
+            claim.model_copy(
+                update={
+                    "about_indexes": [index + offset for index in claim.about_indexes],
+                    "holder_index": (
+                        None
+                        if claim.holder_index is None
+                        else claim.holder_index + offset
+                    ),
+                }
+            )
+            for claim in batch.claims
+        )
         failures.extend(batch.failures)
         reports.append(batch.report)
         dropped.extend(batch.dropped)
@@ -1099,6 +1164,7 @@ def combine_extractions(batches: Sequence[ExtractionBatch]) -> ExtractionBatch:
     return ExtractionBatch(
         entities=entities,
         relations=relations,
+        claims=claims,
         failures=failures,
         report=EscalationReport.merge(reports),
         dropped=dropped,
@@ -1833,6 +1899,7 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     tracer=tracer,
                     embed_heading_path=embed_heading_path,
                     dropped=extracted.dropped,
+                    claims=extracted.claims,
                     deferred=deferred,
                     reuse_chunks=in_place,
                     vector_store=vector_store,
