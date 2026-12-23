@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -14,6 +13,7 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.resolved_entity import ResolvedEntity
 from agrag.ingestion.resolve import ResolvedMatch
 from agrag.ingestion.resolved_entities import (
+    Component,
     MatchDecision,
     compute_resolved_entity,
     deactivate_match_and_rebuild,
@@ -92,9 +92,7 @@ class TestWriteMatchesAndRebuild:
     ) -> None:
         """A failed membership write prevents a partial rebuild result."""
         first, second = _entity("Ada"), _entity("Ada Lovelace")
-        _use_components(
-            monkeypatch, [_member_row(first, first), _member_row(first, second)]
-        )
+        _use_components(monkeypatch, [_component(first, [first, second])])
         store = _store(
             node_result=UpsertResult(written=1),
             relation_result=UpsertResult(
@@ -119,25 +117,28 @@ class TestWriteMatchesAndRebuild:
             )
 
 
-def _member_row(seed: Entity, member: Entity) -> dict[str, Any]:
-    """Build one active-component row as the graph store returns it."""
-    return {
-        "seed_id": str(seed.id),
-        "member": {
-            "id": str(member.id),
-            "merge_key": f"Person:{member.name}",
-            "name": member.name,
+def _component(seed: Entity, members: list[Entity]) -> Component:
+    """Build one active component as the walk returns it."""
+    return Component(
+        members={
+            str(member.id): {
+                "id": str(member.id),
+                "merge_key": f"Person:{member.name}",
+                "name": member.name,
+            }
+            for member in members
         },
-    }
+        seeds=[str(seed.id)],
+    )
 
 
 def _use_components(
-    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+    monkeypatch: pytest.MonkeyPatch, components: list[Component]
 ) -> None:
-    """Make the component walk return fixed rows, whatever the seeds are."""
+    """Make the component walk return fixed components, whatever the seeds are."""
     monkeypatch.setattr(
         "agrag.ingestion.resolved_entities.fetch_active_component_members",
-        AsyncMock(return_value=rows),
+        AsyncMock(return_value=components),
     )
 
 
@@ -154,9 +155,7 @@ class TestRebuildResolvedEntities:
             node_result=UpsertResult(written=1), relation_result=UpsertResult(written=2)
         )
         transaction = store.current_transaction
-        _use_components(
-            monkeypatch, [_member_row(first, first), _member_row(first, second)]
-        )
+        _use_components(monkeypatch, [_component(first, [first, second])])
         transaction.execute_read.return_value = []
         transaction.execute_write.return_value = [
             {"removed_resolved_entity_ids": [str(stale_id)]}
@@ -190,8 +189,11 @@ class TestDeactivateMatch:
         _use_components(
             monkeypatch,
             [
-                {"seed_id": str(first.id), "member": first},
-                {"seed_id": str(first.id), "member": second},
+                # The parser is replaced below, so the members stay entities.
+                Component.model_construct(
+                    members={str(first.id): first, str(second.id): second},
+                    seeds=[str(first.id)],
+                )
             ],
         )
         monkeypatch.setattr(

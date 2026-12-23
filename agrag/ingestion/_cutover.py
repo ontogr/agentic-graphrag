@@ -752,26 +752,30 @@ async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
             for entity_id in (first, second)
         )
     )
-    component_rows = await fetch_active_component_members(txn, seed_ids, None)
+    components = await fetch_active_component_members(txn, seed_ids, None)
     entity_by_id: dict[UUID, Any] = {}
-    groups: dict[str, set[UUID]] = {}
-    for row in component_rows:
-        entity = parse_entity_node(row.get("member"))
-        if entity is None:
-            continue
-        entity_by_id[entity.id] = entity
-        groups.setdefault(str(row["seed_id"]), set()).add(entity.id)
+    groups: list[set[UUID]] = []
+    for component in components:
+        group: set[UUID] = set()
+        for node in component.members.values():
+            entity = parse_entity_node(node)
+            if entity is None:
+                continue
+            entity_by_id[entity.id] = entity
+            group.add(entity.id)
+        groups.append(group)
     group_of: dict[UUID, set[UUID]] = {}
-    for group in groups.values():
+    for group in groups:
         for member_id in group:
             group_of[member_id] = group
     for entity_id in created_entity_ids:
         group_of.setdefault(entity_id, {entity_id})
 
-    for row in await fetch_active_component_members(txn, seed_ids, job_id_text):
-        entity = parse_entity_node(row.get("member"))
-        if entity is not None:
-            entity_by_id[entity.id] = entity
+    for component in await fetch_active_component_members(txn, seed_ids, job_id_text):
+        for node in component.members.values():
+            entity = parse_entity_node(node)
+            if entity is not None:
+                entity_by_id[entity.id] = entity
 
     blocked_partners = await fetch_blocked_partners(
         txn, list(group_of), pending_job_id=job_id_text

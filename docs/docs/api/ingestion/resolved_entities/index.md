@@ -9,6 +9,7 @@ Non-destructive match persistence and resolved-entity computation.
 
 **Classes:**
 
+- [**Component**](Component.md) – One active-match component reached from a set of seeds.
 - [**DeactivationResult**](DeactivationResult.md) – Resolved entities created after a match correction and stale ids removed.
 - [**MatchDecision**](MatchDecision.md) – A confirmed non-exact entity match ready to persist.
 - [**PruningResult**](PruningResult.md) – Ids removed and clusters rebuilt by deletion-triggered pruning.
@@ -20,7 +21,7 @@ Non-destructive match persistence and resolved-entity computation.
 - [**compute_resolved_entity**](compute_resolved_entity.md) – Compute a resolved entity from its current member data only.
 - [**deactivate_match_and_rebuild**](deactivate_match_and_rebuild.md) – Deactivate a match and rebuild the components it separated.
 - [**decisions_by_component**](decisions_by_component.md) – Map resolution evidence to raw ids and group it by connected component.
-- [**fetch_active_component_members**](fetch_active_component_members.md) – Return the entities joined to each seed by active matches, seed included.
+- [**fetch_active_component_members**](fetch_active_component_members.md) – Return each active-match component reached from the seeds, once.
 - [**list_match_blocks**](list_match_blocks.md) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](list_matches.md) – Return committed match records in decided-time order.
 - [**match_decision_components**](match_decision_components.md) – Group persisted match decisions by their connected raw component.
