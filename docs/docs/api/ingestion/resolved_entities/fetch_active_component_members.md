@@ -6,13 +6,16 @@ sidebar_label: fetch_active_component_members
 # `agrag.ingestion.resolved_entities.fetch_active_component_members` \{#agrag-ingestion-resolved_entities-fetch_active_component_members}
 
 ```python
-fetch_active_component_members(transaction:GraphStoreTransaction, seed_ids:Sequence[str], job_id:str | None) -> list[dict[str, Any]]
+fetch_active_component_members(transaction:GraphStoreTransaction, seed_ids:Sequence[str], job_id:str | None) -> list[Component]
 ```
 
-Return the entities joined to each seed by active matches, seed included.
+Return each active-match component reached from the seeds, once.
 
-The component grows one match at a time, so the work follows the size of
-the component and not the number of paths through it.
+All seeds grow together: each step reads the neighbours of every open
+frontier in one query, so the number of reads follows the depth of the
+components and not the number of seeds. The reached edges are then split
+into components in memory, so seeds that share a component are reported on
+it once.
 
 **Parameters:**
 
@@ -22,5 +25,6 @@ the component and not the number of paths through it.
 
 **Returns:**
 
-- <code>list\[dict\[str, Any\]\]</code> – One `{"seed_id", "member"}` row per seed and member, where `member`
-- <code>list\[dict\[str, Any\]\]</code> – is the node's property dict. A seed that is not visible has no rows.
+- <code>list\[[Component](Component.md)\]</code> – One component per distinct component of visible seeds, in seed order.
+- <code>list\[[Component](Component.md)\]</code> – A visible seed with no matches is a component of one. An invisible
+- <code>list\[[Component](Component.md)\]</code> – seed has no component.
