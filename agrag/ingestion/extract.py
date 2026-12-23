@@ -25,6 +25,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import SourceName
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
@@ -310,17 +311,19 @@ def validate_extraction(
     built-in ``description`` plus only the property keys that EntityType
     declares. A relation survives only when both
     of its entities survive and ``schema.allows`` accepts its label and
-    resolved (source label, target label) pair. Undeclared property keys are
-    removed and counted. Relation indices are remapped to the surviving
-    entities. A drop is logged with a count.
+    resolved (source label, target label) pair. A claim survives only when
+    every entity it is about and its holder survive; a claim that names a
+    removed entity is dropped whole and counted. Undeclared property keys are
+    removed and counted. Relation and claim indices are remapped to the
+    surviving entities. A drop is logged with a count.
 
     Args:
         result: The extractor's result, before schema validation.
         schema: The schema entities and relations are validated against.
 
     Returns:
-        A copy of ``result`` holding only schema-declared entities and
-        relations, with relation indices remapped, each entity's properties
+        A copy of ``result`` holding only schema-declared entities, relations
+        and claims, with their indices remapped, each entity's properties
         limited to ``description`` and its declared keys, and a count for
         every removed item. ``needs_properties`` is preserved.
     """
@@ -384,6 +387,34 @@ def validate_extraction(
             )
         )
 
+    valid_claims: list[ExtractedClaim] = []
+    for claim in result.claims:
+        referenced = [
+            *claim.about_indexes,
+            *([] if claim.holder_index is None else [claim.holder_index]),
+        ]
+        if any(index not in index_remap for index in referenced):
+            dropped.append(
+                DroppedCount(
+                    kind="claim",
+                    label="claim",
+                    reason="dropped_entity",
+                    count=1,
+                    chunk_id=claim.chunk_id,
+                )
+            )
+            continue
+        valid_claims.append(
+            claim.model_copy(
+                update={
+                    "about_indexes": [index_remap[i] for i in claim.about_indexes],
+                    "holder_index": None
+                    if claim.holder_index is None
+                    else index_remap[claim.holder_index],
+                }
+            )
+        )
+
     dropped_entities = len(result.entities) - len(valid_entities)
     dropped_relations = len(result.relations) - len(valid_relations)
     dropped.extend(
@@ -429,6 +460,7 @@ def validate_extraction(
         update={
             "entities": valid_entities,
             "relations": valid_relations,
+            "claims": valid_claims,
             "dropped": dropped,
         }
     )
@@ -634,7 +666,17 @@ def with_extraction_id(result: ExtractionResult) -> ExtractionResult:
                 }
                 for relation in result.relations
             ],
-            "claims": [],
+            "claims": [
+                {
+                    "text": claim.text,
+                    "about_indexes": claim.about_indexes,
+                    "holder_index": claim.holder_index,
+                    "polarity": claim.polarity,
+                    "modality": claim.modality,
+                    "spans": [list(span) for span in claim.spans],
+                }
+                for claim in result.claims
+            ],
         },
         sort_keys=True,
         default=str,
