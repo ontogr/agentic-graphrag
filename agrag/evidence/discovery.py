@@ -205,8 +205,9 @@ async def discover(
     supporting quote. Claims are ranked by words and by meaning over their text.
     Passages come from ``search_evidence`` as it is.
 
-    Relation texts have no stored vector. The embedder makes them on the first call,
-    so pass a caching embedder that holds four texts for each relation in scope.
+    Relation texts have no stored vector. The embedder makes them on each call, so
+    pass a caching embedder that holds about four texts for each relation in scope,
+    and more for a symmetric one.
 
     Args:
         store: The graph store to read.
