@@ -144,9 +144,10 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
 **Returns:**
 
 - <code>[AddResult](../reports/add_result/AddResult.md)</code> – A summary of what was added per pipeline stage. Resolution runs
-  automatically during ingestion. Equal names become one entity,
-  and near-identical names are persisted as MATCHES edges with
-  derived ResolvedEntity nodes. `resolution.exact_match_hits`
+  automatically during ingestion. Names alone do not join two
+  mentions. A join comes from an answer to a question about their
+  names, and is persisted as MATCHES edges with derived
+  ResolvedEntity nodes. `resolution.exact_match_hits`
   counts mentions that matched a stored entity by equal name, and
   `resolution.in_batch_groups` counts groups of at least two
   mentions from this batch. After the job commits, each entity it
@@ -216,17 +217,17 @@ consolidate(*, apply:bool = False) -> ConsolidationReport
 
 Ask about every persisted entity and optionally apply the matches.
 
-Near-identical names match without a question. For every other entity
-that has similar entities of its type, one question is built and asked
-of the server LLM when LLM settings exist. Questions without an answer
-stay pending for client work. Pairs with a pending question are asked
-again, and answered pairs are not. Pairs blocked by a keep apart block
-are never applied.
+Names alone never join two entities. Each entity that has similar
+entities of its type gets questions about them. With apply=True, the
+server LLM answers them when LLM settings exist. Questions without an
+answer stay pending for client work. Pairs with a pending question are
+asked again, and answered pairs are not. Pairs blocked by a keep apart
+block are never applied.
 With apply=True, resolved entities whose embedding failed earlier are
 embedded again.
 
-Dry-run by default: writes no matches and no questions. The server LLM
-is still called in a dry run when LLM settings exist. Pass apply=True
+Dry-run by default: writes no matches and no questions, and calls no
+model. Pass apply=True
 to write MATCHES edges, derived ResolvedEntity nodes, and the answers.
 If an applied write commits before derived-fact refresh fails, retry
 with :meth:`recompute_derived_facts`.
