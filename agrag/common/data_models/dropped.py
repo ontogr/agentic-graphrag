@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
-DroppedKind = Literal["entity", "relation", "property"]
+DroppedKind = Literal["entity", "relation", "property", "claim"]
 DroppedReason = Literal[
     "off_pattern",
     "below_relation_cut",
@@ -26,6 +26,11 @@ DroppedReason = Literal[
     "ungrounded_alias",
     "unknown_label",
     "missing_field",
+    "bad_sentence",
+    "bad_value",
+    "missing_about",
+    "dropped_entity",
+    "escalation_rejected",
 ]
 _DropKey = tuple[DroppedKind, str, DroppedReason]
 
@@ -34,7 +39,7 @@ class DroppedCount(BaseModel):
     """Count items removed by one rule for one label.
 
     Attributes:
-        kind: Whether the item was an entity, relation or property.
+        kind: Whether the item was an entity, relation, property or claim.
         label: The entity label, relation label or property key.
         reason: The rule that removed the item.
         count: The number of items removed.
@@ -98,7 +103,7 @@ class ExtractionReport(BaseModel):
                 entities_removed += item.count
             elif item.kind == "relation":
                 relations_removed += item.count
-            if item.kind != "property" and item.label.strip():
+            if item.kind in ("entity", "relation") and item.label.strip():
                 by_label[item.label] += item.count
         ranked_labels = sorted(by_label.items(), key=lambda pair: (-pair[1], pair[0]))
         return cls(

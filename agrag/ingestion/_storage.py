@@ -14,6 +14,7 @@ from opentelemetry.trace import Tracer
 
 from agrag.chunking.chunker import ChunkPlacement
 from agrag.common.data_models.chunk import CHUNK_LABEL, Chunk
+from agrag.common.data_models.claim import CLAIM_LABEL, Claim
 from agrag.common.data_models.document import DOCUMENT_LABEL, Document
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
@@ -390,6 +391,68 @@ async def write_relations_stage(
     )
 
 
+@dataclass(frozen=True)
+class ClaimWrites:
+    """The outcome of the Claim node write and the claim edge write of a batch.
+
+    Attributes:
+        nodes: The outcome of the Claim node write.
+        relations: The outcome of the HAS_CLAIM and CLAIM_ABOUT write.
+    """
+
+    nodes: WriteOutcome
+    relations: WriteOutcome
+
+
+async def write_claims_stage(
+    claims: list[Claim],
+    stage_context: StageContext,
+) -> ClaimWrites:
+    """Write the Claim nodes of one batch, then their edges.
+
+    Edges are written only for claims whose node write did not fail. An
+    empty list writes nothing.
+
+    Args:
+        claims: The claims to write, already deduplicated by id.
+        stage_context: The store to write to, the error policy, the job and the tracer.
+
+    Returns:
+        The outcome of the node write and of the edge write.
+
+    Raises:
+        Exception: A write failed and ``error_policy`` is ``RAISE``.
+        GraphStoreFenceError: The job no longer holds a live lease.
+    """
+    if not claims:
+        return ClaimWrites(nodes=WriteOutcome(), relations=WriteOutcome())
+    nodes = await _write_claim_nodes(
+        stage_context.graph_store,
+        [claim.to_node_record() for claim in claims],
+        error_policy=stage_context.error_policy,
+        pending_job_id=stage_context.job_id,
+        deferred=stage_context.deferred,
+        tracer=stage_context.tracer,
+    )
+    relation_records = [
+        record
+        for claim in claims
+        if claim.id not in nodes.failed_ids
+        for record in claim.relation_records()
+    ]
+    relations = await write_relations(
+        stage_context.graph_store,
+        relation_records,
+        item_id="claims",
+        span_name="agrag.storage.upsert_claim_relations",
+        error_policy=stage_context.error_policy,
+        pending_job_id=stage_context.job_id,
+        deferred=stage_context.deferred,
+        tracer=stage_context.tracer,
+    )
+    return ClaimWrites(nodes=nodes, relations=relations)
+
+
 def _settle(
     item_id: str,
     outcome: WriteOutcome | BaseException,
@@ -550,3 +613,46 @@ async def _write_label(
     return WriteOutcome(
         written=upsert_result.written, failures=upsert_stage_failures(upsert_result)
     )
+
+
+async def _write_claim_nodes(
+    graph_store: GraphStore,
+    records: list[NodeRecord],
+    *,
+    error_policy: ErrorPolicy,
+    pending_job_id: UUID | None,
+    deferred: DeferredWrites | None,
+    tracer: Tracer,
+) -> WriteOutcome:
+    with tracer.start_as_current_span(
+        "agrag.storage.upsert_claims",
+        attributes={"agrag.record_count": len(records)},
+    ) as span:
+        try:
+            write_result = await graph_store.upsert_nodes(
+                CLAIM_LABEL,
+                records,
+                pending_job_id=pending_job_id,
+                deferred=deferred,
+            )
+        except Exception as exc:
+            if error_policy is ErrorPolicy.RAISE or isinstance(exc, _JOB_LEVEL_ERRORS):
+                raise
+            return WriteOutcome(
+                failures=[_failure("claims", exc)],
+                failed_ids={record.id for record in records},
+                wrote_any=True,
+            )
+        failed_ids: set[UUID] = set()
+        for failure in write_result.failures:
+            try:
+                failed_ids.add(UUID(failure.id))
+            except ValueError:
+                continue
+        span.set_attribute("agrag.nodes_written", write_result.written)
+        return WriteOutcome(
+            written=write_result.written,
+            failures=upsert_stage_failures(write_result),
+            failed_ids=failed_ids,
+            wrote_any=True,
+        )

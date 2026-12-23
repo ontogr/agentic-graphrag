@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast, get_args
 from uuid import UUID
 
 from dotenv import load_dotenv
@@ -25,12 +25,15 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import SourceName
 from agrag.common.data_models.dropped import DroppedCount, DroppedKind, DroppedReason
 from agrag.common.data_models.extraction import (
+    ClaimModality,
+    ExtractedClaim,
     ExtractedEntity,
     ExtractedRelation,
     ExtractionResult,
 )
 from agrag.common.data_models.extraction_reply import (
     ExtractionReply,
+    ReplyClaim,
     ReplyEntity,
     ReplyRelation,
 )
@@ -38,7 +41,7 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     PropertySpec,
 )
-from agrag.common.text import normalize_text
+from agrag.common.text import normalize_text, numbered_sentences, sentence_spans
 from agrag.ingestion._gliner_decode import decode_gliner
 from agrag.ingestion._mentions import (
     endpoint_key,
@@ -47,6 +50,7 @@ from agrag.ingestion._mentions import (
     occurrences,
     quoted_text,
 )
+from agrag.ingestion.client_work.extraction import validate_extraction_reply
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.llm.client_config import LLMClientConfig, RetryConfig
 from agrag.llm.retry import NO_RETRY, call_with_retry
@@ -197,7 +201,8 @@ async def render_extraction_prompt(
     """Render the extraction prompt without calling a model.
 
     Client work hands this prompt to the client's model, so the BAML extractor
-    and the client model read the same instructions, types and passage.
+    and the client model read the same instructions, types and passage. The
+    passage is shown as numbered sentences, which claims cite by number.
 
     Args:
         chunk_text: The passage to extract from.
@@ -213,7 +218,7 @@ async def render_extraction_prompt(
 
     entity_types, relation_types = _prompt_type_lists(schema)
     request = await b.request.ExtractEntitiesAndRelations(
-        chunk_text,
+        numbered_sentences(chunk_text),
         section,
         _candidate_specs(candidates),
         entity_types,
@@ -320,6 +325,27 @@ def _first_pair_matching(
     return None
 
 
+def _resolve_claim_ref(
+    ref: str, ref_index: dict[str, list[int]], reply_entities: Sequence[ReplyEntity]
+) -> tuple[int | None, DroppedReason | None]:
+    """Return the one kept entity a claim ref names, or the reason it names none.
+
+    A ref that names a dropped entity is ``dropped_entity``. Any other ref
+    that does not name exactly one kept entity, including a blank one, is
+    ``bad_ref``. Names and aliases are never used.
+    """
+    if not ref.strip():
+        return None, "bad_ref"
+    candidates = ref_index.get(ref, [])
+    if len(candidates) == 1:
+        return candidates[0], None
+    if len(candidates) >= 2:
+        return None, "bad_ref"
+    if any(entity.ref == ref for entity in reply_entities):
+        return None, "dropped_entity"
+    return None, "bad_ref"
+
+
 def validate_extraction(
     result: ExtractionResult, schema: GraphSchema
 ) -> ExtractionResult:
@@ -331,17 +357,19 @@ def validate_extraction(
     built-in ``description`` plus only the property keys that EntityType
     declares. A relation survives only when both
     of its entities survive and ``schema.allows`` accepts its label and
-    resolved (source label, target label) pair. Undeclared property keys are
-    removed and counted. Relation indices are remapped to the surviving
-    entities. A drop is logged with a count.
+    resolved (source label, target label) pair. A claim survives only when
+    every entity it is about and its holder survive; a claim that names a
+    removed entity is dropped whole and counted. Undeclared property keys are
+    removed and counted. Relation and claim indices are remapped to the
+    surviving entities. A drop is logged with a count.
 
     Args:
         result: The extractor's result, before schema validation.
         schema: The schema entities and relations are validated against.
 
     Returns:
-        A copy of ``result`` holding only schema-declared entities and
-        relations, with relation indices remapped, each entity's properties
+        A copy of ``result`` holding only schema-declared entities, relations
+        and claims, with their indices remapped, each entity's properties
         limited to ``description`` and its declared keys, and a count for
         every removed item. ``needs_properties`` is preserved.
     """
@@ -405,6 +433,34 @@ def validate_extraction(
             )
         )
 
+    valid_claims: list[ExtractedClaim] = []
+    for claim in result.claims:
+        referenced = [
+            *claim.about_indexes,
+            *([] if claim.holder_index is None else [claim.holder_index]),
+        ]
+        if any(index not in index_remap for index in referenced):
+            dropped.append(
+                DroppedCount(
+                    kind="claim",
+                    label="claim",
+                    reason="dropped_entity",
+                    count=1,
+                    chunk_id=claim.chunk_id,
+                )
+            )
+            continue
+        valid_claims.append(
+            claim.model_copy(
+                update={
+                    "about_indexes": [index_remap[i] for i in claim.about_indexes],
+                    "holder_index": None
+                    if claim.holder_index is None
+                    else index_remap[claim.holder_index],
+                }
+            )
+        )
+
     dropped_entities = len(result.entities) - len(valid_entities)
     dropped_relations = len(result.relations) - len(valid_relations)
     dropped.extend(
@@ -450,6 +506,7 @@ def validate_extraction(
         update={
             "entities": valid_entities,
             "relations": valid_relations,
+            "claims": valid_claims,
             "dropped": dropped,
         }
     )
@@ -553,6 +610,11 @@ def _reply_holds_answer(reply: str) -> bool:
     body = reply.strip().removeprefix("```json").removeprefix("```")
     if body.removesuffix("```").strip() == "[]":
         return True
+    return _answer_object(reply) is not None
+
+
+def _answer_object(reply: str) -> dict[str, object] | None:
+    """Return the first JSON object with an ``entities`` key in reply, if any."""
     # Prose can surround the JSON, so every opening brace is tried.
     for start, char in enumerate(reply):
         if char != "{":
@@ -562,8 +624,8 @@ def _reply_holds_answer(reply: str) -> bool:
         except ValueError:
             continue
         if isinstance(value, dict) and "entities" in value:
-            return True
-    return False
+            return value
+    return None
 
 
 def _last_reply(collector: object | None) -> str | None:
@@ -604,6 +666,17 @@ def _reply_from_baml(raw: object) -> ExtractionReply:
             )
             for relation in (getattr(raw, "relations", []) or [])
         ],
+        claims=[
+            ReplyClaim(
+                text=claim.text or "",
+                sentences=getattr(claim, "sentences", None) or [],
+                about=getattr(claim, "about", None) or [],
+                holder=getattr(claim, "holder", None) or "",
+                polarity=getattr(claim, "polarity", None) or "",
+                modality=getattr(claim, "modality", None) or "",
+            )
+            for claim in (getattr(raw, "claims", []) or [])
+        ],
     )
 
 
@@ -624,7 +697,7 @@ def _matches_source(name: str, source: SourceName | None) -> bool:
 def with_extraction_id(result: ExtractionResult) -> ExtractionResult:
     """Return the final result of one passage with one extraction id on its entities.
 
-    The id hashes the passage id, entities, relations and claims, so the same
+    The id hashes the passage id and the entities, relations and claims, so the same
     passage with the same content always gets the same id, and a changed
     extraction gets a new one. Scores, timing, extractor names and drop
     counts are left out.
@@ -661,7 +734,17 @@ def with_extraction_id(result: ExtractionResult) -> ExtractionResult:
                 }
                 for relation in result.relations
             ],
-            "claims": [],
+            "claims": [
+                {
+                    "text": claim.text,
+                    "about_indexes": claim.about_indexes,
+                    "holder_index": claim.holder_index,
+                    "polarity": claim.polarity,
+                    "modality": claim.modality,
+                    "spans": [list(span) for span in claim.spans],
+                }
+                for claim in result.claims
+            ],
         },
         sort_keys=True,
         default=str,
@@ -696,6 +779,15 @@ def convert_reply(  # noqa: PLR0912, PLR0915
     A relation whose endpoint text is missing is counted as ``not_in_text`` or
     ``unresolved_endpoint``, and a disallowed pair as
     ``off_pattern``. Every item not kept produces one counted drop.
+
+    A claim is kept when it has text, cites at least one sentence number that
+    exists in ``chunk.text``, names at least one entity, and every ref it names
+    (its about refs and its holder) resolves to exactly one kept entity. Its
+    sentence numbers become the spans of the claim. A claim that fails a rule
+    is dropped whole and counted under kind ``claim`` for the first rule it
+    fails: ``missing_field``, ``bad_sentence``, ``missing_about``, ``bad_value``
+    for an unknown polarity or modality, ``dropped_entity`` for a ref to an
+    entity that was dropped, or ``bad_ref``.
 
     Args:
         reply: The model reply, already parsed into the shared reply model.
@@ -883,11 +975,75 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             )
         )
 
+    # The index of an entity in ``located`` equals its index in ``entities``.
+    sentences = sentence_spans(chunk.text)
+    claims: list[ExtractedClaim] = []
+    for reply_claim in reply.claims:
+        if not reply_claim.text.strip() or not reply_claim.sentences:
+            dropped[("claim", "claim", "missing_field")] += 1
+            continue
+        numbers = sorted(set(reply_claim.sentences))
+        if numbers[0] < 1 or numbers[-1] > len(sentences):
+            dropped[("claim", "claim", "bad_sentence")] += 1
+            continue
+        if not reply_claim.about:
+            dropped[("claim", "claim", "missing_about")] += 1
+            continue
+        if reply_claim.polarity is None or reply_claim.modality is None:
+            dropped[("claim", "claim", "bad_value")] += 1
+            continue
+        polarity = reply_claim.polarity.strip().lower()
+        modality = reply_claim.modality.strip().lower()
+        if polarity not in ("", "affirmed", "negated") or (
+            modality and modality not in get_args(ClaimModality)
+        ):
+            dropped[("claim", "claim", "bad_value")] += 1
+            continue
+        about_resolved = [
+            _resolve_claim_ref(ref, ref_index, reply.entities)
+            for ref in reply_claim.about
+        ]
+        holder = reply_claim.holder
+        # None marks a holder that was not text, which the blank ref refuses.
+        holder_resolved = (
+            (None, None)
+            if holder is not None and not holder.strip()
+            else _resolve_claim_ref(holder or "", ref_index, reply.entities)
+        )
+        failure = next(
+            (
+                reason
+                for _, reason in [*about_resolved, holder_resolved]
+                if reason is not None
+            ),
+            None,
+        )
+        if failure is not None:
+            dropped[("claim", "claim", failure)] += 1
+            continue
+        claims.append(
+            ExtractedClaim(
+                chunk_id=chunk_id,
+                text=" ".join(reply_claim.text.split()),
+                about_indexes=sorted(
+                    {index for index, _ in about_resolved if index is not None}
+                ),
+                holder_index=holder_resolved[0],
+                polarity="negated" if polarity == "negated" else "affirmed",
+                modality=cast(ClaimModality, modality or "asserted"),
+                spans=[sentences[number - 1] for number in numbers],
+            )
+        )
+
     used = {
         index
         for relation in relations
         for index in (relation.source_index, relation.target_index)
     }
+    for claim in claims:
+        used.update(claim.about_indexes)
+        if claim.holder_index is not None:
+            used.add(claim.holder_index)
     kept = [
         index
         for index, (entity, _, _, _) in enumerate(located)
@@ -905,10 +1061,24 @@ def convert_reply(  # noqa: PLR0912, PLR0915
             )
             for relation in relations
         ]
+        claims = [
+            claim.model_copy(
+                update={
+                    "about_indexes": sorted(
+                        new_index[index] for index in claim.about_indexes
+                    ),
+                    "holder_index": None
+                    if claim.holder_index is None
+                    else new_index[claim.holder_index],
+                }
+            )
+            for claim in claims
+        ]
 
     return ExtractionResult(
         entities=entities,
         relations=relations,
+        claims=claims,
         dropped=[
             DroppedCount(
                 kind=kind, label=label, reason=reason, count=count, chunk_id=chunk_id
@@ -920,7 +1090,7 @@ def convert_reply(  # noqa: PLR0912, PLR0915
 
 
 class Extractor(ABC):
-    """Reads one chunk and returns the entities and relations it contains.
+    """Reads one chunk and returns the entities, relations and claims it contains.
 
     Note:
         Subclass this class to provide custom extraction. ``Graph`` awaits
@@ -1404,7 +1574,7 @@ class BAMLExtractor(LLMExtractor):
                     collectors = [] if existing is None else [existing]
                     options = {**options, "collector": [*collectors, reply_log]}
                 return client.ExtractEntitiesAndRelations(  # ty: ignore[missing-attribute]
-                    chunk.text,
+                    numbered_sentences(chunk.text),
                     section,
                     candidate_specs,
                     entity_types,
@@ -1425,6 +1595,16 @@ class BAMLExtractor(LLMExtractor):
             )
             reply_text = _last_reply(reply_log)
             typed_reply = _reply_from_baml(raw)
+            # BAML leaves unreadable list items out and rounds numbers, which
+            # would keep a claim without one of its sources. The raw JSON, when
+            # the reply is valid JSON, still shows them.
+            answer = _answer_object(reply_text) if reply_text else None
+            if answer is not None:
+                strict_reply, _ = validate_extraction_reply(answer)
+                if strict_reply is not None:
+                    typed_reply = typed_reply.model_copy(
+                        update={"claims": strict_reply.claims}
+                    )
             # The parsed object decides, not the located entities: a reply whose
             # names the chunk does not hold is still an answer.
             # A cut-off reply parses into items with blank fields, so only a
@@ -1434,6 +1614,9 @@ class BAMLExtractor(LLMExtractor):
                 or any(
                     item.label and item.source_text and item.target_text
                     for item in typed_reply.relations
+                )
+                or any(
+                    item.text.strip() and item.sentences for item in typed_reply.claims
                 )
             )
             if (

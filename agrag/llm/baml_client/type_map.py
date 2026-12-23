@@ -16,6 +16,9 @@ from . import stream_types
 
 type_map = {
 
+    "types.BAMLExtractedClaim": types.BAMLExtractedClaim,
+    "stream_types.BAMLExtractedClaim": stream_types.BAMLExtractedClaim,
+
     "types.BAMLExtractedEntity": types.BAMLExtractedEntity,
     "stream_types.BAMLExtractedEntity": stream_types.BAMLExtractedEntity,
 

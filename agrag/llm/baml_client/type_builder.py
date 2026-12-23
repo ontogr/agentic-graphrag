@@ -20,7 +20,7 @@ from .globals import DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIM
 class TypeBuilder(type_builder.TypeBuilder):
     def __init__(self):
         super().__init__(classes=set(
-          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityAnswer","EntityCard","EntityQuestion","MentionAnswer","MentionQuestion","SchemaTypeInput",]
+          ["BAMLExtractedClaim","BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityAnswer","EntityCard","EntityQuestion","MentionAnswer","MentionQuestion","SchemaTypeInput",]
         ), enums=set(
           []
         ), runtime=DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIME)
@@ -31,8 +31,12 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
     # #########################################################################
-    # Generated classes 12
+    # Generated classes 13
     # #########################################################################
+
+    @property
+    def BAMLExtractedClaim(self) -> "BAMLExtractedClaimViewer":
+        return BAMLExtractedClaimViewer(self)
 
     @property
     def BAMLExtractedEntity(self) -> "BAMLExtractedEntityBuilder":
@@ -90,8 +94,67 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
 # #########################################################################
-# Generated classes 12
+# Generated classes 13
 # #########################################################################
+
+class BAMLExtractedClaimAst:
+    def __init__(self, tb: type_builder.TypeBuilder):
+        _tb = tb._tb # type: ignore (we know how to use this private attribute)
+        self._bldr = _tb.class_("BAMLExtractedClaim")
+        self._properties: typing.Set[str] = set([  "text",  "sentences",  "about",  "holder",  "polarity",  "modality",  ])
+        self._props = BAMLExtractedClaimProperties(self._bldr, self._properties)
+
+    def type(self) -> baml_py.FieldType:
+        return self._bldr.field()
+
+    @property
+    def props(self) -> "BAMLExtractedClaimProperties":
+        return self._props
+
+
+class BAMLExtractedClaimViewer(BAMLExtractedClaimAst):
+    def __init__(self, tb: type_builder.TypeBuilder):
+        super().__init__(tb)
+
+    
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
+    
+
+
+class BAMLExtractedClaimProperties:
+    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
+        self.__bldr = bldr
+        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
+
+    
+    
+    @property
+    def text(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("text"))
+    
+    @property
+    def sentences(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("sentences"))
+    
+    @property
+    def about(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("about"))
+    
+    @property
+    def holder(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("holder"))
+    
+    @property
+    def polarity(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("polarity"))
+    
+    @property
+    def modality(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("modality"))
+    
+    
+
 
 class BAMLExtractedEntityAst:
     def __init__(self, tb: type_builder.TypeBuilder):
@@ -232,7 +295,7 @@ class BAMLExtractionResultAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("BAMLExtractionResult")
-        self._properties: typing.Set[str] = set([  "entities",  "relations",  ])
+        self._properties: typing.Set[str] = set([  "entities",  "relations",  "claims",  ])
         self._props = BAMLExtractionResultProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -267,6 +330,10 @@ class BAMLExtractionResultProperties:
     @property
     def relations(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("relations"))
+    
+    @property
+    def claims(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("claims"))
     
     
 

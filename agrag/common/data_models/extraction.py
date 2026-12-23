@@ -1,6 +1,8 @@
-"""Pre-resolution entity and relation mentions produced by an Extractor."""
+"""Pre-resolution entity, relation and claim mentions produced by an Extractor."""
 
 import hashlib
+from itertools import pairwise
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -108,12 +110,80 @@ class ExtractedRelation(BaseModel):
         return self
 
 
+ClaimPolarity = Literal["affirmed", "negated"]
+ClaimModality = Literal[
+    "asserted", "reported", "believed", "intended", "conditional", "possible"
+]
+
+
+class ExtractedClaim(BaseModel):
+    """One claim stated by one Chunk, tied to its sentences and entity mentions.
+
+    A claim is a short standalone statement. It is not a graph node, and it refers
+    to the entities of its ExtractionResult by index.
+
+    Attributes:
+        chunk_id: The id of the Chunk this claim came from.
+        text: The claim as the extractor worded it.
+        about_indexes: Indices into ExtractionResult.entities of the entities the
+            claim is about. At least one, sorted ascending, without duplicates.
+        holder_index: Index of the entity that says, believes, plans or attempts
+            the claim, or ``None`` when no entity holds it.
+        polarity: Whether the claim is affirmed or negated.
+        modality: How the passage presents the claim.
+        spans: ``(start, end)`` character offsets in the chunk text of the
+            sentences the claim cites. At least one, sorted ascending, without
+            overlap. Each start is >= 0 and each end is greater than its start.
+    """
+
+    chunk_id: UUID
+    text: str
+    about_indexes: list[int]
+    holder_index: int | None = None
+    polarity: ClaimPolarity = "affirmed"
+    modality: ClaimModality = "asserted"
+    spans: list[tuple[int, int]]
+
+    @model_validator(mode="after")
+    def _validate_claim(self) -> "ExtractedClaim":
+        """Reject blank text, empty or unsorted indices, and malformed spans.
+
+        Entity index bounds are checked by ExtractionResult.
+        """
+        if self.text.strip() == "":
+            raise ValueError("text must not be blank")
+        if not self.about_indexes:
+            raise ValueError("about_indexes must not be empty")
+        if any(index < 0 for index in self.about_indexes):
+            raise ValueError(f"about_indexes must be >= 0, got {self.about_indexes}")
+        if any(later <= earlier for earlier, later in pairwise(self.about_indexes)):
+            raise ValueError(
+                f"about_indexes must be strictly ascending, got {self.about_indexes}"
+            )
+        if self.holder_index is not None and self.holder_index < 0:
+            raise ValueError(f"holder_index must be >= 0, got {self.holder_index}")
+        if not self.spans:
+            raise ValueError("spans must not be empty")
+        for start, end in self.spans:
+            if start < 0 or end <= start:
+                raise ValueError(
+                    f"span ({start}, {end}) needs start >= 0 and end > start"
+                )
+        for previous, current in pairwise(self.spans):
+            if current <= previous:
+                raise ValueError(f"spans must be strictly ascending, got {self.spans}")
+            if current[0] < previous[1]:
+                raise ValueError(f"span {current} overlaps span {previous}")
+        return self
+
+
 class ExtractionResult(BaseModel):
-    """The entities and relations one Extractor call found in one Chunk.
+    """The entities, relations and claims one Extractor call found in one Chunk.
 
     Attributes:
         entities: The mentions found, in extraction order.
         relations: The relation mentions found, referencing entities by index.
+        claims: The claims found, referencing entities by index.
         extractor_name: Which Extractor produced this result. Set by the
             Extractor itself. Useful for provenance when the pipeline mixes
             extractors.
@@ -126,13 +196,14 @@ class ExtractionResult(BaseModel):
 
     entities: list[ExtractedEntity]
     relations: list[ExtractedRelation]
+    claims: list[ExtractedClaim] = Field(default_factory=list)
     extractor_name: str
     dropped: list[DroppedCount] = Field(default_factory=list)
     needs_properties: bool = False
 
     @model_validator(mode="after")
     def _validate_relation_bounds(self) -> "ExtractionResult":
-        """Reject relations whose endpoints index outside the entity list."""
+        """Reject relations and claims whose entity indices fall outside the list."""
         entity_count = len(self.entities)
         for relation in self.relations:
             if relation.source_index >= entity_count:
@@ -144,5 +215,15 @@ class ExtractionResult(BaseModel):
                 raise ValueError(
                     f"target_index {relation.target_index} >= entity count "
                     f"{entity_count}"
+                )
+        for claim in self.claims:
+            for index in claim.about_indexes:
+                if index >= entity_count:
+                    raise ValueError(
+                        f"about index {index} >= entity count {entity_count}"
+                    )
+            if claim.holder_index is not None and claim.holder_index >= entity_count:
+                raise ValueError(
+                    f"holder_index {claim.holder_index} >= entity count {entity_count}"
                 )
         return self

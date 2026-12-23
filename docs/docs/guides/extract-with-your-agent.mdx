@@ -33,8 +33,9 @@ For the server setup and the other environment variables, see [Run the MCP serve
 
 | Field | Default | Each entry |
 |---|---|---|
-| `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `description`, `properties`, `is_source_document`, `ref` and `aliases`. |
+| `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `description`, `properties`, `is_source_document`, `ref` and `aliases`. A `ref` is a short label, unique in the reply, that relations and claims use to point at this entity. |
 | `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. `source_ref` and `target_ref` name an entity by its `ref`. An optional `quote` holds the words of the passage that state the relation, copied exactly, one sentence or less. A quote that the passage does not hold is not stored, and the relation is still saved. |
+| `claims` | Empty list | A `text` that states one thing the passage says, `sentences` with the numbers of the passage sentences that state it, and `about` with the `ref` of each entity it names. Optional `holder` is the `ref` of who says, believes or plans it. Optional `polarity` is `affirmed` or `negated`, and `modality` is `asserted`, `reported`, `believed`, `intended`, `conditional` or `possible`. The server drops a claim whose sentences or refs it cannot resolve. |
 
 Copy names exactly from the passage in `input.text`. Case and punctuation matter. When the passage refers to its own document, include that document in `entities` if a declared type fits. Set `is_source_document` to `true` and name it from the title or file name according to the type description. Use the same name in the relation. The other endpoint must appear in the passage.
 
@@ -92,8 +93,8 @@ Each refused result returns one error. The table lists the errors that the extra
 | `content_version` | `the source changed; list the work again` | The chunk, the schema, or the extraction settings changed after the list call. | List the work again and resend with the new version. |
 | `output` | `this item was applied with a different output` | The item already has a different saved result. | Do not resend. The saved result stays. |
 | `item_id` | `the same item appears twice with different results. Send one result per item.` | One submission holds two different results for the same item. | Send one result per item. |
-| `output` | `output needs an "entities" or "relations" key.` | A non-empty output has neither key. | Send `entities`, `relations`, or both. |
-| `output` | `"entities" must be a list or null.` or the same for `relations` | The key holds something other than a list or null. | Send a list, or null for none. |
+| `output` | `output needs an "entities", "relations" or "claims" key.` | A non-empty output has none of these keys. | Send at least one of them. |
+| `output` | `"entities" must be a list or null.` or the same for `relations` or `claims` | The key holds something other than a list or null. | Send a list, or null for none. |
 | `result` | A validation message from the envelope model | The entry does not hold `item_id`, `content_version`, and `output`. | Correct the shape of the entry. |
 | `output.entities.label` or `output.relations.label` | `label is the type, not the name. These are not types: <labels>. Use only: <declared types>.` | An entity or relation uses a label that the schema does not declare, or has no label. The message lists up to five of the labels it does not accept. The whole result for the passage is refused. | Replace each label with a declared type, and put the name in `text` or `source_text`. Then submit the item again. |
 

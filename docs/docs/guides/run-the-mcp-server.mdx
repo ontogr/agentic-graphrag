@@ -191,12 +191,12 @@ The server caps what it returns. A result states when it left items out.
 | `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
 | `MCP_MAX_FETCH_IDS` | `20` | Ids in one fetch or citation check, from 1 to 20. |
-| `MCP_MAX_RESPONSE_CHARS` | `60000` | Characters in one result. |
+| `MCP_MAX_RESPONSE_CHARS` | `1000000` | Size limit of one result. The [Configuration reference](../reference/configuration.mdx#mcp-server) says how each tool counts it. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |
 
 Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
 
-A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `agrag_search_evidence`, `agrag_fetch_evidence`, and `agrag_check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns the error `tool result exceeds the configured response limit` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
+A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `agrag_search_evidence`, `agrag_fetch_evidence`, and `agrag_check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns an error that starts with `Nothing was returned` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 
