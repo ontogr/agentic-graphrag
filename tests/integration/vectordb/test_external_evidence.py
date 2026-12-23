@@ -258,29 +258,38 @@ class TestExternalEvidence:
         vector_store = _FakeTiedStore(collection_prefix=uuid4().hex[:8])
         scope = frozenset({evidence_env.keep, evidence_env.harbor})
 
-        async def search(limit: int) -> list[str]:
+        async def search(
+            limit: int, cursor: str | None = None
+        ) -> tuple[list[str], str | None]:
             result = await search_evidence(
                 evidence_env.store,
                 BagOfWordsEmbedder(),
                 "keep upload activity database",
                 limit=limit,
+                cursor=cursor,
                 scope=scope,
                 vector_store=vector_store,
             )
-            return [hit.evidence_id for hit in result.hits]
+            return [hit.evidence_id for hit in result.hits], result.next_cursor
 
         try:
             await _populate_chunks(evidence_env, vector_store)
-            whole = await search(50)
-            first = await search(3)
+            whole, _ = await search(50)
+            paged, cursor = await search(3)
+            assert paged == whole[:3]
+            while cursor is not None:
+                page, cursor = await search(2, cursor)
+                assert page
+                paged += page
+                assert len(paged) <= len(whole)
             vector_store.flipped = True
-            flipped = await search(50)
+            flipped, _ = await search(50)
         finally:
             await vector_store.close()
 
         assert len(whole) > 3
         assert len(whole) == len(set(whole))
-        assert first == whole[:3]
+        assert paged == whole
         assert flipped == whole[::-1]
 
     @pytest.mark.parametrize(
@@ -314,5 +323,6 @@ class TestExternalEvidence:
         assert result.status is EvidenceSearchStatus.OK
         assert len(result.hits) == expected_hits
         assert result.has_more is has_more
+        assert (result.next_cursor is not None) is has_more
         assert result.truncated is truncated
         assert result.coverage is EvidenceCoverage.CEILING

@@ -48,6 +48,12 @@ from agrag.evidence._shared import (
     stores_ready,
 )
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
+from agrag.evidence.cursors import (
+    SearchCursorError,
+    _digest,
+    _read_cursor,
+    _write_cursor,
+)
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
 from agrag.evidence.run_status import run_statuses
@@ -112,13 +118,14 @@ def reciprocal_rank_fusion(
     return dict(scores)
 
 
-async def search_evidence(  # noqa: PLR0911
+async def search_evidence(  # noqa: PLR0911, PLR0912
     store: GraphStore,
     embedder: Embedder,
     query: str,
     *,
     mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
     limit: int = DEFAULT_SEARCH_LIMIT,
+    cursor: str | None = None,
     scope: frozenset[str],
     vector_store: VectorStore | None = None,
     reranker: Reranker | None = None,
@@ -139,6 +146,10 @@ async def search_evidence(  # noqa: PLR0911
     The tie rule covers only the candidates that were read. When equal scores
     cross the candidate ceiling, the index chooses which of them it returns.
 
+    ``next_cursor`` continues the ranking with any limit. Each page runs the
+    whole search again, and is returned only when the ranked passages, their
+    order and their document versions are unchanged.
+
     Hybrid mode with a reranker reorders the top fused hits with the
     cross-encoder, and lexical and semantic modes never rerank. Search returns
     status ``index_not_ready`` when a needed index or external collection is
@@ -153,6 +164,8 @@ async def search_evidence(  # noqa: PLR0911
             searched as a plain term.
         mode: Which legs to run.
         limit: The most hits to return. Must be positive.
+        cursor: The ``next_cursor`` of an earlier result for the same query, mode
+            and scope. None starts at the best passage.
         scope: Keys of the documents that may be searched.
         vector_store: Optional external vector store. Placement is not validated
             by this function.
@@ -164,20 +177,28 @@ async def search_evidence(  # noqa: PLR0911
 
     Returns:
         The hits, best first, with the status, truncation flag, index state and
-        any failed legs. ``has_more`` says whether the search found more visible
-        passages than it returned, and ``coverage`` says how far the index
+        any failed legs. ``has_more`` says whether the search found visible
+        passages that rank after these hits, and ``coverage`` says how far the index
         candidates were read. A result that stopped before reading an index has
         coverage ``unknown``. A failed rerank stage is recorded in the failures
         and leaves the status and the fused order unchanged. A failed run status
         read is recorded in the failures and leaves the status and the hits
-        unchanged, with ``run`` set to None.
+        unchanged, with ``run`` set to None. A search with a cursor that stops
+        early or fails returns the same result as one without a cursor.
 
     Raises:
         ValueError: ``limit`` is not positive.
+        SearchCursorError: The cursor is malformed, belongs to another query,
+            mode or scope, or the ranked passages, their order or their document
+            versions changed since it was written. A leg or rerank that fails on
+            one page makes the cursor stale only when it changes those. Otherwise
+            the page is returned with the failure in ``failures``.
     """
     retrieval = settings or RetrievalSettings()
     if limit <= 0:
         raise ValueError(f"limit must be positive, got {limit}")
+    request = _digest([query, mode.value, sorted(scope)])
+    offset, expected_ranking = _read_cursor(cursor, request)
     if not scope:
         return EvidenceSearchResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
@@ -248,7 +269,27 @@ async def search_evidence(  # noqa: PLR0911
     if mode is EvidenceSearchMode.HYBRID and reranker is not None and len(fused) >= 2:
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
-    hits = [_hit(entry) for entry in fused[:limit]]
+    ranking = _digest(
+        [
+            [
+                entry.visible.evidence_id,
+                entry.visible.chunk.content_hash,
+                entry.visible.version_id,
+            ]
+            for entry in fused
+        ]
+    )
+    # A failed search has no ranking to compare, so its failures are returned.
+    if (
+        cursor is not None
+        and status is not EvidenceSearchStatus.FAILED
+        and (ranking != expected_ranking or offset >= len(fused))
+    ):
+        raise SearchCursorError("stale")
+    end = offset + limit
+    has_more = end < len(fused)
+
+    hits = [_hit(entry) for entry in fused[offset:end]]
     try:
         runs = await run_statuses(store, [hit.document_key for hit in hits])
     except Exception:
@@ -264,7 +305,8 @@ async def search_evidence(  # noqa: PLR0911
         hits=[
             hit.model_copy(update={"run": runs.get(hit.document_key)}) for hit in hits
         ],
-        has_more=len(fused) > len(hits),
+        has_more=has_more,
+        next_cursor=_write_cursor(end, request, ranking) if has_more else None,
         coverage=_coverage(
             interrupted=bool(leg_failures) or semantic_failure is not None,
             no_index_read=(

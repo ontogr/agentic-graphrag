@@ -49,6 +49,12 @@ hits: list[EvidenceSearchHit] = Field(default_factory=list)
 index_state: IndexState | None = None
 ```
 
+## `next_cursor` \{#agrag-common-data_models-evidence-EvidenceSearchReply-next_cursor}
+
+```python
+next_cursor: str | None = None
+```
+
 ## `reranked` \{#agrag-common-data_models-evidence-EvidenceSearchReply-reranked}
 
 ```python

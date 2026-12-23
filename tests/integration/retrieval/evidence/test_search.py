@@ -6,6 +6,7 @@ Gold passages are found by locating authored sentences, and a hit covers a
 gold passage when its chunk range contains the gold range.
 """
 
+import itertools
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
@@ -36,7 +37,7 @@ from agrag.cypher.schema import (
     fulltext_index_name,
     vector_index_name,
 )
-from agrag.evidence import fetch_evidence, search_evidence
+from agrag.evidence import SearchCursorError, fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.graph import Graph
@@ -449,40 +450,36 @@ class TestHybridSearch:
         assert "10.0.0.5" not in result.model_dump_json()
 
 
+class _FakeLongestFirstReranker:
+    """Reranker that prefers long passages, which reverses the fused favourite."""
+
+    async def __call__(self, query: str, texts: Sequence[str]) -> list[float]:
+        """Return the length of each text as its score."""
+        return [float(len(text)) for text in texts]
+
+
 class TestHybridSearchFusion:
     """Hybrid search fuses both legs and returns each passage once."""
 
-    async def test_smaller_limits_preserve_hybrid_hits_and_scores(
-        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
-    ) -> None:
-        """Asking for fewer passages preserves the order, scores and matching legs."""
-        scope = frozenset({evidence_env.keep, evidence_env.viber, evidence_env.harbor})
-
-        async def search(limit: int) -> list[EvidenceSearchHit]:
-            result = await search_evidence(
-                evidence_env.store,
-                embedder,
-                _QUERY,
-                mode=EvidenceSearchMode.HYBRID,
-                scope=scope,
-                limit=limit,
-            )
-            assert result.status is EvidenceSearchStatus.OK
-            return result.hits
-
-        ranked = await search(50)
-        assert len(ranked) > 1
-        for limit in (1, 2, 5, 10):
-            assert await search(limit) == ranked[:limit]
-
-    @pytest.mark.parametrize("mode", list(EvidenceSearchMode))
-    async def test_a_page_that_ends_inside_a_tie_is_the_start_of_the_ranking(
+    @pytest.mark.parametrize(
+        ("mode", "reranker"),
+        [
+            *((mode, None) for mode in EvidenceSearchMode),
+            (EvidenceSearchMode.HYBRID, _FakeLongestFirstReranker()),
+        ],
+    )
+    async def test_every_limit_and_page_size_reads_one_ranking(
         self,
         evidence_env: EvidenceEnv,
         embedder: BagOfWordsEmbedder,
         mode: EvidenceSearchMode,
+        reranker: _FakeLongestFirstReranker | None,
     ) -> None:
-        """Passages with equal scores are ordered by evidence id at every limit."""
+        """A limit gives the start of the ranking and cursor pages give all of it.
+
+        Ties are ordered by evidence id, and pages of changing size neither repeat
+        nor skip a passage.
+        """
         # Copies of one text get equal scores from both indexes.
         text = "The quasar survey keeps its activity records in the harbor database."
         texts = {evidence_env.key(f"copy-{i}"): text for i in range(12)}
@@ -491,7 +488,7 @@ class TestHybridSearchFusion:
             documents=[make_document(key, body) for key, body in texts.items()]
         )
 
-        async def search(limit: int) -> list[EvidenceSearchHit]:
+        async def search(limit: int, cursor: str | None = None) -> EvidenceSearchResult:
             result = await search_evidence(
                 evidence_env.store,
                 embedder,
@@ -499,15 +496,34 @@ class TestHybridSearchFusion:
                 mode=mode,
                 scope=frozenset(texts),
                 limit=limit,
+                cursor=cursor,
+                reranker=reranker,
             )
             assert result.status is EvidenceSearchStatus.OK
-            return result.hits
+            assert result.reranked is (reranker is not None)
+            return result
 
-        ranked = await search(50)
+        whole = await search(50)
+        ranked = whole.hits
         assert len(ranked) == len(texts)
         assert ranked == sorted(ranked, key=lambda hit: (-hit.score, hit.evidence_id))
+        assert whole.next_cursor is None
         for limit in (1, 3, 7):
-            assert await search(limit) == ranked[:limit]
+            assert (await search(limit)).hits == ranked[:limit]
+
+        read: list[EvidenceSearchHit] = []
+        cursor = None
+        for size in itertools.cycle((1, 3, 2)):
+            page = await search(size, cursor)
+            assert page.hits
+            read.extend(page.hits)
+            assert len(read) <= len(ranked)
+            cursor = page.next_cursor
+            assert page.has_more is (cursor is not None)
+            assert page.has_more is (len(read) < len(ranked))
+            if cursor is None:
+                break
+        assert read == ranked
 
     async def test_returns_the_gold_passage_once_with_both_legs(
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
@@ -532,6 +548,96 @@ class TestHybridSearchFusion:
             EvidenceSearchLeg.LEXICAL,
             EvidenceSearchLeg.SEMANTIC,
         }
+
+
+class TestContinuationRefused:
+    """A cursor continues only the search and the text that made it."""
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ({"cursor": ""}, "malformed"),
+            ({"cursor": "not-a-cursor"}, "malformed"),
+            ({"query": "lighthouse keeper"}, "different_search"),
+            ({"mode": EvidenceSearchMode.SEMANTIC}, "different_search"),
+            ({"scope": frozenset({"*"})}, "different_search"),
+        ],
+    )
+    async def test_cursor_that_does_not_fit_the_search_is_refused(
+        self,
+        evidence_env: EvidenceEnv,
+        embedder: BagOfWordsEmbedder,
+        change: dict[str, Any],
+        reason: str,
+    ) -> None:
+        """Bad text and another query, mode or scope never restart from the top."""
+        search: dict[str, Any] = {
+            "query": "lighthouse",
+            "mode": EvidenceSearchMode.LEXICAL,
+            "scope": frozenset({evidence_env.harbor}),
+            "limit": 2,
+        }
+        first = await search_evidence(evidence_env.store, embedder, **search)
+
+        with pytest.raises(SearchCursorError) as error:
+            await search_evidence(
+                evidence_env.store,
+                embedder,
+                **{**search, "cursor": first.next_cursor, **change},
+            )
+
+        assert error.value.reason == reason
+
+    async def test_updated_document_makes_the_cursor_stale(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """A page of the new version never follows a page of the old one."""
+
+        async def search(cursor: str | None = None) -> EvidenceSearchResult:
+            return await search_evidence(
+                evidence_env.store,
+                embedder,
+                "lighthouse",
+                mode=EvidenceSearchMode.LEXICAL,
+                scope=frozenset({evidence_env.harbor}),
+                limit=2,
+                cursor=cursor,
+            )
+
+        first = await search()
+        await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
+
+        with pytest.raises(SearchCursorError) as error:
+            await search(first.next_cursor)
+
+        assert error.value.reason == "stale"
+
+    async def test_later_page_with_every_leg_failed_is_a_failed_result(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """An outage is reported as a failure, not as a changed ranking."""
+
+        async def search(
+            using: BagOfWordsEmbedder, cursor: str | None = None
+        ) -> EvidenceSearchResult:
+            return await search_evidence(
+                evidence_env.store,
+                using,
+                _QUERY,
+                mode=EvidenceSearchMode.SEMANTIC,
+                scope=frozenset({evidence_env.harbor}),
+                limit=2,
+                cursor=cursor,
+            )
+
+        first = await search(embedder)
+        assert first.next_cursor is not None
+
+        later = await search(_FailingEmbedder(), first.next_cursor)
+
+        assert later.status is EvidenceSearchStatus.FAILED
+        assert later.hits == []
+        assert later.next_cursor is None
 
 
 class TestScope:

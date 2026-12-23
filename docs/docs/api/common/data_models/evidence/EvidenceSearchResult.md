@@ -14,9 +14,11 @@ The result of one search call.
 - [**status**](#agrag-common-data_models-evidence-EvidenceSearchResult-status) (<code>[EvidenceSearchStatus](EvidenceSearchStatus.md)</code>) – The overall outcome. A failed leg never shows as NO_MATCH.
 - [**hits**](#agrag-common-data_models-evidence-EvidenceSearchResult-hits) (<code>list\[[EvidenceSearchHit](EvidenceSearchHit.md)\]</code>) – The visible passages, best first. Empty unless status is OK or
   PARTIAL.
-- [**has_more**](#agrag-common-data_models-evidence-EvidenceSearchResult-has_more) (<code>bool</code>) – True when the search found visible passages that are not in
-  `hits`. False does not show that no other passage matches. Read
+- [**has_more**](#agrag-common-data_models-evidence-EvidenceSearchResult-has_more) (<code>bool</code>) – True when the search found visible passages that rank after
+  these hits. False does not show that no other passage matches. Read
   `coverage` for that.
+- [**next_cursor**](#agrag-common-data_models-evidence-EvidenceSearchResult-next_cursor) (<code>str | None</code>) – Continues directly after the last hit when passed to the
+  same search. Set exactly when `has_more` is True.
 - [**coverage**](#agrag-common-data_models-evidence-EvidenceSearchResult-coverage) (<code>[EvidenceCoverage](EvidenceCoverage.md)</code>) – How far the candidates of the indexes were read.
 - [**truncated**](#agrag-common-data_models-evidence-EvidenceSearchResult-truncated) (<code>bool</code>) – True when the search reached its candidate ceiling before it
   found `limit` visible passages, or when a serving layer capped the
@@ -59,6 +61,12 @@ hits: list[EvidenceSearchHit] = Field(default_factory=list)
 
 ```python
 index_state: IndexState | None = None
+```
+
+## `next_cursor` \{#agrag-common-data_models-evidence-EvidenceSearchResult-next_cursor}
+
+```python
+next_cursor: str | None = None
 ```
 
 ## `reranked` \{#agrag-common-data_models-evidence-EvidenceSearchResult-reranked}
