@@ -14,6 +14,7 @@ their queries. Evidence ids name passage text of one version of a document.
 **Modules:**
 
 - [**citation**](citation/index.md) – Check that cited evidence ids trace to evidence the caller fetched.
+- [**claims**](claims/index.md) – Read claims with their participants and the sources of their sentences.
 - [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
 - [**cursors**](cursors/index.md) – Continue a passage search from where an earlier page of it ended.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
