@@ -1,12 +1,12 @@
 ---
 sidebar_position: 8
 title: Consolidate duplicates
-description: Find entities that name the same thing across the whole graph, review the matches, and apply them.
+description: Find entities that name the same thing across the whole graph and join them.
 ---
 
 # Consolidate duplicates
 
-Ask the match questions for every entity in the graph, review the matches that the answers confirm, and apply them.
+Find similar entities across the graph, have the questions about them answered, and apply the matches.
 
 ## When to use this guide
 
@@ -23,9 +23,9 @@ Ask the match questions for every entity in the graph, review the matches that t
 uv pip install "agentic-graphrag[neo4j,extract]"
 ```
 
-- Optional: an LLM to answer the questions. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME`. Without an LLM, each question stays pending. Similar names stay separate until a client answers the question through the [MCP server](./run-the-mcp-server.mdx).
+- Optional: an LLM to answer the questions. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME`. Without an LLM, each question stays pending, and the entities stay separate until a client answers through the [MCP server](./run-the-mcp-server.mdx).
 
-The questions run whenever LLM settings exist. They do not depend on `EXTRACTION_MODE`, which only controls extraction.
+A server LLM answers the questions of an apply run whenever LLM settings exist. The questions do not depend on `EXTRACTION_MODE`, which only controls extraction.
 
 ## 1. Add documents that name one person in three ways
 
@@ -63,13 +63,13 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Each `add` prints a resolution summary with `exact_match_hits`, the number of mentions that matched a stored entity by equal name, and `in_batch_groups`, the number of groups of two or more mentions from this batch. After each commit, the new entities are checked against similar entities. Without LLM settings or a client, "C. Babbage" stays a separate entity, and its question stays pending.
+Each `add` prints a resolution summary with `exact_match_hits`, the mentions that are already stored, and `in_batch_groups`, the groups of two or more mentions of one name within one passage. After each commit, questions about equal and similar names are built. Without LLM settings or a client, every name in every passage stays a separate entity.
 
 ## 2. Preview and apply the matches
 
-`Graph.consolidate()` is a dry run. It writes no matches and no questions. When LLM settings exist, it still calls the server LLM, so the report shows the answers. `Graph.consolidate(apply=True)` writes the confirmed matches and the answered questions.
+`Graph.consolidate()` is a dry run. It writes nothing and calls no model, and it reports how many entities have similar entities to ask about. `Graph.consolidate(apply=True)` stores the questions and has the server LLM answer every open question, including questions about equal names.
 
-Near-identical names match without a question. Every other entity with similar entities gets one question. Pairs blocked by a keep apart block are never applied. The report counts them in `refused_matches`.
+Names alone never join two entities. Pairs blocked by a keep apart block are not asked about.
 
 ```python
 import asyncio
@@ -90,25 +90,10 @@ async def main() -> None:
     )
     try:
         report = await graph.consolidate()
-        ids = [
-            str(entity_id)
-            for match in report.would_match
-            for entity_id in (match.entity_a_id, match.entity_b_id)
-        ]
-        rows = await graph_store.execute_read(
-            "MATCH (e:_Node) WHERE e.id IN $ids RETURN e.id AS id, e.name AS name",
-            {"ids": ids},
-        )
-        names = {row["id"]: row["name"] for row in rows}
-        for match in report.would_match:
-            first = names[str(match.entity_a_id)]
-            second = names[str(match.entity_b_id)]
-            print(f"{first} = {second} ({match.comparator}, score {match.score})")
         print("questions asked:", report.questions_asked)
-        print("questions answered:", report.questions_answered)
-        print("questions pending:", report.questions_pending)
 
         applied = await graph.consolidate(apply=True)
+        print("questions answered:", applied.questions_answered)
         print("applied:", applied.applied, "failures:", len(applied.failures))
         groups = await graph_store.execute_read(
             "MATCH (r:ResolvedEntity)<-[:RESOLVED_AS]-(e) "
@@ -123,30 +108,27 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The output has this shape. The numbers depend on the model and on the LLM. This output is illustrative and was not captured from a run:
+The output has this shape when questions are still pending, for example after documents were added without LLM settings. The numbers depend on the model and on the LLM. This output is illustrative and was not captured from a run:
 
 ```text
-Charles Babbage = Babbage Charles (fuzzy_fast_path, score 1.0)
-questions asked: 1
+questions asked: 2
 questions answered: 1
-questions pending: 0
 applied: True failures: 0
-Charles Babbage <- ['Babbage Charles', 'Charles Babbage', 'C. Babbage']
+Charles Babbage <- ['Babbage Charles', 'C. Babbage', 'Charles Babbage']
 ```
 
-Without an LLM or a client, the answered count stays at 0, and the pending count is the number of questions without an answer.
+Without an LLM, the answered count stays at 0, and the script prints no groups.
 
 ## 3. Read the report
 
-- `would_match` lists every confirmed match. Each item has the two entity ids, the comparator that decided it, and a score when the comparator has one. The comparator is `fuzzy_fast_path` for a near-identical name, and `llm` for an answer from the server LLM. A client answer is stored as `client`.
-- `questions_asked` is the number of questions built. Each question covers one entity with similar entities.
-- `questions_answered` is the number of questions that the server LLM answered.
-- `questions_pending` is the number of questions with no answer yet. A client can answer them.
+- `questions_asked` is the number of entities that got a list of similar entities in this pass. Questions about equal names are not counted.
+- `questions_answered` is the number of questions that the server LLM answered. It includes questions about equal names, and it is 0 in a dry run.
+- `questions_pending` is `questions_asked` minus `questions_answered`. The two counts measure different questions, so do not read it as the number of open questions.
 - `failed_llm_requests` is the number of LLM requests that raised an error. The questions of those requests stay pending.
-- `refused_matches` is the number of confirmed matches that a keep apart block refused.
-- `applied` is `True` when the matches were written. `failures` lists any match that Agentic GraphRAG did not write, and any entity whose candidates it did not read. Consolidate does not compare that entity in this call.
+- `would_match` is empty, and `refused_matches` is 0. Read the joined groups from the `RESOLVED_AS` edges.
+- `applied` is `True` when the server LLM answered at least one question. `failures` lists any question whose answer was not written, and any entity whose candidates were not read.
 
-If `failures` is not empty, or `failed_llm_requests` is not zero, the pass is partial. Run `consolidate` again after you fix the cause. The report lists matches that the graph already stores, so applying the same matches again is safe.
+If `failures` is not empty, or `failed_llm_requests` is not zero, the pass is partial. Run `consolidate` again after you fix the cause. Pairs answered as the same or as different are not asked again.
 
 ## Related
 

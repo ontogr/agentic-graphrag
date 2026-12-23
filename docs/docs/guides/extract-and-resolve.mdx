@@ -220,9 +220,9 @@ Alternatively, use `ExtractionLLMSettings.from_openai_compatible_env()` to read 
 
 ## Resolution runs inside every write
 
-`Graph.add` runs resolution as part of ingestion. Entities with equal names, ignoring case and surrounding spaces, become one entity. Entities with near-identical names, with a similarity of 0.97 or more after their words are sorted, are stored as `MATCHES` edges, and each linked group is represented by a derived resolved entity. Resolution keeps the original entity nodes.
+`Graph.add` runs resolution as part of ingestion. Each name in each passage is stored as its own entity. Names alone never join two entities. An answer to a question does, and it is stored as `MATCHES` edges with a derived resolved entity for each linked group. Resolution keeps the original entity nodes.
 
-After the job commits, each entity that the job created is checked against similar entities of its type. The server LLM answers the question when LLM settings exist. Otherwise the question stays pending for a client. [Entity resolution](../concepts/resolution.mdx) describes which candidates each question lists.
+After the job commits, Agentic GraphRAG asks which entities with equal or similar names are the same thing. The server LLM answers when LLM settings exist. Otherwise the questions stay pending for a client. [Entity resolution](../concepts/resolution.mdx) describes the questions.
 
 ```python
 import asyncio
@@ -253,11 +253,11 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Resolution uses the schema, the embedder, and the extractor that you pass to it. The resolution stats on the returned `AddResult` hold two counts. `exact_match_hits` counts mentions that matched a stored entity by equal name. `in_batch_groups` counts groups of at least two mentions from this batch. A pair that gets no answer stays separate, and an existing match on that pair stays in place. To ask again about a pending question, run `consolidate(apply=True)` or pass both entities to `reevaluate()`. You can also answer it through the MCP server.
+Resolution uses the schema and the embedder that you pass. The resolution stats on the returned `AddResult` hold two counts. `exact_match_hits` counts mentions that are already stored, with the same name, passage and extraction. `in_batch_groups` counts groups of at least two mentions of one name within one passage. An entity that no answer places stays separate. Run `consolidate(apply=True)` to have a server LLM answer pending questions, or answer them through the MCP server.
 
 ## Consolidate the whole graph
 
-`consolidate()` asks the match questions over every persisted entity of each type. Near-identical names match without a question. Pairs with a pending question are asked again, and answered pairs are not. Pairs blocked by a keep apart block are never applied, and the report counts them in `refused_matches`. Run a dry run first, then apply:
+`consolidate()` searches for similar entities of each type and builds questions about them. A dry run writes nothing and calls no model. An apply run stores the questions, and a server LLM answers all open questions when LLM settings exist. Pairs blocked by a keep apart block are not asked about. Run a dry run first, then apply:
 
 ```python
 import asyncio
@@ -281,11 +281,11 @@ async def main() -> None:
         await graph.add(text="Ada Lovelace wrote the first algorithm.")
 
         report = await graph.consolidate()
-        print([(m.entity_a_id, m.entity_b_id) for m in report.would_match])
-        print(report.questions_pending)
-        print(report.failed_llm_requests)
+        print(report.questions_asked)
 
         applied = await graph.consolidate(apply=True)
+        print(applied.questions_answered)
+        print(applied.failed_llm_requests)
     finally:
         await graph_store.close()
 
@@ -293,11 +293,11 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-A dry run writes no matches and no questions. It still calls the server LLM when LLM settings exist, so the report includes the answers. An apply run writes `MATCHES` edges, derived resolved nodes, and the answers to the questions.
+An apply run writes `MATCHES` edges, derived resolved nodes, and the answers. [Consolidate duplicates](./consolidate-duplicates.mdx#3-read-the-report) describes the report fields.
 
 ## Re-evaluate specific entities
 
-`reevaluate()` asks again about the entities you name, when new evidence lands or a past decision looks wrong. It only compares pairs among the named entities, and it asks again about pairs that already have a question. It adds a confirmed match that has no active edge. It deactivates an active match unless the answers confirm its pair. An active match stays when its pair still has a pending question, or when one of its entities failed to search. The edge id of such a match appears in `report.matches_unverified`. It leaves every entity outside the list untouched:
+`reevaluate()` asks again about the entities you name, when new evidence lands or a past decision looks wrong. It only compares pairs among the named entities, and it asks again about pairs that already have a question. It skips pairs with equal names, and it does not answer pending questions about names. It adds a confirmed match that has no active edge. It deactivates an active match unless the answers confirm its pair. An active match stays when its pair still has a pending question, or when one of its entities failed to search. The edge id of such a match appears in `report.matches_unverified`. It leaves every entity outside the list untouched:
 
 ```python
 import asyncio

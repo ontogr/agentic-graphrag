@@ -41,7 +41,7 @@ Some steps fall back and continue. They record the exception on the span but lea
 
 ## A worked example
 
-You add one short text with the local extractor. The trace shows one `add` span. Under it, `chunk document` reports one chunk. The extraction span reports four entities and no relations. The resolution spans report the compared pairs. The `agrag.resolution.ask` span appears only when an LLM call answers questions. The storage spans report one chunk node, one document node, and four `MENTIONED_IN` edges.
+You add one short text with the local extractor. The trace shows one `add` span. Under it, `chunk document` reports one chunk. The extraction span reports four entities and no relations. The resolution span reports the exact-match lookup. The `agrag.resolution.sort_mentions` span appears only when a server LLM answers questions about names. The storage spans report one chunk node, one document node, and four `MENTIONED_IN` edges.
 
 <details>
 <summary>Design choices</summary>

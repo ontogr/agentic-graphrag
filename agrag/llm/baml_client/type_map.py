@@ -46,6 +46,12 @@ type_map = {
     "types.EntityQuestion": types.EntityQuestion,
     "stream_types.EntityQuestion": stream_types.EntityQuestion,
 
+    "types.MentionAnswer": types.MentionAnswer,
+    "stream_types.MentionAnswer": stream_types.MentionAnswer,
+
+    "types.MentionQuestion": types.MentionQuestion,
+    "stream_types.MentionQuestion": stream_types.MentionQuestion,
+
     "types.SchemaTypeInput": types.SchemaTypeInput,
     "stream_types.SchemaTypeInput": stream_types.SchemaTypeInput,
 

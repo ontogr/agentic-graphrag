@@ -8,84 +8,75 @@ import Diagram from '@site/src/components/Diagram';
 
 # Entity resolution
 
-Entity resolution decides whether extracted entities refer to the same real-world thing. During ingestion, entities with equal names become one entity, and entities with near-identical names are linked. Other similar entities are sent as a question after the commit. The question is answered by a server LLM, or by a client when the server does not answer it. The records of these decisions are described in [Matching and resolved entities](./resolved-entities.mdx).
+Entity resolution decides whether extracted entities refer to the same real-world thing. Each name in each passage is stored as its own entity, so equal names are not joined on their own. Entities are joined only when an answer to a question says that they are the same thing. A client agent answers the questions, or a server LLM does when one is configured. The records of these decisions are described in [Matching and resolved entities](./resolved-entities.mdx).
 
 ## Why it exists
 
 One thing has many names. A corpus can say "Charles Babbage", "Babbage Charles", and "C. Babbage". A graph with three nodes splits the evidence, and a search finds only part of it.
 
-A wrong match mixes facts from two entities, and a missed match can be added later. For this reason, ingestion merges only equal names and links only near-identical names. Any other similar pair waits for an answer. A pair that nobody answers stays separate.
+Two people can share a name, such as a parent and a child, and a wrong join mixes their facts. A missed join can be made later. For this reason, neither an equal name nor a near-identical name joins two entities without an answer. An entity that nobody places stays separate.
 
-## How it works
+## Passage-local entities
 
-<Diagram folder="docs" name="resolution-questions" ext="svg" alt="Three steps decide a pair of extracted entities with the same label. Equal names become one entity. A name with a similarity of 0.97 or more is stored as a link. Other similar entities are listed in one question after the commit. A yes answer is stored as a link, and a none answer or an unanswered question leaves the entities separate." />
+An entity is one name in one passage. "Ada Lovelace" in three passages gives three stored entities. Names are compared after trimming spaces and ignoring letter case, and only entities with the same type are compared.
 
-<Diagram name="entity-resolution-questions" ext="svg" alt="Extracted entities with the same label and equal names collapse into one entity. Near-identical names are stored as links between entities. Other similar entities are sent as one question after the commit, and a model or a client answers it. A match is stored as a link, and linked entities are grouped under one resolved entity." />
+Two different things with one name in one passage stay two entities when the extraction reply gives each of them its own `ref`. Other names that the passage gives a thing are stored with the entity as aliases, and they help to find candidates for a question.
 
-*Equal names become one entity. Near-identical names are linked. Other similar names are asked about.*
+<Diagram folder="docs" name="resolution-questions" ext="svg" alt="Extracted entities are sorted by two kinds of question, first about equal names and then about similar names. A server LLM or a client answers. Entities in one group are linked, and uncertain or unanswered entities stay separate." />
 
-During ingestion, the extracted entities of one `add` call are compared with each other and with the stored entities that are nearest to them. Only entities with the same label are compared. The steps are:
+<Diagram name="entity-resolution-questions" ext="svg" alt="Each name in each passage is its own entity. Questions ask a server LLM or a client which entities are the same thing. A match is stored as a link, and linked entities are grouped under one resolved entity." />
 
-1. Equal names. Two extracted entities with the same label become one entity when their names are equal after trimming spaces and ignoring letter case.
-2. Name gate. A pair never matches when both names contain numbers and the numbers differ, as in "Apollo 11" and "Apollo 13". A pair also never matches when either name is longer than 80 characters. Pairs blocked by the gate are not asked about.
-3. Near-identical names. Names are compared after their words are sorted, so word order does not change the score. A score of 0.97 or more is a match. The match is stored as a `MATCHES` link, and both entities stay in the graph.
+*Answers to questions join entities. A name alone does not.*
 
-A pair that fails these steps is not rejected. It is either asked about after the commit, or it stays separate.
+## Questions about equal names
 
-## Questions after the commit
+A question about an equal name shows numbered cards, one for each entity or already joined group that carries the name. A card holds the name, other names, a description, a passage excerpt, and stated relations. The answer sorts the numbers into `groups`, with one group for each thing, and puts doubtful numbers in `uncertain`.
 
-After a job commits, it asks about the entities that it created. `Graph.consolidate` asks about every entity, and `Graph.reevaluate` asks about the entities that you pass. A question covers one entity. For ingestion and `Graph.consolidate`, the list holds the similar entities of the same type, chosen in this order:
+- The entities of one group are joined.
+- Different groups of one question are kept apart with keep apart blocks.
+- An uncertain entity stays separate. It is shown again when a new passage reopens the name.
 
-- Up to three entities found by full-text search on the name.
-- Up to three entities whose name similarity is 0.80 or more.
+A name is asked about when it has two or more separate cards and at least one entity that no answer has placed. A new passage that mentions the name opens the question again. One question shows at most 40 cards, of which at most 30 are entities that earlier answers already placed.
 
-The list leaves out an entity when the pair is blocked by the name gate, when a keep apart block separates the pair, when the pair was already asked, or when the entity is already in the same group. A near-identical name is matched directly, as in step 3, and does not appear in the list. An entity with no remaining candidates gets no question.
+## Questions about similar names
 
-`Graph.reevaluate` draws its candidates only from the entities you pass. It lists every match that is already active first, with no limit on their number, then up to six entities whose name similarity is 0.80 or more. Pairs that already have a question stay in the list. The name gate and keep apart blocks still apply.
+Similar names such as "C. Babbage" and "Charles Babbage" are asked about after no question about equal names is open. Agentic GraphRAG searches for candidates of the same type:
 
-Each question asks one thing: which of the listed entities are the same thing, or none. The answer comes from one of these sources:
+- Up to three names found by full-text search.
+- Up to three names whose name similarity is 0.80 or more.
+- Entities that an alias names, in either direction.
 
-- A server LLM answers when LLM settings are configured and the graph is not in client mode. The LLM names the entities that are the same as the entity. Each named entity is stored as a match.
-- A client answers when the server does not answer. The question stays pending when no LLM settings are configured, when the LLM call fails, or when the graph runs under the MCP server. The MCP server gives pending questions to the connected agent. See [Run the MCP server](../guides/run-the-mcp-server.mdx).
+The name gate drops a candidate found by search when both names contain numbers and the numbers differ, as in "Apollo 11" and "Apollo 13", or when either name is longer than 80 characters. Keep apart blocks and earlier `match` or `no_match` answers also drop candidates. An answer that would join a group with different numbers in its names is refused.
 
-`consolidate` asks again about a pair whose question is pending.
+A question shows the cards of one name, followed by whole candidate names, in the same form as a question about equal names. An answer joins the entities of one group. Different groups are not kept apart, because the cards can share a name that no answer could place.
 
-An answer of none leaves the entities separate. The graph writes no keep apart block for the pair, and `consolidate` and ingestion do not ask about the pair again. `reevaluate` can ask about it again. A later new form of the name is a new entity, so it gets its own question.
+## Who answers
 
-Without an LLM or a client, similar names stay separate, and their questions stay pending.
+- A server LLM answers when LLM settings are configured and the graph is not in client work mode. It gets up to 20 questions in each call. A refused answer is asked again once, with the reason.
+- A client answers through the MCP server, which never calls a server LLM. See [Run the MCP server](../guides/run-the-mcp-server.mdx).
+
+Without an LLM and without a client, the questions stay pending and the entities stay separate.
+
+:::note[Unanswered questions split facts]
+
+Until a question is answered, a relation or a derived fact can be attached to a separate entity of what a reader sees as one thing. A search or a walk from one of the entities can then miss facts that are attached to another.
+
+:::
 
 ## When questions are asked
 
-Each entry point asks about a different set of entities.
-
-- A job that creates entities asks about them after it commits. Entities that two jobs create at the same time find each other, because each job asks after its own commit.
-- `Graph.consolidate` asks about every entity of each type in the graph. It is a dry run unless you pass `apply=True`. A dry run calls the server LLM when one is configured, but it writes no matches and no questions. See [Consolidate duplicates](../guides/consolidate-duplicates.mdx).
-- `Graph.reevaluate` asks about the entities you pass, and it asks again about pairs that already have a question. It adds a match that the answers confirm. It deactivates an active match that the answers do not confirm. A match stays active when its pair still has a pending question, or when one of its entities failed to search.
+- Ingestion asks after a job commits. A document that is still being published or still waits for extraction is left out until it is complete.
+- `Graph.consolidate(apply=True)` searches for similar entities across the graph, and a server LLM answers all open questions. See [Consolidate duplicates](../guides/consolidate-duplicates.mdx).
+- `Graph.reevaluate` checks existing and possible matches among the entities that you pass. It uses a different question, which lists candidates for one entity and asks which are the same. It does not ask about entities with equal names, and it never removes a match between equal names. For the other pairs, it adds a confirmed match and deactivates an active match that the answers do not confirm. A match stays active when its pair still has a pending question, or when one of its entities failed to search.
 
 ## Example
 
-| Pair | Decided by | Result |
+| Entities | Decided by | Result |
 | --- | --- | --- |
-| "Babbage Charles" and "Charles Babbage" | Near-identical name, score 1.0 | Match during ingestion, stored as a link |
-| "C. Babbage" and "Charles Babbage" | Question, answered "same" by the LLM | Match, stored as a link |
-| "Analytical Engine" and "Difference Engine" | Question, answered with none | Separate entities, not asked again |
-| "Apollo 11" and "Apollo 13" | Name gate | Separate entities, not asked about |
-| "Cambridge" (Location) and "Cambridge" (Organization) | Not compared | Different labels |
-
-<details>
-<summary>Design choices</summary>
-
-Only equal names and near-identical names are decided without an answer. Every other pair needs a model or a client to say that it is the same thing, so a wrong merge needs an explicit yes.
-
-Each question lists at most six entities, except that `reevaluate` also lists every active match. A short list keeps each answer small, and the answer names the entities the model judged the same.
-
-An unanswered pair is never a rejection, so reevaluation keeps its match. A missed match can be asked again with `Graph.reevaluate`.
-
-The server LLM answers up to 20 questions in one call, and at most `llm_concurrency` calls run at a time. The default is 2.
-
-A city and a company can have the same name. Keeping labels apart stops a merge across types.
-
-</details>
+| "Charles Babbage" in two passages | Question about an equal name | Joined only if the answer puts both in one group |
+| "C. Babbage" and "Charles Babbage" | Question about similar names | Joined only if the answer puts both in one group |
+| "Apollo 11" and "Apollo 13" | Name gate | Separate, not asked about |
+| "Cambridge" (Location) and "Cambridge" (Organization) | Not compared | Different types |
 
 ## Related
 

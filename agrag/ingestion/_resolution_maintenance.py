@@ -11,6 +11,7 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
+from agrag.common.data_models.client_enrichment import ItemStatus, PendingItem
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
@@ -31,15 +32,24 @@ from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.graphdb.serialize import parse_entity_node
+from agrag.ingestion.client_work.enrichment import (
+    ENRICHMENT_PAGE_CHARS,
+    GROUP_RULES,
+)
+from agrag.ingestion.extract import load_extraction_llm_settings
 from agrag.ingestion.match_questions import (
     DEFAULT_LLM_CONCURRENCY,
+    QUESTIONS_PER_CALL,
     ask_llm,
+    ask_sort_mentions,
     question_rows,
     save_questions,
     view_questions,
 )
 from agrag.ingestion.name_groups import (
+    apply_group_answer,
     close_settled_pairs,
+    list_group_items,
     open_name_questions,
     waiting_documents,
 )
@@ -402,6 +412,153 @@ async def write_matches(
     )
 
 
+def _stage_failure(item_id: str, exc: Exception) -> StageFailure:
+    """Return the failure of one question, with its trace ids."""
+    trace_id, span_id = record_stage_failure(exc)
+    return StageFailure(
+        item_id=item_id,
+        error_type=type(exc).__name__,
+        error_message=str(exc),
+        trace_id=trace_id,
+        span_id=span_id,
+    )
+
+
+@dataclass
+class ServerAnswers:
+    """What the server's own LLM did with the open questions.
+
+    Attributes:
+        answered: Questions whose answer was written.
+        failed_calls: Calls to the server LLM that failed.
+        failures: Questions left open for this run, and why.
+    """
+
+    answered: int = 0
+    failed_calls: int = 0
+    failures: list[StageFailure] = field(default_factory=list)
+
+
+async def _settle_replies(
+    graph_store: GraphStore,
+    pending: list[PendingItem],
+    answers: dict[str, dict[str, object]],
+    call_errors: dict[str, Exception],
+    *,
+    schema: GraphSchema,
+    embedder: Embedder,
+    vector_sync: VectorSync | None,
+    result: ServerAnswers,
+    skipped: set[str],
+) -> dict[str, str]:
+    """Write the answers of one call, and return the refused ones with the reason.
+
+    A question whose call failed or whose write raised is added to ``skipped``.
+    """
+    reasons: dict[str, str] = {}
+    for item in pending:
+        item_id = item["item_id"]
+        if error := call_errors.get(item_id):
+            result.failures.append(_stage_failure(item_id, error))
+            skipped.add(item_id)
+            continue
+        if item_id not in answers:
+            reasons[item_id] = "the reply has no answer for this question"
+            continue
+        try:
+            outcome = await apply_group_answer(
+                graph_store,
+                item_id=item_id,
+                content_version_seen=item["content_version"],
+                output=answers[item_id],
+                schema=schema,
+                embedder=embedder,
+                vector_sync=vector_sync,
+                comparator="llm",
+            )
+        except Exception as exc:  # noqa: BLE001
+            result.failures.append(_stage_failure(item_id, exc))
+            skipped.add(item_id)
+            continue
+        if outcome["status"] is ItemStatus.APPLIED:
+            result.answered += 1
+        elif outcome["status"] is not ItemStatus.UNCHANGED:
+            reasons[item_id] = outcome["error"]
+    return reasons
+
+
+async def answer_open_questions(
+    *,
+    schema: GraphSchema,
+    graph_store: GraphStore,
+    embedder: Embedder,
+    tracer: Tracer,
+    vector_sync: VectorSync | None = None,
+) -> ServerAnswers:
+    """Let the server's LLM answer the open questions, names first.
+
+    Each page is answered through the check and the writer that a client answer
+    uses. A refused answer is asked again once, with the reason. A question that
+    is refused twice, or whose call fails, stays open and is not asked again in
+    this run, so the loop ends even when the model keeps failing.
+
+    Args:
+        schema: The graph schema.
+        graph_store: The store the questions live in.
+        embedder: Embeds the rebuilt entities.
+        tracer: A tracer to record spans.
+        vector_sync: Mirrors rebuilt vectors when set.
+
+    Returns:
+        The answered questions, the failed calls and the failures.
+    """
+    result = ServerAnswers()
+    if load_extraction_llm_settings() is None:
+        return result
+    skipped: set[str] = set()
+    while True:
+        page, _ = await list_group_items(
+            graph_store,
+            limit=QUESTIONS_PER_CALL,
+            max_chars=ENRICHMENT_PAGE_CHARS,
+            schema=schema,
+            skip=skipped,
+        )
+        if not page:
+            return result
+        pending = page
+        reasons: dict[str, str] = {}
+        for _ in range(2):
+            if not pending:
+                break
+            answers, call_errors = await ask_sort_mentions(
+                pending, rules=GROUP_RULES, refusals=reasons, tracer=tracer
+            )
+            if call_errors:
+                result.failed_calls += 1
+            reasons = await _settle_replies(
+                graph_store,
+                pending,
+                answers,
+                call_errors,
+                schema=schema,
+                embedder=embedder,
+                vector_sync=vector_sync,
+                result=result,
+                skipped=skipped,
+            )
+            pending = [item for item in pending if item["item_id"] in reasons]
+        for item_id, reason in reasons.items():
+            skipped.add(item_id)
+            result.failures.append(
+                StageFailure(
+                    item_id=item_id,
+                    error_type="RefusedAnswer",
+                    error_message=reason,
+                )
+            )
+
+
 async def advance_matching(
     touched_entity_ids: list[UUID],
     *,
@@ -418,8 +575,9 @@ async def advance_matching(
 
     Nothing is asked while a document of the touched entities still waits for
     extraction. Questions about equal names come first, then questions about
-    similar names, and the similar names wait until no name is open. A client
-    answers the open questions. A failure is returned, never raised, because the job
+    similar names, and the similar names wait until no name is open. When a server
+    LLM is configured it answers the questions it is given, through the same check
+    and writer as a client. A failure is returned, never raised, because the job
     already committed.
 
     Args:
@@ -431,7 +589,7 @@ async def advance_matching(
         llm_concurrency: Maximum server LLM calls at a time.
         vector_store: External vector index for candidates, or None.
         vector_sync: Uses the configured external vector store when set.
-        llm_enabled: Unused until the server's LLM answers name questions.
+        llm_enabled: Whether the server's LLM answers the open questions.
 
     Returns:
         The recorded failures.
@@ -452,6 +610,15 @@ async def advance_matching(
                     return []
             await close_settled_pairs(graph_store)
             failures: list[StageFailure] = []
+            if llm_enabled:
+                server = await answer_open_questions(
+                    schema=schema,
+                    graph_store=graph_store,
+                    embedder=embedder,
+                    tracer=tracer,
+                    vector_sync=vector_sync,
+                )
+                failures.extend(server.failures)
             if await open_name_questions(graph_store, waiting=waiting):
                 return failures
             rows = await graph_store.execute_read(
@@ -496,6 +663,15 @@ async def advance_matching(
                 await graph_store.execute_write(
                     mark_searched_query(), {"ids": [str(item) for item in marked]}
                 )
+            if llm_enabled:
+                server = await answer_open_questions(
+                    schema=schema,
+                    graph_store=graph_store,
+                    embedder=embedder,
+                    tracer=tracer,
+                    vector_sync=vector_sync,
+                )
+                failures.extend(server.failures)
             return failures
         except Exception as exc:  # noqa: BLE001
             trace_id, span_id = record_stage_failure(exc)
@@ -546,7 +722,17 @@ async def consolidate(
             llm_enabled=False,
             apply=apply,
         )
-        # A group whose embedding failed gets its embedding again.
+        server = ServerAnswers()
+        if apply and llm_enabled:
+            server = await answer_open_questions(
+                schema=schema,
+                graph_store=graph_store,
+                embedder=embedder,
+                tracer=tracer,
+                vector_sync=vector_sync,
+            )
+        # A group whose embedding failed, including one that the answers above
+        # joined, gets its embedding again.
         retry_failures: list[StageFailure] = []
         if apply:
             rows = await graph_store.execute_read(
@@ -565,11 +751,12 @@ async def consolidate(
             )
         return ConsolidationReport(
             would_match=run.matches,
-            applied=run.applied,
-            failures=[*retry_failures, *run.failures],
+            applied=run.applied or server.answered > 0,
+            failures=[*retry_failures, *run.failures, *server.failures],
             questions_asked=run.asked,
-            questions_answered=0,
-            questions_pending=run.asked,
+            questions_answered=server.answered,
+            questions_pending=run.asked - server.answered,
+            failed_llm_requests=server.failed_calls,
             refused_matches=len(run.refused),
         )
 

@@ -1653,10 +1653,10 @@ class Graph:
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Ask again about the given entities and update their matches.
 
-        Only pairs among the supplied entities are considered. Near-identical
-        names match without a question, and every other entity with similar
-        entities of this set gets one question, answered as in
-        ``consolidate``. Pairs that already have a question are asked again.
+        Only pairs among the supplied entities are considered. Names alone never
+        match two entities. Every entity with similar entities of this set gets
+        one question, answered as in ``consolidate``. Pairs that already have a
+        question are asked again.
 
         A confirmed pair without an active edge gets a MATCHES edge. An active
         edge is deactivated when the answers do not confirm its pair, unless the

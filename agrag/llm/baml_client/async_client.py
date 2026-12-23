@@ -112,6 +112,21 @@ class BamlAsyncClient:
                 "questions": questions,"type_descriptions": type_descriptions,
             })
             return typing.cast(typing.List["types.EntityAnswer"], __result__.cast_to(types, types, stream_types, False, __runtime__))
+    async def SortMentions(self, rules: str,questions: typing.List["types.MentionQuestion"],
+        baml_options: BamlCallOptions = {},
+    ) -> typing.List["types.MentionAnswer"]:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            # Use streaming internally when on_tick is provided
+            __stream__ = self.stream.SortMentions(rules=rules,questions=questions,
+                baml_options=baml_options)
+            return await __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = await self.__options.merge_options(baml_options).call_function_async(function_name="SortMentions", args={
+                "rules": rules,"questions": questions,
+            })
+            return typing.cast(typing.List["types.MentionAnswer"], __result__.cast_to(types, types, stream_types, False, __runtime__))
     async def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> typing.List["types.CommunityReport"]:
@@ -160,6 +175,18 @@ class BamlStreamClient:
           lambda x: typing.cast(typing.List["types.EntityAnswer"], x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
+    def SortMentions(self, rules: str,questions: typing.List["types.MentionQuestion"],
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlStream[typing.List["stream_types.MentionAnswer"], typing.List["types.MentionAnswer"]]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_async_stream(function_name="SortMentions", args={
+            "rules": rules,"questions": questions,
+        })
+        return baml_py.BamlStream[typing.List["stream_types.MentionAnswer"], typing.List["types.MentionAnswer"]](
+          __result__,
+          lambda x: typing.cast(typing.List["stream_types.MentionAnswer"], x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(typing.List["types.MentionAnswer"], x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
     def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlStream[typing.List["stream_types.CommunityReport"], typing.List["types.CommunityReport"]]:
@@ -194,6 +221,13 @@ class BamlHttpRequestClient:
             "questions": questions,"type_descriptions": type_descriptions,
         }, mode="request")
         return __result__
+    async def SortMentions(self, rules: str,questions: typing.List["types.MentionQuestion"],
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = await self.__options.merge_options(baml_options).create_http_request_async(function_name="SortMentions", args={
+            "rules": rules,"questions": questions,
+        }, mode="request")
+        return __result__
     async def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
@@ -221,6 +255,13 @@ class BamlHttpStreamRequestClient:
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = await self.__options.merge_options(baml_options).create_http_request_async(function_name="SelectSameEntities", args={
             "questions": questions,"type_descriptions": type_descriptions,
+        }, mode="stream")
+        return __result__
+    async def SortMentions(self, rules: str,questions: typing.List["types.MentionQuestion"],
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = await self.__options.merge_options(baml_options).create_http_request_async(function_name="SortMentions", args={
+            "rules": rules,"questions": questions,
         }, mode="stream")
         return __result__
     async def SummarizeCommunities(self, communities: typing.List["types.CommunityInput"],type_descriptions: typing.List["types.SchemaTypeInput"],

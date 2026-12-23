@@ -72,7 +72,7 @@ Every public `Graph` call opens one root span.
 | `agrag.ingestion.detect_communities` | `Graph.detect_communities` runs | none |
 | `agrag.ingestion.reevaluate` | `Graph.reevaluate` runs | `agrag.entity_count` |
 | `agrag.ingestion.deactivate_match` | `Graph.deactivate_match` runs | `agrag.match_id` |
-| `agrag.ingestion.reconcile_created_entities` | New entities are checked against existing ones after a commit | `agrag.created_entity_count` |
+| `agrag.ingestion.advance_matching` | After a commit, after a document completes, and when a client lists or submits match work. It builds questions about names, and a server LLM answers them when configured | `agrag.touched_entity_count` |
 | `agrag.ingestion.cutover_job` | An add, update, or delete runs as one document job | `agrag.verb`, `agrag.document_key`, `agrag.job_id` |
 | `agrag.ingestion.ingest_chunks` | The shared step that resolves, merges, and stores extracted chunks | none |
 
@@ -94,10 +94,6 @@ agrag.ingestion.add
   agrag.ingestion.cutover_job
     agrag.ingestion.ingest_chunks
       agrag.resolution.global_exact_match
-      agrag.resolution.candidate_generation
-      agrag.resolution.decided_pairs      only with persisted candidate pairs and a recording tracer
-      agrag.resolution.resolve
-        agrag.resolution.exact_fuzzy_pass
       agrag.merge.merge_group             one per entity group
       agrag.storage.upsert_chunks
       agrag.storage.upsert_structure
@@ -107,8 +103,9 @@ agrag.ingestion.add
       agrag.storage.upsert_mentioned_in
       agrag.storage.embed_survivors
     agrag.merge.rebuild_components
-    agrag.ingestion.reconcile_created_entities   runs after the job commits
-      agrag.resolution.ask                       one per LLM call, when LLM settings exist
+    agrag.ingestion.advance_matching             asks nothing while the document is incomplete
+  agrag.ingestion.advance_matching               runs after the document completes
+    agrag.resolution.sort_mentions               one per LLM call, when LLM settings exist
 ```
 
 ## Resolution, merge, and storage spans
@@ -116,11 +113,10 @@ agrag.ingestion.add
 | Span | Attributes |
 |---|---|
 | `agrag.resolution.global_exact_match` | `agrag.mention_count`, `agrag.exact_match_hits` |
-| `agrag.resolution.candidate_generation` | `agrag.mention_count`, `agrag.persisted_candidate_count`, `agrag.in_batch_candidate_count` |
-| `agrag.resolution.decided_pairs` | none; diagnostic read failures are recorded as exception events |
-| `agrag.resolution.resolve` | `agrag.entity_count`, `agrag.pair_count`, `agrag.same_chunk_pairs`, `agrag.already_decided_pairs`, `agrag.long_name_pairs`, `agrag.digit_mismatch_pairs` |
-| `agrag.resolution.exact_fuzzy_pass` | `agrag.pair_count`, `agrag.exact_match_count`, `agrag.fuzzy_fast_path_count` |
+| `agrag.resolution.resolve` | Standalone resolver only: `agrag.entity_count`, `agrag.pair_count`, `agrag.same_chunk_pairs`, `agrag.already_decided_pairs`, `agrag.long_name_pairs`, `agrag.digit_mismatch_pairs` |
+| `agrag.resolution.exact_fuzzy_pass` | Standalone resolver only: `agrag.pair_count`, `agrag.exact_match_count`, `agrag.fuzzy_fast_path_count` |
 | `agrag.resolution.ask` | `agrag.question_count` |
+| `agrag.resolution.sort_mentions` | `agrag.question_count` |
 | `agrag.merge.merge_group` | `agrag.mention_count`, `agrag.conflicts_resolved` |
 | `agrag.merge.rebuild_components` | `agrag.component_count` |
 | `agrag.merge.rebuild_component` | `agrag.member_count` |
@@ -133,9 +129,7 @@ agrag.ingestion.add
 | `agrag.storage.embed_survivors` | none |
 | `agrag.community.embed_batch` | `agrag.batch_size` |
 
-`agrag.resolution.decided_pairs` reads prior matches only among persisted candidate pairs, and only when its span is recording. The result supplies the `agrag.already_decided_pairs` count on `agrag.resolution.resolve`; it does not skip comparisons or change groups. A failed diagnostic read records an exception event, leaves the span status `UNSET`, and does not enter ingestion failure reports.
-
-`agrag.resolution.ask` opens once for each LLM call, which covers up to 20 questions. A failed call leaves its questions pending. The exception is recorded as an event on the span, and the span status stays `UNSET`.
+`agrag.resolution.sort_mentions` opens once for each LLM call about names, which covers up to 20 questions. `agrag.resolution.ask` opens once for each LLM call that `Graph.reevaluate` makes. A failed call leaves its questions pending. The exception is recorded as an event on the span, and the span status stays `UNSET`.
 
 ## Graph store spans
 

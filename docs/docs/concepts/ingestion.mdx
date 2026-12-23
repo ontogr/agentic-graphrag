@@ -25,8 +25,8 @@ These stages include slow model calls and writes that can fail independently. A 
 1. Load. A loader reads each source and makes documents. The error policy decides what happens when a source fails. See [Loading documents](./loading.mdx).
 2. Chunk. A chunker splits each document into chunks. See [Chunking](./chunking.mdx).
 3. Extract. The extractor (see [Extraction](./extraction.mdx)) reads each chunk and finds entities and relations. It does not keep an item that the schema does not allow. The result counts each removed item. Names must appear in the chunk unless they identify the [source document](./extraction.mdx#references-to-the-source-document).
-4. Resolve. The resolver (see [Entity resolution](./resolution.mdx)) looks for extracted entities that name the same thing. It merges equal names into one entity and links near-identical names during ingestion. After the job commits, it asks a server LLM or a client which similar entities are the same thing.
-5. Merge. For entities that share a name, Agentic GraphRAG decides each property value and joins the chunk ids that mention them. Near-identical matches are linked, not merged. See [Matching and resolved entities](./resolved-entities.mdx).
+4. Resolve. Each name in each passage becomes its own entity. After the job commits, the resolver (see [Entity resolution](./resolution.mdx)) asks a server LLM or a client which entities are the same thing.
+5. Merge. Agentic GraphRAG combines repeated mentions of one entity within a passage and records the chunk that mentions it. Matched entities are linked, not merged. See [Matching and resolved entities](./resolved-entities.mdx).
 6. Store. The graph store (see [Graph storage](./graph-storage.mdx)) writes chunks, documents, entities, relations and the edges between them. The embedder adds vectors to the same nodes.
 
 `Graph.add` returns an `AddResult`. It holds one summary for each stage: ingestion, chunking, extraction, resolution, merge and storage. Each summary lists failures. A failure carries a trace id, so you can find the full record in your tracing tool.
@@ -109,7 +109,7 @@ Extraction runs on each chunk alone, so a relation between two entities in diffe
 
 The job tags writes instead of holding a database transaction, because extraction makes slow model calls that a transaction cannot stay open through. Neo4j commits the tagged writes in one short transaction. FalkorDB runs the commit statements in order and records progress for recovery.
 
-Resolution runs before entity writes because the resolver needs the batch's extracted entities together to compare them. Writing after that decision avoids creating duplicate exact-name entities.
+Matching runs after the job commits, so entities that one job or two concurrent jobs create can be compared with each other and with stored entities.
 
 The error policy applies to each source, so one bad file does not stop a run of thousands. `RAISE` stops at the first failure. `SKIP` counts the failure. `QUARANTINE` records the reason. A job that loses its lease stops under every policy.
 

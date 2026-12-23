@@ -10,6 +10,7 @@ Show match questions, ask a server LLM, and store what was asked.
 **Functions:**
 
 - [**ask_llm**](ask_llm.md) – Ask the configured server LLM, several questions per call.
+- [**ask_sort_mentions**](ask_sort_mentions.md) – Ask the configured server LLM to sort the mentions of each name question.
 - [**build_cards**](build_cards.md) – Build the card that shows the group of each anchor.
 - [**content_version**](content_version.md) – Return the version of a question's input, which covers all that is shown.
 - [**question_rows**](question_rows.md) – Return the rows that store one question.

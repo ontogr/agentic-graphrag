@@ -33,11 +33,13 @@ For the server setup and the other environment variables, see [Run the MCP serve
 
 | Field | Default | Each entry |
 |---|---|---|
-| `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `properties`, `description`, `aliases`, `is_source_document` and `ref`. A `ref` is a short label, unique in the reply, that relations and claims use to point at this entity. |
-| `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. Optional `source_ref` and `target_ref` name the entity by its `ref` when two entities share a name. An optional `quote` holds the words of the passage that state the relation, copied exactly, one sentence or less. A quote that the passage does not hold is not stored, and the relation is still saved. |
+| `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `description`, `properties`, `is_source_document`, `ref` and `aliases`. A `ref` is a short label, unique in the reply, that relations and claims use to point at this entity. |
+| `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. `source_ref` and `target_ref` name an entity by its `ref`. An optional `quote` holds the words of the passage that state the relation, copied exactly, one sentence or less. A quote that the passage does not hold is not stored, and the relation is still saved. |
 | `claims` | Empty list | A `text` that states one thing the passage says, `sentences` with the numbers of the passage sentences that state it, and `about` with the `ref` of each entity it names. Optional `holder` is the `ref` of who says, believes or plans it. Optional `polarity` is `affirmed` or `negated`, and `modality` is `asserted`, `reported`, `believed`, `intended`, `conditional` or `possible`. The server drops a claim whose sentences or refs it cannot resolve. |
 
 Copy names exactly from the passage in `input.text`. Case and punctuation matter. When the passage refers to its own document, include that document in `entities` if a declared type fits. Set `is_source_document` to `true` and name it from the title or file name according to the type description. Use the same name in the relation. The other endpoint must appear in the passage.
+
+When two different things in the passage share a name, list each with its own `ref`, and set `source_ref` or `target_ref` on every relation that involves one of them. `aliases` holds other names that the passage itself gives the thing. An alias that the passage does not hold is dropped.
 
 For example, a passage in `HR-14.md` says "This policy replaces HR-12." With a suitable schema, list `HR-14` as the source document and `HR-12` as a regular entity. Use `HR-14` as the source of `REPLACES` and `HR-12` as the target.
 

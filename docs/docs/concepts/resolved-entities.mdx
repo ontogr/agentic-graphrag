@@ -16,7 +16,7 @@ A merge that rewrites or deletes nodes is hard to undo. A later run can learn th
 
 For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. An undone link keeps its pair apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
 
-Equal names are the one exception. Two extracted entities with the same label and the same name, ignoring letter case and surrounding spaces, are the same entity from the start. They share one node. The node counts the extracted entities it received and lists every source chunk.
+Each name in each passage is its own entity, and entities with equal names are joined by the same kind of match as other entities.
 
 ## How it works
 
@@ -24,8 +24,8 @@ Equal names are the one exception. Two extracted entities with the same label an
 
 *A match adds links and one derived node. It changes no existing entity.*
 
-1. Resolution confirms that two entities match. It records the comparator that decided the match: `fuzzy_fast_path` for a near-identical name during ingestion, `llm` for an answer from the server LLM, or `client` for an answer from a client.
-2. A `MATCHES` edge is written between the two `Entity` nodes. The edge keeps the comparator, the time of the decision, and the score of a near-identical match.
+1. An answer to a [question](./resolution.mdx) says that two entities match. The match records its comparator: `llm` for an answer from the server LLM, or `client` for an answer from a client.
+2. A `MATCHES` edge is written between the two `Entity` nodes. The edge keeps the comparator and the time of the decision. A match from `reevaluate` also keeps its score.
 3. The connected group is collected. If A matches B and B matches C, then A, B, and C are one group.
 4. One `ResolvedEntity` is computed for the group. The next section explains how.
 5. The `ResolvedEntity` node is written, with one `RESOLVED_AS` edge from each member to it.
@@ -33,7 +33,7 @@ Equal names are the one exception. Two extracted entities with the same label an
 
 ## How the group gets its name and properties
 
-The name is the name of the member with the most passages. Ties go to the longer name, and then to the lower entity id, so the same members always give the same name. Other properties keep the first value that Agentic GraphRAG sees when the members are read in id order.
+The name is the member name with the most passages, counted over all members that carry it. Ties go to the longer name, then to the member with more passages, and then to the lower entity id, so the same members always give the same name. Other properties keep the first value that Agentic GraphRAG sees when the members are read in id order.
 
 Search and exploration show the same name, and list the other member names in `other_names`.
 
@@ -45,14 +45,14 @@ Derived relationships read a group as one entity, so a chain can continue throug
 
 ## Example
 
-Three entities come from three documents: "Babbage Charles", "Charles Babbage", and "C. Babbage".
+Three entities come from three documents: two "Charles Babbage" entities and one "C. Babbage".
 
 | Link | Decided by |
 | --- | --- |
-| Babbage Charles and Charles Babbage | Near-identical name during ingestion, score 1.0 (`fuzzy_fast_path`) |
-| C. Babbage and Charles Babbage | Question answered "same" by the server LLM (`llm`) |
+| The two Charles Babbage entities | Question about an equal name, answered by the server LLM (`llm`) |
+| C. Babbage and Charles Babbage | Question about similar names, answered by a client (`client`) |
 
-The result is one `ResolvedEntity` with three `RESOLVED_AS` edges. Its name is the name of the member with the most passages. If two names have the same passage count, the longer name is used.
+The result is one `ResolvedEntity` with three `RESOLVED_AS` edges, named "Charles Babbage" because that name has the most passages.
 
 <details>
 <summary>Design choices</summary>
@@ -61,11 +61,11 @@ Agentic GraphRAG does not rewrite or delete the nodes, so a wrong match needs no
 
 The node is derived rather than picked as a winner, because no member is the truth. The group can grow or shrink when a link changes, and Agentic GraphRAG recomputes the node from the current members each time.
 
-Each `MATCHES` link keeps its comparator and decision time, and a near-identical match also keeps its score, so you can audit a match.
+Each `MATCHES` link keeps its comparator and decision time, so you can audit a match.
 
 The name comes from a fixed order, so the same members give the same name each time the node is recomputed. It is not chosen as the best name. Search and exploration use the same order, so a reader sees the name that the node carries. If a name matters to you, read the members and choose one in your own code.
 
-Extracted entities with equal normalized text share one node because there is nothing to judge, and nothing to undo.
+Entities with equal names stay separate nodes, because two different things can share a name.
 
 </details>
 

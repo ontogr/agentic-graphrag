@@ -23,7 +23,7 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
     value: StreamStateValueT
     state: typing_extensions.Literal["Pending", "Incomplete", "Complete"]
 # #########################################################################
-# Generated classes (11)
+# Generated classes (13)
 # #########################################################################
 
 class BAMLExtractedClaim(BaseModel):
@@ -90,6 +90,18 @@ class EntityQuestion(BaseModel):
     entity: typing.Optional["EntityCard"] = None
     candidates: typing.List["EntityCard"]
 
+class MentionAnswer(BaseModel):
+    item_id: typing.Optional[str] = None
+    groups: typing.List[typing.List[int]]
+    uncertain: typing.List[int]
+
+class MentionQuestion(BaseModel):
+    item_id: typing.Optional[str] = None
+    type: typing.Optional[str] = None
+    mentions: typing.List["EntityCard"]
+    known_different: typing.List[typing.List[int]]
+    refusal: typing.Optional[str] = None
+
 class SchemaTypeInput(BaseModel):
     name: typing.Optional[str] = None
     description: typing.Optional[str] = None
@@ -100,7 +112,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (11)
+# Model rebuilds (13)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -116,4 +128,6 @@ CommunityReport.model_rebuild()
 EntityAnswer.model_rebuild()
 EntityCard.model_rebuild()
 EntityQuestion.model_rebuild()
+MentionAnswer.model_rebuild()
+MentionQuestion.model_rebuild()
 SchemaTypeInput.model_rebuild()

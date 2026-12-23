@@ -4,7 +4,7 @@ title: Upgrade from 0.0.9
 description: Change your install, settings and MCP client for the breaking changes since agentic-graphrag 0.0.9.
 ---
 
-An upgrade from agentic-graphrag 0.0.9 changes the install extras, several setting and API names, the default MCP graph store, the default extraction mode and the default reranker. The MCP server also changes how it handles a graph with no schema, how it reports jobs, and how it releases leases. Stored property names also changed, and the upgrade does not migrate stored data, so you add your documents again.
+An upgrade from agentic-graphrag 0.0.9 changes the install extras, several setting and API names, the default MCP graph store, the default extraction mode and the default reranker. The MCP server also changes how it handles a graph with no schema, how it reports jobs, and how it releases leases. Stored property names also changed, and the upgrade does not migrate stored data, so you add your documents again. A graph whose entities have no extraction id is refused on open, as described in [The graph must be built again](./troubleshoot-common-errors.mdx#the-graph-must-be-built-again).
 
 | Setting or surface | 0.0.9 | Now |
 | --- | --- | --- |

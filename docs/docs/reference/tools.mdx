@@ -132,7 +132,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 | `agrag_replace_schema` | Graph destructive | No, MCP only | Replaces the stored schema, including removals. Asks for confirmation. Runs as a job. |
 | `agrag_deactivate_match` | Graph destructive | No, MCP only | Deactivates one committed match and keeps its pair apart. Asks for confirmation. Runs as a job. |
 | `agrag_lift_keep_apart` | Graph destructive | No, MCP only | Lifts a keep apart block on a pair. Asks for confirmation. Runs as a job. |
-| `agrag_consolidate_entities` | Graph destructive | No, MCP only | Merges matching entities into resolved groups. The first call is a dry run. Asks for confirmation. Runs as a job. |
+| `agrag_consolidate_entities` | Graph destructive | No, MCP only | Finds similar entities and stores questions about them. A client answers them through the pending work tools. The first call is a dry run. Asks for confirmation. Runs as a job. |
 | `agrag_reevaluate_matches` | Graph destructive | No, MCP only | Reevaluates matches among the given entities. Asks for confirmation. Runs as a job. |
 | `agrag_apply_communities` | Graph destructive | No, MCP only | Recomputes and writes communities, replacing the stored ones. Asks for confirmation. Runs as a job. |
 | `agrag_prune_vectors` | Graph destructive | No, MCP only | Deletes stored vectors whose nodes no longer exist. Asks for confirmation. Runs as a job. |

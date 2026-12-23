@@ -43,6 +43,10 @@ The graph's extraction mode and available LLM settings determine whether an LLM 
 The local model reports spans and labels, but does not fill property values. A kept entity with declared or inherited properties makes its chunk eligible for LLM review, subject to the hybrid budget. Graph logs a warning when it runs in GLiNER-only mode with declared properties. The LLM reports labels, names, property values, and a quote for each relation; the extractor finds the names' spans in the text.
 :::
 
+## Names, references and aliases
+
+When two different things in one passage share a name, the LLM reply gives each its own `ref` and uses `source_ref` and `target_ref` in relations. A relation is dropped when its ref does not fit one entity, or when its name fits two entities that have refs. The reply can also list `aliases`, which are other names that the passage gives a thing. An alias is kept only when the passage holds it. [Drop reasons](../reference/run-stats.mdx#drop-reasons) lists the counts for dropped items.
+
 ## References to the source document
 
 A passage can say "This policy replaces HR-12" without naming the current policy. The LLM receives the document title and file name as untrusted context before the section heading. Empty titles and the placeholder `inline` are omitted. The file name excludes directories, URL queries and fragments. It is omitted for inline text, individual records of a shared file and files whose name matches the title. For CSV, TSV, JSON and JSON Lines files, a distinct record title also suppresses the file name when a custom key hides the record index. The model can use either field to identify the document when the passage refers to it and a declared entity type fits.
