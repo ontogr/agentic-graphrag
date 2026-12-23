@@ -9,6 +9,7 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
+from agrag.common.data_models.claim import CLAIM_ABOUT, HAS_CLAIM
 from agrag.common.data_models.community import MEMBER_OF
 from agrag.common.data_models.entity import Entity, raw_entity_key
 from agrag.common.data_models.extraction import ExtractedEntity
@@ -40,6 +41,8 @@ BUILTIN_RELATION_TYPES = [
     "MATCHES",
     "RESOLVED_AS",
     "KEEP_APART",
+    HAS_CLAIM,
+    CLAIM_ABOUT,
     UNVERIFIED_MATCH,
 ]
 

@@ -1,6 +1,7 @@
 """Cypher builders for guarded vector synchronization and repair."""
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.common.data_models.claim import CLAIM_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
@@ -19,6 +20,7 @@ from agrag.cypher.vector_placement import VECTOR_PLACEMENT_LABEL
 
 _SYSTEM_LABELS = (
     CHUNK_LABEL,
+    CLAIM_LABEL,
     COMMUNITY_LABEL,
     RESOLVED_ENTITY_LABEL,
     DOCUMENT_LABEL,
@@ -40,6 +42,7 @@ def vector_target_check_query(kind: VectorKind) -> str:
     """
     label = {
         VectorKind.CHUNK: CHUNK_LABEL,
+        VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
         VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,
@@ -47,6 +50,7 @@ def vector_target_check_query(kind: VectorKind) -> str:
     match_label = f":{label}" if label else ""
     guard = {
         VectorKind.CHUNK: "target.text = row.expected_text",
+        VectorKind.CLAIM: "target.text = row.expected_text",
         VectorKind.ENTITY: (
             "target.name = row.expected_name AND "
             "coalesce(target.description, '') = row.expected_description"
@@ -79,6 +83,20 @@ def vector_target_check_query(kind: VectorKind) -> str:
     )
 
 
+def load_claims_by_id_query() -> str:
+    """Build a query returning committed claim nodes by id as ``n``.
+
+    Expects ``$ids`` as a list of string ids. Claims still owned by an
+    in-flight Cutover Job are excluded, so only committed vectors are rebuilt.
+    """
+    return (
+        "UNWIND $ids AS id "
+        f"MATCH (n:{NODE_IDENTITY_LABEL}:{CLAIM_LABEL} {{id: id}}) "
+        "WHERE n._pending_job_id IS NULL "
+        "RETURN n"
+    )
+
+
 def node_labels_query() -> str:
     """Build a query returning searchable labels for nodes by id."""
     return (
@@ -99,6 +117,7 @@ def existing_ids_query(kind: VectorKind) -> str:
     """Build a query returning candidate ids that still exist as this kind."""
     label = {
         VectorKind.CHUNK: CHUNK_LABEL,
+        VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
         VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,
@@ -117,6 +136,7 @@ def committed_vector_ids_query(kind: VectorKind) -> str:
     """Build a keyset page of committed nodes that need vector records."""
     label = {
         VectorKind.CHUNK: CHUNK_LABEL,
+        VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
         VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,

@@ -29,6 +29,11 @@ from agrag.common.data_models.vector_record import (
     VectorTarget,
     VectorWork,
 )
+from agrag.cypher.claims import (
+    committed_chunk_claim_ids_query,
+    delete_chunk_claims_query,
+    purge_document_claims_query,
+)
 from agrag.cypher.client_work import set_chunk_llm_work_query
 from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
@@ -68,7 +73,10 @@ from agrag.cypher.resolution_write import (
     upsert_matches_query,
 )
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID, read_stored_fingerprint_query
-from agrag.cypher.vector_cleanup import document_chunk_ids_query
+from agrag.cypher.vector_cleanup import (
+    document_chunk_ids_query,
+    document_claim_ids_query,
+)
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import (
     GraphStoreConstraintViolationError,
@@ -522,12 +530,13 @@ async def _purge_document_content(
 
     The relation evidence is stripped first, while the chunk ids it cites are
     still on the chunks, then the entity descriptions it contributed, then the
-    chunk, section, table and figure nodes.
+    claim nodes, then the chunk, section, table and figure nodes.
     """
     params = {"document_node_id": str(document_node_id)}
     await txn.execute_write(purge_relation_evidence_query(), params)
     copy_set = txn.fulltext_copy_set("e", "{description: null}", ["description"])
     await txn.execute_write(purge_entity_descriptions_query(copy_set), params)
+    await txn.execute_write(purge_document_claims_query(), params)
     await txn.execute_write(purge_document_nodes_query(), params)
 
 
@@ -598,9 +607,10 @@ def parse_commit_plan(raw: str) -> CommitPlan:
 async def apply_plan_before_replay(
     txn: GraphStoreTransaction, plan: CommitPlan
 ) -> None:
-    """Retract the committed evidence an in-place refresh replaces.
+    """Retract the committed evidence and claims an in-place refresh replaces.
 
-    Every statement is safe to repeat.
+    The committed claims of the refreshed chunks are deleted with their edges.
+    Claims tagged by this job are kept. Every statement is safe to repeat.
     """
     if plan.in_place is None:
         return
@@ -610,6 +620,7 @@ async def apply_plan_before_replay(
     }
     await txn.execute_write(retract_document_relation_evidence_query(), refresh_params)
     await txn.execute_write(delete_document_mentions_query(), refresh_params)
+    await txn.execute_write(delete_chunk_claims_query(), refresh_params)
 
 
 async def apply_plan_after_fold(
@@ -1076,22 +1087,59 @@ async def _build_vector_work(
     graph_store: GraphStore,
     deferred: DeferredWrites,
     change: DocumentChange | None,
+    *,
+    in_place: InPlaceRefresh | None = None,
 ) -> VectorWork:
-    """Capture vector writes before the commit starts."""
+    """Capture vector writes before the commit starts.
+
+    A purge deletes the vectors of every chunk and claim of the document. An
+    in-place refresh deletes the vectors of the committed claims of its chunks,
+    except the claims that the job writes again and re-embeds.
+    """
     deletes: list[VectorTarget] = []
     if change is not None and change.verb == "purge":
         rows = await graph_store.execute_read(
             document_chunk_ids_query(),
             {"document_node_id": str(change.document_node_id)},
         )
-        for row in rows:
-            try:
-                deletes.append(
-                    VectorTarget(kind=VectorKind.CHUNK, id=UUID(str(row["id"])))
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
+        deletes.extend(_uuid_targets(rows, VectorKind.CHUNK))
+        rows = await graph_store.execute_read(
+            document_claim_ids_query(),
+            {"document_node_id": str(change.document_node_id)},
+        )
+        deletes.extend(_uuid_targets(rows, VectorKind.CLAIM))
+    if in_place is not None:
+        rows = await graph_store.execute_read(
+            committed_chunk_claim_ids_query(),
+            {
+                "document_node_id": str(in_place.document_node_id),
+                "chunk_ids": [str(chunk_id) for chunk_id in in_place.chunk_ids],
+            },
+        )
+        rewritten = {
+            target.id
+            for target in deferred.vector_targets
+            if target.kind is VectorKind.CLAIM
+        }
+        deletes.extend(
+            target
+            for target in _uuid_targets(rows, VectorKind.CLAIM)
+            if target.id not in rewritten
+        )
     return VectorWork(targets=list(deferred.vector_targets), deletes=deletes)
+
+
+def _uuid_targets(
+    rows: Sequence[Mapping[str, Any]], kind: VectorKind
+) -> list[VectorTarget]:
+    """Return a vector target of ``kind`` for each row whose ``id`` is a UUID."""
+    targets: list[VectorTarget] = []
+    for row in rows:
+        try:
+            targets.append(VectorTarget(kind=kind, id=UUID(str(row["id"]))))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return targets
 
 
 async def run_cutover_job(
@@ -1266,7 +1314,9 @@ async def _run_leased(  # noqa: PLR0915
     component_seed_ids = _component_seed_ids(components)
     created = list(created_entity_ids)
     try:
-        vector_work = await _build_vector_work(graph_store, deferred, change)
+        vector_work = await _build_vector_work(
+            graph_store, deferred, change, in_place=in_place
+        )
     except (asyncio.CancelledError, Exception):
         await _rollback(
             graph_store=graph_store,
