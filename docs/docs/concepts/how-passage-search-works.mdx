@@ -16,9 +16,9 @@ import Diagram from '@site/src/components/Diagram';
 
 1. The call checks the scope. An empty scope returns `empty_scope` without a search.
 2. The call checks that each index the mode needs exists and is online. A missing or offline index returns `index_not_ready`. Lexical search needs the full-text index on chunk text and heading path, and semantic search needs the vector index on chunk embeddings. `Graph.open` creates both indexes.
-3. Each search asks its index for twice the number of visible chunks it needs, and drops the chunks that are not visible. It needs `limit` chunks. In hybrid mode with a reranker, it needs at least 30 (`RETRIEVAL_RERANK_CANDIDATES`) when that is more than `limit`.
-4. When the first read leaves fewer visible chunks than the search needs, and the index filled that read, the search reads again with up to 1000 candidates. With an external vector store, the semantic search uses the store's `max_results` as its ceiling instead. The result sets `truncated` when that read also leaves the search short and the index filled it.
-5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands.
+3. Each search asks its index for up to 1000 candidates once, whatever `limit` is, and drops the chunks that are not visible. With an external vector store, the semantic search uses the store's `max_results` when that is lower than 1000.
+4. The result sets `truncated` when a search filled its candidate read and the call returns fewer than `limit` hits.
+5. In `hybrid` mode the call fuses the two ranked lists. In the other modes the order of the single search stands, with equal scores ordered by evidence id.
 6. The call builds one hit for each chunk, with the evidence id, the document key, the title, the location, the whole passage text, the score, and the searches that found it.
 
 ## Which chunks are visible
@@ -49,9 +49,9 @@ The semantic search has no similarity threshold. It returns the nearest chunks f
 
 ## Hybrid fusion
 
-Reciprocal rank fusion scores each chunk from its rank in each list and ignores the raw scores. A chunk at rank `r` in a list adds `1 / (60 + r)`, and a chunk in both lists adds both terms. The call sorts by fused score and breaks ties by evidence id, so the order is stable.
+Reciprocal rank fusion scores each chunk from its rank in each list and ignores the raw scores. A chunk at rank `r` in a list adds `1 / (60 + r)`, and a chunk in both lists adds both terms. Each search orders chunks with equal scores by evidence id before fusion, and the call sorts by fused score with the same tie rule. A smaller `limit` therefore returns the start of the same ranking while the indexed data stays unchanged. The rule covers only the candidates that were read. When equal scores cross the candidate ceiling, the index chooses which of them it returns. An external store that fuses the two searches itself applies its own order inside its fusion.
 
-The hybrid search for "How soon is customer data erased?" in [Passage search](../tools/passage-search.mdx#example) shows the arithmetic. The retention chunk ranks first in both searches, so it scores 1/61 + 1/61, which prints as 0.0328. The route planning chunk ranks second in the lexical search and third in the semantic search, so it scores 1/62 + 1/63, which prints as 0.0320. The table chunk appears only in the semantic search, at rank 2, so it scores 1/62, which prints as 0.0161. Each search contributes at most its top visible chunks up to the number it needs (`limit`, or at least 30 with a reranker), so a chunk beyond that depth in one list adds nothing from that list. Scores differ in scale between modes, so a score from one mode does not compare with a score from another.
+The hybrid search for "How soon is customer data erased?" in [Passage search](../tools/passage-search.mdx#example) shows the arithmetic. The retention chunk ranks first in both searches, so it scores 1/61 + 1/61, which prints as 0.0328. The route planning chunk ranks second in the lexical search and third in the semantic search, so it scores 1/62 + 1/63, which prints as 0.0320. The table chunk appears only in the semantic search, at rank 2, so it scores 1/62, which prints as 0.0161. Every visible candidate of each search takes part in fusion. Scores differ in scale between modes, so a score from one mode does not compare with a score from another.
 
 ### Rerank
 

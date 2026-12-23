@@ -44,6 +44,26 @@ class _NormalizedHybridStore(FakeVectorStore):
         return [hit.model_copy(update={"score": hit.score / maximum}) for hit in hits]
 
 
+class _TiedStore(FakeVectorStore):
+    """Give every hit one score, return each twice, and choose its own order."""
+
+    async def hybrid_search(
+        self,
+        kind: VectorKind,
+        vector: Sequence[float],
+        text: str,
+        *,
+        limit: int,
+        alpha: float,
+        labels: Sequence[str] | None = None,
+    ) -> list[VectorHit]:
+        hits = await super().hybrid_search(
+            kind, vector, text, limit=limit, alpha=alpha, labels=labels
+        )
+        tied = [hit.model_copy(update={"score": 0.5}) for hit in reversed(hits)]
+        return [*tied, *tied][:limit]
+
+
 async def _populate_chunks(env: EvidenceEnv, vector_store: FakeVectorStore) -> None:
     """Copy this fixture's chunks into the external test collection."""
     await vector_store.ensure_collection(
@@ -223,3 +243,32 @@ class TestExternalEvidence:
             assert all(hit.legs == [EvidenceSearchLeg.SEMANTIC] for hit in result.hits)
         finally:
             await vector_store.close()
+
+    async def test_tied_and_repeated_store_hits_give_each_passage_one_stable_place(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Scores that the store ties are ordered here, and repeats are dropped."""
+        vector_store = _TiedStore(collection_prefix=uuid4().hex[:8])
+        scope = frozenset({evidence_env.keep, evidence_env.harbor})
+
+        async def search(limit: int) -> list[str]:
+            result = await search_evidence(
+                evidence_env.store,
+                BagOfWordsEmbedder(),
+                "keep upload activity database",
+                limit=limit,
+                scope=scope,
+                vector_store=vector_store,
+            )
+            return [hit.evidence_id for hit in result.hits]
+
+        try:
+            await _populate_chunks(evidence_env, vector_store)
+            whole = await search(50)
+            first = await search(3)
+        finally:
+            await vector_store.close()
+
+        assert len(whole) > 3
+        assert whole == sorted(set(whole))
+        assert first == whole[:3]

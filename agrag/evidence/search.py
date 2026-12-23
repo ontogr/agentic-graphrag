@@ -9,7 +9,7 @@ out-of-scope and superseded chunks never take a result slot.
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -25,7 +25,7 @@ from agrag.common.data_models.evidence import (
     LegFailure,
 )
 from agrag.common.data_models.index_record import IndexInfo
-from agrag.common.data_models.vector_record import VectorHit, VectorKind
+from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.evidence import (
     lexical_candidates_query,
     semantic_candidates_from_rows_query,
@@ -58,12 +58,11 @@ from agrag.vectordb.base import VectorStore
 _LOGGER = logging.getLogger(__name__)
 _LEG_FAILED_MESSAGE = "search leg failed"
 _RERANK_FAILED_MESSAGE = "rerank failed"
+# The most candidates one index read asks for.
 _MAX_CANDIDATES = 1000
 _FULLTEXT_TYPE = "FULLTEXT"
 _VECTOR_TYPE = "VECTOR"
 _EMBEDDING_PROPERTY = "embedding"
-
-_RowSequence = Sequence[Mapping[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -129,6 +128,16 @@ async def search_evidence(  # noqa: PLR0911
     The lexical leg matches the words of the query against chunk text. The
     semantic leg embeds the query and searches the chunk embeddings. The hybrid
     mode runs both and fuses them, or delegates fusion to an external store.
+    Every mode reads each index once, at the same candidate depth for every
+    limit. Passages with equal scores are ordered by evidence id before a page
+    is cut and before fusion, so a smaller limit gives the start of the same
+    ranking.
+
+    The tie rule covers only the candidates that were read. When equal scores
+    cross the candidate ceiling, the index chooses which of them it returns. An
+    external store that fuses the two searches itself also applies its own
+    order inside its fusion, and the rule orders only the scores it returns.
+
     Hybrid mode with a reranker reorders the top fused hits with the
     cross-encoder, and lexical and semantic modes never rerank. Search returns
     status ``index_not_ready`` when a needed index or external collection is
@@ -209,12 +218,7 @@ async def search_evidence(  # noqa: PLR0911
     if early_result is not None:
         return early_result.model_copy(update={"unmatched_scope": unmatched})
 
-    wanted = (
-        max(limit, retrieval.rerank_candidates)
-        if mode is EvidenceSearchMode.HYBRID and reranker is not None
-        else limit
-    )
-    rankings, leg_failures, truncated = await _gather_legs(
+    rankings, leg_failures, at_ceiling = await _gather_legs(
         store,
         embedder,
         legs,
@@ -222,7 +226,6 @@ async def search_evidence(  # noqa: PLR0911
         mode=mode,
         scope_ids=sorted(resolved.node_ids),
         all_documents=resolved.all_documents,
-        wanted=wanted,
         vector_store=vector_store,
         alpha=retrieval.hybrid_alpha,
         timeout=timeout,
@@ -232,11 +235,15 @@ async def search_evidence(  # noqa: PLR0911
         failures.append(semantic_failure)
     failures.extend(leg_failures)
 
-    fused = _combine(rankings, mode=mode, wanted=wanted)
+    fused = _combine(rankings, mode=mode)
     status = _result_status(leg_failures, len(legs), semantic_failure, fused)
 
     reranked = False
-    if mode is EvidenceSearchMode.HYBRID and reranker is not None and len(fused) >= 2:
+    if (
+        mode is EvidenceSearchMode.HYBRID
+        and reranker is not None
+        and min(len(fused), retrieval.rerank_candidates) >= 2
+    ):
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
     hits = [_hit(entry) for entry in fused[:limit]]
@@ -246,7 +253,7 @@ async def search_evidence(  # noqa: PLR0911
         hits=[
             hit.model_copy(update={"run": runs.get(hit.document_key)}) for hit in hits
         ],
-        truncated=truncated,
+        truncated=at_ceiling and len(hits) < limit,
         index_state=index_state,
         failures=failures,
         reranked=reranked,
@@ -314,12 +321,14 @@ async def _gather_legs(
     mode: EvidenceSearchMode,
     scope_ids: list[str],
     all_documents: bool,
-    wanted: int,
     vector_store: VectorStore | None,
     alpha: float,
     timeout: float | None,
 ) -> tuple[dict[EvidenceSearchLeg, list[_VisibleChunk]], list[LegFailure], bool]:
-    """Run the legs together and collect their rankings, failures and truncation."""
+    """Run the legs together and collect their rankings and failures.
+
+    The flag tells whether a completed leg got as many candidates as it may ask for.
+    """
     results = await asyncio.gather(
         *(
             _run_leg(
@@ -330,7 +339,6 @@ async def _gather_legs(
                 mode=mode,
                 scope_ids=scope_ids,
                 all_documents=all_documents,
-                wanted=wanted,
                 vector_store=vector_store,
                 alpha=alpha,
                 timeout=timeout,
@@ -341,7 +349,7 @@ async def _gather_legs(
     )
     rankings: dict[EvidenceSearchLeg, list[_VisibleChunk]] = {}
     leg_failures: list[LegFailure] = []
-    truncated = False
+    at_ceiling = False
     for leg, result in zip(legs, results, strict=True):
         if isinstance(result, (asyncio.CancelledError, EmbeddingUnavailableError)):
             raise result
@@ -353,10 +361,9 @@ async def _gather_legs(
             )
             leg_failures.append(LegFailure(leg=leg, message=_LEG_FAILED_MESSAGE))
             continue
-        visible, leg_truncated = result
-        rankings[leg] = visible
-        truncated = truncated or leg_truncated
-    return rankings, leg_failures, truncated
+        rankings[leg], leg_at_ceiling = result
+        at_ceiling = at_ceiling or leg_at_ceiling
+    return rankings, leg_failures, at_ceiling
 
 
 def _result_status(
@@ -485,16 +492,15 @@ async def _run_leg(
     mode: EvidenceSearchMode,
     scope_ids: list[str],
     all_documents: bool,
-    wanted: int,
     vector_store: VectorStore | None,
     alpha: float,
     timeout: float | None,
 ) -> tuple[list[_VisibleChunk], bool]:
-    """Return the visible hits of one leg and whether the search hit its ceiling.
+    """Return the visible hits of one leg and whether it filled its candidate read.
 
-    The leg reads candidates at most twice: once at twice the wanted count, and
-    once more at the ceiling when the first read filled up without enough
-    visible chunks.
+    The leg reads candidates once, at the ceiling. A depth that followed the limit
+    would let the page size change the ties at the cut and the results of an
+    approximate vector index.
     """
     if leg is EvidenceSearchLeg.LEXICAL:
         terms = lucene_terms(query)
@@ -505,100 +511,36 @@ async def _run_leg(
         )
         statement = lexical_candidates_query(call.text)
         parameters: dict[str, Any] = {**call.params, "fulltext_terms": terms}
-
-        async def read(count: int) -> _RowSequence:
-            return await store.execute_read(
-                statement,
-                {
-                    **parameters,
-                    "k": count,
-                    "scope_ids": scope_ids,
-                    "all_documents": all_documents,
-                },
+    else:
+        [vector] = await embedder.embed([query])
+        if vector_store is not None:
+            return await _run_external_semantic_leg(
+                store,
+                vector_store,
+                vector,
+                query,
+                mode=mode,
+                scope_ids=scope_ids,
+                all_documents=all_documents,
+                alpha=alpha,
                 timeout=timeout,
             )
-
-        return await _bounded_read(
-            read,
-            first=min(wanted * 2, _MAX_CANDIDATES),
-            ceiling=_MAX_CANDIDATES,
-            wanted=wanted,
+        call = await store.vector_search_call(
+            label=CHUNK_LABEL, vector_property=_EMBEDDING_PROPERTY
         )
-
-    [vector] = await embedder.embed([query])
-    if vector_store is not None:
-        return await _run_external_semantic_leg(
-            store,
-            vector_store,
-            vector,
-            query,
-            mode=mode,
-            scope_ids=scope_ids,
-            all_documents=all_documents,
-            wanted=wanted,
-            alpha=alpha,
-            timeout=timeout,
-        )
-    call = await store.vector_search_call(
-        label=CHUNK_LABEL, vector_property=_EMBEDDING_PROPERTY
+        statement = semantic_candidates_query(call.text)
+        parameters = {**call.params, "vector": list(vector)}
+    rows = await store.execute_read(
+        statement,
+        {
+            **parameters,
+            "k": _MAX_CANDIDATES,
+            "scope_ids": scope_ids,
+            "all_documents": all_documents,
+        },
+        timeout=timeout,
     )
-    statement = semantic_candidates_query(call.text)
-    parameters = {**call.params, "vector": list(vector)}
-
-    async def read(count: int) -> _RowSequence:
-        return await store.execute_read(
-            statement,
-            {
-                **parameters,
-                "k": count,
-                "scope_ids": scope_ids,
-                "all_documents": all_documents,
-            },
-            timeout=timeout,
-        )
-
-    return await _bounded_read(
-        read,
-        first=min(wanted * 2, _MAX_CANDIDATES),
-        ceiling=_MAX_CANDIDATES,
-        wanted=wanted,
-    )
-
-
-async def _bounded_read(
-    read: Callable[[int], Awaitable[_RowSequence]],
-    *,
-    first: int,
-    ceiling: int,
-    wanted: int,
-) -> tuple[list[_VisibleChunk], bool]:
-    """Read graph candidates at most twice until ``wanted`` rows are visible.
-
-    Args:
-        read: Runs one candidate read at the given count.
-        first: The count of the first read.
-        ceiling: The largest count any read may use.
-        wanted: The number of visible rows the leg needs.
-
-    Returns:
-        The visible rows, best first, and whether the ceiling was reached with
-        fewer than ``wanted`` visible rows.
-    """
-    rows = await read(first)
-    visible = _visible_rows(rows)
-    if len(visible) >= wanted:
-        return visible[:wanted], False
-    if _candidate_count(rows) < first:
-        return visible, False
-    if first >= ceiling:
-        return visible, True
-    rows = await read(ceiling)
-    visible = _visible_rows(rows)
-    if len(visible) >= wanted:
-        return visible[:wanted], False
-    # Truncated only when the ceiling was reached: a smaller candidate set
-    # means the index ran out, not that the bound cut the search.
-    return visible[:wanted], _candidate_count(rows) >= ceiling
+    return _visible_rows(rows), _candidate_count(rows) >= _MAX_CANDIDATES
 
 
 async def _run_external_semantic_leg(
@@ -610,65 +552,39 @@ async def _run_external_semantic_leg(
     mode: EvidenceSearchMode,
     scope_ids: list[str],
     all_documents: bool,
-    wanted: int,
     alpha: float,
     timeout: float | None,
 ) -> tuple[list[_VisibleChunk], bool]:
-    """Fetch external vector candidates at most twice, then join them to the graph.
+    """Fetch external vector candidates once, then join them to the graph.
 
-    Out-of-scope store hits still take candidate slots. The leg refills up to a
-    bounded ceiling and reports truncation when the ceiling is reached before
-    ``wanted`` in-scope passages are visible.
+    Out-of-scope store hits still take candidate slots, so the flag compares the
+    count of store hits, and not of visible passages, with the ceiling.
     """
     ceiling = min(_MAX_CANDIDATES, vector_store.max_results)
-    statement = semantic_candidates_from_rows_query()
-
-    async def read(count: int) -> tuple[Sequence[VectorHit], _RowSequence]:
-        if mode is EvidenceSearchMode.HYBRID:
-            store_hits = await run_with_timeout(
-                lambda: vector_store.hybrid_search(
-                    VectorKind.CHUNK, vector, query, limit=count, alpha=alpha
-                ),
-                timeout,
-            )
-        else:
-            store_hits = await run_with_timeout(
-                lambda: vector_store.search(VectorKind.CHUNK, vector, limit=count),
-                timeout,
-            )
-        rows = (
-            await store.execute_read(
-                statement,
-                {
-                    "rows": [
-                        {"id": str(hit.id), "score": hit.score} for hit in store_hits
-                    ],
-                    "scope_ids": scope_ids,
-                    "all_documents": all_documents,
-                },
-                timeout=timeout,
-            )
-            if store_hits
-            else []
+    if mode is EvidenceSearchMode.HYBRID:
+        store_hits = await run_with_timeout(
+            lambda: vector_store.hybrid_search(
+                VectorKind.CHUNK, vector, query, limit=ceiling, alpha=alpha
+            ),
+            timeout,
         )
-        return store_hits, rows
-
-    first = min(wanted * 2, ceiling)
-    store_hits, rows = await read(first)
-    visible = _visible_rows(rows)
-    if len(visible) >= wanted:
-        return visible[:wanted], False
-    if len(store_hits) < first:
-        return visible, False
-    if first >= ceiling:
-        return visible, True
-    store_hits, rows = await read(ceiling)
-    visible = _visible_rows(rows)
-    if len(visible) >= wanted:
-        return visible[:wanted], False
-    # Truncated only when the store returned a full ceiling of hits; a
-    # smaller set means the collection ran out of candidates.
-    return visible[:wanted], len(store_hits) >= ceiling
+    else:
+        store_hits = await run_with_timeout(
+            lambda: vector_store.search(VectorKind.CHUNK, vector, limit=ceiling),
+            timeout,
+        )
+    if not store_hits:
+        return [], False
+    rows = await store.execute_read(
+        semantic_candidates_from_rows_query(),
+        {
+            "rows": [{"id": str(hit.id), "score": hit.score} for hit in store_hits],
+            "scope_ids": scope_ids,
+            "all_documents": all_documents,
+        },
+        timeout=timeout,
+    )
+    return _visible_rows(rows), len(store_hits) >= ceiling
 
 
 def _candidate_count(rows: Sequence[Mapping[str, Any]]) -> int:
@@ -677,18 +593,17 @@ def _candidate_count(rows: Sequence[Mapping[str, Any]]) -> int:
 
 
 def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
-    """Return the visible chunks among candidate rows, best first and unique.
+    """Return the visible passages among candidate rows, best first and unique.
 
     A candidate is visible when the query found its document. Other rows
-    have null document fields and are skipped.
+    have null document fields and are skipped. Equal scores are ordered by
+    evidence id. Two rows of one evidence id keep the better one, so a passage
+    takes one place and casts one vote.
     """
-    seen: set[str] = set()
     visible: list[_VisibleChunk] = []
     for row in rows:
-        chunk_id = str(row["chunk_id"])
-        if chunk_id in seen or row["document_key"] is None:
+        if row["document_key"] is None:
             continue
-        seen.add(chunk_id)
         chunk = chunk_from_row(row["chunk"])
         visible.append(
             _VisibleChunk(
@@ -704,14 +619,17 @@ def _visible_rows(rows: Sequence[Mapping[str, Any]]) -> list[_VisibleChunk]:
                 score=float(row["score"]),
             )
         )
-    return visible
+    visible.sort(key=lambda item: (-item.score, item.evidence_id))
+    best: dict[str, _VisibleChunk] = {}
+    for item in visible:
+        best.setdefault(item.evidence_id, item)
+    return list(best.values())
 
 
 def _combine(
     rankings: Mapping[EvidenceSearchLeg, list[_VisibleChunk]],
     *,
     mode: EvidenceSearchMode,
-    wanted: int,
 ) -> list[_Fused]:
     """Merge the legs into fused hits, one per evidence id, best first."""
     by_id: dict[str, _VisibleChunk] = {}
@@ -738,7 +656,7 @@ def _combine(
             score=scores[evidence_id],
             legs=legs_by_id[evidence_id],
         )
-        for evidence_id in ordered[:wanted]
+        for evidence_id in ordered
     ]
 
 

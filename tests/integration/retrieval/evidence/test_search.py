@@ -36,9 +36,10 @@ from agrag.cypher.schema import (
 )
 from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
+from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
-from tests.integration._backend import build_test_store, selected_backend
+from tests.integration._backend import build_test_store
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT_V2,
@@ -443,6 +444,63 @@ class TestHybridSearch:
 class TestHybridSearchFusion:
     """Hybrid search fuses both legs and returns each passage once."""
 
+    async def test_smaller_limits_preserve_hybrid_hits_and_scores(
+        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
+    ) -> None:
+        """Asking for fewer passages preserves the order, scores and matching legs."""
+        scope = frozenset({evidence_env.keep, evidence_env.viber, evidence_env.harbor})
+
+        async def search(limit: int) -> list[EvidenceSearchHit]:
+            result = await search_evidence(
+                evidence_env.store,
+                embedder,
+                _QUERY,
+                mode=EvidenceSearchMode.HYBRID,
+                scope=scope,
+                limit=limit,
+            )
+            assert result.status is EvidenceSearchStatus.OK
+            return result.hits
+
+        ranked = await search(50)
+        assert len(ranked) > 1
+        for limit in (1, 2, 5, 10):
+            assert await search(limit) == ranked[:limit]
+
+    @pytest.mark.parametrize("mode", list(EvidenceSearchMode))
+    async def test_a_page_that_ends_inside_a_tie_is_the_start_of_the_ranking(
+        self,
+        evidence_env: EvidenceEnv,
+        embedder: BagOfWordsEmbedder,
+        mode: EvidenceSearchMode,
+    ) -> None:
+        """Passages with equal scores are ordered by evidence id at every limit."""
+        # Copies of one text get equal scores from both indexes.
+        text = "The quasar survey keeps its activity records in the harbor database."
+        texts = {evidence_env.key(f"copy-{i}"): text for i in range(12)}
+        texts[evidence_env.key("closer")] = "Quasar quasar quasar."
+        await evidence_env.graph.add(
+            documents=[make_document(key, body) for key, body in texts.items()]
+        )
+
+        async def search(limit: int) -> list[EvidenceSearchHit]:
+            result = await search_evidence(
+                evidence_env.store,
+                embedder,
+                "quasar",
+                mode=mode,
+                scope=frozenset(texts),
+                limit=limit,
+            )
+            assert result.status is EvidenceSearchStatus.OK
+            return result.hits
+
+        ranked = await search(50)
+        assert len(ranked) == len(texts)
+        assert ranked == sorted(ranked, key=lambda hit: (-hit.score, hit.evidence_id))
+        for limit in (1, 3, 7):
+            assert await search(limit) == ranked[:limit]
+
     async def test_returns_the_gold_passage_once_with_both_legs(
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
     ) -> None:
@@ -641,10 +699,8 @@ class TestLegacyChunkIndex:
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
     ) -> None:
         """A text-only index is not ready, and graph open restores both matches."""
-        if selected_backend() == "relate":
-            pytest.skip("Relate cannot drop a full-text index by label")
         store = evidence_env.store
-        if isinstance(store, Neo4jGraphStore):
+        if isinstance(store, (Neo4jGraphStore, RelateGraphStore)):
             await store.execute_write(
                 "DROP INDEX "
                 f"{fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)} "
