@@ -1,25 +1,53 @@
-"""Look up entities and stated relations under a document scope.
+"""Find entities, relations, claims and passages for one question, independently.
+
+Every route reads its own records from the graph under the caller's scope. No
+route takes input from another, so a failed or empty passage search leaves the
+graph routes as they are. Lists are never merged, and a score has no meaning
+outside its own list.
+
+The graph routes compare the question with every eligible record. Nothing is cut
+before ranking, and ``limit`` only bounds how many ranked hits come back. A list that
+is cut gives a cursor that continues it.
 
 A relation is returned only when a current passage in scope states it, and its
 ends show the matched group of their entities.
 """
 
+import asyncio
 import json
 import logging
-from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+import math
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from dataclasses import dataclass, field
+from typing import Any, Generic, Literal, TypeVar
 from uuid import UUID
 
-from agrag.common.data_models.claim import ClaimSource
+from agrag.common.data_models.claim import ClaimRecord, ClaimSource
 from agrag.common.data_models.discovery import (
+    DiscoveredEntity,
     DiscoveredRelation,
+    DiscoveryHit,
+    DiscoveryResult,
+    DiscoveryRoute,
     DiscoveryStatus,
+    PassageRoute,
+    RankedList,
     RelationEndpoint,
     RelationLookup,
     RelationSupport,
+    RouteResult,
 )
+from agrag.common.data_models.evidence import EvidenceSearchStatus
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.relation import QUOTES_PROPERTY, quotes_by_chunk
 from agrag.cypher.discovery import (
@@ -27,12 +55,14 @@ from agrag.cypher.discovery import (
     asserted_relations_query,
     scoped_entities_query,
 )
+from agrag.embedding.base import Embedder
 from agrag.evidence._shared import (
     ResolvedScope,
     chunk_from_row,
     resolve_document_scope,
 )
-from agrag.evidence.claims import passage_source
+from agrag.evidence.claims import cosine, passage_source, read_visible_claims
+from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
 from agrag.evidence.cursors import (
     SearchCursorError,
     cursor_request,
@@ -44,16 +74,80 @@ from agrag.evidence.entities import (
     supporting_passage,
     visible_groups,
 )
+from agrag.evidence.rerank import Reranker
+from agrag.evidence.search import search_evidence
 from agrag.graphdb.base import GraphStore
+from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.errors import StoredSchemaMissingError, UnknownSchemaNameError
 from agrag.schema.stored import require_stored_schema
+from agrag.vectordb.base import VectorStore
 
+
+_T = TypeVar("_T")
+_Method = Literal["exact", "lexical", "semantic"]
+_MatchedAs = Literal["name", "group_name", "alias"]
 
 _LOGGER = logging.getLogger(__name__)
+_EVERY_PASSAGE = 2**31 - 1
 # What the graph keeps about a relation for itself. The passages show the rest of it.
 _RELATION_RECORD = frozenset(
     {"id", "created_at", "extraction_id", "source_chunk_ids", QUOTES_PROPERTY}
 )
+_BM25_K1 = 1.2
+_BM25_B = 0.75
+# Chinese and Japanese write no spaces, so each of their characters is one token.
+_TOKEN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W_\u3040-\u30ff\u3400-\u9fff]+")
+_MATCH_ORDER: list[_MatchedAs | None] = [None, "name", "group_name", "alias"]
+# Every ranked list, in the order of the result.
+_LISTS: dict[DiscoveryRoute, list[tuple[str, _Method]]] = {
+    DiscoveryRoute.ENTITIES: [
+        ("name or alias", "exact"),
+        ("name and description", "lexical"),
+        ("name and description", "semantic"),
+    ],
+    DiscoveryRoute.RELATIONS: [
+        ("endpoints", "lexical"),
+        ("endpoints", "semantic"),
+        ("typed endpoints", "lexical"),
+        ("typed endpoints", "semantic"),
+        ("ontology meaning", "lexical"),
+        ("ontology meaning", "semantic"),
+        ("quote", "lexical"),
+        ("quote", "semantic"),
+    ],
+    DiscoveryRoute.CLAIMS: [("claim text", "lexical"), ("claim text", "semantic")],
+}
+_PASSAGE_STATUS = {
+    EvidenceSearchStatus.OK: DiscoveryStatus.OK,
+    EvidenceSearchStatus.PARTIAL: DiscoveryStatus.PARTIAL,
+    EvidenceSearchStatus.NO_MATCH: DiscoveryStatus.EMPTY,
+    EvidenceSearchStatus.EMPTY_SCOPE: DiscoveryStatus.EMPTY_SCOPE,
+    EvidenceSearchStatus.INDEX_NOT_READY: DiscoveryStatus.UNAVAILABLE,
+    EvidenceSearchStatus.FAILED: DiscoveryStatus.FAILED,
+}
+
+
+@dataclass(frozen=True)
+class _Text:
+    """One text of a record, with its stored vector when the graph has one."""
+
+    text: str
+    vector: list[float] | None = None
+    matched_as: _MatchedAs | None = None
+    member_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _Entry(Generic[_T]):
+    """One record as a list compares it. Its best text gives its score.
+
+    A repeated entry takes part in the comparison and is left out of the list.
+    """
+
+    key: str
+    record: _T
+    texts: list[_Text] = field(default_factory=list)
+    repeated: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +163,116 @@ class Member:
     def text(self) -> str:
         """Return the text that the stored vector of an entity was made from."""
         return f"{self.name}: {self.description}" if self.description else self.name
+
+
+@dataclass(frozen=True)
+class _Call:
+    """The arguments that every graph route needs."""
+
+    store: GraphStore
+    embedder: Embedder
+    query: str
+    scope: frozenset[str]
+    limit: int | None
+    cursor: str | None
+    timeout: float | None
+
+    def continues(self, request: str) -> bool:
+        """Return whether the call reads a list: the one of its cursor, or any."""
+        return self.cursor is None or cursor_request(self.cursor) == request
+
+
+async def discover(
+    store: GraphStore,
+    embedder: Embedder,
+    query: str,
+    *,
+    scope: frozenset[str],
+    routes: Collection[DiscoveryRoute] = tuple(DiscoveryRoute),
+    limit: int | None = DEFAULT_SEARCH_LIMIT,
+    passage_limit: int = DEFAULT_SEARCH_LIMIT,
+    cursor: str | None = None,
+    vector_store: VectorStore | None = None,
+    reranker: Reranker | None = None,
+    settings: RetrievalSettings | None = None,
+    timeout: float | None = None,
+) -> DiscoveryResult:
+    """Run the requested routes for one question and return each result separately.
+
+    Entities are ranked by exact name or alias, by words and by meaning. Relations
+    are ranked by words and by meaning over four separate texts: the end names, the
+    typed ends with their direction, the schema's meaning of the type, and the
+    supporting quote. Claims are ranked by words and by meaning over their text.
+    Passages come from ``search_evidence`` as it is.
+
+    Relation texts have no stored vector. The embedder makes them on the first call,
+    so pass a caching embedder that holds four texts for each relation in scope.
+
+    Args:
+        store: The graph store to read.
+        embedder: Embeds the question, and the texts without a stored vector.
+        query: The question.
+        scope: Keys of the documents whose passages may be used.
+        routes: The routes to run.
+        limit: The most hits in each graph list. None returns every match.
+        passage_limit: The most passages. The passage result says whether more
+            follow and gives the cursor for ``search_evidence``.
+        cursor: The ``next_cursor`` of a graph list of an earlier result for the same
+            question and scope. Only that list is read on, with any limit. A cursor
+            of the passage result belongs to ``search_evidence``.
+        vector_store: Optional external vector store of the passage search.
+        reranker: Optional reranker of the passage search.
+        settings: Settings of the passage search.
+        timeout: Timeout in seconds for each store read.
+
+    Returns:
+        One result for each requested route. A failure is reported in the route or
+        the list it happened in.
+
+    Raises:
+        ValueError: The question is blank, or a limit is not positive.
+        SearchCursorError: The cursor is malformed, belongs to no list of the call,
+            or names a list whose records or order changed.
+    """
+    if not query.strip():
+        raise ValueError("query must not be blank")
+    if (limit is not None and limit <= 0) or passage_limit <= 0:
+        raise ValueError(f"limits must be positive, got {limit} and {passage_limit}")
+    call = _Call(store, embedder, query, scope, limit, cursor, timeout)
+    jobs: dict[DiscoveryRoute, Callable[[], Awaitable[Any]]] = {
+        DiscoveryRoute.ENTITIES: lambda: _guarded(
+            call, DiscoveryRoute.ENTITIES, _entities
+        ),
+        DiscoveryRoute.RELATIONS: lambda: _guarded(
+            call, DiscoveryRoute.RELATIONS, _relations
+        ),
+        DiscoveryRoute.CLAIMS: lambda: _guarded(call, DiscoveryRoute.CLAIMS, _claims),
+        DiscoveryRoute.PASSAGES: lambda: _passages(
+            call,
+            passage_limit,
+            vector_store=vector_store,
+            reranker=reranker,
+            settings=settings,
+        ),
+    }
+    wanted = [route for route in jobs if route in routes]
+    if cursor is not None:
+        wanted = [
+            route
+            for route in wanted
+            if any(
+                call.continues(_list_request(call, route, *item))
+                for item in _LISTS.get(route, [])
+            )
+        ]
+        if not wanted:
+            raise SearchCursorError("different_search", listing=True)
+    results = await asyncio.gather(*(jobs[route]() for route in wanted))
+    return DiscoveryResult(
+        query=query,
+        scope=sorted(scope),
+        **dict(zip((route.value for route in wanted), results, strict=True)),
+    )
 
 
 async def find_relations(  # noqa: PLR0911
@@ -228,6 +432,300 @@ async def group_of(
         timeout=timeout,
     )
     return groups.get(entity_id)
+
+
+def _list_request(call: _Call, route: DiscoveryRoute, view: str, method: str) -> str:
+    """Return the digest of what decides one ranked list."""
+    return digest(["discover", call.query, sorted(call.scope), route, view, method])
+
+
+async def _guarded(
+    call: _Call,
+    route: DiscoveryRoute,
+    read: Callable[
+        [_Call, ResolvedScope], Awaitable[tuple[int, dict[str, list[_Entry[Any]]]]]
+    ],
+) -> RouteResult[Any]:
+    """Run one graph route, and report its failure as its own."""
+    unmatched: list[str] = []
+    try:
+        if not call.scope:
+            return RouteResult(status=DiscoveryStatus.EMPTY_SCOPE)
+        resolved = await resolve_document_scope(
+            call.store, call.scope, timeout=call.timeout
+        )
+        unmatched = list(resolved.unmatched)
+        if not resolved.all_documents and not resolved.node_ids:
+            return RouteResult(
+                status=DiscoveryStatus.EMPTY_SCOPE, unmatched_scope=unmatched
+            )
+        eligible, entries = await read(call, resolved)
+        lists = [
+            await _ranked(call, view, method, entries[view], request)
+            for view, method in _LISTS[route]
+            if call.continues(request := _list_request(call, route, view, method))
+        ]
+    except SearchCursorError:
+        raise
+    except StoredSchemaMissingError as error:
+        return RouteResult(
+            status=DiscoveryStatus.UNAVAILABLE,
+            unmatched_scope=unmatched,
+            detail=str(error),
+        )
+    except Exception as error:
+        _LOGGER.exception("Discovery route failed")
+        return RouteResult(
+            status=DiscoveryStatus.FAILED,
+            unmatched_scope=unmatched,
+            detail=type(error).__name__,
+        )
+    statuses = {item.status for item in lists}
+    if statuses == {DiscoveryStatus.FAILED}:
+        status = DiscoveryStatus.FAILED
+    elif DiscoveryStatus.FAILED in statuses:
+        status = DiscoveryStatus.PARTIAL
+    elif DiscoveryStatus.OK in statuses:
+        status = DiscoveryStatus.OK
+    else:
+        status = DiscoveryStatus.EMPTY
+    return RouteResult(
+        status=status, eligible=eligible, lists=lists, unmatched_scope=unmatched
+    )
+
+
+async def _passages(
+    call: _Call,
+    limit: int,
+    *,
+    vector_store: VectorStore | None,
+    reranker: Reranker | None,
+    settings: RetrievalSettings | None,
+) -> PassageRoute:
+    """Run the existing passage search as it is."""
+    try:
+        result = await search_evidence(
+            call.store,
+            call.embedder,
+            call.query,
+            limit=limit,
+            scope=call.scope,
+            vector_store=vector_store,
+            reranker=reranker,
+            settings=settings,
+            timeout=call.timeout,
+        )
+    except Exception as error:
+        _LOGGER.exception("Passage search raised")
+        return PassageRoute(status=DiscoveryStatus.FAILED, detail=type(error).__name__)
+    return PassageRoute(status=_PASSAGE_STATUS[result.status], result=result)
+
+
+async def _entities(
+    call: _Call, resolved: ResolvedScope
+) -> tuple[int, dict[str, list[_Entry[DiscoveredEntity]]]]:
+    """Return every entity group in scope, by its names and by its descriptions."""
+    schema = await require_stored_schema(call.store, timeout=call.timeout)
+    members = await read_members(call.store, resolved, call.timeout)
+    # An entity whose type the schema does not declare has no group.
+    groups = await visible_groups(
+        call.store,
+        list(members),
+        resolved,
+        _EVERY_PASSAGE,
+        schema=schema,
+        current_only=True,
+        timeout=call.timeout,
+    )
+    shown = {group.entity_id: group for group in groups.values()}
+    places = _namesake_order(shown, members)
+    carriers: dict[str, set[str]] = defaultdict(set)
+    for key, group in shown.items():
+        for member_id in group.member_ids:
+            member = members[member_id]
+            for name in (member.name, *member.aliases):
+                carriers[name_key(name)].add(key)
+
+    named: list[_Entry[DiscoveredEntity]] = []
+    described: list[_Entry[DiscoveredEntity]] = []
+    for key, group in sorted(shown.items()):
+        own = [(member_id, members[member_id]) for member_id in group.member_ids]
+        names = [
+            _Text(
+                member.name,
+                matched_as="name" if member.name == group.name else "group_name",
+                member_id=member_id,
+            )
+            for member_id, member in own
+        ]
+        aliases = [
+            _Text(alias, matched_as="alias", member_id=member_id)
+            for member_id, member in own
+            for alias in member.aliases
+        ]
+        sharing = {
+            other for item in names + aliases for other in carriers[name_key(item.text)]
+        }
+        shared = sorted(sharing - {key}, key=places.__getitem__)
+        record = _entity_record(group, members, shared)
+        named.append(_Entry(key, record, names + aliases))
+        described.append(
+            _Entry(
+                key,
+                record,
+                [
+                    _Text(member.text, vector=member.vector, member_id=member_id)
+                    for member_id, member in own
+                ],
+            )
+        )
+    return len(named), {"name or alias": named, "name and description": described}
+
+
+def _namesake_order(
+    shown: Mapping[str, VisibleGroup], members: Mapping[str, Member]
+) -> dict[str, int]:
+    """Return the place of each group among groups that share a name.
+
+    The place follows what the group shows. Its id changes when the graph is built
+    again, so it only separates groups that show exactly the same.
+    """
+
+    def shows(entity_id: str) -> tuple[object, ...]:
+        group = shown[entity_id]
+        return (
+            sorted(members[i].name for i in group.member_ids),
+            group.label,
+            sorted(members[i].description for i in group.member_ids),
+            sorted(
+                (
+                    item.document_key,
+                    item.location.char_start or 0,
+                    item.location.page_numbers,
+                    item.heading_path,
+                )
+                for item in group.supports
+            ),
+            repr(sorted(stored_properties(group).items())),
+            entity_id,
+        )
+
+    return {
+        entity_id: place for place, entity_id in enumerate(sorted(shown, key=shows))
+    }
+
+
+def _entity_record(
+    group: VisibleGroup, members: Mapping[str, Member], shared_name_ids: list[str]
+) -> DiscoveredEntity:
+    """Return the public record of one visible group."""
+    aliases = [alias for i in group.member_ids for alias in members[i].aliases]
+    return DiscoveredEntity(
+        entity_id=group.entity_id,
+        label=group.label,
+        name=group.name,
+        other_names=other_names(group, members),
+        aliases=list(dict.fromkeys(aliases)),
+        member_ids=group.member_ids,
+        shared_name_ids=shared_name_ids,
+        description=str(group.properties.get("description") or ""),
+        properties=stored_properties(group),
+        kind=group.kind,
+        support=group.supports,
+    )
+
+
+async def entities_by_id(
+    store: GraphStore,
+    resolved: ResolvedScope,
+    schema: GraphSchema,
+    timeout: float | None,
+    entity_ids: Collection[str],
+) -> dict[str, DiscoveredEntity]:
+    """Return the visible entity of each id, as discovery returns it."""
+
+    async def groups_of(ids: Collection[str]) -> dict[str, VisibleGroup]:
+        return await visible_groups(
+            store,
+            sorted(ids),
+            resolved,
+            _EVERY_PASSAGE,
+            schema=schema,
+            bodies=False,
+            current_only=True,
+            timeout=timeout,
+        )
+
+    # Every name in scope is read to find the shared ones.
+    members = await read_members(store, resolved, timeout, vectors=False)
+    keys = {
+        i: {name_key(name) for name in (member.name, *member.aliases)}
+        for i, member in members.items()
+    }
+    groups = await groups_of(entity_ids)
+    own = {
+        i: {key for member_id in group.member_ids for key in keys[member_id]}
+        for i, group in groups.items()
+    }
+    named = set().union(*own.values())
+    others = await groups_of({i for i, held in keys.items() if held & named})
+    places = _namesake_order({g.entity_id: g for g in others.values()}, members)
+    return {
+        i: _entity_record(
+            group,
+            members,
+            sorted(
+                {
+                    other.entity_id
+                    for member_id, other in others.items()
+                    if keys[member_id] & own[i]
+                }
+                - {group.entity_id},
+                key=places.__getitem__,
+            ),
+        )
+        for i, group in groups.items()
+    }
+
+
+async def _relations(
+    call: _Call, resolved: ResolvedScope
+) -> tuple[int, dict[str, list[_Entry[DiscoveredRelation]]]]:
+    """Return every stated relation in scope, once for each view."""
+    schema = await require_stored_schema(call.store, timeout=call.timeout)
+    relations = await read_relations(call.store, resolved, schema, call.timeout)
+    views: dict[str, Callable[[DiscoveredRelation], list[str]]] = {
+        "endpoints": lambda item: _oriented(item, _endpoints_text),
+        "typed endpoints": lambda item: _oriented(item, _typed_text),
+        "ontology meaning": lambda item: _oriented(item, _meaning_text),
+        "quote": lambda item: [s.quote for s in item.support if s.quote],
+    }
+    kept = {item.relation_id for item in without_mirrors(relations)}
+    # Both records of a pair stay in the word statistics, and one of them is listed.
+    return len(kept), {
+        view: [
+            _Entry(
+                item.relation_id,
+                item,
+                [_Text(text) for text in texts(item)],
+                repeated=item.relation_id not in kept,
+            )
+            for item in relations
+        ]
+        for view, texts in views.items()
+    }
+
+
+async def _claims(
+    call: _Call, resolved: ResolvedScope
+) -> tuple[int, dict[str, list[_Entry[ClaimRecord]]]]:
+    """Return every visible claim in scope."""
+    claims = await read_visible_claims(call.store, resolved, timeout=call.timeout)
+    entries = [
+        _Entry(claim.claim_id, claim, [_Text(claim.text, vector=vector)])
+        for claim, vector in claims
+    ]
+    return len(claims), {"claim text": entries}
 
 
 async def read_members(
@@ -468,3 +966,194 @@ def other_names(group: VisibleGroup, members: Mapping[str, Member]) -> list[str]
     names = dict.fromkeys(members[member_id].name for member_id in group.member_ids)
     names.pop(group.name, None)
     return list(names)
+
+
+def stored_properties(group: VisibleGroup) -> dict[str, object]:
+    """Return the schema properties of a group besides its description."""
+    return {
+        key: value for key, value in group.properties.items() if key != "description"
+    }
+
+
+def _oriented(
+    item: DiscoveredRelation,
+    write: Callable[[DiscoveredRelation, RelationEndpoint, RelationEndpoint], str],
+) -> list[str]:
+    """Return the text of a relation, in both directions when it is symmetric."""
+    texts = [write(item, item.source, item.target)]
+    if item.symmetric:
+        texts.append(write(item, item.target, item.source))
+    return texts
+
+
+def _named(end: RelationEndpoint) -> str:
+    """Return every name of an end."""
+    return " / ".join([end.name, *end.other_names])
+
+
+def _verb(item: DiscoveredRelation) -> str:
+    """Return the relation type as words."""
+    return item.relation_type.replace("_", " ").lower()
+
+
+def _endpoints_text(
+    item: DiscoveredRelation,  # noqa: ARG001
+    source: RelationEndpoint,
+    target: RelationEndpoint,
+) -> str:
+    """Return the names of both ends and nothing else."""
+    return f"{_named(source)}, {_named(target)}"
+
+
+def _typed_text(
+    item: DiscoveredRelation, source: RelationEndpoint, target: RelationEndpoint
+) -> str:
+    """Return the typed ends in the stored direction, joined by the relation type."""
+    return (
+        f"{_named(source)} ({source.label}) {_verb(item)} "
+        f"{_named(target)} ({target.label})"
+    )
+
+
+def _meaning_text(
+    item: DiscoveredRelation, source: RelationEndpoint, target: RelationEndpoint
+) -> str:
+    """Return the typed ends with the schema's description of the relation type."""
+    return (
+        f"Source: {_named(source)} ({source.label}). "
+        f"Target: {_named(target)} ({target.label}). "
+        f"{_verb(item).capitalize()}: {item.meaning}"
+    )
+
+
+async def _ranked(
+    call: _Call,
+    view: str,
+    method: _Method,
+    entries: Sequence[_Entry[_T]],
+    request: str,
+) -> RankedList[_T]:
+    """Compare the question with every entry that has text, and page the matches."""
+    searched = [entry for entry in entries if entry.texts]
+    listed = sum(not entry.repeated for entry in searched)
+    try:
+        if method == "exact":
+            scores = _exact_scores(call.query, searched)
+        elif method == "lexical":
+            scores = _bm25_scores(call.query, searched)
+        else:
+            scores = await _cosine_scores(call.embedder, call.query, searched)
+    except Exception as error:
+        _LOGGER.exception("Discovery list %s, %s failed", view, method)
+        return RankedList(
+            view=view,
+            method=method,
+            status=DiscoveryStatus.FAILED,
+            searched=listed,
+            detail=type(error).__name__,
+        )
+    best = []
+    for entry, values in zip(searched, scores, strict=True):
+        score, text = min(
+            zip(values, entry.texts, strict=True), key=lambda pair: _order(*pair)
+        )
+        if not entry.repeated and (method == "semantic" or score > 0):
+            best.append((score, text, entry))
+    best.sort(key=lambda item: (*_order(item[0], item[1]), item[2].key))
+    page = take_page(
+        [
+            DiscoveryHit(
+                rank=rank,
+                score=score,
+                matched_text=text.text,
+                matched_as=text.matched_as,
+                matched_id=text.member_id,
+                record=entry.record,
+            )
+            for rank, (score, text, entry) in enumerate(best, start=1)
+        ],
+        request=request,
+        limit=call.limit,
+        cursor=call.cursor,
+        content=lambda hit: hit.record.model_dump_json(),
+    )
+    return RankedList(
+        view=view,
+        method=method,
+        status=DiscoveryStatus.OK if best else DiscoveryStatus.EMPTY,
+        searched=listed,
+        matched=page.total,
+        hits=page.records,
+        next_cursor=page.next_cursor,
+    )
+
+
+def _order(score: float, text: _Text) -> tuple[float, int]:
+    """Return the sort key of a scored text: best score, then kind of match."""
+    return -score, _MATCH_ORDER.index(text.matched_as)
+
+
+def _tokens(text: str) -> list[str]:
+    """Return the words of a text in one spelling of case and character form."""
+    return _TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
+
+
+def name_key(text: str) -> str:
+    """Return the words of a text, each between two spaces."""
+    return f" {' '.join(_tokens(text))} "
+
+
+def _exact_scores(query: str, entries: Sequence[_Entry[Any]]) -> list[list[float]]:
+    """Score a name by its length when the question holds all its words in a row."""
+    question = name_key(query)
+
+    def score(name: str) -> float:
+        key = name_key(name)
+        return float(len(key.strip())) if key.strip() and key in question else 0.0
+
+    return [[score(item.text) for item in entry.texts] for entry in entries]
+
+
+def _bm25_scores(query: str, entries: Sequence[_Entry[Any]]) -> list[list[float]]:
+    """Score every text with BM25 over the texts of the same list."""
+    counts = [
+        [Counter(_tokens(item.text)) for item in entry.texts] for entry in entries
+    ]
+    flat = [count for group in counts for count in group]
+    if not flat:
+        return []
+    average = sum(count.total() for count in flat) / len(flat) or 1.0
+    holding = Counter(word for count in flat for word in count)
+    words = list(dict.fromkeys(_tokens(query)))
+
+    def score(count: Counter[str]) -> float:
+        length = 1 - _BM25_B + _BM25_B * count.total() / average
+        return sum(
+            math.log(1 + (len(flat) - holding[word] + 0.5) / (holding[word] + 0.5))
+            * count[word]
+            * (_BM25_K1 + 1)
+            / (count[word] + _BM25_K1 * length)
+            for word in words
+            if word in count
+        )
+
+    return [[score(count) for count in group] for group in counts]
+
+
+async def _cosine_scores(
+    embedder: Embedder, query: str, entries: Sequence[_Entry[Any]]
+) -> list[list[float]]:
+    """Score every text by its cosine to the question, using stored vectors first."""
+    if not entries:
+        return []
+    missing = list(
+        dict.fromkeys(
+            item.text for entry in entries for item in entry.texts if not item.vector
+        )
+    )
+    question, *made = await embedder.embed([query, *missing])
+    vectors = dict(zip(missing, made, strict=True))
+    return [
+        [cosine(question, item.vector or vectors[item.text]) for item in entry.texts]
+        for entry in entries
+    ]
