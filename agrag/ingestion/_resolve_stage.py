@@ -7,7 +7,6 @@ entities already in the graph. Its output feeds the merge stage.
 from dataclasses import dataclass
 
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion.resolve import resolve_batch
 from agrag.ingestion.resolve.resolution import BatchResolution
@@ -30,16 +29,13 @@ class ResolveStageResult:
 async def resolve_stage(
     entities: list[ExtractedEntity],
     stage_context: StageContext,
-    *,
-    graph_schema: GraphSchema,
 ) -> ResolveStageResult:
     """Resolve the batch's mentions and count what the resolver decided.
 
     Args:
         entities: The mentions extracted from this batch's chunks.
-        stage_context: The store that holds persisted candidates, the embedder, the
-            error policy, the job and the tracer.
-        graph_schema: The schema whose entity labels scope the resolver.
+        stage_context: The graph store that holds the persisted raw entities, the job
+            and the tracer.
 
     Returns:
         The resolver output and its counts.
@@ -47,11 +43,7 @@ async def resolve_stage(
     batch = await resolve_batch(
         entities,
         graph_store=stage_context.graph_store,
-        embedder=stage_context.embedder,
-        vector_store=stage_context.vector_store,
-        entity_labels=[entity.label for entity in graph_schema.entities],
         tracer=stage_context.tracer,
-        error_policy=stage_context.error_policy,
         job_id=stage_context.job_id,
     )
     resolver_result = batch.result

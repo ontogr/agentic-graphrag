@@ -111,8 +111,14 @@ def parse_entity_node(node: object) -> Entity | None:
     system_keys = {
         "name",
         "merge_key",
+        "name_key",
         "merge_count",
+        "occurrence",
+        "extracted_aliases",
+        "alias_keys",
+        "extraction_id",
         "merge_write_id",
+        "match_searched",
         "source_chunk_ids",
         "created_at",
         "embedding",
@@ -124,12 +130,20 @@ def parse_entity_node(node: object) -> Entity | None:
     except (TypeError, ValueError):
         merge_count = 1
     try:
+        occurrence = int(node.get("occurrence", 1))
+    except (TypeError, ValueError):
+        occurrence = 1
+    try:
         entity_fields: dict[str, Any] = {
             "id": UUID(str(node["id"])),
             "label": label,
             "name": str(key_name if node.get("name") is None else node["name"]),
             "properties": {k: v for k, v in node.items() if k not in system_keys},
             "merge_count": merge_count,
+            "occurrence": occurrence,
+            "extraction_id": (
+                str(node["extraction_id"]) if node.get("extraction_id") else None
+            ),
             "source_chunk_ids": [
                 UUID(str(chunk_id)) for chunk_id in node.get("source_chunk_ids") or []
             ],

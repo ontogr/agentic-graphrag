@@ -2,21 +2,20 @@
 
 from collections import defaultdict
 
-from agrag.common.data_models.entity import Entity
+from agrag.common.data_models.entity import Entity, raw_entity_key
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.text import normalize_text
 from agrag.ingestion.resolve.resolver import ResolutionGroup
 
 
 def exact_resolution_groups(
     mentions: list[ExtractedEntity], exact_matches: dict[int, Entity]
 ) -> list[ResolutionGroup]:
-    """Group mentions only when they share exact raw-entity identity.
+    """Group mentions that share one raw entity.
 
     A mention with a persisted exact match joins every other mention that
     resolves to the same raw Entity. Other mentions join only when their
-    labels and normalized names match. Semantic matches deliberately remain
-    separate raw records and become resolved entities through ``MATCHES`` later.
+    labels, normalized names and passages match. Mentions of the same name in
+    different passages stay apart until matches join them.
     """
     by_identity: dict[tuple[str, str], list[int]] = defaultdict(list)
     for index, mention in enumerate(mentions):
@@ -24,7 +23,16 @@ def exact_resolution_groups(
         identity = (
             ("entity", str(existing.id))
             if existing is not None
-            else ("name", f"{mention.label}:{normalize_text(mention.text)}")
+            else (
+                "name",
+                raw_entity_key(
+                    mention.label,
+                    mention.text,
+                    mention.chunk_id,
+                    mention.occurrence,
+                    extraction_id=mention.extraction_id,
+                ),
+            )
         )
         by_identity[identity].append(index)
     return [

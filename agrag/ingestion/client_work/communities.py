@@ -30,7 +30,7 @@ from agrag.ingestion.community import (
     _entity_summary,
     _relation_summaries_for,
     embed_communities,
-    fetch_relation_edges,
+    fetch_group_edges,
 )
 from agrag.ingestion.vector_sync import VectorSync
 
@@ -79,7 +79,7 @@ async def _report_facts(
         except ValueError:
             continue
     entities = await load_entities(graph_store, parsed_members)
-    edges = await fetch_relation_edges(graph_store, schema=schema)
+    edges, _ = await fetch_group_edges(graph_store, schema=schema)
     prompt_community = Community(
         id=UUID(community_id),
         title="",

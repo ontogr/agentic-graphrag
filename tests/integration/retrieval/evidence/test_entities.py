@@ -55,6 +55,7 @@ from tests.integration.retrieval.evidence._corpus import (
     make_sectioned_document,
     sha256_of,
 )
+from tests.integration.retrieval.evidence._join import join_equal_names
 
 
 _KEYWORD_AXES: dict[str, tuple[float, float, float, float]] = {
@@ -231,6 +232,12 @@ async def _cleanup(env: EntityEnv) -> None:
         {"prefix": env.key("")},
     )
     await env.store.execute_write(
+        "MATCH (member)-[:RESOLVED_AS]->(n) "
+        "WHERE any(label IN labels(member) WHERE label ENDS WITH $run) "
+        "DETACH DELETE n",
+        {"run": env.run},
+    )
+    await env.store.execute_write(
         "MATCH (n) WHERE any(label IN labels(n) WHERE label ENDS WITH $run) "
         "DETACH DELETE n",
         {"run": env.run},
@@ -298,6 +305,7 @@ async def entity_env() -> AsyncGenerator[EntityEnv, None]:
                 _document(env.aspirin_fever_note, "Aspirin also helps with fever."),
             ]
         )
+        await join_equal_names(store, schema, [drug, condition])
         yield env
     finally:
         try:
@@ -778,7 +786,8 @@ def _grounding_labels(env: GroundingEnv, *, with_child: bool = True) -> dict[str
 async def _seed_grounding_rows(env: GroundingEnv) -> None:
     """Write the reserved and disallowed edges and the property values."""
     await env.store.execute_write(
-        "MATCH (a:_Node {merge_key: $a}), (b:_Node {merge_key: $b}) "
+        "MATCH (a:_Node), (b:_Node) "
+        "WHERE a.merge_key STARTS WITH $a AND b.merge_key STARTS WITH $b "
         "MERGE (a)-[relation:MATCHES {id: $id}]->(b)",
         {
             "a": f"{env.drug}:aspirin",
@@ -787,7 +796,8 @@ async def _seed_grounding_rows(env: GroundingEnv) -> None:
         },
     )
     await env.store.execute_write(
-        f"MATCH (a:_Node {{merge_key: $a}}), (b:_Node {{merge_key: $b}}) "
+        "MATCH (a:_Node), (b:_Node) "
+        "WHERE a.merge_key STARTS WITH $a AND b.merge_key STARTS WITH $b "
         f"MERGE (a)-[relation:{env.also} {{id: $id}}]->(b)",
         {
             "a": f"{env.drug}:aspirin",

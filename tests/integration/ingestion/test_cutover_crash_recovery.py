@@ -18,15 +18,15 @@ import importlib.util
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 
 import agrag.ingestion._ingest as ingest_module
 import agrag.ingestion._job_cleanup as job_cleanup_module
-import agrag.ingestion.graph as graph_module
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
@@ -35,9 +35,14 @@ from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResul
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.entities import load_entities
 from agrag.ingestion._document_runs import read_run
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.resolved_entities import (
+    MatchDecision,
+    write_matches_and_rebuild,
+)
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -371,80 +376,6 @@ async def _resolved_member_counts(store: GraphStore, names: list[str]) -> list[i
     return sorted(int(row["members"]) for row in rows)
 
 
-async def _grow_component(
-    prefix: str, *, verb: str, monkeypatch: pytest.MonkeyPatch | None
-) -> dict[str, Any]:
-    """Grow a two-member resolved entity with a third document's job.
-
-    Two documents mention names that match, so they share one resolved
-    entity. The third job adds a matching mention, by ``add`` or by
-    ``update`` of a mention-free document, and so replaces that resolved
-    entity with one that has three members.
-
-    Args:
-        prefix: The shared name stem. It must differ between scenarios so
-            their entities never match each other.
-        verb: ``"add"`` or ``"update"``, the call that grows the component.
-        monkeypatch: When set, the third job dies after its commit and
-            before its cleanup, and a reopened graph recovers it.
-
-    Returns:
-        The resolved-entity member counts after the job (``final``), and for
-        a crashed job also before recovery (``before_resume``) and the job
-        status after it (``status_after``).
-    """
-    store = build_test_store()
-    await store.connect()
-    name_stem = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
-    names = [f"{prefix} {name_stem}{suffix}" for suffix in "abc"]
-    keys = [
-        f"crash://{prefix.split(maxsplit=1)[0].lower()}-{i}-{uuid4().hex}"
-        for i in range(3)
-    ]
-    outcome: dict[str, Any] = {}
-    try:
-        for index in range(2):
-            graph = await _open_graph(store, _KeywordExtractor(names[index]))
-            await graph.add(documents=[_document(keys[index], _PROBE_TEXT)])
-        graph = await _open_graph(store, _KeywordExtractor(names[2]))
-        if verb == "update":
-            await graph.add(documents=[_document(keys[2], _PLAIN_TEXT)])
-
-        async def grow() -> object:
-            if verb == "update":
-                return await graph.update(keys[2], text=_PROBE_TEXT)
-            return await graph.add(documents=[_document(keys[2], _PROBE_TEXT)])
-
-        if monkeypatch is None:
-            await grow()
-        else:
-
-            async def _die_in_cleanup(*args: object, **kwargs: object) -> None:
-                raise RuntimeError("cleanup died after commit")
-
-            monkeypatch.setattr(graph_module, "finish_job", _die_in_cleanup)
-            with pytest.raises(RuntimeError, match="cleanup died after commit"):
-                await grow()
-            monkeypatch.undo()
-            outcome["before_resume"] = await _resolved_member_counts(store, names)
-        # A transient store error during cleanup leaves the job in cleaning
-        # for the next open by design, so an uninterrupted run settles the
-        # same way a recovered one does before its state is read.
-        await _reopen_until_settled(store, keys[2], _KeywordExtractor(names[2]))
-        outcome["status_after"] = await _job_status(store, keys[2])
-        outcome["final"] = await _resolved_member_counts(store, names)
-        return outcome
-    finally:
-        await store.execute_write(
-            "MATCH (e:Person) WHERE e.name IN $names "
-            "OPTIONAL MATCH (e)-[:RESOLVED_AS]->(r:ResolvedEntity) DETACH DELETE r",
-            {"names": names},
-        )
-        for key, name in zip(keys, names, strict=True):
-            await _cleanup(store, key, name)
-        await store.close()
-
-
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestCrashBeforeCommit:
     """A worker that dies before its commit leaves nothing behind."""
@@ -637,19 +568,19 @@ class TestCrashAfterCommit:
             graph = await _open_graph(store, _KeywordExtractor(crashed_probe))
             await graph.add(documents=[_document(crashed_key, first_text)])
 
-            real_prune = job_cleanup_module.prune_document_entities
+            real_prune = job_cleanup_module.prune_orphaned_entities
 
             async def _die_in_cleanup(*args: Any, **kwargs: Any) -> None:
                 del args, kwargs
                 raise RuntimeError("cleanup died after commit")
 
             monkeypatch.setattr(
-                job_cleanup_module, "prune_document_entities", _die_in_cleanup
+                job_cleanup_module, "prune_orphaned_entities", _die_in_cleanup
             )
             with pytest.raises(RuntimeError, match="cleanup died after commit"):
                 await graph.update(crashed_key, text=second_text)
             monkeypatch.setattr(
-                job_cleanup_module, "prune_document_entities", real_prune
+                job_cleanup_module, "prune_orphaned_entities", real_prune
             )
 
             assert await _job_status(store, crashed_key) == "cleaning"
@@ -670,27 +601,78 @@ class TestCrashAfterCommit:
             await _cleanup(store, crashed_key, crashed_probe)
             await store.close()
 
-    @pytest.mark.parametrize("verb", ["add", "update"])
-    async def test_roll_forward_replaces_superseded_resolved_entity(
-        self, monkeypatch: pytest.MonkeyPatch, verb: str
+    async def test_interrupted_pruning_keeps_the_rest_of_the_group(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Recovery replaces the resolved entity a grown component supersedes.
+        """Recovery rebuilds a group whose connecting member was pruned.
 
-        Two documents already share one resolved entity. A third job grows
-        that component, then dies after its commit and before its cleanup.
-        Both resolved entities are live at that point, so recovery has to
-        delete the old one. An uninterrupted run of the same steps is the
-        control.
+        Ann, Mara and Ruth are one group only through Jonah, and Ann and Mara
+        also match each other. Jonah's document stops naming Jonah, and the job
+        dies once Jonah is gone, before the group is rebuilt. Recovery leaves
+        Ann and Mara together, with an embedding, and Ruth alone.
         """
-        control = await _grow_component("Zzxqy Alphaprobe", verb=verb, monkeypatch=None)
-        crashed = await _grow_component(
-            "Qvwxz Betaprobe", verb=verb, monkeypatch=monkeypatch
-        )
+        stem = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+        names = [f"{first} {stem}" for first in ("Ann", "Mara", "Ruth", "Jonah")]
+        keys = [f"crash://prune-{index}-{stem}" for index in range(4)]
+        store = build_test_store()
+        await store.connect()
+        try:
+            for key, name in zip(keys, names, strict=True):
+                graph = await _open_graph(store, _KeywordExtractor(name))
+                await graph.add(documents=[_document(key, _PROBE_TEXT)])
+            rows = await store.execute_read(
+                "MATCH (e:Person) WHERE e.name IN $names RETURN e.id AS id, "
+                "e.name AS name",
+                {"names": names},
+            )
+            ids = {str(row["name"]): UUID(str(row["id"])) for row in rows}
+            ann, mara, ruth, jonah = (ids[name] for name in names)
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first,
+                        entity_b_id=second,
+                        comparator="test",
+                        decided_at=datetime.now(UTC),
+                    )
+                    for first, second in ((jonah, ann), (jonah, ruth), (ann, mara))
+                ],
+                graph_store=store,
+                schema=DEFAULT_SCHEMA,
+                members=list((await load_entities(store, [*ids.values()])).values()),
+            )
+            assert await _resolved_member_counts(store, names) == [4]
 
-        assert control["final"] == [3]
-        assert sorted(crashed["before_resume"]) == [2, 3]
-        assert crashed["status_after"] == "done"
-        assert crashed["final"] == control["final"]
+            real_rebuild = job_cleanup_module.rebuild_seeded_components
+
+            async def _die(*args: Any, **kwargs: Any) -> None:
+                del args, kwargs
+                raise RuntimeError("cleanup died after commit")
+
+            monkeypatch.setattr(job_cleanup_module, "rebuild_seeded_components", _die)
+            with pytest.raises(RuntimeError, match="cleanup died after commit"):
+                await graph.update(keys[3], text=_PLAIN_TEXT)
+            monkeypatch.setattr(
+                job_cleanup_module, "rebuild_seeded_components", real_rebuild
+            )
+            assert await _probe_count(store, names[3]) == 0
+
+            for _ in range(2):
+                await _reopen_until_settled(store, keys[3], _NoopExtractor())
+                groups = await store.execute_read(
+                    "MATCH (r:ResolvedEntity) RETURN r.member_ids AS members, "
+                    "r.embedding IS NOT NULL AS embedded",
+                    {},
+                )
+                assert [
+                    (sorted(map(str, row["members"])), row["embedded"])
+                    for row in groups
+                ] == [(sorted([str(ann), str(mara)]), True)]
+                assert await _resolved_member_counts(store, names) == [2]
+        finally:
+            for key, name in zip(keys, names, strict=True):
+                await _cleanup(store, key, name)
+            await store.close()
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

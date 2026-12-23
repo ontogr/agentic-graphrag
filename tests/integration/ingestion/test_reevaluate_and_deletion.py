@@ -184,58 +184,6 @@ async def _entity_ids_by_name(store: GraphStore, names: list[str]) -> dict[str, 
 class TestReevaluateIntegration:
     """reevaluate() on a real database gains a missing match edge."""
 
-    async def test_reevaluate_gains_new_edge(self) -> None:
-        """Two similar entities with no edge gain one plus a cluster."""
-        store = build_test_store()
-        await store.connect()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_FixedEmbedder(),
-            extractor=_NoopExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        suffix = uuid4().hex[:8]
-        first_name, second_name = f"Reeval Quasar {suffix}", f"Reeval Quasars {suffix}"
-        first = Entity(id=uuid4(), label="Person", name=first_name)
-        second = Entity(id=uuid4(), label="Person", name=second_name)
-        try:
-            await store.upsert_nodes(
-                "Person", [first.to_node_record(), second.to_node_record()]
-            )
-
-            report = await graph.reevaluate([first.id, second.id])
-
-            assert report.entities_reevaluated == [first.id, second.id]
-            assert len(report.matches_added) == 1
-            assert {
-                report.matches_added[0].entity_a_id,
-                report.matches_added[0].entity_b_id,
-            } == {first.id, second.id}
-            assert report.matches_removed == []
-            assert report.unchanged_count == 0
-            rows = await store.execute_read(
-                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
-                "WHERE a.id IN $ids AND b.id IN $ids "
-                "MATCH (a)-[:RESOLVED_AS]->(resolved:ResolvedEntity) "
-                "MATCH (b)-[:RESOLVED_AS]->(resolved) "
-                "RETURN resolved.id AS resolved_id",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            assert len(rows) == 1
-        finally:
-            await store.execute_write(
-                "MATCH (e:Person) WHERE e.id IN $ids DETACH DELETE e",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            await store.execute_write(
-                "MATCH (node:ResolvedEntity) "
-                "WHERE any(member_id IN node.member_ids WHERE member_id IN $ids) "
-                "DETACH DELETE node",
-                {"ids": [str(first.id), str(second.id)]},
-            )
-            await store.close()
-
     async def test_reevaluate_does_not_restore_an_undone_match(self) -> None:
         """A user block survives re-evaluation that would confirm the pair."""
         store = build_test_store()

@@ -61,7 +61,12 @@ from agrag.ingestion._storage import (
     write_nodes_stage,
     write_relations_stage,
 )
-from agrag.ingestion.extract import Extractor, LLMExtractor, validate_extraction
+from agrag.ingestion.extract import (
+    Extractor,
+    LLMExtractor,
+    validate_extraction,
+    with_extraction_id,
+)
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS, MatchComponent
@@ -531,10 +536,11 @@ async def extract_chunks(  # noqa: PLR0912, PLR0915
             if mode != "llm":
                 failures.append(outcome)
             continue
+        settled = with_extraction_id(outcome)
         offset = start_index + len(entities)
-        entities.extend(outcome.entities)
-        dropped.extend(outcome.dropped)
-        for relation in outcome.relations:
+        entities.extend(settled.entities)
+        dropped.extend(settled.dropped)
+        for relation in settled.relations:
             try:
                 shifted_relation = ExtractedRelation(
                     chunk_id=relation.chunk_id,
@@ -717,11 +723,7 @@ async def _resolve_and_merge(
             mentioned_in_records=[],
             mention_to_entity={},
         )
-    resolution = await resolve_stage(
-        entities,
-        stage_context,
-        graph_schema=graph_schema,
-    )
+    resolution = await resolve_stage(entities, stage_context)
     merge = await merge_stage(
         entities,
         relations,

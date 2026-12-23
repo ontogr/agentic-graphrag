@@ -10,7 +10,6 @@ import asyncio
 import hashlib
 from collections.abc import Mapping, Sequence
 from typing import Any
-from unittest import mock
 from unittest.mock import DEFAULT, AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -30,7 +29,6 @@ from agrag.common.data_models.document import (
     SourceFormat,
     SourceName,
 )
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
@@ -56,8 +54,6 @@ from agrag.ingestion._storage import WriteOutcome
 from agrag.ingestion.extract import Extractor, LLMExtractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports.escalation_report import EscalationReport
-from agrag.ingestion.resolve import ResolutionResult
-from agrag.ingestion.resolve.candidate_source import GraphCandidateSource
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.stats import IngestStats, MergeStats
 from agrag.loaders.types import ErrorPolicy
@@ -383,134 +379,6 @@ class TestIngestChunks:
         )
 
         assert peak == 2
-
-    async def test_global_candidate_writes_no_mentioned_in(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A persisted candidate match never fabricates chunk evidence.
-
-        Regression test: synthetic persisted-candidate mentions share
-        ``mention_to_entity`` with real mentions, but their chunks were
-        never written. Indexing them into this batch's chunk list raised
-        ``IndexError``; they must be skipped instead.
-        """
-        store, calls = _store()
-        doc = _doc(key="synthetic")
-        chunk = _chunk(doc, text="Ada Lovelace wrote the first algorithm.")
-        chunk_id = uuid4()
-        chunk.id = chunk_id
-        persisted = Entity(id=uuid4(), label="Person", name="Zed Unrelated")
-        consulted: list[str] = []
-
-        async def _candidates(
-            self: GraphCandidateSource, mention: ExtractedEntity
-        ) -> list[tuple[Entity, float]]:
-            consulted.append(mention.text)
-            return [(persisted, 0.0)]
-
-        monkeypatch.setattr(GraphCandidateSource, "global_candidates_for", _candidates)
-        resolver_instance = AsyncMock()
-        resolver_instance.resolve.return_value = ResolutionResult(groups=[], matches=[])
-        with mock.patch(
-            "agrag.ingestion.resolve.resolution.Resolver",
-            return_value=resolver_instance,
-        ):
-            outcome = await ingest_chunks(
-                [chunk],
-                [doc],
-                [
-                    ExtractedEntity(
-                        chunk_id=chunk_id,
-                        label="Person",
-                        text="Ada Lovelace",
-                        char_start=0,
-                        char_end=12,
-                    )
-                ],
-                [],
-                [],
-                placements=_placements([chunk]),
-                graph_store=store,
-                embedder=_ZeroEmbedder(),
-                graph_schema=DEFAULT_SCHEMA,
-                error_policy=ErrorPolicy.RAISE,
-                ingestion=IngestStats(documents=1),
-                return_chunks=False,
-            )
-        assert outcome.add_result.merge.failures == []
-        assert consulted == ["Ada Lovelace"]
-        mentioned = [
-            rec
-            for batch in calls["relations"]
-            for rec in batch
-            if rec.type == "MENTIONED_IN"
-        ]
-        assert len(mentioned) == 1
-        assert mentioned[0].start_id == chunk_id
-
-    async def _ingest_two_mentions(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        store: AsyncMock,
-        error_policy: ErrorPolicy,
-    ) -> Any:
-        """Ingest "Ada" and "Grace" when the candidate read for "Ada" fails."""
-        doc = _doc(key="candidates")
-        chunk = _chunk(doc, text="Ada and Grace.")
-
-        async def _candidates(
-            self: GraphCandidateSource, mention: ExtractedEntity
-        ) -> list[tuple[Entity, float]]:
-            if mention.text == "Ada":
-                raise RuntimeError("candidate read failed")
-            return []
-
-        monkeypatch.setattr(GraphCandidateSource, "global_candidates_for", _candidates)
-        mentions = [
-            ExtractedEntity(
-                chunk_id=chunk.id,
-                label="Person",
-                text=text,
-                char_start=start,
-                char_end=start + len(text),
-            )
-            for text, start in (("Ada", 0), ("Grace", 8))
-        ]
-        outcome = await ingest_chunks(
-            [chunk],
-            [doc],
-            mentions,
-            [],
-            [],
-            placements=_placements([chunk]),
-            graph_store=store,
-            embedder=_ZeroEmbedder(),
-            graph_schema=DEFAULT_SCHEMA,
-            error_policy=error_policy,
-            ingestion=IngestStats(documents=1),
-        )
-        return outcome.add_result
-
-    async def test_failed_candidate_read_is_recorded_and_mention_not_stored(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A failed candidate read is reported and its mention is not resolved."""
-        store, _ = _store()
-
-        result = await self._ingest_two_mentions(monkeypatch, store, ErrorPolicy.SKIP)
-
-        assert [failure.item_id for failure in result.merge.failures] == ["Ada"]
-        assert result.merge.failures[0].error_message == "candidate read failed"
-        assert result.merge.nodes_created == 1
-
-    async def test_failed_candidate_read_raises_under_raise_policy(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """RAISE propagates a failed candidate read."""
-        store, _ = _store()
-
-        with pytest.raises(RuntimeError, match="candidate read failed"):
-            await self._ingest_two_mentions(monkeypatch, store, ErrorPolicy.RAISE)
 
 
 class TestIngestMatchesAdd:

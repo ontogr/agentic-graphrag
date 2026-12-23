@@ -17,6 +17,7 @@ from agrag.ingestion._derived_facts import recompute_derived_facts
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     prune_orphaned_entities,
+    rebuild_resolved_entities,
     write_matches_and_rebuild,
 )
 from agrag.schema.stored import NO_SCHEMA_FINGERPRINT, write_stored_schema
@@ -162,13 +163,14 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components(
         )
         assert len(false_successor) == 1
 
-        result = await prune_orphaned_entities(
-            [entities["B"].id], graph_store=store, schema=schema
+        result = await prune_orphaned_entities([entities["B"].id], graph_store=store)
+        rebuilt = await rebuild_resolved_entities(
+            result.seed_ids, graph_store=store, schema=schema
         )
         await recompute_derived_facts(store, settings, activation_id=str(activation_id))
 
         assert result.removed_entity_ids == [entities["B"].id]
-        assert len(result.rebuilt_entities) == 0
+        assert not any(item.resolved_entities for item in rebuilt)
         match_rows = await store.execute_read(
             "MATCH (a)-[match:MATCHES {active: true}]->(b) "
             "WHERE a.id IN $ids AND b.id IN $ids "

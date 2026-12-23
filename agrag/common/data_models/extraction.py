@@ -1,5 +1,6 @@
 """Pre-resolution entity and relation mentions produced by an Extractor."""
 
+import hashlib
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -28,6 +29,13 @@ class ExtractedEntity(BaseModel):
             name. Empty for an extractor that only reports spans. The LLM
             extractor keeps only the keys that the schema declares for this
             mention's label.
+        occurrence: Which entity of this label and name in the reply this is.
+            The first is 1, and its raw key has no occurrence suffix.
+        extracted_aliases: Other names the passage gives this mention, each
+            found in the chunk text.
+        extraction_id: The id of the settled extraction of the passage this
+            mention belongs to. A mention built outside an extraction gets an
+            id derived from its passage alone.
     """
 
     chunk_id: UUID
@@ -37,6 +45,9 @@ class ExtractedEntity(BaseModel):
     char_end: int | None
     confidence: float | None = None
     properties: dict[str, object] = Field(default_factory=dict)
+    occurrence: int = 1
+    extracted_aliases: list[str] = Field(default_factory=list)
+    extraction_id: str | None = None
 
     @model_validator(mode="after")
     def _validate_span(self) -> "ExtractedEntity":
@@ -51,6 +62,14 @@ class ExtractedEntity(BaseModel):
             raise ValueError(
                 f"char_end ({self.char_end}) must be > char_start ({self.char_start})"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _default_extraction_id(self) -> "ExtractedEntity":
+        """Give a mention that no reply produced the id of its passage alone."""
+        if self.extraction_id is None:
+            digest = hashlib.sha256(str(self.chunk_id).encode()).hexdigest()
+            self.extraction_id = digest[:16]
         return self
 
 

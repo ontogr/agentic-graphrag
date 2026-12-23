@@ -53,6 +53,7 @@ from agrag.loaders.common import text_sections
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration.retrieval.evidence._corpus import sha256_of
+from tests.integration.retrieval.evidence._join import join_equal_names
 
 
 _DRUG_NAMES = ("Aspirin", "ASA")
@@ -227,8 +228,10 @@ async def _cleanup(env: MatchedEnv) -> None:
         {"prefix": env.key("")},
     )
     await env.store.execute_write(
-        "MATCH (n:ResolvedEntity {id: $id}) DETACH DELETE n",
-        {"id": env.resolved_id},
+        "MATCH (member)-[:RESOLVED_AS]->(n) "
+        "WHERE any(label IN labels(member) WHERE label ENDS WITH $run) "
+        "DETACH DELETE n",
+        {"run": env.run},
     )
     await env.store.execute_write(
         "MATCH (n) WHERE any(label IN labels(n) WHERE label ENDS WITH $run) "
@@ -306,28 +309,19 @@ async def matched_env() -> AsyncGenerator[MatchedEnv, None]:
                 _document(env.asa_fever_note, "ASA treats Fever."),
             ]
         )
-        aspirin_id = await _entity_id(store, drug, "Aspirin")
-        asa_id = await _entity_id(store, drug, "ASA")
-        members = await load_entities(store, [UUID(aspirin_id), UUID(asa_id)])
-        rebuild = await write_matches_and_rebuild(
-            [
-                MatchDecision(
-                    entity_a_id=UUID(aspirin_id),
-                    entity_b_id=UUID(asa_id),
-                    comparator="FuzzyMatch",
-                    decided_at=datetime.now(UTC),
-                )
-            ],
-            graph_store=store,
-            schema=schema,
-            members=list(members.values()),
+        ids, rebuild = await join_equal_names(
+            store, schema, [drug, condition], also=[("Aspirin", "ASA")]
         )
-        [resolved] = rebuild.resolved_entities
-        env.aspirin_id = aspirin_id
-        env.asa_id = asa_id
-        env.headache_id = await _entity_id(store, condition, "Headache")
-        env.fever_id = await _entity_id(store, condition, "Fever")
-        env.resolved_id = str(resolved.id)
+        env.aspirin_id = ids["Aspirin"]
+        env.asa_id = ids["ASA"]
+        env.headache_id = ids["Headache"]
+        env.fever_id = ids["Fever"]
+        assert rebuild is not None
+        [env.resolved_id] = [
+            str(resolved.id)
+            for resolved in rebuild.resolved_entities
+            if UUID(env.aspirin_id) in resolved.member_ids
+        ]
         yield env
     finally:
         try:

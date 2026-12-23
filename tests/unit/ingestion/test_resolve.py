@@ -1,9 +1,8 @@
 """Tests for the comparator, candidate source, and Resolver in ingestion.resolve.
 
 Covers ExactMatch (case/whitespace-insensitive match, otherwise UNCERTAIN,
-never NO_MATCH), FuzzyMatch's fast-path accept (MATCH at or above
-threshold, otherwise UNCERTAIN, never NO_MATCH), and the union-find
-_group_matches helper clustering transitively connected indices. The Resolver
+never NO_MATCH) and FuzzyMatch's fast-path accept (MATCH at or above
+threshold, otherwise UNCERTAIN, never NO_MATCH). The Resolver
 groups exact identity without evidence.
 """
 
@@ -18,7 +17,6 @@ from agrag.ingestion.resolve import (
     GraphCandidateSource,
     Resolver,
 )
-from agrag.ingestion.resolve.resolver import _group_matches
 
 
 def _candidate_source() -> GraphCandidateSource:
@@ -107,27 +105,6 @@ class TestFuzzyMatch:
         assert len(result.matches) == 1
         assert result.matches[0].score == 1.0
         assert result.matches[0].similarity == 0.87
-
-
-# ── _group_matches ─────────────────────────────────────────────────────
-
-
-class TestGroupMatches:
-    """_group_matches clusters transitively connected indices."""
-
-    def test_transitive_matches_join_into_one_group(self) -> None:
-        """A~B and B~C implies one group of three, even without A~C edge."""
-        groups = _group_matches(3, [(0, 1), (1, 2)])
-        assert len(groups) == 1
-        assert sorted(groups[0]) == [0, 1, 2]
-
-    def test_disconnected_subgraphs_form_separate_groups(self) -> None:
-        """Disconnected subgraphs form separate groups."""
-        groups = _group_matches(5, [(0, 1), (3, 4)])
-        # Group containing 0,1 and group containing 3,4 and singleton 2
-        assert len(groups) == 3
-        group_sizes = sorted(len(g) for g in groups)
-        assert group_sizes == [1, 2, 2]
 
 
 # ── Resolver ───────────────────────────────────────────────────────────

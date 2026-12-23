@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -590,6 +591,62 @@ def _matches_source(name: str, source: SourceName | None) -> bool:
     name_tokens = set(re.findall(token, name.casefold()))
     return bool(name_tokens & source_tokens) and all(
         number in source_tokens for number in name_tokens if number.isdigit()
+    )
+
+
+def with_extraction_id(result: ExtractionResult) -> ExtractionResult:
+    """Return the final result of one passage with one extraction id on its entities.
+
+    The id hashes the passage id, entities, relations and claims, so the same
+    passage with the same content always gets the same id, and a changed
+    extraction gets a new one. Scores, timing, extractor names and drop
+    counts are left out.
+
+    Args:
+        result: The settled result of one passage, with relation indices into
+            its own entity list.
+
+    Returns:
+        A copy of the result whose entities all carry the id. A result without
+        entities is returned unchanged.
+    """
+    if not result.entities:
+        return result
+    canonical = json.dumps(
+        {
+            "chunk_id": str(result.entities[0].chunk_id),
+            "entities": [
+                {
+                    "label": entity.label,
+                    "text": entity.text,
+                    "occurrence": entity.occurrence,
+                    "properties": entity.properties,
+                    "aliases": entity.extracted_aliases,
+                }
+                for entity in result.entities
+            ],
+            "relations": [
+                {
+                    "label": relation.label,
+                    "source_index": relation.source_index,
+                    "target_index": relation.target_index,
+                    "quote": relation.quote,
+                }
+                for relation in result.relations
+            ],
+            "claims": [],
+        },
+        sort_keys=True,
+        default=str,
+    )
+    extraction_id = hashlib.sha256(canonical.encode()).hexdigest()[:16]
+    return result.model_copy(
+        update={
+            "entities": [
+                entity.model_copy(update={"extraction_id": extraction_id})
+                for entity in result.entities
+            ]
+        }
     )
 
 

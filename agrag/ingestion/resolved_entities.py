@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Any
 from uuid import NAMESPACE_OID, UUID, uuid5
 
-from opentelemetry.trace import Tracer
 from pydantic import BaseModel, Field
 
 from agrag.common.data_models.entity import Entity
@@ -26,6 +25,7 @@ from agrag.common.data_models.resolved_entity import (
     ResolvedEntity,
 )
 from agrag.common.data_models.vector_record import VectorKind
+from agrag.cypher.cutover_job_write import add_component_seeds_query
 from agrag.cypher.match_blocks import list_keep_apart_query
 from agrag.cypher.resolution_read import (
     fetch_active_match_neighbors_query,
@@ -45,7 +45,6 @@ from agrag.cypher.resolution_write import (
     upsert_matches_query,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
-from agrag.graphdb.entities import load_entities
 from agrag.graphdb.errors import GraphStoreFenceError
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import run_staged_transaction
@@ -147,29 +146,6 @@ async def fetch_active_component_members(
     ]
 
 
-async def _fetch_active_component_ids(
-    graph_store: GraphStore,
-    seed_ids: Sequence[str],
-    seen_components: set[tuple[str, ...]],
-) -> set[tuple[str, ...]]:
-    """Return distinct active components reached from the seed entities."""
-
-    async def read_components(
-        transaction: GraphStoreTransaction,
-    ) -> list[Component]:
-        return await fetch_active_component_members(transaction, seed_ids, job_id=None)
-
-    components = {
-        tuple(sorted(component.members))
-        for component in await graph_store.run_in_transaction(read_components)
-    }
-    if not components:
-        return {()}
-    components.difference_update(seen_components)
-    seen_components.update(components)
-    return components
-
-
 class ResolvedEntityWriteError(Exception):
     """A job wrote its match edges but not the resolved entity built from them.
 
@@ -237,11 +213,18 @@ class DeactivationResult(BaseModel):
 
 
 class PruningResult(BaseModel):
-    """Ids removed and clusters rebuilt by deletion-triggered pruning."""
+    """Ids removed by deletion-triggered pruning, and the groups left to rebuild.
+
+    Attributes:
+        removed_entity_ids: The entities that were deleted.
+        removed_resolved_entity_ids: The groups that lost every member.
+        seed_ids: The remaining members of the groups the deleted entities
+            belonged to. The caller rebuilds those groups.
+    """
 
     removed_entity_ids: list[UUID]
     removed_resolved_entity_ids: list[UUID]
-    rebuilt_entities: list[ResolvedEntity]
+    seed_ids: list[UUID]
 
 
 def decisions_by_component(
@@ -383,6 +366,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
     pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
+    all_or_nothing: bool = False,
+    on_written: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
 ) -> RebuildResult:
     """Persist admitted matches and rebuild each component they change.
 
@@ -395,6 +380,9 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     one transaction. For a job's writes they use two transactions, with the
     resolved-entity summaries between them so a slow summary does not hold
     the job's lock.
+
+    With ``all_or_nothing``, the admission check runs before any write, and
+    a refused decision leaves the store unchanged.
 
     Args:
         decisions: The confirmed matches to persist.
@@ -410,6 +398,12 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             the admission check runs.
         pending_check: Runs in that transaction under the match write lock,
             before the first write. It raises to abort the write.
+        all_or_nothing: When True and a decision is refused, nothing is
+            written. The result then holds only ``refused_decisions``. Not
+            for a job's writes.
+        on_written: Runs in the same transaction after the resolved entities
+            are written. It is skipped when nothing was written. Not for a
+            job's writes.
 
     Returns:
         The rebuilt resolved entities, the derived ids replaced, and the
@@ -418,7 +412,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     Raises:
         ValueError: No decisions are supplied, a decision references a
             member outside the supplied component, or ``pending_job_id`` is
-            set and ``deferred`` is None.
+            set and ``deferred`` is None, or ``pending_job_id`` is set with
+            ``all_or_nothing`` or ``on_written``.
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
         ResolvedEntityWriteError: A job's matches were written but its
@@ -428,6 +423,10 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         raise ValueError("At least one match decision is required")
     if pending_job_id is not None and deferred is None:
         raise ValueError("deferred is required when pending_job_id is set")
+    if pending_job_id is not None and (all_or_nothing or on_written is not None):
+        raise ValueError(
+            "all_or_nothing and on_written are not supported for a job's writes"
+        )
     members = sorted(members, key=lambda member: str(member.id))
     member_ids = {member.id for member in members}
     if any(
@@ -447,7 +446,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         await acquire_match_write_lock(transaction)
         if pending_check is not None:
             await pending_check(transaction)
-        if model_blocks:
+        if model_blocks and not all_or_nothing:
             await write_keep_apart_blocks(
                 transaction,
                 model_blocks,
@@ -482,6 +481,9 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         blocked_partners = await fetch_blocked_partners(
             transaction, list(group_of), pending_job_id=pending_job_id
         )
+        for first_id, second_id in model_blocks:
+            blocked_partners.setdefault(first_id, set()).add(second_id)
+            blocked_partners.setdefault(second_id, set()).add(first_id)
         digit_tokens: dict[UUID, frozenset[str]] = {
             member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
             for member_id, entity in entity_by_id.items()
@@ -492,6 +494,16 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             blocked_partners=blocked_partners,
             digit_tokens=digit_tokens,
         )
+        if all_or_nothing:
+            if refused:
+                return [], refused
+            if model_blocks:
+                await write_keep_apart_blocks(
+                    transaction,
+                    model_blocks,
+                    block_source=BlockSource.MODEL,
+                    pending_job_id=pending_job_id,
+                )
         for decision in admitted:
             first_id, second_id = sorted(
                 (decision.entity_a_id, decision.entity_b_id), key=str
@@ -589,7 +601,10 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 for part in parts
                 if len(part) >= 2
             ]
-            return await persist(transaction, staged, computed, refused)
+            result = await persist(transaction, staged, computed, refused)
+            if on_written is not None and computed:
+                await on_written(transaction)
+            return result
 
         result = await run_staged_transaction(graph_store, write, deferred=deferred)
     else:
@@ -644,9 +659,10 @@ async def rebuild_resolved_entities(
     each membership carrying the newest committed match time when one
     exists. Each component is read as it stands now, replacing whatever
     resolved entities its members belonged to. A seed whose entity is
-    gone, or whose component has fewer than two members, is skipped:
-    nothing is left to rebuild for it. Safe to run again on the same
-    seeds.
+    gone is skipped. A component with fewer than two members gets no
+    resolved entity, and the resolved entity its seed belonged to is removed
+    when nothing else is left in it; its id is reported. Safe to run again on
+    the same seeds.
 
     Args:
         seed_ids: One member id per component to rebuild. Seeds that share a
@@ -667,7 +683,7 @@ async def rebuild_resolved_entities(
         async def rebuild(
             transaction: GraphStoreTransaction,
             seed_id: UUID = seed_id,
-        ) -> tuple[RebuildResult | None, list[Entity]]:
+        ) -> tuple[RebuildResult, list[Entity]]:
             components = await fetch_active_component_members(
                 transaction, [str(seed_id)], None
             )
@@ -681,7 +697,20 @@ async def rebuild_resolved_entities(
                 key=lambda member: str(member.id),
             )
             if len(members) < 2:
-                return None, members
+                removed_ids = _uuid_list(
+                    await transaction.execute_write(
+                        replace_component_resolved_entities_query(),
+                        {
+                            "member_ids": [str(member.id) for member in members],
+                            "pending_job_id": None,
+                        },
+                    ),
+                    "removed_resolved_entity_ids",
+                )
+                return (
+                    RebuildResult(resolved_entities=[], removed_entity_ids=removed_ids),
+                    members,
+                )
             decided_at_rows = await transaction.execute_read(
                 fetch_committed_component_decided_at_query(),
                 {"member_ids": [str(member.id) for member in members]},
@@ -709,13 +738,14 @@ async def rebuild_resolved_entities(
 
         await graph_store.register_relation_types([RESOLVED_AS])
         result, members = await graph_store.run_in_transaction(rebuild)
-        if result is not None:
-            results.append(result)
-            rebuilt_member_ids.update(member.id for member in members)
-            if vector_sync is not None:
-                await vector_sync.delete_absent(
-                    VectorKind.RESOLVED_ENTITY, result.removed_entity_ids
-                )
+        rebuilt_member_ids.update(member.id for member in members)
+        if not result.resolved_entities and not result.removed_entity_ids:
+            continue
+        results.append(result)
+        if vector_sync is not None:
+            await vector_sync.delete_absent(
+                VectorKind.RESOLVED_ENTITY, result.removed_entity_ids
+            )
     return results
 
 
@@ -944,28 +974,26 @@ async def prune_orphaned_entities(
     candidate_entity_ids: list[UUID],
     *,
     graph_store: GraphStore,
-    schema: GraphSchema,
-    tracer: Tracer | None = None,
     vector_sync: VectorSync | None = None,
 ) -> PruningResult:
-    """Delete candidates with no open-chunk evidence and rebuild clusters.
+    """Delete candidates with no open-chunk evidence and report their groups.
 
     A candidate mentioned by any chunk with an open HAS_PART edge keeps its
-    node. Any other candidate loses its node with its incident MENTIONED_IN
-    and RESOLVED_AS edges; each affected cluster is then recomputed over
-    its remaining members, or deleted when fewer than two remain and the
-    survivor returns to plain status. Merge aliases owned by removed
-    entities are deleted too, so re-ingesting a pruned name starts clean
-    instead of colliding with an alias pointing at a missing node.
+    node. Any other candidate is deleted with its incident edges, and its merge
+    aliases are deleted too, so re-ingesting a pruned name starts clean instead
+    of colliding with an alias that points at a missing node.
+
+    A group that loses every member is deleted. The remaining members of the
+    other groups are returned as ``seed_ids``, and the caller rebuilds those
+    groups. They are first recorded on the job that prunes, so a run that stops
+    after the delete can still find the groups.
 
     Only the supplied candidates are ever deleted. Evidence is checked per
     candidate id, never with a graph-wide scan.
     """
     unique_ids = list(dict.fromkeys(candidate_entity_ids))
     empty = PruningResult(
-        removed_entity_ids=[],
-        removed_resolved_entity_ids=[],
-        rebuilt_entities=[],
+        removed_entity_ids=[], removed_resolved_entity_ids=[], seed_ids=[]
     )
     if not unique_ids:
         return empty
@@ -974,138 +1002,47 @@ async def prune_orphaned_entities(
         {"ids": [str(entity_id) for entity_id in unique_ids], "job_id": None},
     )
     evidenced = set(_uuid_list(evidenced_rows, "id"))
-    orphans = [entity_id for entity_id in unique_ids if entity_id not in evidenced]
+    orphans = {str(item) for item in unique_ids if item not in evidenced}
     if not orphans:
         return empty
     membership_rows = await graph_store.execute_read(
         fetch_entity_cluster_memberships_query(),
-        {"ids": [str(entity_id) for entity_id in orphans], "job_id": None},
+        {"ids": sorted(orphans), "job_id": None},
     )
-    clusters: dict[str, list[str]] = {}
-    if isinstance(membership_rows, list):
-        for row in membership_rows:
-            if not isinstance(row, dict):
-                continue
-            resolved_id = row.get("resolved_id")
-            member_ids = row.get("member_ids") or []
-            if resolved_id is not None and isinstance(member_ids, list):
-                clusters.setdefault(str(resolved_id), [str(m) for m in member_ids])
+    remaining = {
+        str(row["resolved_id"]): [
+            str(member) for member in row["member_ids"] if str(member) not in orphans
+        ]
+        for row in membership_rows
+    }
+    seed_ids = list(dict.fromkeys(m for members in remaining.values() for m in members))
+    if seed_ids:
+        await graph_store.execute_write(
+            add_component_seeds_query(),
+            {"entity_ids": sorted(orphans), "seed_ids": seed_ids},
+        )
+    emptied = [resolved_id for resolved_id, members in remaining.items() if not members]
+    if emptied:
+        await graph_store.execute_write(
+            delete_resolved_entities_query(), {"ids": emptied}
+        )
     deleted_rows = await graph_store.execute_write(
-        delete_entities_query(), {"ids": [str(entity_id) for entity_id in orphans]}
+        delete_entities_query(), {"ids": sorted(orphans)}
     )
-    removed_entity_ids = _uuid_list(deleted_rows, "entity_id")
+    removed = _uuid_list(deleted_rows, "entity_id")
     await graph_store.execute_write(
         delete_merge_aliases_for_entities_query(),
-        {"ids": [str(entity_id) for entity_id in removed_entity_ids]},
-    )
-    removed_set = {str(entity_id) for entity_id in removed_entity_ids}
-    removed_resolved_entity_ids: list[UUID] = []
-    rebuilt_resolved: list[ResolvedEntity] = []
-    processed_components: set[tuple[str, ...]] = set()
-    for resolved_id, member_ids in clusters.items():
-        remaining_ids = [m for m in dict.fromkeys(member_ids) if m not in removed_set]
-
-        components = await _fetch_active_component_ids(
-            graph_store, remaining_ids, processed_components
-        )
-
-        for component_ids in sorted(components):
-            members = list(
-                (
-                    await load_entities(
-                        graph_store,
-                        [UUID(member_id) for member_id in component_ids],
-                        tracer=tracer,
-                    )
-                ).values()
-            )
-            if len(members) >= 2:
-
-                async def rebuild_cluster(
-                    transaction: GraphStoreTransaction,
-                    cluster_members: tuple[Entity, ...] = tuple(members),
-                ) -> tuple[list[UUID], ResolvedEntity]:
-                    member_list = list(cluster_members)
-                    replacement_rows = await transaction.execute_write(
-                        replace_component_resolved_entities_query(),
-                        {
-                            "member_ids": [str(member.id) for member in member_list],
-                            "pending_job_id": None,
-                        },
-                    )
-                    removed_ids = _uuid_list(
-                        replacement_rows, "removed_resolved_entity_ids"
-                    )
-                    resolved = await compute_resolved_entity(member_list, schema)
-                    _raise_for_write_failure(
-                        await transaction.upsert_nodes(
-                            RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
-                        )
-                    )
-                    _raise_for_write_failure(
-                        await transaction.upsert_relations(
-                            [
-                                RelationRecord(
-                                    id=uuid5(
-                                        NAMESPACE_OID,
-                                        f"RESOLVED_AS:{member.id}:{resolved.id}",
-                                    ),
-                                    type=RESOLVED_AS,
-                                    start_id=member.id,
-                                    end_id=resolved.id,
-                                    properties={},
-                                )
-                                for member in sorted(
-                                    member_list,
-                                    key=lambda candidate: str(candidate.id),
-                                )
-                            ]
-                        )
-                    )
-                    return removed_ids, resolved
-
-                await graph_store.register_relation_types([RESOLVED_AS])
-                removed_ids, resolved = await graph_store.run_in_transaction(
-                    rebuild_cluster
-                )
-                removed_resolved_entity_ids.extend(removed_ids)
-                rebuilt_resolved.append(resolved)
-            elif len(members) == 1:
-
-                async def remove_singleton(
-                    transaction: GraphStoreTransaction,
-                    sole_member_id: UUID = members[0].id,
-                ) -> list[UUID]:
-                    replacement_rows = await transaction.execute_write(
-                        replace_component_resolved_entities_query(),
-                        {
-                            "member_ids": [str(sole_member_id)],
-                            "pending_job_id": None,
-                        },
-                    )
-                    return _uuid_list(replacement_rows, "removed_resolved_entity_ids")
-
-                removed_resolved_entity_ids.extend(
-                    await graph_store.run_in_transaction(remove_singleton)
-                )
-            else:
-                pruned_rows = await graph_store.execute_write(
-                    delete_resolved_entities_query(), {"ids": [resolved_id]}
-                )
-                removed_resolved_entity_ids.extend(
-                    _uuid_list(pruned_rows, "resolved_id")
-                )
-    result = PruningResult(
-        removed_entity_ids=removed_entity_ids,
-        removed_resolved_entity_ids=list(dict.fromkeys(removed_resolved_entity_ids)),
-        rebuilt_entities=rebuilt_resolved,
+        {"ids": [str(entity_id) for entity_id in removed]},
     )
     if vector_sync is not None:
         await vector_sync.delete_absent(VectorKind.ENTITY, unique_ids)
-        await vector_sync.delete_absent(
-            VectorKind.RESOLVED_ENTITY, result.removed_resolved_entity_ids
-        )
-    return result
+    # The delete checks the evidence again, so an entity can survive it.
+    survivors = sorted(orphans - {str(entity_id) for entity_id in removed})
+    return PruningResult(
+        removed_entity_ids=removed,
+        removed_resolved_entity_ids=[UUID(item) for item in emptied],
+        seed_ids=[UUID(item) for item in [*seed_ids, *survivors]],
+    )
 
 
 PAGE_SIZE_DEFAULT = 100

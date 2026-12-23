@@ -12,8 +12,8 @@ class ConsolidationReport(BaseModel):
     """Report from Graph.consolidate().
 
     Attributes:
-        would_match: Non-exact matches from near-identical names and server LLM
-            answers, whether applied or not.
+        would_match: Matches the server LLM chose in this pass, whether applied
+            or not.
         applied: Whether the matches were applied.
         failures: Failures reading the candidates of an entity, which that
             entity then skips, and failures writing a match graph or

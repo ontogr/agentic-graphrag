@@ -526,7 +526,8 @@ async def _purge_document_content(
     """
     params = {"document_node_id": str(document_node_id)}
     await txn.execute_write(purge_relation_evidence_query(), params)
-    await txn.execute_write(purge_entity_descriptions_query(), params)
+    copy_set = txn.fulltext_copy_set("e", "{description: null}", ["description"])
+    await txn.execute_write(purge_entity_descriptions_query(copy_set), params)
     await txn.execute_write(purge_document_nodes_query(), params)
 
 

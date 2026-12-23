@@ -297,6 +297,28 @@ def record_refused_matches_query() -> str:
     )
 
 
+def add_component_seeds_query() -> str:
+    """Build Cypher adding members to the seeds of the job that prunes entities.
+
+    The job is found by the entities it may prune, so the pruning needs no job
+    id. Each id appears once in the list, so running it again adds nothing.
+
+    Returns:
+        Parameterized Cypher expecting $entity_ids (the entities about to be
+        deleted) and $seed_ids (a list of string ids, without duplicates).
+    """
+    return (
+        f"MATCH (job:{CUTOVER_JOB_LABEL}) "
+        "WHERE job.state IN ['committed', 'cleaning'] "
+        "AND any(entity_id IN coalesce(job.affected_entity_ids, []) "
+        "WHERE entity_id IN $entity_ids) "
+        "SET job.component_seed_ids = "
+        "[seed IN coalesce(job.component_seed_ids, []) WHERE NOT seed IN $seed_ids] "
+        "+ $seed_ids "
+        "RETURN job.id AS id"
+    )
+
+
 def record_replay_progress_query() -> str:
     """Build Cypher recording how many deferred-write steps a commit has run.
 
