@@ -155,9 +155,7 @@ class TestRebuildResolvedEntities:
             node_result=UpsertResult(written=1), relation_result=UpsertResult(written=2)
         )
         transaction = store.current_transaction
-        _use_components(
-            monkeypatch, [_member_row(first, first), _member_row(first, second)]
-        )
+        _use_components(monkeypatch, [_component(first, [first, second])])
         transaction.execute_read.return_value = []
         transaction.execute_write.return_value = [
             {"removed_resolved_entity_ids": [str(stale_id)]}
@@ -191,8 +189,11 @@ class TestDeactivateMatch:
         _use_components(
             monkeypatch,
             [
-                {"seed_id": str(first.id), "member": first},
-                {"seed_id": str(first.id), "member": second},
+                # The parser is replaced below, so the members stay entities.
+                Component.model_construct(
+                    members={str(first.id): first, str(second.id): second},
+                    seeds=[str(first.id)],
+                )
             ],
         )
         monkeypatch.setattr(

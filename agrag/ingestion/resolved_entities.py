@@ -80,9 +80,11 @@ async def fetch_active_component_members(
 ) -> list[Component]:
     """Return each active-match component reached from the seeds, once.
 
-    The component grows one match at a time, so the work follows the size of
-    the component and not the number of seeds or paths through it. Seeds that
-    share a component are reported on it instead of being walked again.
+    All seeds grow together: each step reads the neighbours of every open
+    frontier in one query, so the number of reads follows the depth of the
+    components and not the number of seeds. The reached edges are then split
+    into components in memory, so seeds that share a component are reported on
+    it once.
 
     Args:
         transaction: The transaction to read in.
@@ -100,34 +102,49 @@ async def fetch_active_component_members(
         str(row["id"]): row["member"]
         for row in await transaction.execute_read(fetch_visible_nodes_query(), params)
     }
-    visited: set[str] = set()
-    components: list[Component] = []
-    for seed_id in ordered_seeds:
-        if seed_id not in nodes or seed_id in visited:
-            continue
-        visited.add(seed_id)
-        members = {seed_id}
-        frontier = {seed_id}
-        while frontier:
-            rows = await transaction.execute_read(
-                fetch_active_match_neighbors_query(),
-                {"ids": sorted(frontier), "job_id": job_id},
-            )
-            frontier = set()
-            for row in rows:
-                neighbor_id = str(row["neighbor_id"])
-                nodes[neighbor_id] = row["member"]
-                if neighbor_id not in visited:
-                    visited.add(neighbor_id)
-                    frontier.add(neighbor_id)
-                    members.add(neighbor_id)
-        components.append(
-            Component(
-                members={member_id: nodes[member_id] for member_id in sorted(members)},
-                seeds=[seed_id for seed_id in ordered_seeds if seed_id in members],
-            )
+    visible_seeds = [seed_id for seed_id in ordered_seeds if seed_id in nodes]
+    adjacent: dict[str, set[str]] = defaultdict(set)
+    reached = set(visible_seeds)
+    frontier = set(visible_seeds)
+    while frontier:
+        rows = await transaction.execute_read(
+            fetch_active_match_neighbors_query(),
+            {"ids": sorted(frontier), "job_id": job_id},
         )
-    return components
+        frontier = set()
+        for row in rows:
+            neighbor_id = str(row["neighbor_id"])
+            adjacent[str(row["id"])].add(neighbor_id)
+            nodes[neighbor_id] = row["member"]
+            if neighbor_id not in reached:
+                reached.add(neighbor_id)
+                frontier.add(neighbor_id)
+    component_of: dict[str, int] = {}
+    member_sets: list[set[str]] = []
+    for seed_id in visible_seeds:
+        if seed_id in component_of:
+            continue
+        index = len(member_sets)
+        component_of[seed_id] = index
+        members = {seed_id}
+        stack = [seed_id]
+        while stack:
+            for neighbor_id in adjacent[stack.pop()]:
+                if neighbor_id not in component_of:
+                    component_of[neighbor_id] = index
+                    members.add(neighbor_id)
+                    stack.append(neighbor_id)
+        member_sets.append(members)
+    seeds: list[list[str]] = [[] for _ in member_sets]
+    for seed_id in visible_seeds:
+        seeds[component_of[seed_id]].append(seed_id)
+    return [
+        Component(
+            members={member_id: nodes[member_id] for member_id in sorted(members)},
+            seeds=seeds[index],
+        )
+        for index, members in enumerate(member_sets)
+    ]
 
 
 async def _fetch_active_component_ids(
