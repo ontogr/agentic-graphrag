@@ -20,7 +20,7 @@ from .globals import DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIM
 class TypeBuilder(type_builder.TypeBuilder):
     def __init__(self):
         super().__init__(classes=set(
-          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityAnswer","EntityCard","EntityQuestion","SchemaTypeInput",]
+          ["BAMLExtractedEntity","BAMLExtractedRelation","BAMLExtractionResult","CandidateEntity","CommunityInput","CommunityReport","EntityAnswer","EntityCard","EntityQuestion","MentionAnswer","MentionQuestion","SchemaTypeInput",]
         ), enums=set(
           []
         ), runtime=DO_NOT_USE_DIRECTLY_UNLESS_YOU_KNOW_WHAT_YOURE_DOING_RUNTIME)
@@ -31,7 +31,7 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
     # #########################################################################
-    # Generated classes 10
+    # Generated classes 12
     # #########################################################################
 
     @property
@@ -71,6 +71,14 @@ class TypeBuilder(type_builder.TypeBuilder):
         return EntityQuestionViewer(self)
 
     @property
+    def MentionAnswer(self) -> "MentionAnswerViewer":
+        return MentionAnswerViewer(self)
+
+    @property
+    def MentionQuestion(self) -> "MentionQuestionViewer":
+        return MentionQuestionViewer(self)
+
+    @property
     def SchemaTypeInput(self) -> "SchemaTypeInputViewer":
         return SchemaTypeInputViewer(self)
 
@@ -82,7 +90,7 @@ class TypeBuilder(type_builder.TypeBuilder):
 
 
 # #########################################################################
-# Generated classes 10
+# Generated classes 12
 # #########################################################################
 
 class BAMLExtractedEntityAst:
@@ -557,6 +565,108 @@ class EntityQuestionProperties:
     @property
     def candidates(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("candidates"))
+    
+    
+
+
+class MentionAnswerAst:
+    def __init__(self, tb: type_builder.TypeBuilder):
+        _tb = tb._tb # type: ignore (we know how to use this private attribute)
+        self._bldr = _tb.class_("MentionAnswer")
+        self._properties: typing.Set[str] = set([  "item_id",  "groups",  "uncertain",  ])
+        self._props = MentionAnswerProperties(self._bldr, self._properties)
+
+    def type(self) -> baml_py.FieldType:
+        return self._bldr.field()
+
+    @property
+    def props(self) -> "MentionAnswerProperties":
+        return self._props
+
+
+class MentionAnswerViewer(MentionAnswerAst):
+    def __init__(self, tb: type_builder.TypeBuilder):
+        super().__init__(tb)
+
+    
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
+    
+
+
+class MentionAnswerProperties:
+    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
+        self.__bldr = bldr
+        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
+
+    
+    
+    @property
+    def item_id(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("item_id"))
+    
+    @property
+    def groups(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("groups"))
+    
+    @property
+    def uncertain(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("uncertain"))
+    
+    
+
+
+class MentionQuestionAst:
+    def __init__(self, tb: type_builder.TypeBuilder):
+        _tb = tb._tb # type: ignore (we know how to use this private attribute)
+        self._bldr = _tb.class_("MentionQuestion")
+        self._properties: typing.Set[str] = set([  "item_id",  "type",  "mentions",  "known_different",  "refusal",  ])
+        self._props = MentionQuestionProperties(self._bldr, self._properties)
+
+    def type(self) -> baml_py.FieldType:
+        return self._bldr.field()
+
+    @property
+    def props(self) -> "MentionQuestionProperties":
+        return self._props
+
+
+class MentionQuestionViewer(MentionQuestionAst):
+    def __init__(self, tb: type_builder.TypeBuilder):
+        super().__init__(tb)
+
+    
+    def list_properties(self) -> typing.List[typing.Tuple[str, type_builder.ClassPropertyViewer]]:
+        return [(name, type_builder.ClassPropertyViewer(self._bldr.property(name))) for name in self._properties]
+    
+
+
+class MentionQuestionProperties:
+    def __init__(self, bldr: baml_py.ClassBuilder, properties: typing.Set[str]):
+        self.__bldr = bldr
+        self.__properties = properties # type: ignore (we know how to use this private attribute) # noqa: F821
+
+    
+    
+    @property
+    def item_id(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("item_id"))
+    
+    @property
+    def type(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("type"))
+    
+    @property
+    def mentions(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("mentions"))
+    
+    @property
+    def known_different(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("known_different"))
+    
+    @property
+    def refusal(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("refusal"))
     
     
 

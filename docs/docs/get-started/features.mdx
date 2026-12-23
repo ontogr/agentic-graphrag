@@ -65,13 +65,13 @@ See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/
 
 ## Entity resolution
 
-<Diagram name="entity-resolution-questions" ext="svg" alt="Extracted entities with the same label and equal names collapse into one entity. Near-identical names are stored as links between entities. Other similar entities are sent as one question after the commit, and a model or a client answers it. A match is stored as a link, and linked entities are grouped under one resolved entity." />
+<Diagram name="entity-resolution-questions" ext="svg" alt="Each name in each passage is its own entity. Questions ask a model or a client which entities are the same thing. A match is stored as a link, and linked entities are grouped under one resolved entity." />
 
-- Entities with the same label and equal names (ignoring case and surrounding spaces) become one entity.
+- Each name in each passage is its own entity, so two things that share a name are not mixed. Equal names are joined only when an answer says that they are the same thing.
 - A name gate blocks pairs whose names carry different numbers, such as "Apollo 11" and "Apollo 13", and names longer than 80 characters.
-- Names with a similarity of 0.97 or more, ignoring word order, are stored as links between entities. The original entities and their relations stay in the graph.
-- After each job, each new entity gets a short list of similar entities and one question: which are the same thing, or none. A server LLM answers it, or a client does when the server cannot.
-- A pair that gets no match stays separate. A "none" answer is not asked again, unless you reevaluate the entities.
+- Similar names, such as a short form and a full name, are also asked about. A match is stored as a link, and the original entities and their relations stay in the graph.
+- After each job, a server LLM or a client agent sorts numbered cards of entities into groups of one thing each.
+- Uncertain and unanswered entities stay separate.
 - Each connected set of matches is grouped under one combined entity that links to its members.
 - A graph-wide pass shows the matches it would make, and it writes them only when you ask.
 - You can re-check the entities you name after new evidence arrives, or turn off a single match.

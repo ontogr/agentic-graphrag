@@ -10,6 +10,7 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
+from agrag.common.data_models.client_enrichment import PendingItem
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.match_question import MatchQuestion, match_pair_id
 from agrag.common.fingerprint import fingerprint_of
@@ -424,6 +425,70 @@ async def ask_llm(
             last_error,
         )
     return answers, failed
+
+
+async def ask_sort_mentions(
+    items: Sequence[PendingItem],
+    *,
+    rules: str,
+    refusals: Mapping[str, str],
+    tracer: Tracer | None = None,
+) -> tuple[dict[str, dict[str, object]], dict[str, Exception]]:
+    """Ask the configured server LLM to sort the mentions of each name question.
+
+    Args:
+        items: Questions as a client gets them, each with its item id.
+        rules: The sorting rules, shared with the client instructions.
+        refusals: The reason each item's earlier answer was refused, by item id.
+        tracer: Traces the call.
+
+    Returns:
+        The answer of each item the reply covers, as ``groups`` and ``uncertain``,
+        and the error of the call when it failed. Without LLM settings nothing is
+        asked.
+    """
+    settings = load_extraction_llm_settings()
+    if settings is None:
+        return {}, {}
+    from agrag.llm import client_registry  # noqa: PLC0415
+    from agrag.llm.baml_client import b  # noqa: PLC0415
+
+    # The client takes plain mappings for its input classes.
+    client: Any = b
+
+    registry = client_registry.build_client_registry(
+        settings.clients,
+        strategy=settings.strategy,
+        request_timeout_ms=settings.retry.request_timeout_ms,
+    )
+    questions = [
+        {
+            **item["input"],
+            "item_id": item["item_id"],
+            "refusal": refusals.get(item["item_id"]),
+        }
+        for item in items
+    ]
+    with get_tracer(tracer).start_as_current_span(
+        "agrag.resolution.sort_mentions",
+        attributes={"agrag.question_count": len(items)},
+    ):
+        try:
+            replies = await call_with_retry(
+                lambda options: client.SortMentions(rules, questions, options),
+                settings.retry,
+                options={"client_registry": registry},
+                tracer=tracer,
+                function="SortMentions",
+            )
+        except Exception as exc:  # noqa: BLE001
+            record_swallowed_exception(exc)
+            return {}, {item["item_id"]: exc for item in items}
+    answers = {
+        reply.item_id: {"groups": reply.groups, "uncertain": reply.uncertain}
+        for reply in replies
+    }
+    return answers, {}
 
 
 def question_rows(

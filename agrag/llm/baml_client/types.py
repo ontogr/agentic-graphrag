@@ -41,7 +41,7 @@ def all_succeeded(checks: typing.Dict[CheckName, Check]) -> bool:
 # #########################################################################
 
 # #########################################################################
-# Generated classes (10)
+# Generated classes (12)
 # #########################################################################
 
 class BAMLExtractedEntity(BaseModel):
@@ -99,6 +99,18 @@ class EntityQuestion(BaseModel):
     entity: "EntityCard"
     candidates: typing.List["EntityCard"]
 
+class MentionAnswer(BaseModel):
+    item_id: str
+    groups: typing.List[typing.List[int]]
+    uncertain: typing.List[int]
+
+class MentionQuestion(BaseModel):
+    item_id: str
+    type: str
+    mentions: typing.List["EntityCard"]
+    known_different: typing.List[typing.List[int]]
+    refusal: typing.Optional[str] = None
+
 class SchemaTypeInput(BaseModel):
     name: str
     description: str
@@ -109,7 +121,7 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (10)
+# Model rebuilds (12)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
@@ -124,4 +136,6 @@ CommunityReport.model_rebuild()
 EntityAnswer.model_rebuild()
 EntityCard.model_rebuild()
 EntityQuestion.model_rebuild()
+MentionAnswer.model_rebuild()
+MentionQuestion.model_rebuild()
 SchemaTypeInput.model_rebuild()

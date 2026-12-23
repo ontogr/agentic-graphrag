@@ -30,7 +30,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Structure-aware chunking:** Docling parses Markdown, HTML, and Office files, and PDFs and images with the `docling` extra. Sections, tables, and figures become graph nodes, so an agent can move from a matching chunk to its section, its neighbors, or a whole table with its header row.
 - **Incremental updates and versioning:** Add, update, or delete one document without rebuilding the graph. Unchanged documents are skipped. A changed document gets a new version, and an old evidence id still returns the cited text, marked superseded.
 - **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
-- **Entity resolution and deduplication:** Equal names become one entity, near-identical names are linked, and an LLM or a client answers one question about each similar name. Matches are stored as links, so you can preview, undo, or re-check them.
+- **Entity resolution and deduplication:** Each name in each passage is stored on its own, and an LLM or a client answers which mentions are the same thing. Matches are stored as links, so you can preview, undo, or re-check them.
 - **Local-first, pluggable LLMs and databases:** Through the MCP server, Claude Code, Codex, or another MCP client does the model work. You can also use Anthropic, OpenAI, Google, or any OpenAI-compatible LLM, or extract on your machine with GLiNER and local embeddings. The graph lives in [Relate](https://github.com/relatedb/relate), an embedded database in your project folder with no server to run, or in [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can go to [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 - **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and the evaluation tools score answers, citations, and runs on your own questions.
 
@@ -235,17 +235,13 @@ Extraction reads each chunk and returns typed entities and the relationships bet
 
 ### Entity resolution
 
-*Equal names merge during ingestion, near-identical names are linked, and a model or a client answers a question about each similar name. A match links two entities and keeps both.*
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/entity-resolution-questions.svg" alt="Extracted entities with the same label and equal names collapse into one entity. Near-identical names are stored as links between entities. Other similar entities are sent as one question after the commit, and a model or a client answers it. A match is stored as a link, and linked entities are grouped under one resolved entity." width="860">
-</p>
+*Each name in each passage stays its own entity until a model or a client says which mentions are the same thing. A match links entities and keeps them.*
 
 Resolution decides which extracted entities name the same real-world thing.
 
-- **Equal names:** Entities with the same label and the same name, ignoring case and surrounding spaces, become one entity as they are ingested.
-- **Near-identical names:** Names with a similarity of 0.97 or more, ignoring word order, are stored as a link during ingestion. The entities stay separate, so every match can be previewed, undone, or re-checked.
-- **Similar names:** After a job commits, each new entity gets a short list of similar entities and one question: which are the same thing, or none. A server LLM answers it, or a client answers it through `agrag_list_pending_work` and `agrag_submit_work_results`.
+- **Mentions:** Each name in each passage is stored as its own entity. Equal and near-identical names are not joined automatically.
+- **Name questions:** After a job commits, the mentions of one name and of similar names are asked about together. A server LLM answers, or a client answers through `agrag_list_pending_work` and `agrag_submit_work_results`. Uncertain and unanswered mentions stay separate.
+- **Without a model:** With no LLM and no client, the questions stay pending and nothing is joined.
 - **Name gate:** A pair whose names carry different numbers, or a name longer than 80 characters, never matches.
 - **Group:** Linked entities are grouped under one resolved entity.
 - **Whole graph:** `consolidate` asks the same questions about every entity and previews its matches before you apply them. `reevaluate` asks them again for the entities you name.

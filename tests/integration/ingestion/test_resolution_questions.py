@@ -4,19 +4,24 @@ from collections.abc import Sequence
 from itertools import combinations
 from uuid import uuid4
 
+import pytest
+
 from agrag.common.data_models.client_work import (
     PendingWorkItem,
     PendingWorkKind,
     WorkResult,
 )
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion import name_groups
 from agrag.ingestion.client_work.enrichment import source_document_keys
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
+from tests.integration._matching import configure_server_model, join_first_two
 from tests.integration.ingestion._name_answers import (
     SIMILAR_PREFIX,
     card_names,
@@ -424,3 +429,58 @@ class TestResolutionQuestions:
             )
             assert joined.accepted == 1
             assert await _match_total(store, label) == 1
+
+    async def test_server_llm_answers_and_failure_leaves_question_pending(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A server LLM writes its matches, and a failed call leaves the job done."""
+        fake = configure_server_model(monkeypatch, join_first_two)
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = [
+                "Ada Lovelace",
+                "Dr. Ada Lovelace",
+                "Grace Hopper",
+                "Dr. Grace Hopper",
+            ]
+            graph = await _open(store, label, names, client_work=False)
+
+            await _ingest(graph, "doc-ada", "k0")
+            await _ingest(graph, "doc-dr-ada", "k1")
+
+            assert await _active_matches(store, label, *names[:2]) == 1
+            assert await _pending(graph) == []
+
+            fake.fail = True
+            await _ingest(graph, "doc-grace", "k2")
+            await _ingest(graph, "doc-dr-grace", "k3")
+
+            items = await _pending(graph)
+            assert len(items) == 1
+            assert {"Dr. Grace Hopper", "Grace Hopper"} <= card_names(items[0])
+            assert await _active_matches(store, label, *names[2:]) == 0
+            status = await graph.document_run_status("doc-dr-grace")
+            assert status is not None
+            assert status.state is DocumentRunState.COMPLETE
+
+            await graph.consolidate(apply=True)
+
+            (after,) = await _pending(graph)
+            assert {"Dr. Grace Hopper", "Grace Hopper"} <= card_names(after)
+
+            fake.fail = False
+            with monkeypatch.context() as broken:
+                broken.setattr(
+                    name_groups,
+                    "write_matches_and_rebuild",
+                    _fail_write,
+                )
+                report = await graph.consolidate(apply=True)
+
+            assert report.failures
+            assert await _active_matches(store, label, *names[2:]) == 0
+
+            await graph.consolidate(apply=True)
+
+            assert await _active_matches(store, label, *names[2:]) == 1
+            assert await _pending(graph) == []

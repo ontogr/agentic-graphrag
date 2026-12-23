@@ -27,6 +27,7 @@ import pytest_asyncio
 
 import agrag.ingestion._ingest as ingest_module
 import agrag.ingestion._job_cleanup as job_cleanup_module
+import agrag.ingestion.graph as graph_module
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
@@ -46,6 +47,7 @@ from agrag.ingestion.resolved_entities import (
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
+from tests.integration._matching import configure_server_model, join_marked
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -376,6 +378,83 @@ async def _resolved_member_counts(store: GraphStore, names: list[str]) -> list[i
     return sorted(int(row["members"]) for row in rows)
 
 
+async def _grow_component(
+    prefix: str, *, verb: str, monkeypatch: pytest.MonkeyPatch, crash: bool
+) -> dict[str, Any]:
+    """Grow a two-member resolved entity with a third document's job.
+
+    Two documents mention names that match, so they share one resolved
+    entity. The third job adds a matching mention, by ``add`` or by
+    ``update`` of a mention-free document, and so replaces that resolved
+    entity with one that has three members.
+
+    Args:
+        prefix: The shared name stem. It must differ between scenarios so
+            their entities never match each other.
+        verb: ``"add"`` or ``"update"``, the call that grows the component.
+        monkeypatch: Lets the server's model join the names of this run.
+        crash: When true, the third job dies after its commit and before its
+            cleanup, and a reopened graph recovers it.
+
+    Returns:
+        The resolved-entity member counts after the job (``final``), and for
+        a crashed job also before recovery (``before_resume``) and the job
+        status after it (``status_after``).
+    """
+    store = build_test_store()
+    await store.connect()
+    name_stem = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+    names = [f"{prefix} {name_stem}{suffix}" for suffix in "abc"]
+    keys = [
+        f"crash://{prefix.split(maxsplit=1)[0].lower()}-{i}-{uuid4().hex}"
+        for i in range(3)
+    ]
+    outcome: dict[str, Any] = {}
+    configure_server_model(monkeypatch, join_marked(name_stem))
+    try:
+        for index in range(2):
+            graph = await _open_graph(store, _KeywordExtractor(names[index]))
+            await graph.add(documents=[_document(keys[index], _PROBE_TEXT)])
+        graph = await _open_graph(store, _KeywordExtractor(names[2]))
+        if verb == "update":
+            await graph.add(documents=[_document(keys[2], _PLAIN_TEXT)])
+
+        async def grow() -> object:
+            if verb == "update":
+                return await graph.update(keys[2], text=_PROBE_TEXT)
+            return await graph.add(documents=[_document(keys[2], _PROBE_TEXT)])
+
+        if not crash:
+            await grow()
+        else:
+
+            async def _die_in_cleanup(*args: object, **kwargs: object) -> None:
+                raise RuntimeError("cleanup died after commit")
+
+            real_finish_job = graph_module.finish_job
+            monkeypatch.setattr(graph_module, "finish_job", _die_in_cleanup)
+            with pytest.raises(RuntimeError, match="cleanup died after commit"):
+                await grow()
+            monkeypatch.setattr(graph_module, "finish_job", real_finish_job)
+            outcome["before_resume"] = await _resolved_member_counts(store, names)
+        # A transient store error during cleanup leaves the job in cleaning
+        # for the next open by design, so an uninterrupted run settles the
+        # same way a recovered one does before its state is read.
+        await _reopen_until_settled(store, keys[2], _KeywordExtractor(names[2]))
+        outcome["status_after"] = await _job_status(store, keys[2])
+        outcome["final"] = await _resolved_member_counts(store, names)
+        return outcome
+    finally:
+        await store.execute_write(
+            "MATCH (e:Person) WHERE e.name IN $names "
+            "OPTIONAL MATCH (e)-[:RESOLVED_AS]->(r:ResolvedEntity) DETACH DELETE r",
+            {"names": names},
+        )
+        for key, name in zip(keys, names, strict=True):
+            await _cleanup(store, key, name)
+        await store.close()
+
+
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestCrashBeforeCommit:
     """A worker that dies before its commit leaves nothing behind."""
@@ -673,6 +752,31 @@ class TestCrashAfterCommit:
             for key, name in zip(keys, names, strict=True):
                 await _cleanup(store, key, name)
             await store.close()
+
+    @pytest.mark.parametrize("verb", ["add", "update"])
+    async def test_roll_forward_replaces_superseded_resolved_entity(
+        self, monkeypatch: pytest.MonkeyPatch, verb: str
+    ) -> None:
+        """Recovery replaces the resolved entity a grown component supersedes.
+
+        Two documents already share one resolved entity. A third job adds a
+        matching mention, then dies after its commit and before its cleanup.
+        The join is made by the cleanup, so the third mention is still alone
+        at that point. Recovery joins it and deletes the old resolved entity,
+        which leaves one resolved entity with three members. An uninterrupted
+        run of the same steps is the control.
+        """
+        control = await _grow_component(
+            "Zzxqy Alphaprobe", verb=verb, monkeypatch=monkeypatch, crash=False
+        )
+        crashed = await _grow_component(
+            "Qvwxz Betaprobe", verb=verb, monkeypatch=monkeypatch, crash=True
+        )
+
+        assert control["final"] == [3]
+        assert crashed["before_resume"] == [2]
+        assert crashed["status_after"] == "done"
+        assert crashed["final"] == control["final"]
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

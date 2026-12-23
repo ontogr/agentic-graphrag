@@ -96,7 +96,7 @@ export NEO4J_URI="neo4j+s://<your-instance>.databases.neo4j.io"
 You see:
 
 ```text
-GraphStoreAliasConflictError: merge_key alias already claimed by another entity: {'<label>:<name>': '<id>'}
+GraphStoreAliasConflictError: merge_key alias already claimed by another entity: {'<merge key>': '<id>'}
 ```
 
 Agentic GraphRAG keeps bookkeeping nodes beside the graph, such as merge aliases and document jobs. If you delete only the entity and chunk nodes, the bookkeeping points at entities that no longer exist.
@@ -147,14 +147,36 @@ A source with a missing loader extra follows your error policy. With `SKIP`, Age
 
 `EXTRACTION_LLM_RETRY` sets how many times a failed call repeats and how long to wait between attempts. Its `timeout_ms` value is a deadline for starting new attempts. It does not stop a request that is already running. `request_timeout_ms` cancels an attempt after five minutes by default; `0` turns this limit off. A timed-out attempt can retry. With the `fallback` strategy the limit covers the whole attempt, so it is split evenly across the clients and rounded up for each client. A client that sets `http.request_timeout_ms` in its `options` keeps that value instead of its share. A value above 300000 raises the limit, and `0` removes it. To limit the total wait, lower `max_retries` and set both timeouts to values that allow one normal request to finish. A slow local model can take more than a minute for one chunk. A failed chunk follows the error policy you gave to `Graph.add`. See [Configuration](../reference/configuration.mdx).
 
+## The graph must be built again
+
+`Graph.open` raises this error for a graph that holds entities without an extraction id:
+
+```text
+GraphNeedsRebuildError: this graph stores raw entities without an extraction id, from an older version; build it again from its documents
+```
+
+The stored keys cannot be compared with current keys, and Agentic GraphRAG does not convert them. Over MCP, tools that add or change documents, change the schema, or submit work results fail with this error. Read tools and `agrag_list_pending_work` do not run the check, so a successful read does not show that the graph is current.
+
+:::warning
+
+Clearing the graph also deletes its tasks, events, decisions and stored schema.
+
+:::
+
+1. Stop every process that uses the graph.
+2. Clear the graph store. For Relate, delete `relate/` and `relate-version` from the [graph directory](../reference/storage-layout.mdx) and keep `config.toml`. For Neo4j or FalkorDB, point the settings at a new database, or delete the data. The [Neo4j commands](#the-embedding-dimension-does-not-match) also drop the vector indexes.
+3. If vectors are in Qdrant, Milvus or Weaviate, delete the graph's collections or set a new prefix.
+4. If you use your own schema, open the graph with it, or call `agrag_apply_schema_additions` before the first MCP add, which otherwise publishes the `default` schema.
+5. Add your documents again.
+
 ## Similar entities stay separate
 
-`questions_pending` is above zero in a `consolidate` or `reevaluate` report, or `agrag_list_pending_work` returns `match_verification` items. The questions have no answer yet, so the similar entities stay separate. Two causes are common:
+`agrag_list_pending_work` returns `match_verification` items, or entities with the same or a similar name appear separately in search results. The questions have no answer yet, so the entities stay separate. Two causes are common:
 
 - No LLM settings are configured. Set `EXTRACTION_LLM_CLIENTS`, or set `LLM_BASE_URL` and `LLM_MODEL_NAME`.
 - The LLM call failed. `failed_llm_requests` is above zero in the report. Check the logs for the error, then run `consolidate(apply=True)`.
 
-After you configure an LLM, run `Graph.consolidate(apply=True)`, which asks again about pending pairs. A client can answer pending questions through the MCP server instead. See [Run the MCP server](./run-the-mcp-server.mdx).
+After you configure an LLM, run `Graph.consolidate(apply=True)`, which answers every open question. A client can answer pending questions through the MCP server instead. See [Run the MCP server](./run-the-mcp-server.mdx).
 
 ## The schema is rejected
 
@@ -165,7 +187,7 @@ Value error, Relation 'TREATS' pattern target 'Condition' is not a declared enti
 ```
 
 ```text
-Value error, Entity type 'Drug' declares reserved property name(s) ['name']; ['_pending_job_id', 'created_at', 'embedding', 'id', 'merge_count', 'merge_key', 'name', 'source_chunk_ids'] are keys that the graph writes itself. Rename or remove those property names in the schema.
+Value error, Entity type 'Drug' declares reserved property name(s) ['name']; ['_pending_job_id', 'alias_keys', 'created_at', 'embedding', 'extracted_aliases', 'extraction_id', 'id', 'match_searched', 'merge_count', 'merge_key', 'merge_write_id', 'name', 'name_key', 'occurrence', 'source_chunk_ids'] are keys that the graph writes itself. Rename or remove those property names in the schema.
 ```
 
 ```text
@@ -184,7 +206,7 @@ Value error, Entity type parents form a cycle: A -> B -> A. Remove one parent li
 Value error, enum value(s) ['many'] are not valid for type 'integer'. An integer value looks like 12 or -3.
 ```
 
-Every relation pattern must name entity types that the schema declares. An entity property cannot be named `label`, `text`, `id`, `name`, `merge_key`, `merge_count`, `source_chunk_ids`, `created_at` or `embedding`, because the graph writes those keys itself. A relation type cannot use the name of an edge that the graph writes itself, such as `MEMBER_OF`, `MENTIONED_IN` or `NEXT_CHUNK`. Each `enum` value of a property must match the property type. Every parent must be a declared entity type, and the parents must not form a cycle. A label can be declared only once, for entity types and for relation types.
+Every relation pattern must name entity types that the schema declares. An entity property cannot be named `label`, `text`, `id`, `name`, `merge_key`, `name_key`, `merge_count`, `merge_write_id`, `occurrence`, `extracted_aliases`, `alias_keys`, `extraction_id`, `match_searched`, `source_chunk_ids`, `created_at` or `embedding`, because the graph writes those keys itself. A relation type cannot use the name of an edge that the graph writes itself, such as `MEMBER_OF`, `MENTIONED_IN` or `NEXT_CHUNK`. Each `enum` value of a property must match the property type. Every parent must be a declared entity type, and the parents must not form a cycle. A label can be declared only once, for entity types and for relation types.
 
 Declare each entity type, then write the pattern. This schema passes:
 

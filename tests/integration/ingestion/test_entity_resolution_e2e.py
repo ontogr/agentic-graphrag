@@ -5,7 +5,7 @@ import importlib.util
 import unicodedata
 from collections.abc import Sequence
 from types import ModuleType
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -24,6 +24,11 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
+from tests.integration._matching import (
+    configure_server_model,
+    join_first_two,
+    join_marked,
+)
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -162,6 +167,72 @@ async def _remove_names(store: GraphStore, ids: list[str]) -> None:
 class TestEntityResolutionEndToEnd:
     """What joins, and what stays apart, on a real database."""
 
+    async def test_three_adds_do_not_join_names_with_different_numbers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Names with different numbers stay apart even when the model joins them."""
+        store = build_test_store()
+        await store.connect()
+        # Long enough that the plain name is a near-identical spelling of each
+        # numbered one.
+        suffix = "".join(char for char in uuid4().hex if char.isalpha())[:8] * 5
+        first, second, third = (
+            f"Vostok 7 {suffix}",
+            f"Vostok {suffix}",
+            f"Vostok 9 {suffix}",
+        )
+        configure_server_model(monkeypatch, join_marked(suffix))
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_SuffixEmbedder(suffix),
+            extractor=_ProbeExtractor(
+                {"one": [first], "two": [second], "three": [third]}
+            ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        keys = [f"vostok://{suffix}-{index}" for index in ("one", "two", "three")]
+        try:
+            await graph.add(documents=[_document(keys[0], "one alpha. " * 60)])
+            await graph.add(documents=[_document(keys[1], "two beta. " * 60)])
+            await graph.add(documents=[_document(keys[2], "three gamma. " * 60)])
+
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.name IN $names AND b.name IN $names "
+                "RETURN a.name AS a, b.name AS b, match.active AS active",
+                {"names": [first, second, third]},
+            )
+            pairs = {frozenset((row["a"], row["b"])) for row in rows if row["active"]}
+            assert pairs
+            assert frozenset((first, third)) not in pairs
+        finally:
+            await store.execute_write(
+                "MATCH (d:Document) WHERE d.document_key IN $keys "
+                "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE d, c",
+                {"keys": keys},
+            )
+            await store.execute_write(
+                "MATCH (e:Person) WHERE e.name IN $names DETACH DELETE e",
+                {"names": [first, second, third]},
+            )
+            await store.execute_write(
+                "MATCH (node:ResolvedEntity) "
+                "WHERE any(member_id IN node.member_ids "
+                "WHERE member_id IN $ids) DETACH DELETE node",
+                {
+                    "ids": [
+                        str(row["id"])
+                        for row in await store.execute_read(
+                            "MATCH (e:Person) WHERE e.name IN $names RETURN e.id AS id",
+                            {"names": [first, second, third]},
+                        )
+                    ]
+                    or ["none"]
+                },
+            )
+            await store.close()
+
     @pytest.mark.parametrize(
         ("module", "stage"),
         [
@@ -243,4 +314,36 @@ class TestEntityResolutionEndToEnd:
                 "MATCH (e:Person) WHERE e.name IN $names DETACH DELETE e",
                 {"names": names},
             )
+            await store.close()
+
+    async def test_consolidate_apply_skips_an_undone_pair(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pair whose match the user undid stays apart after consolidation."""
+        store = build_test_store()
+        await store.connect()
+        suffix = uuid4().hex[:8]
+        first_name, second_name = f"E2e Undone {suffix}", f"Undone E2e {suffix}"
+        graph = await _graph_with_names(store, suffix, first_name, second_name)
+        ids: list[str] = []
+        try:
+            await _add_names(graph, suffix, first_name, second_name)
+            configure_server_model(monkeypatch, join_first_two)
+            await graph.consolidate(apply=True)
+            ids = await _person_ids(store, [first_name, second_name])
+            (match,) = await graph.list_matches(entity_id=UUID(ids[0]))
+            await graph.deactivate_match(match.match_id)
+
+            again = await graph.consolidate(apply=True)
+
+            assert again.would_match == []
+            rows = await store.execute_read(
+                "MATCH (a:Person)-[match:MATCHES]->(b:Person) "
+                "WHERE a.id IN $ids AND b.id IN $ids "
+                "RETURN match.active AS active",
+                {"ids": ids},
+            )
+            assert rows == [{"active": False}]
+        finally:
+            await _remove_names(store, ids)
             await store.close()
