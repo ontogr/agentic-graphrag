@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from agrag.common.data_models.evidence import (
     EvidenceSearchLeg,
     EvidenceSearchMode,
+    EvidenceSearchResult,
     EvidenceSearchStatus,
     LegFailure,
 )
@@ -263,21 +264,37 @@ class TestRerankFailure:
         ]
         assert _evidence_ids(slow.hits) == _evidence_ids(baseline.hits)
 
-    async def test_single_hit_is_never_reranked(
+    async def test_one_candidate_is_scored_at_every_limit(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """One fused hit is returned as is, even with a reranker configured."""
-        result = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            mode=EvidenceSearchMode.HYBRID,
-            limit=1,
-            scope=_full_scope(evidence_env),
-            reranker=_WordOverlapReranker("viber messaging app calls"),
-            settings=RetrievalSettings(rerank_candidates=1),
+        """One candidate is rescored whatever the page size, but one hit is not."""
+
+        async def search(limit: int, scope: frozenset[str]) -> EvidenceSearchResult:
+            return await search_evidence(
+                evidence_env.store,
+                BagOfWordsEmbedder(),
+                _QUERY,
+                mode=EvidenceSearchMode.HYBRID,
+                limit=limit,
+                scope=scope,
+                reranker=_WordOverlapReranker(GOLD_SENTENCE),
+                settings=RetrievalSettings(rerank_candidates=1),
+            )
+
+        lone_key = evidence_env.key("lone")
+        await evidence_env.graph.add(
+            documents=[make_document(lone_key, "My activity database.")]
         )
 
-        assert result.status is EvidenceSearchStatus.OK
-        assert result.reranked is False
-        assert result.failures == []
+        one = await search(1, _full_scope(evidence_env))
+        five = await search(5, _full_scope(evidence_env))
+        lone = await search(5, frozenset({lone_key}))
+
+        assert one.reranked is True
+        assert five.reranked is True
+        assert one.hits == five.hits[:1]
+        # A reranker score counts shared words. A fused score is far below one.
+        assert one.hits[0].score >= 1
+        assert len(lone.hits) == 1
+        assert lone.reranked is False
+        assert lone.failures == []

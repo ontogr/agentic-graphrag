@@ -17,12 +17,11 @@ mode runs both and fuses them, or delegates fusion to an external store.
 Every mode reads each index once, at the same candidate depth for every
 limit. Passages with equal scores are ordered by evidence id before a page
 is cut and before fusion, so a smaller limit gives the start of the same
-ranking.
+ranking. In hybrid mode with an external store, passages with equal scores
+keep the order the store returned.
 
 The tie rule covers only the candidates that were read. When equal scores
-cross the candidate ceiling, the index chooses which of them it returns. An
-external store that fuses the two searches itself also applies its own
-order inside its fusion, and the rule orders only the scores it returns.
+cross the candidate ceiling, the index chooses which of them it returns.
 
 `next_cursor` continues the ranking with any limit. Each page runs the
 whole search again, and is returned only when the ranked passages, their
