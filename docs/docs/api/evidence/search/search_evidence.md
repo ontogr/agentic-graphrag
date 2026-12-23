@@ -14,6 +14,15 @@ Find up to `limit` visible passages that match a query.
 The lexical leg matches the words of the query against chunk text. The
 semantic leg embeds the query and searches the chunk embeddings. The hybrid
 mode runs both and fuses them, or delegates fusion to an external store.
+Every mode reads each index once, at the same candidate depth for every
+limit. Passages with equal scores are ordered by evidence id before a page
+is cut and before fusion, so a smaller limit gives the start of the same
+ranking. In hybrid mode with an external store, passages with equal scores
+keep the order the store returned.
+
+The tie rule covers only the candidates that were read. When equal scores
+cross the candidate ceiling, the index chooses which of them it returns.
+
 Hybrid mode with a reranker reorders the top fused hits with the
 cross-encoder, and lexical and semantic modes never rerank. Search returns
 status `index_not_ready` when a needed index or external collection is

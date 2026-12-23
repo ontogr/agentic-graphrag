@@ -154,7 +154,7 @@ Main features:
 
 ### How passage search runs
 
-Passage search reads the text of chunks, using the full-text index for lexical mode and the vector index for semantic mode. Hybrid mode fuses the two ranked lists with reciprocal rank fusion, using the constant 60, and a reranker, when one is set up, reorders the top 30 fused chunks. Each search asks its index for twice the number of visible chunks it needs, so hidden chunks and chunks outside the scope do not use result slots. The result is a list of hits, each with an evidence id, the whole passage, a score, and a status for the call, and `limit` sets how many hits return, with a default of 10 (5 on the MCP server). A rerank that runs past 5 seconds keeps the fused order. [How passage search works](./how-passage-search-works.mdx) covers the steps and the arithmetic.
+Passage search reads the text of chunks, using the full-text index for lexical mode and the vector index for semantic mode. Hybrid mode fuses the two ranked lists with reciprocal rank fusion, using the constant 60, and a reranker, when one is set up, reorders the top 30 fused chunks. Each search asks its index for up to 1000 candidates, whatever the limit is, so hidden chunks and chunks outside the scope do not use result slots. The result is a list of hits, each with an evidence id, the whole passage, a score, and a status for the call, and `limit` sets how many hits return, with a default of 10 (5 on the MCP server). A rerank that runs past 5 seconds keeps the fused order. [How passage search works](./how-passage-search-works.mdx) covers the steps and the arithmetic.
 
 ### How entity search runs
 
