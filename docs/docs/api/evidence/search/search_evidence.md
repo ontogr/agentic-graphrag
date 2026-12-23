@@ -51,8 +51,13 @@ empty.
 **Returns:**
 
 - <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – The hits, best first, with the status, truncation flag, index state and
-- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – any failed legs. A failed rerank stage is recorded in the failures and
-- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – leaves the status and the fused order unchanged.
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – any failed legs. `has_more` says whether the search found more visible
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – passages than it returned, and `coverage` says how far the index
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – candidates were read. A result that stopped before reading an index has
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – coverage `unknown`. A failed rerank stage is recorded in the failures
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – and leaves the status and the fused order unchanged. A failed run status
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – read is recorded in the failures and leaves the status and the hits
+- <code>[EvidenceSearchResult](../../common/data_models/evidence/EvidenceSearchResult.md)</code> – unchanged, with `run` set to None.
 
 **Raises:**
 

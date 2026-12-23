@@ -28,6 +28,7 @@ The result of fetching one evidence id.
   innermost. For a span, the headings of the chunk where the range
   starts. Empty when there are none.
 - [**content_hash**](#agrag-common-data_models-evidence-FetchOutcome-content_hash) (<code>str | None</code>) – The full content hash of the version the text came from.
+- [**version_id**](#agrag-common-data_models-evidence-FetchOutcome-version_id) (<code>str | None</code>) – The id of the version the text came from.
 - [**version_status**](#agrag-common-data_models-evidence-FetchOutcome-version_status) (<code>[VersionStatus](VersionStatus.md) | None</code>) – Whether the text comes from the latest ingest, when text is
   returned.
 - [**observed_activation_sequence**](#agrag-common-data_models-evidence-FetchOutcome-observed_activation_sequence) (<code>int | None</code>) – The document activation sequence observed in
@@ -148,6 +149,12 @@ title: str | None = None
 
 ```python
 uri: str | None = None
+```
+
+## `version_id` \{#agrag-common-data_models-evidence-FetchOutcome-version_id}
+
+```python
+version_id: str | None = None
 ```
 
 ## `version_status` \{#agrag-common-data_models-evidence-FetchOutcome-version_status}
