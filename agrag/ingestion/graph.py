@@ -124,6 +124,7 @@ from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._mentions import source_name as build_source_name
 from agrag.ingestion._resolution_maintenance import (
+    advance_matching,
     consolidate,
     deactivate_match,
     reevaluate,
@@ -133,6 +134,9 @@ from agrag.ingestion._walk import SourcesType
 from agrag.ingestion.client_work.enrichment import (
     ENRICHMENT_INSTRUCTIONS,
     ENRICHMENT_OUTPUT_SCHEMA,
+    ENRICHMENT_PAGE_CHARS,
+    GROUP_INSTRUCTIONS,
+    GROUP_OUTPUT_SCHEMA,
     apply_enrichment_item,
     count_enrichment_items,
     list_enrichment_items,
@@ -160,6 +164,7 @@ from agrag.ingestion.extract import (
 )
 from agrag.ingestion.match_blocks import lift_keep_apart
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
+from agrag.ingestion.name_groups import list_group_items
 from agrag.ingestion.reports import (
     AddResult,
     CommunityDetectionReport,
@@ -1035,9 +1040,10 @@ class Graph:
 
         Returns:
             A summary of what was added per pipeline stage. Resolution runs
-                automatically during ingestion. Equal names become one entity,
-                and near-identical names are persisted as MATCHES edges with
-                derived ResolvedEntity nodes. ``resolution.exact_match_hits``
+                automatically during ingestion. Names alone do not join two
+                mentions. A join comes from an answer to a question about their
+                names, and is persisted as MATCHES edges with derived
+                ResolvedEntity nodes. ``resolution.exact_match_hits``
                 counts mentions that matched a stored entity by equal name, and
                 ``resolution.in_batch_groups`` counts groups of at least two
                 mentions from this batch. After the job commits, each entity it
@@ -1601,17 +1607,17 @@ class Graph:
     async def consolidate(self, *, apply: bool = False) -> ConsolidationReport:
         """Ask about every persisted entity and optionally apply the matches.
 
-        Near-identical names match without a question. For every other entity
-        that has similar entities of its type, one question is built and asked
-        of the server LLM when LLM settings exist. Questions without an answer
-        stay pending for client work. Pairs with a pending question are asked
-        again, and answered pairs are not. Pairs blocked by a keep apart block
-        are never applied.
+        Names alone never join two entities. Each entity that has similar
+        entities of its type gets questions about them. With apply=True, the
+        server LLM answers them when LLM settings exist. Questions without an
+        answer stay pending for client work. Pairs with a pending question are
+        asked again, and answered pairs are not. Pairs blocked by a keep apart
+        block are never applied.
         With apply=True, resolved entities whose embedding failed earlier are
         embedded again.
 
-        Dry-run by default: writes no matches and no questions. The server LLM
-        is still called in a dry run when LLM settings exist. Pass apply=True
+        Dry-run by default: writes no matches and no questions, and calls no
+        model. Pass apply=True
         to write MATCHES edges, derived ResolvedEntity nodes, and the answers.
         If an applied write commits before derived-fact refresh fails, retry
         with :meth:`recompute_derived_facts`.
@@ -1917,11 +1923,62 @@ class Graph:
     async def _list_enrichment_work(
         self, kind: PendingWorkKind, *, limit: int
     ) -> PendingWorkBatch:
-        """List one page of match or community work."""
+        """List one page of group questions, match or community work.
+
+        Group questions about equal names come first, then those about similar
+        names. Re-evaluations of joined pairs are listed after all of them.
+        """
         enrichment = EnrichmentKind(kind.value)
+        if enrichment is EnrichmentKind.MATCH_VERIFICATION:
+            if not self._llm_enabled:
+                failures = await advance_matching(
+                    [],
+                    schema=self._schema,
+                    graph_store=self._graph_store,
+                    embedder=self._embedder,
+                    tracer=self._tracer,
+                    llm_concurrency=self._llm_concurrency,
+                    vector_store=self._vector_store,
+                    vector_sync=self._vector_sync,
+                    llm_enabled=self._llm_enabled,
+                )
+                if failures:
+                    raise RuntimeError(
+                        "matching could not advance: "
+                        f"{failures[0].error_type}: {failures[0].error_message}"
+                    )
+            groups, open_groups = await list_group_items(
+                self._graph_store,
+                limit=limit,
+                max_chars=ENRICHMENT_PAGE_CHARS,
+                schema=self._schema,
+            )
+            if groups:
+                pending = await count_enrichment_items(enrichment, self._graph_store)
+                return PendingWorkBatch(
+                    kind=kind,
+                    remaining=max(0, open_groups - len(groups)) + pending,
+                    instructions=GROUP_INSTRUCTIONS,
+                    output_schema=GROUP_OUTPUT_SCHEMA,
+                    schema_types=[],
+                    items=[
+                        PendingWorkItem(
+                            item_id=item["item_id"],
+                            content_version=item["content_version"],
+                            input=item["input"],
+                        )
+                        for item in groups
+                    ],
+                )
         listed = await list_enrichment_items(
             enrichment.value, self._graph_store, limit=limit, schema=self._schema
         )
+        size = 0
+        for position, item in enumerate(listed):
+            size += len(str(item["input"]))
+            if position and size > ENRICHMENT_PAGE_CHARS:
+                listed = listed[:position]
+                break
         total = await count_enrichment_items(enrichment, self._graph_store)
         return PendingWorkBatch(
             kind=kind,
@@ -1952,7 +2009,9 @@ class Graph:
         errors: list[WorkResultError] = []
         valid: list[WorkResult] = []
         for result in results:
-            reason = validate_enrichment_output(enrichment, result.output)
+            reason = validate_enrichment_output(
+                enrichment, result.item_id, result.output
+            )
             if reason is None:
                 valid.append(result)
                 continue
@@ -1962,6 +2021,7 @@ class Graph:
         await self._require_current_schema()
         accepted = 0
         match_changed = False
+        post_commit_failures: list[PostCommitFailure] = []
         try:
             for result in valid:
                 outcome = await apply_enrichment_item(
@@ -1994,8 +2054,27 @@ class Graph:
                     )
         finally:
             if match_changed:
+                failures = await advance_matching(
+                    [],
+                    schema=self._schema,
+                    graph_store=self._graph_store,
+                    embedder=self._embedder,
+                    tracer=self._tracer,
+                    llm_concurrency=self._llm_concurrency,
+                    vector_store=self._vector_store,
+                    vector_sync=self._vector_sync,
+                    llm_enabled=self._llm_enabled,
+                )
+                post_commit_failures.extend(
+                    PostCommitFailure(item_id=results[-1].item_id, failure=failure)
+                    for failure in failures
+                )
                 await self.recompute_derived_facts()
-        return SubmitOutcome(accepted=accepted, errors=errors)
+        return SubmitOutcome(
+            accepted=accepted,
+            errors=errors,
+            post_commit_failures=post_commit_failures,
+        )
 
     async def _apply_extraction_result(
         self,

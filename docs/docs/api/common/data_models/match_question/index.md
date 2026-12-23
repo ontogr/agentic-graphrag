@@ -9,6 +9,7 @@ Questions that ask which similar entities are the same thing as one entity.
 
 **Classes:**
 
+- [**GroupAnswer**](GroupAnswer.md) – A client answer: the numbers of a question, sorted by what they name.
 - [**MatchAnswer**](MatchAnswer.md) – A client answer: the list numbers of the candidates that are the same.
 - [**MatchCandidate**](MatchCandidate.md) – One entity on a question's list.
 - [**MatchQuestion**](MatchQuestion.md) – Which of the listed entities are the same thing as one entity.

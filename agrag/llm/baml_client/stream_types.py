@@ -82,6 +82,7 @@ class EntityCard(BaseModel):
     other_names: typing.List[str]
     description: typing.Optional[str] = None
     passage: typing.Optional[str] = None
+    relations: typing.List[str]
 
 class EntityQuestion(BaseModel):
     question_id: typing.Optional[str] = None

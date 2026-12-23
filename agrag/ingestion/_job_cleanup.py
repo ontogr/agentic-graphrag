@@ -19,6 +19,7 @@ from agrag.common.data_models.vector_record import (
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion._resolution_maintenance import advance_matching
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
@@ -115,6 +116,19 @@ async def finish_job(
                         [VectorTarget(kind=kind, id=vector_id) for vector_id in ids],
                     )
                 )
+    failures.extend(
+        await advance_matching(
+            [*created_entity_ids, *affected_entity_ids],
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            llm_concurrency=llm_concurrency,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=llm_enabled,
+        )
+    )
     if vector_sync is not None:
         try:
             failures.extend(await vector_sync.sync_committed(vector_work.targets))

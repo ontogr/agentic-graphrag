@@ -1,27 +1,28 @@
 """Show match questions, ask a server LLM, and store what was asked."""
 
 import asyncio
+import itertools
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.match_question import MatchQuestion, match_pair_id
 from agrag.common.fingerprint import fingerprint_of
-from agrag.common.text import normalize_text
 from agrag.cypher.match_questions import (
     delete_match_questions_query,
     entity_passages_query,
+    entity_relations_query,
     write_match_questions_query,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
+from agrag.ingestion._mentions import mention_key, occurrences
 from agrag.ingestion.extract import load_extraction_llm_settings
 from agrag.llm.retry import call_with_retry
 from agrag.observability import get_tracer, record_swallowed_exception
@@ -32,14 +33,130 @@ logger = logging.getLogger(__name__)
 QUESTIONS_PER_CALL = 20
 DEFAULT_LLM_CONCURRENCY = 2
 _PASSAGE_CHARS = 300
+_DESCRIPTION_CHARS = 700
+_RELATION_LINES = 5
 
 QuestionView = tuple[MatchQuestion, dict[str, object]]
 """A question with the candidates that still exist, and the input shown for it."""
+
+_Passage = tuple[str, list[str], str]
+"""The text of a passage, the names of the entities it mentions, and the text of
+the passage before it in the same document version."""
+
+_Relation = tuple[UUID, UUID, str, str, str, str]
+"""Source id, target id, relation type, source name, target name and quote."""
 
 
 def content_version(view: dict[str, object]) -> str:
     """Return the version of a question's input, which covers all that is shown."""
     return fingerprint_of(view)
+
+
+async def build_cards(
+    graph_store: GraphStore | GraphStoreTransaction,
+    anchors: Sequence[UUID],
+    *,
+    numbers: Mapping[UUID, int] | None = None,
+) -> dict[UUID, dict[str, object]]:
+    """Build the card that shows the group of each anchor.
+
+    Args:
+        graph_store: Where the entities live.
+        anchors: The entities to show. Each card covers the whole group of its
+            anchor.
+        numbers: The card number of every entity behind the cards. With numbers,
+            an end on a card is named with its number, and a relation that joins
+            two cards is shown only on the card with the lower number. Without
+            numbers, no relation joins two cards.
+
+    Returns:
+        The card of each anchor that exists, keyed by the anchor's id.
+    """
+    anchored = await load_entities(graph_store, anchors)
+    if not anchored:
+        return {}
+    groups = await read_entity_groups(graph_store, list(anchored))
+    member_ids = list(
+        dict.fromkeys(
+            member for group in groups.values() for member in group.member_ids
+        )
+    )
+    entities = await load_entities(graph_store, member_ids)
+    rows = await graph_store.execute_read(
+        entity_passages_query(), {"ids": [str(item) for item in member_ids]}
+    )
+    passages: dict[UUID, list[_Passage]] = {}
+    for row in rows:
+        passages.setdefault(UUID(str(row["entity_id"])), []).append(
+            (
+                str(row["text"] or ""),
+                [str(name) for name in row["names"]],
+                str(row["previous_text"] or ""),
+            )
+        )
+    relation_rows = await graph_store.execute_read(
+        entity_relations_query(), {"ids": [str(item) for item in member_ids]}
+    )
+    relations: list[_Relation] = [
+        (
+            UUID(str(row["source_id"])),
+            UUID(str(row["target_id"])),
+            str(row["relation_type"]),
+            str(row["source_name"]),
+            str(row["target_name"]),
+            str(row["quotes"][0]).partition(" ")[2],
+        )
+        for row in relation_rows
+    ]
+    card_numbers = numbers or {}
+    cards: dict[UUID, dict[str, object]] = {}
+    for anchor_id, entity in anchored.items():
+        group = groups.get(anchor_id)
+        ordered = list(group.member_ids) if group else [anchor_id]
+        members = set(ordered)
+        others = [member for member in ordered if member != anchor_id]
+        member_entities = [
+            entities[member] for member in [anchor_id, *others] if member in entities
+        ]
+        passage_members = [
+            (mention_key(entity.name), passages.get(anchor_id, [])),
+            *(
+                (mention_key(entities[member].name), passages.get(member, []))
+                for member in others
+                if member in entities
+            ),
+        ]
+        cards[anchor_id] = {
+            "name": entity.name,
+            "other_names": sorted(
+                {member.name for member in member_entities} - {entity.name}
+            ),
+            "description": _description(
+                [
+                    str(member.properties.get("description") or "")
+                    for member in member_entities
+                ]
+            ),
+            "passage": _passage(passage_members),
+            "relations": _relation_lines(
+                members, relations, card_numbers, card_numbers.get(anchor_id)
+            ),
+        }
+    return cards
+
+
+def _description(descriptions: Sequence[str]) -> str:
+    """Join distinct descriptions with " | " up to 700 characters.
+
+    The first description is kept even when it is longer than the limit.
+    """
+    shown = ""
+    for text in dict.fromkeys(item.strip() for item in descriptions if item.strip()):
+        joined = f"{shown} | {text}" if shown else text
+        if shown and len(joined) > _DESCRIPTION_CHARS:
+            break
+        shown = joined
+    return shown
 
 
 async def view_questions(
@@ -74,24 +191,7 @@ async def view_questions(
     if not ids:
         return []
     entities = await load_entities(graph_store, ids)
-    groups = await read_entity_groups(graph_store, ids)
-    rows = await graph_store.execute_read(
-        entity_passages_query(), {"ids": [str(item) for item in ids]}
-    )
-    texts: dict[str, str] = {}
-    for row in rows:
-        texts.setdefault(str(row["entity_id"]), str(row["text"] or ""))
-
-    def card(number: int, entity: Entity) -> dict[str, object]:
-        group = groups.get(entity.id)
-        names = [member.name for member in group.members] if group else []
-        return {
-            "number": number,
-            "name": entity.name,
-            "other_names": sorted(set(names) - {entity.name}),
-            "description": str(entity.properties.get("description") or ""),
-            "passage": _passage(texts.get(str(entity.id), ""), entity.name),
-        }
+    cards = await build_cards(graph_store, ids)
 
     views: list[QuestionView] = []
     for question in questions:
@@ -107,9 +207,9 @@ async def view_questions(
                 MatchQuestion(entity_id=entity.id, candidates=candidates),
                 {
                     "type": schema.visible_type(entity.label) or entity.label,
-                    "entity": card(0, entity),
+                    "entity": {"number": 0, **cards[entity.id]},
                     "candidates": [
-                        card(number, entities[item.entity_id])
+                        {"number": number, **cards[item.entity_id]}
                         for number, item in enumerate(candidates, 1)
                     ],
                 },
@@ -118,12 +218,119 @@ async def view_questions(
     return views
 
 
-def _passage(text: str, name: str) -> str:
-    """Return about 300 characters of text around the first mention of a name."""
-    found = normalize_text(text).find(normalize_text(name))
-    position = max(0, text.lower().find(name.lower()) if found >= 0 else 0)
-    start = max(0, position - _PASSAGE_CHARS // 2)
-    return text[start : start + _PASSAGE_CHARS]
+def _relation_lines(
+    members: set[UUID],
+    relations: Sequence[_Relation],
+    numbers: Mapping[UUID, int],
+    number: int | None,
+) -> list[str]:
+    """Return up to five relation lines for the card of one group.
+
+    A line that joins this card to a card with a higher number comes first,
+    sorted. A line that joins it to a card with a lower number is left out, since
+    that card shows it. The other lines follow, one of each relation type in turn,
+    and each type is sorted.
+
+    Args:
+        members: The entities of the group.
+        relations: The stated relations that touch the question's entities.
+        numbers: The card number of every entity behind the cards.
+        number: The number of this card, or None when cards have no numbers.
+
+    Returns:
+        The lines, as ``Source TYPE Target: "quote"``.
+    """
+    joins: list[str] = []
+    by_type: dict[str, list[str]] = {}
+    for source, target, relation_type, source_name, target_name, quote in relations:
+        if source not in members and target not in members:
+            continue
+        source_number = numbers.get(source)
+        target_number = numbers.get(target)
+        line = (
+            f"{_numbered(source_name, source_number)} {relation_type} "
+            f'{_numbered(target_name, target_number)}: "{quote}"'
+        )
+        if (
+            source_number is not None
+            and target_number is not None
+            and source_number != target_number
+        ):
+            if min(source_number, target_number) == number:
+                joins.append(line)
+            continue
+        by_type.setdefault(relation_type, []).append(line)
+    rounds = itertools.zip_longest(
+        *(sorted(set(by_type[relation_type])) for relation_type in sorted(by_type))
+    )
+    others = [line for round_ in rounds for line in round_ if line is not None]
+    return [*sorted(set(joins)), *others][:_RELATION_LINES]
+
+
+def _numbered(name: str, number: int | None) -> str:
+    """Return a name followed by its card number, when it has one."""
+    return name if number is None else f"{name} ({number})"
+
+
+def _inside_longer_name(
+    span: tuple[int, int], key: str, names: Sequence[str], text: str
+) -> bool:
+    """Return whether a match of key lies inside a longer name in the text."""
+    start, end = span
+    for name in names:
+        longer = mention_key(name)
+        if len(longer) <= len(key):
+            continue
+        if any(
+            first <= start and end <= last for first, last in occurrences(longer, text)
+        ):
+            return True
+    return False
+
+
+def _passage(members: Sequence[tuple[str, Sequence[_Passage]]]) -> str:
+    """Return about 300 characters of text around a name of the group.
+
+    The members are tried in order, and each one's passages in document order.
+    The excerpt is cut around the first place where a member's name stands
+    alone, that is not inside a longer name of the same passage. Without such a
+    place, it is cut around the anchor's first occurrence in its first passage,
+    or at the start of that passage.
+
+    When the window reaches the start of the passage, its unused part is filled
+    from the end of the passage before it, with " ... " between the two.
+    Passages do not overlap, so nothing is repeated.
+
+    Args:
+        members: The name key and the passages of each member, the anchor first.
+
+    Returns:
+        The excerpt, or "" when the anchor has no passage.
+    """
+    places = (
+        (text, previous, start)
+        for key, passages in members
+        for text, names, previous in passages
+        for start, end in occurrences(key, text)
+        if not _inside_longer_name((start, end), key, names, text)
+    )
+    anchor_key, anchor_passages = members[0]
+    if place := next(places, None):
+        text, previous, position = place
+    elif anchor_passages:
+        text, _, previous = anchor_passages[0]
+        spans = occurrences(anchor_key, text)
+        position = spans[0][0] if spans else 0
+    else:
+        return ""
+    half = _PASSAGE_CHARS // 2
+    if position >= half or not previous:
+        start = max(0, position - half)
+        return text[start : start + _PASSAGE_CHARS]
+    shown = text[: position + half]
+    room = _PASSAGE_CHARS - len(shown)
+    tail = previous[max(0, len(previous) - room) :]
+    return f"{tail} ... {shown}" if tail else shown
 
 
 async def ask_llm(
@@ -220,13 +427,14 @@ async def ask_llm(
 
 
 def question_rows(
-    view: QuestionView, chosen: Sequence[int] | None
+    view: QuestionView, chosen: Sequence[int] | None, *, recheck: bool = False
 ) -> list[dict[str, object]]:
     """Return the rows that store one question.
 
     Args:
         view: The question and its input.
         chosen: The chosen list numbers, or None while the question is pending.
+        recheck: Whether the question re-evaluates pairs that are already joined.
     """
     question, shown = view
     version = content_version(shown) if chosen is not None else None
@@ -243,6 +451,7 @@ def question_rows(
             else ("match" if number in chosen else "no_match"),
             "number": number,
             "content_version": version,
+            "recheck": recheck,
             "created_at": created_at,
         }
         for number, item in enumerate(question.candidates, 1)

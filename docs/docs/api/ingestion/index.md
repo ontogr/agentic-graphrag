@@ -18,6 +18,7 @@ The ingestion package.
 - [**match_blocks**](match_blocks/index.md) – Keep apart blocks, admission checks, and their graph writes.
 - [**match_questions**](match_questions/index.md) – Show match questions, ask a server LLM, and store what was asked.
 - [**merge**](merge/index.md) – Merge mechanics: how a resolved group of mentions and entities combine.
+- [**name_groups**](name_groups/index.md) – Ask which mentions are the same thing, and join those that are.
 - [**reports**](reports/index.md) – Reports returned by Graph pipeline operations.
 - [**resolve**](resolve/index.md) – Entity resolution public API.
 - [**resolved_embeddings**](resolved_embeddings/index.md) – Embedding writes and sync status for resolved entities.

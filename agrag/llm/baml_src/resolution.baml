@@ -4,6 +4,7 @@ class EntityCard {
   other_names string[]
   description string
   passage string
+  relations string[]
 }
 
 class EntityQuestion {
@@ -35,9 +36,14 @@ function SelectSameEntities(questions: EntityQuestion[], type_descriptions: Sche
     - Two code objects with similar names, such as a method and a command that
       calls it, a class and its module, or a setting and its value, are
       different things.
+    - People of one family often share a name. A relationship between the two,
+      such as parent and child, shows that they are different people. Compare
+      family ties, roles, ages, places and dates, and allow for changes over
+      time.
     - Different numbers almost always mean different things.
-    - Use the names, descriptions and passages together. Descriptions can be
-      incomplete, and two descriptions of one thing may mention different facts.
+    - Use the names, descriptions, passages and relations together. Descriptions
+      can be incomplete, and two descriptions of one thing may mention different
+      facts.
     - Answer with the list numbers of the candidates that are the same. If none
       is the same, or you cannot tell, return an empty list. A missed match can
       be made later. A wrong one mixes up facts.

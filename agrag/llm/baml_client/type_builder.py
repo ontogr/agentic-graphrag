@@ -522,7 +522,7 @@ class EntityCardAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("EntityCard")
-        self._properties: typing.Set[str] = set([  "number",  "name",  "other_names",  "description",  "passage",  ])
+        self._properties: typing.Set[str] = set([  "number",  "name",  "other_names",  "description",  "passage",  "relations",  ])
         self._props = EntityCardProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -569,6 +569,10 @@ class EntityCardProperties:
     @property
     def passage(self) -> type_builder.ClassPropertyViewer:
         return type_builder.ClassPropertyViewer(self.__bldr.property("passage"))
+    
+    @property
+    def relations(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("relations"))
     
     
 

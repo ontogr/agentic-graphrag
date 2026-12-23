@@ -18,5 +18,4 @@ Build the short list of similar entities that each question asks about.
 **Attributes:**
 
 - [**MAX_CANDIDATES**](MAX_CANDIDATES.md) –
-- [**NEAR_IDENTICAL**](NEAR_IDENTICAL.md) –
 - [**PER_SOURCE**](PER_SOURCE.md) –

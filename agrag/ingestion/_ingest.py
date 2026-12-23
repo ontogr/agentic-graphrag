@@ -928,7 +928,7 @@ def _chunk_slice(
     )
 
 
-async def publish_units(
+async def publish_units(  # noqa: PLR0912
     record: StoredRun,
     *,
     chunked: ChunkedDocument,
@@ -944,7 +944,9 @@ async def publish_units(
     unit's NEXT_CHUNK edges to a neighbor are written by whichever of the two
     commits second. The run stops early when it is no longer running. A unit
     that raises keeps its attempt and error on the run, and the exception
-    propagates. When every unit is done, the run becomes complete.
+    propagates. When every unit is done, the run becomes complete. Then the
+    cleanup runs once more, so the questions that waited for the document
+    can be asked. Its failures are added to the last result.
 
     Args:
         record: The stored add run. Its stamped document is the one chunked.
@@ -1056,6 +1058,14 @@ async def publish_units(
         await set_run_state(
             context.graph_store, final, state=DocumentRunState.COMPLETE, cause=None
         )
+        # The document counts as waiting until its run is complete, so the
+        # questions about its names can only be asked now.
+        failures = await context.cleanup([], [], [], VectorWork())
+        if failures:
+            if results:
+                results[-1] = _with_cleanup_failures(results[-1], failures)
+            else:
+                results.append(_with_cleanup_failures(AddResult(), failures))
     return results
 
 
@@ -1956,10 +1966,13 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             if staging is not None:
                 await record_run_failure(graph_store, staging, str(exc))
             raise
+        completed_failures: list[StageFailure] = []
         if staging is not None:
             await set_run_state(
                 graph_store, staging, state=DocumentRunState.COMPLETE, cause=None
             )
+            # The job's cleanup ran while the document still counted as waiting.
+            completed_failures = await cleanup([], [], [], VectorWork())
         return UpdateResult(
             document_key=document_key,
             no_op=False,
@@ -1967,7 +1980,9 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             new_content_hash=document.content_hash,
             parts_closed=parts_closed,
             decision=decision,
-            add_result=_with_cleanup_failures(add_result, cleanup_failures).model_copy(
+            add_result=_with_cleanup_failures(
+                add_result, [*cleanup_failures, *completed_failures]
+            ).model_copy(
                 update={
                     "chunking": ChunkingStats.from_documents([document], chunks),
                     "escalation": extracted.report,
