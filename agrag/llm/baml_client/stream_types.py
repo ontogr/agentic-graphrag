@@ -23,25 +23,38 @@ class StreamState(BaseModel, typing.Generic[StreamStateValueT]):
     value: StreamStateValueT
     state: typing_extensions.Literal["Pending", "Incomplete", "Complete"]
 # #########################################################################
-# Generated classes (10)
+# Generated classes (11)
 # #########################################################################
+
+class BAMLExtractedClaim(BaseModel):
+    text: typing.Optional[str] = Field(default=None, description='One statement the passage makes, standing alone, with names instead of pronouns. It keeps the passage\'s negation, condition, uncertainty and who says or holds it.')
+    sentences: typing.Optional[typing.List[int]] = Field(default=None, description='The numbers of the sentences that state the claim: all it needs and no others.')
+    about: typing.Optional[typing.List[str]] = Field(default=None, description='The refs of the listed entities the claim is about. At least one.')
+    holder: typing.Optional[str] = Field(default=None, description='The ref of the entity that says, believes, plans, threatens or attempts it, when the claim is of that kind. Otherwise empty.')
+    polarity: typing.Optional[str] = Field(default=None, description='affirmed, or negated when the claim says something did not happen or is not so.')
+    modality: typing.Optional[str] = Field(default=None, description='One of: asserted, reported, believed, intended, conditional, possible.')
 
 class BAMLExtractedEntity(BaseModel):
     model_config = ConfigDict(extra='allow')
     label: typing.Optional[str] = Field(default=None, description='The entity type, written exactly as listed under Entity types. Never the name.')
     text: typing.Optional[str] = Field(default=None, description='The name, copied exactly from the passage. For the source document, see the instructions above.')
     description: typing.Optional[str] = None
+    entity_ref: typing.Optional[str] = Field(default=None, description='A short label unique in the reply, used to point relations at this entity when its name is shared.')
     is_source_document: typing.Optional[bool] = None
+    aliases: typing.Optional[typing.List[str]] = Field(default=None, description='Other names the passage says this thing is called by, copied exactly.')
 
 class BAMLExtractedRelation(BaseModel):
     label: typing.Optional[str] = Field(default=None, description='The relation type, written exactly as listed under Relation types.')
     source_text: typing.Optional[str] = Field(default=None, description='The text of the source entity.')
     target_text: typing.Optional[str] = Field(default=None, description='The text of the target entity.')
+    source_ref: typing.Optional[str] = Field(default=None, description='The ref of the source entity, when the relation names one by ref.')
+    target_ref: typing.Optional[str] = Field(default=None, description='The ref of the target entity, when the relation names one by ref.')
     quote: typing.Optional[str] = Field(default=None, description='The words of the passage that state this relation, copied exactly. One sentence or less.')
 
 class BAMLExtractionResult(BaseModel):
     entities: typing.List["BAMLExtractedEntity"]
     relations: typing.List["BAMLExtractedRelation"]
+    claims: typing.List["BAMLExtractedClaim"]
 
 class CandidateEntity(BaseModel):
     label: typing.Optional[str] = None
@@ -86,12 +99,13 @@ class SchemaTypeInput(BaseModel):
 
 
 # #########################################################################
-# Model rebuilds (10)
+# Model rebuilds (11)
 # #########################################################################
 # Resolve string forward references now that every model above is defined so
 # class declaration order never breaks Pydantic construction (issue #793).
 # Recursive models are intentionally omitted (Pydantic resolves those lazily;
 # eagerly rebuilding them can recurse).
+BAMLExtractedClaim.model_rebuild()
 BAMLExtractedEntity.model_rebuild()
 BAMLExtractedRelation.model_rebuild()
 BAMLExtractionResult.model_rebuild()

@@ -1056,14 +1056,24 @@ class TestBAMLExtractor:
         self,
     ) -> None:
         """One relation between two people who share a name is a single edge."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada"), ("Person", "Ada")],
-                relations=[("KNOWS", "Ada", "Ada")],
-            ),
-            "Ada met Bob; later Ada left.",
-            _KNOWS_SCHEMA,
+        reply = json.dumps(
+            {
+                "entities": [
+                    {"label": "Person", "text": "Ada", "ref": "a1"},
+                    {"label": "Person", "text": "Ada", "ref": "a2"},
+                ],
+                "relations": [
+                    {
+                        "label": "KNOWS",
+                        "source_text": "Ada",
+                        "target_text": "Ada",
+                        "source_ref": "a1",
+                        "target_ref": "a2",
+                    }
+                ],
+            }
         )
+        result = await _extract(reply, "Ada met Bob; later Ada left.", _KNOWS_SCHEMA)
 
         assert len(result.relations) == 1
         relation = result.relations[0]
@@ -1301,7 +1311,7 @@ class TestBAMLExtractor:
 
     @staticmethod
     async def test_one_relation_stays_one_edge_when_names_repeat() -> None:
-        """One relation between repeated names is a single edge."""
+        """Repeated names without refs are one entity each, with one edge."""
         result = await _extract(
             _reply(
                 entities=[
@@ -1316,9 +1326,9 @@ class TestBAMLExtractor:
             _KNOWS_SCHEMA,
         )
 
+        assert [entity.text for entity in result.entities] == ["Alice", "Bob"]
         (relation,) = result.relations
-        assert relation.source_index in {0, 1}
-        assert relation.target_index in {2, 3}
+        assert (relation.source_index, relation.target_index) == (0, 1)
 
     @staticmethod
     async def test_drops_a_relation_to_a_dropped_entity() -> None:
@@ -1739,14 +1749,14 @@ class TestHeadingContext:
         )
 
     async def test_passes_the_section_and_finds_spans_in_the_raw_text(self) -> None:
-        """The section goes in its own argument; spans still index chunk.text."""
+        """The passage is numbered and the section separate; spans index chunk.text."""
         client = self._RecordingClient()
 
         result = await BAMLExtractor(client=client).extract(
             self._chunk(["Guide", "Setup"]), DEFAULT_SCHEMA
         )
 
-        assert client.calls == [("Ada Lovelace worked here.", "Guide > Setup")]
+        assert client.calls == [("[1] Ada Lovelace worked here.", "Guide > Setup")]
         entity = result.entities[0]
         assert "Ada Lovelace worked here."[entity.char_start : entity.char_end] == "Ada"
 

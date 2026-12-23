@@ -329,9 +329,12 @@ class TestConvertReply:
         """Numbers may come from either field, but extensions cannot ground names."""
         reply = ExtractionReply(
             entities=[
-                ReplyEntity(label="Organization", text=name, is_source_document=True)
+                ReplyEntity(label="Organization", text=name, is_source_document=True),
+                ReplyEntity(label="Person", text="Jo"),
             ],
-            relations=[],
+            relations=[
+                ReplyRelation(label="WORKS_AT", source_text=name, target_text="Jo")
+            ],
         )
 
         result = convert_reply(
@@ -341,4 +344,129 @@ class TestConvertReply:
             source_name=source_name(title, "/private/HR12.pdf", "key"),
         )
 
-        assert [entity.text for entity in result.entities] == ([name] if kept else [])
+        assert [entity.text for entity in result.entities] == (
+            [name, "Jo"] if kept else ["Jo"]
+        )
+
+    def test_repeated_relation_keeps_the_quote_of_a_later_copy(self) -> None:
+        """A relation repeated with a bad first quote keeps the real quote once."""
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(label="Person", text="Mara Voss"),
+                    ReplyEntity(label="Organization", text="Acme"),
+                ],
+                relations=[
+                    ReplyRelation(
+                        label="WORKS_AT",
+                        source_text="Acme",
+                        target_text="Mara Voss",
+                        quote="Acme pays her",
+                    ),
+                    ReplyRelation(
+                        label="WORKS_AT",
+                        source_text="Acme",
+                        target_text="Mara Voss",
+                        quote="Mara Voss works at Acme",
+                    ),
+                ],
+            ),
+            _chunk("Mara Voss works at Acme."),
+            _SCHEMA,
+        )
+
+        (relation,) = result.relations
+        assert relation.quote == "Mara Voss works at Acme"
+        assert result.dropped == []
+
+    @pytest.mark.parametrize(
+        "ref_first", [True, False], ids=["ref_first", "plain_first"]
+    )
+    def test_entry_without_ref_is_dropped_when_its_name_has_a_ref(
+        self, ref_first: bool
+    ) -> None:
+        """An entry without a ref is dropped and counted, whichever comes first."""
+        with_ref = ReplyEntity(label="Person", text="Mara Voss", ref="m1")
+        without_ref = ReplyEntity(label="Person", text="Mara Voss")
+        names = [with_ref, without_ref] if ref_first else [without_ref, with_ref]
+        result = convert_reply(
+            ExtractionReply(
+                entities=[*names, ReplyEntity(label="Organization", text="Acme")],
+                relations=[
+                    ReplyRelation(
+                        label="WORKS_AT", source_text="Acme", target_text="Mara Voss"
+                    )
+                ],
+            ),
+            _chunk("Mara Voss spoke. Mara Voss works at Acme."),
+            _SCHEMA,
+        )
+
+        assert [entity.label for entity in result.entities] == [
+            "Person",
+            "Organization",
+        ]
+        assert len(result.relations) == 1
+        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
+            ("entity", "ambiguous_endpoint", 1)
+        ]
+
+    def test_unref_end_of_a_name_held_by_two_refs_is_ambiguous(self) -> None:
+        """A relation end without a ref is refused when two ref'd entities share it."""
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(label="Person", text="Mara Voss", ref="m1"),
+                    ReplyEntity(label="Person", text="Mara Voss", ref="m2"),
+                    ReplyEntity(label="Organization", text="Acme"),
+                ],
+                relations=[
+                    ReplyRelation(
+                        label="WORKS_AT", source_text="Acme", target_text="Mara Voss"
+                    )
+                ],
+            ),
+            _chunk("Mara Voss spoke. Mara Voss works at Acme."),
+            _SCHEMA,
+        )
+
+        assert result.relations == []
+        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
+            ("relation", "ambiguous_endpoint", 1)
+        ]
+
+    def test_alias_that_the_passage_does_not_hold_is_dropped(self) -> None:
+        """Only the aliases written in the passage are kept."""
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(
+                        label="Person", text="Mara Voss", aliases=["Ann Lee", "Ruth"]
+                    )
+                ]
+            ),
+            _chunk("Mara Voss, who called herself Ann Lee, spoke."),
+            _SCHEMA,
+        )
+
+        assert result.entities[0].extracted_aliases == ["Ann Lee"]
+        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
+            ("property", "ungrounded_alias", 1)
+        ]
+
+    def test_source_document_that_no_relation_uses_is_dropped(self) -> None:
+        """The document itself is an entity only when a kept relation names it."""
+        result = convert_reply(
+            ExtractionReply(
+                entities=[
+                    ReplyEntity(
+                        label="Organization", text="Acme", is_source_document=True
+                    ),
+                    ReplyEntity(label="Person", text="Jo"),
+                ]
+            ),
+            _chunk("Acme names Jo."),
+            _SCHEMA,
+        )
+
+        assert [entity.text for entity in result.entities] == ["Jo"]

@@ -15,8 +15,10 @@ from typing import Literal
 from pydantic import Field
 
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.text import normalize_text
 from agrag.ingestion._mentions import endpoint_key
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.settings import ExtractionSettings
@@ -255,18 +257,59 @@ def keep_primary(
 
     An LLM reply can hold counted drops even when its known entities are not
     better than the first extractor's. Those counts must survive a rejected
-    escalation.
+    escalation. The escalated claims are not kept because they refer to the
+    escalated entities, so they are counted as dropped with reason
+    ``escalation_rejected``. The first result's own claims are kept unchanged.
 
     Args:
         primary: The first extractor's result for the chunk.
         escalated: The LLM extractor's result for the same chunk.
 
     Returns:
-        The first result with both results' drops appended.
+        The first result with both results' drops appended, plus one claim drop
+        when the rejected escalation had claims.
     """
-    return primary.model_copy(
-        update={"dropped": [*primary.dropped, *escalated.dropped]}
-    )
+    dropped = [*primary.dropped, *escalated.dropped]
+    if escalated.claims:
+        dropped.append(
+            DroppedCount(
+                kind="claim",
+                label="claim",
+                reason="escalation_rejected",
+                count=len(escalated.claims),
+                chunk_id=escalated.claims[0].chunk_id,
+            )
+        )
+    return primary.model_copy(update={"dropped": dropped})
+
+
+def _renumber_occurrences(
+    entities: list[ExtractedEntity], llm_count: int
+) -> list[ExtractedEntity]:
+    """Return the entities with each name's occurrence taken from its first entry.
+
+    The LLM entities keep the occurrence the reply gave them, because their refs
+    told same-name entities apart. A first-result entity that no LLM entity
+    matched takes the occurrence of the first entity with its label and name,
+    so one name without refs stays one entity.
+
+    Args:
+        entities: The combined entities, LLM entities first.
+        llm_count: How many leading entries came from the LLM.
+
+    Returns:
+        The same entities, with occurrences that follow the rule above.
+    """
+    first: dict[tuple[str, str], int] = {}
+    renumbered: list[ExtractedEntity] = []
+    for position, entity in enumerate(entities):
+        key = (entity.label, normalize_text(entity.text))
+        occurrence = first.setdefault(key, entity.occurrence)
+        if position < llm_count:
+            renumbered.append(entity)
+        else:
+            renumbered.append(entity.model_copy(update={"occurrence": occurrence}))
+    return renumbered
 
 
 def combine_results(
@@ -281,13 +324,17 @@ def combine_results(
     at most once, in order, so two mentions that share a name keep their own
     measurements. An LLM entity with no unmatched first-result entity keeps its
     own offsets and has no confidence. First-result entities that the LLM did
-    not return are appended unchanged. The LLM relations keep their indices.
-    The first result's relations are re-pointed to the combined entity list. A
-    first-result relation with the same source, label and target as an LLM
-    relation merges into that LLM relation. The merged relation keeps its place,
-    takes the higher of the two confidences, and lists the extractor names of
-    both results. Other first-result relations are added. An empty LLM answer
-    keeps the first result's entities and relations and both results' drops.
+    not return are appended unchanged. The LLM relations and claims keep their
+    indices. The first result's relations and claims are re-pointed to the
+    combined entity list; a claim's about indexes are re-sorted. A first-result
+    relation with the same source, label and target as an LLM relation merges
+    into that LLM relation. The merged relation keeps its place, takes the
+    higher of the two confidences, and lists the extractor names of both
+    results. Other first-result relations are added. The claims are the LLM
+    claims followed by the re-pointed first-result claims. An empty LLM answer
+    keeps the first result's entities, relations and claims, and both results'
+    drops. Occurrence numbers are counted again over the combined list, so
+    same-name entities keep distinct raw keys.
 
     Args:
         primary: The first extractor's result for the chunk.
@@ -327,6 +374,7 @@ def combine_results(
         if index not in combined_index:
             combined_index[index] = len(entities)
             entities.append(entity)
+    entities = _renumber_occurrences(entities, llm_count=len(escalated.entities))
     relations = list(escalated.relations)
     relation_index = {
         (r.source_index, r.label, r.target_index): index
@@ -351,10 +399,29 @@ def combine_results(
                 "extractors": sorted({*existing.extractors, *moved.extractors}),
             }
         )
+    claims = [
+        *escalated.claims,
+        *(
+            claim.model_copy(
+                update={
+                    "about_indexes": sorted(
+                        combined_index[index] for index in claim.about_indexes
+                    ),
+                    "holder_index": (
+                        None
+                        if claim.holder_index is None
+                        else combined_index[claim.holder_index]
+                    ),
+                }
+            )
+            for claim in primary.claims
+        ),
+    ]
     return escalated.model_copy(
         update={
             "entities": entities,
             "relations": relations,
+            "claims": claims,
             "dropped": [*primary.dropped, *escalated.dropped],
         }
     )

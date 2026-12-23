@@ -12,6 +12,7 @@ from agrag.common.data_models.document import SourceName
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.extraction_reply import (
     ExtractionReply,
+    ReplyClaim,
     ReplyEntity,
     ReplyRelation,
 )
@@ -19,10 +20,53 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.fingerprint import fingerprint_of
 
 
+def _reply_aliases(item: Mapping[str, object]) -> list[str]:
+    """Return the non-empty string aliases of one reply entity."""
+    aliases = item.get("aliases")
+    if not isinstance(aliases, list):
+        return []
+    return [alias for alias in aliases if isinstance(alias, str) and alias.strip()]
+
+
 def _reply_text(item: Mapping[str, object], name: str) -> str:
     """Return one reply field as text, or "" when it is absent or not text."""
     value = item.get(name)
     return value if isinstance(value, str) else ""
+
+
+def _claim_text(item: Mapping[str, object], name: str) -> str | None:
+    """Return one claim field as text, "" when absent, or None when not text."""
+    value = item.get(name)
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else None
+
+
+def _claim_refs(item: Mapping[str, object]) -> list[str]:
+    """Return the about refs of one claim, with "" for each element not text.
+
+    The blank keeps the place of an unreadable ref, so the claim is refused
+    instead of losing one of its entities.
+    """
+    value = item.get("about")
+    if not isinstance(value, list):
+        return []
+    return [element if isinstance(element, str) else "" for element in value]
+
+
+def _claim_sentences(item: Mapping[str, object]) -> list[int]:
+    """Return the sentence numbers of one claim, with 0 for each non-integer.
+
+    No sentence has number 0, so a claim with an unreadable number is refused
+    instead of losing one of its sources.
+    """
+    value = item.get("sentences")
+    if not isinstance(value, list):
+        return []
+    return [
+        element if isinstance(element, int) and not isinstance(element, bool) else 0
+        for element in value
+    ]
 
 
 def _reply_mapping(value: object) -> Mapping[str, object]:
@@ -144,10 +188,12 @@ def validate_extraction_reply(
 
     Each unreadable field falls back to "" or {}, a non-object element becomes
     an all-blank item, and unknown keys are ignored, so ``convert_reply`` and
-    ``validate_extraction`` can drop and count them. The result is refused when it
-    cannot be read as a whole: a non-empty output with neither ``entities`` nor
-    ``relations``, or one of those keys holding a value that is neither a list nor
-    null.
+    ``validate_extraction`` can drop and count them. An unreadable ref, sentence
+    number, holder, polarity or modality of a claim stays marked as unreadable,
+    so that claim is dropped whole. The result is refused when it
+    cannot be read as a whole: a non-empty output with none of ``entities``,
+    ``relations`` or ``claims``, or one of those keys holding a value that is
+    neither a list nor null.
 
     Args:
         output: The result body submitted by the client.
@@ -155,16 +201,16 @@ def validate_extraction_reply(
     Returns:
         The parsed reply and no errors, or ``None`` with the error found.
     """
-    if output and "entities" not in output and "relations" not in output:
+    if output and not any(key in output for key in ("entities", "relations", "claims")):
         return None, [
             WorkResultError(
                 item_id="",
                 path="output",
-                message='output needs an "entities" or "relations" key.',
+                message='output needs an "entities", "relations" or "claims" key.',
             )
         ]
     lists: dict[str, list[object]] = {}
-    for key in ("entities", "relations"):
+    for key in ("entities", "relations", "claims"):
         value = output.get(key)
         if value is None:
             lists[key] = []
@@ -186,6 +232,8 @@ def validate_extraction_reply(
                     text=_reply_text(item, "text"),
                     description=_reply_text(item, "description"),
                     properties=_reply_properties(item),
+                    ref=_reply_text(item, "ref"),
+                    aliases=_reply_aliases(item),
                     is_source_document=item.get("is_source_document") is True,
                 )
                 for item in map(_reply_mapping, lists["entities"])
@@ -195,9 +243,22 @@ def validate_extraction_reply(
                     label=_reply_text(item, "label"),
                     source_text=_reply_text(item, "source_text"),
                     target_text=_reply_text(item, "target_text"),
+                    source_ref=_reply_text(item, "source_ref"),
+                    target_ref=_reply_text(item, "target_ref"),
                     quote=_reply_text(item, "quote"),
                 )
                 for item in map(_reply_mapping, lists["relations"])
+            ],
+            claims=[
+                ReplyClaim(
+                    text=_reply_text(item, "text"),
+                    sentences=_claim_sentences(item),
+                    about=_claim_refs(item),
+                    holder=_claim_text(item, "holder"),
+                    polarity=_claim_text(item, "polarity"),
+                    modality=_claim_text(item, "modality"),
+                )
+                for item in map(_reply_mapping, lists["claims"])
             ],
         ),
         [],
