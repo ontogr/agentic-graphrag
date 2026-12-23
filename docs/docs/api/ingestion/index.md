@@ -35,7 +35,7 @@ The ingestion package.
 - [**EscalationReport**](reports/escalation_report/EscalationReport.md) – How many chunks the LLM extractor read, and how many it left alone.
 - [**ExtractionLLMSettings**](extract/ExtractionLLMSettings.md) – Env-backed LLM client configuration for the extraction role.
 - [**ExtractionSettings**](settings/ExtractionSettings.md) – Configuration for local entity and relation extraction.
-- [**Extractor**](extract/Extractor.md) – Reads one chunk and returns the entities and relations it contains.
+- [**Extractor**](extract/Extractor.md) – Reads one chunk and returns the entities, relations and claims it contains.
 - [**ExtractorMissingExtraError**](extract/ExtractorMissingExtraError.md) – An Extractor needs a package extra that is not installed.
 - [**GlinerExtractor**](extract/GlinerExtractor.md) – Extracts entities and relations with a local GLiNER2.5 model.
 - [**Graph**](graph/Graph-ref.md) – A knowledge graph that a caller can open and add content to.

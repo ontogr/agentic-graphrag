@@ -7,7 +7,7 @@ sidebar_label: Extractor
 
 Bases: <code>ABC</code>
 
-Reads one chunk and returns the entities and relations it contains.
+Reads one chunk and returns the entities, relations and claims it contains.
 
 <details open>
 <summary>Note</summary>

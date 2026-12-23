@@ -11,7 +11,7 @@ Count items removed by one rule for one label.
 
 **Attributes:**
 
-- [**kind**](#agrag-common-data_models-dropped-DroppedCount-kind) (<code>[DroppedKind](DroppedKind.md)</code>) – Whether the item was an entity, relation or property.
+- [**kind**](#agrag-common-data_models-dropped-DroppedCount-kind) (<code>[DroppedKind](DroppedKind.md)</code>) – Whether the item was an entity, relation, property or claim.
 - [**label**](#agrag-common-data_models-dropped-DroppedCount-label) (<code>str</code>) – The entity label, relation label or property key.
 - [**reason**](#agrag-common-data_models-dropped-DroppedCount-reason) (<code>[DroppedReason](DroppedReason.md)</code>) – The rule that removed the item.
 - [**count**](#agrag-common-data_models-dropped-DroppedCount-count) (<code>int</code>) – The number of items removed.

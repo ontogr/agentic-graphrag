@@ -11,6 +11,7 @@ Shared data models used by agrag components.
 
 - [**agent_answer**](agent_answer/index.md) – Structured final answer produced by the default evidence agent.
 - [**chunk**](chunk/index.md) – The Chunk model: one retrieval-sized piece of a Document.
+- [**claim**](claim/index.md) – Claims stored in the graph: statements a chunk makes about its entities.
 - [**client_enrichment**](client_enrichment/index.md) – Models shared by the client match and report work kinds.
 - [**client_work**](client_work/index.md) – Models for LLM work an MCP client performs on the graph's behalf.
 - [**community**](community/index.md) – The Community model: a Leiden-detected entity cluster with an LLM report.
@@ -26,7 +27,7 @@ Shared data models used by agrag components.
 - [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
 - [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
-- [**extraction**](extraction/index.md) – Pre-resolution entity and relation mentions produced by an Extractor.
+- [**extraction**](extraction/index.md) – Pre-resolution entity, relation and claim mentions produced by an Extractor.
 - [**extraction_reply**](extraction_reply/index.md) – The typed reply one extraction call can return.
 - [**graph_record**](graph_record/index.md) – Graph storage record shapes for GraphStore.
 - [**graph_schema**](graph_schema/index.md) – The GraphSchema contract: entity and relation types extraction validates against.
@@ -86,7 +87,7 @@ Shared data models used by agrag components.
 - [**TextProvenance**](provenance/TextProvenance.md) – The location of a chunk inside flattened document text.
 - [**Unit**](document/Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](document/UnitKind.md) – The kind of content in a unit.
-- [**VectorKind**](vector_record/VectorKind.md) – Collections for chunks, raw entities, resolved entities and communities.
+- [**VectorKind**](vector_record/VectorKind.md) – Collections for chunks, claims, raw entities, resolved entities and communities.
 - [**VectorRecord**](vector_record/VectorRecord.md) – An embedding with searchable labels and its exact embedding input.
 - [**VectorRepairCounts**](vector_record/VectorRepairCounts.md) – Repair counts and failures for one collection.
 - [**VectorRepairResult**](vector_record/VectorRepairResult.md) – Repair outcomes keyed by collection kind.
