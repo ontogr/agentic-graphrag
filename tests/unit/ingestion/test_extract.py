@@ -1749,14 +1749,14 @@ class TestHeadingContext:
         )
 
     async def test_passes_the_section_and_finds_spans_in_the_raw_text(self) -> None:
-        """The section goes in its own argument; spans still index chunk.text."""
+        """The passage is numbered and the section separate; spans index chunk.text."""
         client = self._RecordingClient()
 
         result = await BAMLExtractor(client=client).extract(
             self._chunk(["Guide", "Setup"]), DEFAULT_SCHEMA
         )
 
-        assert client.calls == [("Ada Lovelace worked here.", "Guide > Setup")]
+        assert client.calls == [("[1] Ada Lovelace worked here.", "Guide > Setup")]
         entity = result.entities[0]
         assert "Ada Lovelace worked here."[entity.char_start : entity.char_end] == "Ada"
 

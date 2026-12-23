@@ -772,7 +772,7 @@ class TestDocumentPurge:
     async def test_claims_follow_their_passage_and_stay_out_of_entity_reads(
         self,
     ) -> None:
-        """A retried add keeps one claim, a new version adds its own, a purge ends all."""
+        """A retry keeps one claim, a new version adds one, and a purge removes all."""
         store = build_test_store()
         await store.connect()
         probe = f"purgeprobe{uuid4().hex[:8]}"

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic_core import to_json
 
 from agrag.common.data_models.task import Event, EventKind, RecordEventResult
@@ -59,7 +60,9 @@ class TestBoundedResult:
         )
 
         assert len(to_json(response.structured_content)) > 32_000
-        assert json.loads(response.content[0].text) == response.structured_content
+        block = response.content[0]
+        assert isinstance(block, TextContent)
+        assert json.loads(block.text) == response.structured_content
 
     async def test_result_over_the_limit_is_refused(self) -> None:
         """A result larger than the limit raises instead of being truncated."""
