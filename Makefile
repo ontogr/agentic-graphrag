@@ -83,6 +83,7 @@ FAST_TESTS = \
 	tests/unit/chunking/test_edge_orders.py \
 	tests/integration/e2e/test_document_lifecycle_e2e.py::TestDocumentLifecycleE2E::test_add_update_delete_keeps_retrieval_current \
 	tests/integration/e2e/test_document_lifecycle_e2e.py::TestDocumentLifecycleE2E::test_open_rolls_back_pending_job_before_commit \
+	tests/integration/ingestion/test_resolution_questions.py::TestResolutionQuestions::test_third_form_after_none_is_asked_and_can_match \
 	tests/integration/retrieval/evidence/test_citations.py::TestCitationVerdicts::test_wider_range_than_a_fetched_span_is_not_fetched \
 	tests/integration/graphdb/test_store_contract.py::TestStoreContract::test_a_failing_transaction_rolls_back_on_transactional_backends \
 	tests/integration/graphdb/test_store_contract.py::TestStoreContract::test_vector_search_returns_closest_first_on_one_scale

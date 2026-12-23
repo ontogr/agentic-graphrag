@@ -7,11 +7,13 @@ from uuid import uuid4
 from agrag.common.data_models.client_work import (
     PendingWorkItem,
     PendingWorkKind,
+    WorkResult,
 )
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.client_work.enrichment import source_document_keys
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
@@ -178,3 +180,247 @@ class TestResolutionQuestions:
 
             assert await _pending(graph) == []
             assert await graph.list_matches() == []
+
+    async def test_prefixed_name_is_asked_with_the_plain_name_listed(self) -> None:
+        """The later name asks once, and its answer joins the two names."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Ada Lovelace", "Dr. Ada Lovelace"]
+            graph = await _open(store, label, names, client_work=True)
+
+            await _ingest(graph, "doc-plain", "k0")
+            await _ingest(graph, "doc-prefixed", "k1")
+
+            items = await _pending(graph)
+            assert len(items) == 1
+            assert card_names(items[0]) == set(names)
+            assert await source_document_keys(
+                "match_verification", store, {"item_id": items[0].item_id}
+            ) == {"doc-plain", "doc-prefixed"}
+
+            await _answer(graph, items[0], names)
+
+            assert await _active_matches(store, label, *names) == 1
+            assert await _pending(graph) == []
+
+            match = (await graph.list_matches())[0]
+            await graph.deactivate_match(match.match_id)
+
+            assert await _active_matches(store, label, *names) == 0
+            assert await _keep_apart(store, label, *names) == 1
+
+    async def test_none_answer_keeps_names_apart_without_asking_again(self) -> None:
+        """An empty answer writes no block and the pair is not asked again."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Ada Lovelace", "Dr. Ada Lovelace"]
+            graph = await _open(store, label, names, client_work=True)
+
+            await _ingest(graph, "doc-plain", "k0")
+            await _ingest(graph, "doc-prefixed", "k1")
+            await _answer(graph, (await _pending(graph))[0], [])
+
+            assert await _keep_apart(store, label, *names) == 0
+            assert await _active_matches(store, label, *names) == 0
+
+            await _ingest(graph, "doc-again", "k1")
+
+            # The second mention of the later name is asked as a name first. Once
+            # its mentions are one group, the earlier none answer still holds.
+            (name_item,) = await _pending(graph)
+            assert name_item.item_id.startswith("name:")
+            outcome = await submit_groups(graph, name_item, [[1, 2]])
+            assert outcome.accepted == 1
+
+            assert await _pending(graph) == []
+            assert await _active_matches(store, label, *names) == 0
+
+    async def test_third_form_after_none_is_asked_and_can_match(self) -> None:
+        """A new form of the name gets its own question after an earlier none."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Ada Lovelace", "Dr. Ada Lovelace", "Lady Ada Lovelace"]
+            graph = await _open(store, label, names, client_work=True)
+
+            await _ingest(graph, "doc-plain", "k0")
+            await _ingest(graph, "doc-prefixed", "k1")
+            await _answer(graph, (await _pending(graph))[0], [])
+
+            await _ingest(graph, "doc-third", "k2")
+
+            items = await _pending(graph)
+            assert len(items) == 1
+            item = items[0]
+            assert card_names(item) == set(names)
+
+            await _answer(graph, item, names[1:])
+
+            assert (
+                await _active_matches(
+                    store, label, "Lady Ada Lovelace", "Dr. Ada Lovelace"
+                )
+                == 1
+            )
+            assert await _pending(graph) == []
+
+    async def test_submitted_extraction_asks_about_a_similar_name(self) -> None:
+        """Entities saved from client extraction are asked about on submission."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await Graph.open(
+                schema=_schema(label),
+                graph_store=store,
+                embedder=_NameEmbedder(),
+                extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+            )
+            names = ["Ada Lovelace", "Dr. Ada Lovelace"]
+            texts = [
+                "Ada Lovelace wrote the first program notes.",
+                "A letter was signed by Dr. Ada Lovelace.",
+            ]
+            await graph.add(
+                documents=[
+                    _document("doc-plain", texts[0]),
+                    _document("doc-prefixed", texts[1]),
+                ]
+            )
+            work = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+            results = []
+            for name, text in zip(names, texts, strict=True):
+                item = next(
+                    item for item in work.items if text in str(item.input["text"])
+                )
+                results.append(
+                    WorkResult(
+                        item_id=item.item_id,
+                        content_version=item.content_version,
+                        output={
+                            "entities": [{"label": label, "text": name}],
+                            "relations": [],
+                        },
+                    )
+                )
+
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.EXTRACTION, results
+            )
+
+            assert outcome.accepted == 2
+            assert _asked_pairs(await _pending(graph)) == {frozenset(names)}
+
+    async def test_update_asks_about_a_name_the_new_version_brings(self) -> None:
+        """An entity saved by a document update is asked about."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Ada Lovelace", "Dr. Ada Lovelace", "Grace Hopper"]
+            graph = await _open(store, label, names, client_work=True)
+            await _ingest(graph, "doc-plain", "k0")
+            await _ingest(graph, "doc-changing", "k2")
+            assert await _pending(graph) == []
+
+            await graph.update("doc-changing", document=_document("doc-changing", "k1"))
+
+            assert _asked_pairs(await _pending(graph)) == {frozenset(names[:2])}
+
+    async def test_update_asks_past_candidates_that_lost_their_evidence(self) -> None:
+        """A live candidate is asked about even when retired ones rank above it."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            retired = ["Marta Quill", "Hugo Pemberton", "Iris Varela"]
+            kept = "Tobias Wren"
+            new = "Nadia Okafor"
+            graph = await _open(store, label, [*retired, kept, new], client_work=True)
+            await _ingest(graph, "doc-retiring", "k0 k1 k2")
+            await _ingest(graph, "doc-keeping", "k3")
+            assert await _pending(graph) == []
+
+            await graph.update("doc-retiring", document=_document("doc-retiring", "k4"))
+
+            items = await _pending(graph)
+            assert _asked_pairs(items) == {frozenset((new, kept))}
+            item = _question_with(items, new, kept)
+            await _answer(graph, item, [new, kept])
+
+            assert await _active_matches(store, label, new, kept) == 1
+
+    async def test_two_names_for_one_thing_in_one_document_ask_once(self) -> None:
+        """Two new names of one thing in one job share a single question."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = ["Ada Lovelace", "Dr. Ada Lovelace"]
+            graph = await _open(store, label, names, client_work=True)
+
+            await _ingest(graph, "doc-both", "k0 k1")
+
+            items = await _pending(graph)
+            assert len(items) == 1
+            item = items[0]
+            assert card_names(item) == set(names)
+
+            await _answer(graph, item, names)
+
+            assert await _active_matches(store, label, *names) == 1
+            assert await _pending(graph) == []
+
+    async def test_unknown_list_number_is_refused_and_others_are_saved(self) -> None:
+        """A bad number or a malformed answer is refused, and a later one is saved."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            names = [
+                "Ada Lovelace",
+                "Dr. Ada Lovelace",
+                "Grace Hopper",
+                "Dr. Grace Hopper",
+            ]
+            graph = await _open(store, label, names, client_work=True)
+
+            await _ingest(graph, "doc-ada", "k0")
+            await _ingest(graph, "doc-grace", "k2")
+            await _ingest(graph, "doc-dr-ada", "k1")
+            await _ingest(graph, "doc-dr-grace", "k3")
+            question = (await _pending(graph))[0]
+
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=question.item_id,
+                        content_version=question.content_version,
+                        output={"groups": [[1], [5]], "uncertain": []},
+                    )
+                ],
+            )
+
+            assert outcome.accepted == 0
+            assert [(error.item_id, error.path) for error in outcome.errors] == [
+                (question.item_id, "output")
+            ]
+            assert [item.item_id for item in await _pending(graph)] == [
+                question.item_id
+            ]
+
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=question.item_id,
+                        content_version=question.content_version,
+                        output={"groups": "1", "uncertain": []},
+                    )
+                ],
+            )
+
+            assert outcome.accepted == 0
+            assert [(error.item_id, error.path) for error in outcome.errors] == [
+                (question.item_id, "output")
+            ]
+            assert [item.item_id for item in await _pending(graph)] == [
+                question.item_id
+            ]
+
+            first_two = sorted(card_names(question))[:2]
+            joined = await submit_groups(
+                graph, question, sorted_together(question, first_two)
+            )
+            assert joined.accepted == 1
+            assert await _match_total(store, label) == 1

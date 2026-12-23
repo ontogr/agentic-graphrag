@@ -260,15 +260,17 @@ class TestMcpGraphOperations:
     async def test_consolidation_approval_applies_to_an_unchanged_graph(
         self, seeded_store: GraphStore
     ) -> None:
-        """An approved consolidation applies when no entity has changed."""
+        """An approved consolidation runs when no entity has changed."""
         await seed_near_duplicate_organizations(seeded_store)
         async with Client(graph_server(seeded_store)) as client:
             _, applied = await confirm(client, "agrag_consolidate_entities", {})
             job = await finish_job(client, applied["job_id"])
 
         assert job["state"] == "done"
-        assert len(job["result"]["would_match"]) == 1
-        assert job["result"]["applied"] is True
+        assert job["result"]["would_match"] == []
+        assert job["result"]["failures"] == []
+        # Nothing is joined until the client answers the name questions.
+        assert job["result"]["applied"] is False
 
     async def test_consolidation_preview_leaves_a_stale_cutover_job_alone(
         self, seeded_store: GraphStore

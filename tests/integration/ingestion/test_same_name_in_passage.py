@@ -18,6 +18,7 @@ from agrag.common.data_models.graph_schema import (
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
+from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.ingestion.errors import GraphNeedsRebuildError
 from agrag.ingestion.extract import LLMExtractor, convert_reply
 from agrag.ingestion.graph import Graph
@@ -25,7 +26,11 @@ from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration.ingestion._name_answers import (
     FamilyEmbedder,
+    cards,
+    raw_ids,
+    submit_groups,
 )
+from tests.integration.ingestion.test_schema_change_update import _document
 
 
 _FILLER = "filler words " * 180
@@ -170,6 +175,93 @@ async def _descriptions_of_ends(store: GraphStore, label: str) -> tuple[str, str
         str(ends[source_id].properties["description"]),
         str(ends[target_id].properties["description"]),
     )
+
+
+async def test_two_people_with_one_name_in_one_passage() -> None:
+    """Two same-name people stay apart, and a second extraction asks the name again."""
+    async with isolated_test_store() as (store, _):
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        entities = [
+            _entity(label, "Mara Voss", _MOTHER, ref="m1"),
+            _entity(label, "Mara Voss", _DAUGHTER, ref="m2"),
+            _entity(label, "Lee", "Taught both Maras."),
+        ]
+        relations = [
+            _relation(
+                "PARENT_OF",
+                "Mara Voss",
+                source_ref="m1",
+                target="Mara Voss",
+                target_ref="m2",
+                quote="mother of Jonah",
+            ),
+            _relation(
+                "TAUGHT",
+                "Mara Voss",
+                source_ref="m1",
+                target="Lee",
+                quote="Lee taught both of them",
+            ),
+            _relation(
+                "TAUGHT",
+                "Mara Voss",
+                source_ref="m2",
+                target="Lee",
+                quote="Lee taught both of them",
+            ),
+        ]
+        extractor = _ReplyExtractor(_reply(entities, relations))
+        graph = await _open(store, label, extractor)
+        key = "two-maras"
+        await graph.add(documents=[_document(key, _PASSAGE)])
+        assert len(await raw_ids(store, label, "Mara Voss")) == 2
+        assert await _count_relations(store, "PARENT_OF") == 1
+        assert await _count_relations(store, "TAUGHT") == 2
+
+        (question,) = await _pending(graph)
+        assert question.item_id.startswith("name:")
+        shown = cards(question)
+        assert len(shown) == 2
+        assert {str(card["description"]) for card in shown} == {_MOTHER, _DAUGHTER}
+        assert any("PARENT_OF" in str(card["relations"]) for card in shown)
+
+        answer = await submit_groups(graph, question, [[1], [2]])
+        assert answer.accepted == 1
+        assert await _descriptions_of_ends(store, label) == (_MOTHER, _DAUGHTER)
+
+        # The same passage is extracted again with the two listed in reverse
+        # order. The raw entities of the first reply are retired, with their
+        # answers and matches, and the name is asked again for the new ones.
+        old_ids = await raw_ids(store, label, "Mara Voss")
+        extractor.reply = _reply([entities[1], entities[0], entities[2]], relations)
+        await graph.update(key, text=_PASSAGE, force=True)
+        new_ids = await raw_ids(store, label, "Mara Voss")
+        assert set(new_ids).isdisjoint(old_ids)
+        assert await load_entities(store, old_ids) == {}
+        assert await _count_relations(store, "PARENT_OF") == 1
+
+        (reopened,) = await _pending(graph)
+        assert reopened.item_id.startswith("name:")
+        shown = cards(reopened)
+        assert len(shown) == 2
+        numbers = {str(card["description"]): int(str(card["number"])) for card in shown}
+        answer = await submit_groups(
+            graph, reopened, [[numbers[_MOTHER]], [numbers[_DAUGHTER]]]
+        )
+        assert answer.accepted == 1
+        assert await _descriptions_of_ends(store, label) == (_MOTHER, _DAUGHTER)
+
+        groups = await read_entity_groups(store, new_ids)
+        members = {member for group in groups.values() for member in group.member_ids}
+        assert members <= set(new_ids)
+
+        # The same reply extracted again, as a retry does, keeps the same entities.
+        await graph.update(key, text=_PASSAGE, force=True)
+        assert await raw_ids(store, label, "Mara Voss") == new_ids
+        assert await _pending(graph) == []
+
+        await graph.delete_document(key)
+        assert await raw_ids(store, label, "Mara Voss") == []
 
 
 async def test_mention_without_extraction_id_needs_a_rebuild() -> None:

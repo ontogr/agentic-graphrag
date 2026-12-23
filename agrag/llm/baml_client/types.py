@@ -91,6 +91,7 @@ class EntityCard(BaseModel):
     other_names: typing.List[str]
     description: str
     passage: str
+    relations: typing.List[str]
 
 class EntityQuestion(BaseModel):
     question_id: str

@@ -37,6 +37,15 @@ class MatchAnswer(BaseModel):
     same: list[int]
 
 
+class GroupAnswer(BaseModel):
+    """A client answer: the numbers of a question, sorted by what they name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    groups: list[list[int]]
+    uncertain: list[int] = Field(default_factory=list)
+
+
 def match_pair_id(first: UUID, second: UUID) -> UUID:
     """Return the order-independent id of an asked pair."""
     low, high = sorted((first, second), key=str)

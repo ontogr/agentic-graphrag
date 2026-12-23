@@ -70,7 +70,7 @@ def _question(entity_id: UUID, rows: list[dict[str, object]]) -> MatchQuestion |
             similarity=float(str(row["similarity"] or 0.0)),
         )
         for row in rows
-        if row["state"] == "pending"
+        if row["state"] == "pending" and row["recheck"]
     ]
     if not candidates:
         return None

@@ -7,6 +7,7 @@ within one call. Then it is marked failed with the cause.
 """
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
@@ -19,6 +20,7 @@ from agrag.common.data_models.document_run import (
     DocumentRunState,
     DocumentRunStatus,
 )
+from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.document_runs import runs_in_state_query
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._cutover import CutoverJobLeaseError
@@ -126,6 +128,29 @@ def _exhausted_cause(record: StoredRun) -> str | None:
     return None
 
 
+logger = logging.getLogger(__name__)
+
+
+async def _complete(
+    graph_store: GraphStore, record: StoredRun, *, context: SaveContext
+) -> StoredRun:
+    """Complete a run, then run the cleanup that waited for the run to complete.
+
+    Failures of that cleanup are logged. The run has already committed, so
+    recovery has no caller that could receive them.
+    """
+    completed = await set_run_state(
+        graph_store, record, state=DocumentRunState.COMPLETE, cause=None
+    )
+    for failure in await context.cleanup([], [], [], VectorWork()):
+        logger.warning(
+            "Matching after recovery failed for %s: %s",
+            record.document_key,
+            failure.error_message,
+        )
+    return completed
+
+
 async def _drive(  # noqa: PLR0913
     graph_store: GraphStore,
     record: StoredRun,
@@ -151,9 +176,7 @@ async def _drive(  # noqa: PLR0913
             and not current.pending_units()
             and current.kind is RunKind.ADD
         ):
-            return await set_run_state(
-                graph_store, current, state=DocumentRunState.COMPLETE, cause=None
-            )
+            return await _complete(graph_store, current, context=context)
         cause = _exhausted_cause(current)
         if cause is not None:
             return await set_run_state(
@@ -213,12 +236,7 @@ async def _drive(  # noqa: PLR0913
                 if result.no_op:
                     # Recovery already committed this version, so the update has
                     # nothing left to write and will not complete the run.
-                    return await set_run_state(
-                        graph_store,
-                        current,
-                        state=DocumentRunState.COMPLETE,
-                        cause=None,
-                    )
+                    return await _complete(graph_store, current, context=context)
         except CutoverJobLeaseError:
             return await set_run_state(
                 graph_store,

@@ -43,6 +43,11 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import build_test_store
 from tests.integration.e2e._artifact import write_artifact
+from tests.integration.ingestion._name_answers import (
+    card_names,
+    sorted_together,
+    submit_groups,
+)
 from tests.integration.ingestion.test_schema_change_update import (
     _cleanup,
     _document,
@@ -296,6 +301,48 @@ class TestClientModelWork:
         assert not (
             await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         ).items
+
+    async def test_failed_match_question_after_commit_is_reported(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A candidate search failure after the commit keeps the extraction saved."""
+
+        async def _fail_questions(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("candidate search unavailable")
+
+        monkeypatch.setattr(
+            "agrag.ingestion._resolution_maintenance.ask_about_entities",
+            _fail_questions,
+        )
+        graph = await Graph.open(
+            schema=_schema(env),
+            graph_store=env.store,
+            embedder=_RecordingEmbedder(),
+            extraction_settings=ExtractionSettings(mode="llm", client_work=True),
+        )
+        text = f"Ada met Bob in Paris {env.run}"
+        await graph.add(documents=[_document(env.key("short"), text)])
+        item = (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
+        ).items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={"entities": [{"label": env.person, "text": "Ada"}]},
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        assert not outcome.errors
+        assert await _names(env) == ["Ada"]
+        assert len(outcome.post_commit_failures) == 1
+        failure = outcome.post_commit_failures[0]
+        assert failure.item_id == item.item_id
+        assert failure.failure.error_type == "RuntimeError"
+        assert failure.failure.error_message == "candidate search unavailable"
 
     async def test_python_llm_extracts_short_chunk(self, env: _Env) -> None:
         """The configured language model sees text below the escalation minimum."""
@@ -1055,6 +1102,174 @@ class TestClientModelWork:
         assert len(states) == 1
         assert states[0]["state"] == "applied"
         assert "Ada" in await _names(env)
+
+    async def test_submission_rebuilds_extended_resolved_group(self, env: _Env) -> None:
+        """A submitted match replaces the old resolved node for its group."""
+        initial_graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor(
+                {
+                    "first": (env.person, "Nova Quasar Prime"),
+                    "second": (env.person, "Prime Nova Quasar"),
+                },
+                confidence=0.5,
+            ),
+            settings=ExtractionSettings(mode="gliner", client_work=False),
+        )
+        await initial_graph.add(
+            documents=[_document(env.key("matched"), f"first second. {env.run}")]
+        )
+
+        graph = await _open(
+            env,
+            _RecordingEmbedder(),
+            _KeywordExtractor({"bob": (env.person, "Bob")}, confidence=0.5),
+        )
+        await graph.add(
+            documents=[
+                _document(env.key("extend"), f"Bob met Quasar Prime Nova. {env.run}")
+            ]
+        )
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        item = batch.items[0]
+        outcome = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [{"label": env.person, "text": "Quasar Prime Nova"}]
+                    },
+                )
+            ],
+        )
+        assert outcome.accepted == 1
+        questions = await graph.list_pending_work(
+            PendingWorkKind.MATCH_VERIFICATION, limit=5
+        )
+        assert len(questions.items) == 1
+        match_outcome = await submit_groups(
+            graph,
+            questions.items[0],
+            sorted_together(questions.items[0], sorted(card_names(questions.items[0]))),
+        )
+        assert match_outcome.accepted == 1
+        rows = await env.store.execute_read(
+            f"MATCH (e:{env.person})-[:RESOLVED_AS]->(r:ResolvedEntity) "
+            "WHERE e.name IN $names "
+            "RETURN collect(DISTINCT e.name) AS names, "
+            "collect(DISTINCT e.id) AS entity_ids",
+            {"names": ["Nova Quasar Prime", "Prime Nova Quasar", "Quasar Prime Nova"]},
+        )
+        assert len(rows) == 1
+        assert set(rows[0]["names"]) == {
+            "Nova Quasar Prime",
+            "Prime Nova Quasar",
+            "Quasar Prime Nova",
+        }
+        resolved = await env.store.execute_read(
+            "MATCH (r:ResolvedEntity) "
+            "WHERE any(id IN r.member_ids WHERE id IN $entity_ids) "
+            "RETURN r.id AS id",
+            {"entity_ids": rows[0]["entity_ids"]},
+        )
+        assert len(resolved) == 1
+
+    async def test_client_mode_cleanup_merges_descriptions_without_llm(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Post-commit cleanup rebuilds a matched pair without calling an LLM."""
+        llm_calls: list[str] = []
+
+        def _record_llm_settings(*args: Any, **kwargs: Any) -> None:
+            llm_calls.append("load_extraction_llm_settings")
+            raise AssertionError("client mode must not load LLM settings")
+
+        monkeypatch.setattr(
+            "agrag.ingestion.extract.load_extraction_llm_settings",
+            _record_llm_settings,
+        )
+        embedder = _RecordingEmbedder()
+        extractor = _DescribedExtractor(
+            {
+                "lovelace": (
+                    env.person,
+                    "Ada Bartholomew Lovelace",
+                    "A mathematician.",
+                ),
+                "lovelac": (env.person, "Ada Bartholomew Lovelac", "A poet."),
+            }
+        )
+        graph = await _open(
+            env,
+            embedder,
+            extractor,
+            with_description=True,
+        )
+        await graph.add(
+            documents=[
+                _document(env.key("first"), f"Ada Bartholomew Lovelace. {env.run}")
+            ]
+        )
+        await graph.add(
+            documents=[
+                _document(env.key("second"), f"Ada Bartholomew Lovelac. {env.run}")
+            ]
+        )
+        # Hybrid mode leaves both chunks for the client, so the names wait for
+        # the client's extraction before they are asked.
+        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        extraction = await graph.submit_work_results(
+            PendingWorkKind.EXTRACTION,
+            [
+                WorkResult(
+                    item_id=item.item_id,
+                    content_version=item.content_version,
+                    output={
+                        "entities": [
+                            {
+                                "label": env.person,
+                                "text": name,
+                                "description": description,
+                            }
+                        ],
+                        "relations": [],
+                    },
+                )
+                for item, name, description in (
+                    (
+                        _item_for(batch, f"Ada Bartholomew Lovelace. {env.run}"),
+                        "Ada Bartholomew Lovelace",
+                        "A mathematician.",
+                    ),
+                    (
+                        _item_for(batch, f"Ada Bartholomew Lovelac. {env.run}"),
+                        "Ada Bartholomew Lovelac",
+                        "A poet.",
+                    ),
+                )
+            ],
+        )
+        assert extraction.accepted == 2
+        questions = await graph.list_pending_work(
+            PendingWorkKind.MATCH_VERIFICATION, limit=5
+        )
+        assert len(questions.items) == 1
+        outcome = await submit_groups(
+            graph,
+            questions.items[0],
+            sorted_together(questions.items[0], sorted(card_names(questions.items[0]))),
+        )
+        assert outcome.accepted == 1
+        resolved = await env.store.execute_read(
+            "MATCH (n)-[:RESOLVED_AS]->(r:ResolvedEntity) "
+            "WHERE $label IN labels(n) RETURN count(DISTINCT r) AS count",
+            {"label": env.person},
+        )
+        assert resolved[0]["count"] == 1
+        assert llm_calls == []
 
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
         """Opening in client mode with an LLM slot raises ValueError."""

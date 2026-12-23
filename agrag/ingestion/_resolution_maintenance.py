@@ -4,6 +4,7 @@ These calls rewrite MATCHES edges and the resolved entities derived from
 them, outside any Cutover Job.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -16,6 +17,11 @@ from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.text import normalize_text
 from agrag.cypher.entities import fetch_all_by_label_query
+from agrag.cypher.match_questions import (
+    entity_documents_query,
+    mark_searched_query,
+    unsearched_mentions_query,
+)
 from agrag.cypher.resolution_read import (
     fetch_active_matches_among_ids_query,
     load_failed_resolved_entities_query,
@@ -23,6 +29,7 @@ from agrag.cypher.resolution_read import (
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
+from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion.match_questions import (
     DEFAULT_LLM_CONCURRENCY,
@@ -30,6 +37,11 @@ from agrag.ingestion.match_questions import (
     question_rows,
     save_questions,
     view_questions,
+)
+from agrag.ingestion.name_groups import (
+    close_settled_pairs,
+    open_name_questions,
+    waiting_documents,
 )
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
 from agrag.ingestion.resolve.shortlist import build_short_lists
@@ -216,7 +228,7 @@ class QuestionRun:
     """What one round of questions did.
 
     Attributes:
-        matches: Near-identical names and the pairs the server LLM chose.
+        matches: The pairs the server LLM chose.
         pending_pairs: Listed pairs that have no answer yet.
         unsearched: Entities whose short list could not be built.
         asked: Questions built.
@@ -253,11 +265,12 @@ async def ask_about_entities(
     llm_enabled: bool = True,
     pool: list[Entity] | None = None,
     apply: bool = True,
+    waiting: Collection[str] = (),
 ) -> QuestionRun:
     """Ask which similar entities are the same thing as each entity.
 
-    A server LLM answers right away. A question without an answer is stored as
-    pending for client work.
+    A server LLM with ``llm_enabled`` answers right away. A question without an
+    answer is stored as pending, for a client or for the server's sorting.
 
     Args:
         entities: The entities that ask.
@@ -271,6 +284,7 @@ async def ask_about_entities(
         llm_enabled: Whether a server LLM may be called.
         pool: When set, candidates come only from these entities.
         apply: Whether to write the matches and the questions.
+        waiting: Keys of documents whose mentions are left out of the search.
 
     Returns:
         The matches, the unanswered pairs and the counts.
@@ -281,6 +295,7 @@ async def ask_about_entities(
         embedder=embedder,
         vector_store=vector_store,
         pool=pool,
+        waiting=waiting,
     )
     views = await view_questions(graph_store, lists.questions, schema=schema)
     answers, failed_requests = (
@@ -289,7 +304,6 @@ async def ask_about_entities(
         else ({}, 0)
     )
     run = QuestionRun(
-        matches=list(lists.near_identical),
         unsearched={UUID(failure.item_id) for failure in lists.failures},
         asked=len(views),
         answered=len(answers),
@@ -298,7 +312,9 @@ async def ask_about_entities(
         rows=[
             row
             for view in views
-            for row in question_rows(view, answers.get(view[0].entity_id))
+            for row in question_rows(
+                view, answers.get(view[0].entity_id), recheck=pool is not None
+            )
         ],
     )
     for question, _ in views:
@@ -386,6 +402,114 @@ async def write_matches(
     )
 
 
+async def advance_matching(
+    touched_entity_ids: list[UUID],
+    *,
+    schema: GraphSchema,
+    graph_store: GraphStore,
+    embedder: Embedder,
+    tracer: Tracer,
+    llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    vector_store: VectorStore | None = None,
+    vector_sync: VectorSync | None = None,
+    llm_enabled: bool,
+) -> list[StageFailure]:
+    """Ask the questions that can be asked now. Safe to repeat.
+
+    Nothing is asked while a document of the touched entities still waits for
+    extraction. Questions about equal names come first, then questions about
+    similar names, and the similar names wait until no name is open. A client
+    answers the open questions. A failure is returned, never raised, because the job
+    already committed.
+
+    Args:
+        touched_entity_ids: Entities that a committed job created or changed.
+        schema: The graph schema.
+        graph_store: The store the job committed to.
+        embedder: Embeds entity names and rebuilt resolved entities.
+        tracer: A tracer to record spans.
+        llm_concurrency: Maximum server LLM calls at a time.
+        vector_store: External vector index for candidates, or None.
+        vector_sync: Uses the configured external vector store when set.
+        llm_enabled: Unused until the server's LLM answers name questions.
+
+    Returns:
+        The recorded failures.
+    """
+    with tracer.start_as_current_span(
+        "agrag.ingestion.advance_matching",
+        attributes={"agrag.touched_entity_count": len(touched_entity_ids)},
+    ):
+        try:
+            waiting = await waiting_documents(graph_store)
+            if touched_entity_ids:
+                rows = await graph_store.execute_read(
+                    entity_documents_query(),
+                    {"ids": [str(item) for item in touched_entity_ids]},
+                )
+                documents = {str(row["document_key"]) for row in rows}
+                if documents and documents <= waiting:
+                    return []
+            await close_settled_pairs(graph_store)
+            failures: list[StageFailure] = []
+            if await open_name_questions(graph_store, waiting=waiting):
+                return failures
+            rows = await graph_store.execute_read(
+                unsearched_mentions_query(), {"waiting": sorted(waiting)}
+            )
+            name_of = {
+                UUID(str(row["entity_id"])): str(row["name_key"]) for row in rows
+            }
+            groups = await read_entity_groups(graph_store, list(name_of))
+            # One member asks for each name of a group. Its search covers the new
+            # members of the group that carry the same name, and no others.
+            covered: dict[tuple[UUID, str], list[UUID]] = {}
+            for entity_id, key in name_of.items():
+                group = groups.get(entity_id)
+                covered.setdefault(
+                    (group.shown_id if group else entity_id, key), []
+                ).append(entity_id)
+            askers = [members[0] for members in covered.values()]
+            marked: list[UUID] = []
+            if askers:
+                loaded = await load_entities(graph_store, askers, tracer=tracer)
+                run = await ask_about_entities(
+                    [loaded[item] for item in askers if item in loaded],
+                    schema=schema,
+                    graph_store=graph_store,
+                    embedder=embedder,
+                    tracer=tracer,
+                    llm_concurrency=llm_concurrency,
+                    vector_store=vector_store,
+                    vector_sync=vector_sync,
+                    llm_enabled=False,
+                    waiting=waiting,
+                )
+                failures.extend(run.failures)
+                marked = [
+                    member
+                    for members in covered.values()
+                    if members[0] in loaded and members[0] not in run.unsearched
+                    for member in members
+                ]
+            if marked:
+                await graph_store.execute_write(
+                    mark_searched_query(), {"ids": [str(item) for item in marked]}
+                )
+            return failures
+        except Exception as exc:  # noqa: BLE001
+            trace_id, span_id = record_stage_failure(exc)
+            return [
+                StageFailure(
+                    item_id=",".join(str(item) for item in touched_entity_ids),
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    trace_id=trace_id,
+                    span_id=span_id,
+                )
+            ]
+
+
 async def consolidate(
     *,
     apply: bool,
@@ -400,12 +524,29 @@ async def consolidate(
 ) -> ConsolidationReport:
     """Ask about every persisted entity. See ``Graph.consolidate``."""
     with tracer.start_as_current_span("agrag.ingestion.consolidate"):
-        entities = [
+        every = [
             entity
             for entity_type in schema.entities
             for entity in await all_entities_by_label(graph_store, entity_type.label)
         ]
-        # A group whose embedding failed earlier gets no new match to rebuild it.
+        groups = await read_entity_groups(graph_store, [entity.id for entity in every])
+        shown = {group.shown_id for group in groups.values()}
+        entities = [
+            entity for entity in every if entity.id in shown or entity.id not in groups
+        ]
+        run = await ask_about_entities(
+            entities,
+            schema=schema,
+            graph_store=graph_store,
+            embedder=embedder,
+            tracer=tracer,
+            llm_concurrency=llm_concurrency,
+            vector_store=vector_store,
+            vector_sync=vector_sync,
+            llm_enabled=False,
+            apply=apply,
+        )
+        # A group whose embedding failed gets its embedding again.
         retry_failures: list[StageFailure] = []
         if apply:
             rows = await graph_store.execute_read(
@@ -422,26 +563,13 @@ async def consolidate(
                 error_policy=ErrorPolicy.SKIP,
                 vector_sync=vector_sync,
             )
-        run = await ask_about_entities(
-            entities,
-            schema=schema,
-            graph_store=graph_store,
-            embedder=embedder,
-            tracer=tracer,
-            llm_concurrency=llm_concurrency,
-            vector_store=vector_store,
-            vector_sync=vector_sync,
-            llm_enabled=llm_enabled,
-            apply=apply,
-        )
         return ConsolidationReport(
             would_match=run.matches,
             applied=run.applied,
             failures=[*retry_failures, *run.failures],
             questions_asked=run.asked,
-            questions_answered=run.answered,
-            questions_pending=run.asked - run.answered,
-            failed_llm_requests=run.failed_requests,
+            questions_answered=0,
+            questions_pending=run.asked,
             refused_matches=len(run.refused),
         )
 
