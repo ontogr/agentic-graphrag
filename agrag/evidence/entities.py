@@ -468,6 +468,7 @@ async def _leg_outcome(
     when the first read filled up without enough visible entities. The support
     read failure marks the outcome instead of raising.
     """
+    # Members of one group count as one hit, so read well past the limit.
     candidate_count = min(limit * 10, candidate_cap)
     while True:
         results = await asyncio.gather(

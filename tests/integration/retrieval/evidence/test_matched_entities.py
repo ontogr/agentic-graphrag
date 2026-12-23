@@ -510,7 +510,7 @@ class TestMatchedEntitySearch:
         ]
         aspirin_id = UUID(matched_env.aspirin_id)
         members = await load_entities(matched_env.store, [aspirin_id, *brand_ids])
-        await write_matches_and_rebuild(
+        rebuild = await write_matches_and_rebuild(
             [
                 MatchDecision(
                     entity_a_id=aspirin_id,
@@ -524,6 +524,9 @@ class TestMatchedEntitySearch:
             schema=matched_env.schema,
             members=list(members.values()),
         )
+        [resolved] = rebuild.resolved_entities
+        # The new group replaces the fixture's, and cleanup deletes it by this id.
+        matched_env.resolved_id = str(resolved.id)
 
         result = await entity_search(
             matched_env.store,
@@ -535,7 +538,7 @@ class TestMatchedEntitySearch:
             limit=2,
         )
 
-        assert [hit.name for hit in result.hits][1:] == [_OTHER_DRUG]
+        assert [hit.name for hit in result.hits] == ["ASA", _OTHER_DRUG]
 
 
 class TestMatchedExploration:
