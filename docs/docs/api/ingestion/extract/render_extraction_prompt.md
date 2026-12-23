@@ -12,7 +12,8 @@ render_extraction_prompt(chunk_text:str, section:str | None, candidates:Sequence
 Render the extraction prompt without calling a model.
 
 Client work hands this prompt to the client's model, so the BAML extractor
-and the client model read the same instructions, types and passage.
+and the client model read the same instructions, types and passage. The
+passage is shown as numbered sentences, which claims cite by number.
 
 **Parameters:**
 
