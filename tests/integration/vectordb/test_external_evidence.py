@@ -47,8 +47,10 @@ class _NormalizedHybridStore(FakeVectorStore):
         return [hit.model_copy(update={"score": hit.score / maximum}) for hit in hits]
 
 
-class _TiedStore(FakeVectorStore):
+class _FakeTiedStore(FakeVectorStore):
     """Give every hit one score, return each twice, and choose its own order."""
+
+    flipped = False
 
     async def hybrid_search(
         self,
@@ -63,7 +65,9 @@ class _TiedStore(FakeVectorStore):
         hits = await super().hybrid_search(
             kind, vector, text, limit=limit, alpha=alpha, labels=labels
         )
-        tied = [hit.model_copy(update={"score": 0.5}) for hit in reversed(hits)]
+        tied = [hit.model_copy(update={"score": 0.5}) for hit in hits]
+        if self.flipped:
+            tied.reverse()
         return [*tied, *tied][:limit]
 
 
@@ -250,8 +254,8 @@ class TestExternalEvidence:
     async def test_tied_and_repeated_store_hits_give_each_passage_one_stable_place(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Scores that the store ties are ordered here, and repeats are dropped."""
-        vector_store = _TiedStore(collection_prefix=uuid4().hex[:8])
+        """Tied store hits keep the store's order, and repeats are dropped."""
+        vector_store = _FakeTiedStore(collection_prefix=uuid4().hex[:8])
         scope = frozenset({evidence_env.keep, evidence_env.harbor})
 
         async def search(limit: int) -> list[str]:
@@ -269,12 +273,15 @@ class TestExternalEvidence:
             await _populate_chunks(evidence_env, vector_store)
             whole = await search(50)
             first = await search(3)
+            vector_store.flipped = True
+            flipped = await search(50)
         finally:
             await vector_store.close()
 
         assert len(whole) > 3
-        assert whole == sorted(set(whole))
+        assert len(whole) == len(set(whole))
         assert first == whole[:3]
+        assert flipped == whole[::-1]
 
     @pytest.mark.parametrize(
         ("limit", "expected_hits", "has_more", "truncated"),
