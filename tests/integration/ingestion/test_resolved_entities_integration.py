@@ -9,7 +9,10 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.graph_record import RelationRecord
+from agrag.common.data_models.graph_record import (
+    PENDING_JOB_ID_PROPERTY,
+    RelationRecord,
+)
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
@@ -26,6 +29,7 @@ from agrag.ingestion.match_blocks import (
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
+    fetch_active_component_members,
     match_id_for,
     prune_orphaned_entities,
     rebuild_resolved_entities,
@@ -311,6 +315,26 @@ class TestMatchRebuildIntegration:
                 members=[first, second, third],
             )
             original = initial.resolved_entities[0].id
+
+            unfinished = Entity(id=uuid4(), label="Person", name="Grace")
+            await store.upsert_nodes("Person", [unfinished.to_node_record()])
+            await store.execute_write(
+                f"MATCH (p:Person {{id: $id}}) SET p.{PENDING_JOB_ID_PROPERTY} = 'job'",
+                {"id": str(unfinished.id)},
+            )
+
+            async def walk(txn):  # noqa: ANN001
+                seeds = [str(m.id) for m in (first, third, single)]
+                seeds.insert(2, str(unfinished.id))
+                return await fetch_active_component_members(txn, seeds, None)
+
+            # Two seeds share a neighbour and one seed belongs to an unfinished job.
+            chain, alone = await store.run_in_transaction(walk)
+            assert set(chain.members) == {str(m.id) for m in (first, second, third)}
+            assert chain.seeds == [str(first.id), str(third.id)]
+            assert set(alone.members) == {str(single.id)}
+            assert alone.seeds == [str(single.id)]
+
             results = await rebuild_resolved_entities(
                 [single.id, uuid4(), first.id, second.id],
                 graph_store=store,

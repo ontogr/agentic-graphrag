@@ -840,7 +840,8 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
                 for node in reached.members.values()
                 if (entity := parse_entity_node(node)) is not None
             ]
-            components[frozenset(member.id for member in members)] = members
+            if members:
+                components[frozenset(member.id for member in members)] = members
         endpoint_set = set(endpoints)
         first, second = sorted(endpoint_set, key=str)
         still_connected_pairs = [
