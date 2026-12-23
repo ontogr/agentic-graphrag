@@ -17,7 +17,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**claims**](claims/index.md) – Read claims with their participants and the sources of their sentences.
 - [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
 - [**cursors**](cursors/index.md) – Continue a search or a list from where an earlier page of it ended.
-- [**discovery**](discovery/index.md) – Look up entities and stated relations under a document scope.
+- [**discovery**](discovery/index.md) – Find entities, relations, claims and passages for one question, independently.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
@@ -37,6 +37,7 @@ their queries. Evidence ids name passage text of one version of a document.
 **Functions:**
 
 - [**check_citations**](citation/check_citations.md) – Return one verdict for each cited evidence id, in the order given.
+- [**discover**](discovery/discover.md) – Run the requested routes for one question and return each result separately.
 - [**entity_search**](entities/entity_search.md) – Find up to `limit` entities that match a query by name or by meaning.
 - [**explore_relationships**](entities/explore_relationships.md) – Explore the entity relations around one entity, within bounds.
 - [**fetch_evidence**](fetch/fetch_evidence.md) – Return the whole text of each evidence id, in the order given.
