@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Mapping
+from typing import Literal
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import BaseModel, Field
@@ -167,3 +168,70 @@ class Claim(BaseModel):
             for entity_id in linked
         )
         return records
+
+
+class ClaimSource(BaseModel):
+    """One fetchable source run of a claim.
+
+    Attributes:
+        evidence_id: A span id for one contiguous run of cited sentences. When the
+            run's offsets cannot be checked against the document text, the id of
+            the owning chunk instead.
+        exact: True for a span id, False for the chunk fallback.
+    """
+
+    evidence_id: str
+    exact: bool
+
+
+class ClaimParticipant(BaseModel):
+    """An entity that a claim links. A holder is not a participant by itself.
+
+    Attributes:
+        stored_id: The entity the claim is stored on.
+        entity_id: The id that shows the matched group of that entity.
+        name: The name the group is shown by.
+        label: The effective schema type.
+        roles: ``about`` when the claim is about it, ``holder`` when it says,
+            believes, plans or attempts the claim.
+    """
+
+    stored_id: str
+    entity_id: str
+    name: str
+    label: str
+    roles: list[Literal["about", "holder"]]
+
+
+class ClaimRecord(BaseModel):
+    """One visible claim, with the passage that states it.
+
+    Attributes:
+        claim_id: The id of the claim.
+        text: The claim as the extractor worded it.
+        polarity: Whether the claim is affirmed or negated.
+        modality: How the passage presents the claim.
+        document_key: The key of the document that states the claim.
+        version_id: The id of the document version that states it, or None when the
+            graph stores none.
+        title: The title of that document.
+        chunk_evidence_id: The evidence id of the whole passage that owns the claim.
+        sources: The fetchable source runs of the cited sentences.
+        entity_ids: The ids of the visible entities the claim is about, sorted.
+        holder_id: The id of the entity that holds the claim, or None when the claim
+            has no holder that is visible.
+        participants: The same entities and holder with their names, by stored id.
+    """
+
+    claim_id: str
+    text: str
+    polarity: ClaimPolarity
+    modality: ClaimModality
+    document_key: str
+    version_id: str | None = None
+    title: str
+    chunk_evidence_id: str
+    sources: list[ClaimSource]
+    entity_ids: list[str]
+    holder_id: str | None
+    participants: list[ClaimParticipant] = Field(default_factory=list)

@@ -184,6 +184,9 @@ def chunk_from_row(properties: Mapping[str, Any]) -> Chunk:
 
     Null properties are dropped, because the writer omits empty optional fields.
 
+    A row of a query that leaves the text out gives a chunk whose text is filler of
+    the stored size. Its ids and offsets are right, and its words must not be used.
+
     Args:
         properties: The node properties, including the ``id`` property.
 
@@ -191,6 +194,10 @@ def chunk_from_row(properties: Mapping[str, Any]) -> Chunk:
         The validated chunk.
     """
     data = {key: value for key, value in properties.items() if value is not None}
+    if "text_size" in data:
+        data["text"] = "." * data.pop("text_size")
+        filler = "." if data.pop("body_ends_text") else "?"
+        data["body_text"] = filler * data.pop("body_size")
     return Chunk.from_node(data)
 
 

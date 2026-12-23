@@ -1,0 +1,173 @@
+"""A small graph about a mill, built from facts that are written next to the text.
+
+A scripted extractor finds them, so no model runs. One document is left out of
+``OPEN_SCOPE`` to show that nothing of it appears.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from agrag.chunking import Chunker
+from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.document import Document
+from agrag.common.data_models.extraction import (
+    ClaimModality,
+    ExtractedClaim,
+    ExtractedEntity,
+    ExtractionResult,
+)
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.graphdb.base import GraphStore
+from agrag.ingestion.extract import Extractor
+from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
+from tests.integration._backend import await_indexes
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    make_document,
+)
+
+
+NOTES = "mill://notes"
+LEDGER = "mill://ledger"
+OPEN_SCOPE = frozenset({NOTES})
+FULL_SCOPE = frozenset({NOTES, LEDGER})
+
+CRACKED = "Ada Brook said that the mill wheel is cracked."
+
+SCHEMA = GraphSchema(
+    name="mill",
+    version="1",
+    entities=[
+        EntityType(label="Person", description="A person."),
+        EntityType(label="Thing", description="A thing."),
+    ],
+    relations=[],
+)
+
+
+@dataclass(frozen=True)
+class Statement:
+    """One claim of a document.
+
+    Attributes:
+        text: The claim as an extractor would word it.
+        about: The names of the entities it is about.
+        cites: The sentence that it cites.
+        holder: The name of the entity that says it, or None.
+        modality: How the document presents the claim.
+    """
+
+    text: str
+    about: tuple[str, ...]
+    cites: str
+    holder: str | None = None
+    modality: ClaimModality = "asserted"
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The text of one document and what an extractor finds in it.
+
+    Attributes:
+        text: The text.
+        entities: The names in the text with their types.
+        claims: The claims of the text.
+    """
+
+    text: str
+    entities: dict[str, str]
+    claims: Sequence[Statement] = field(default_factory=tuple)
+
+
+DOCUMENTS = {
+    NOTES: Facts(
+        text=f"{CRACKED} The miller was away that week.",
+        entities={"Ada Brook": "Person", "mill wheel": "Thing"},
+        claims=(
+            Statement(
+                "The mill wheel is cracked.",
+                ("mill wheel",),
+                CRACKED,
+                holder="Ada Brook",
+                modality="reported",
+            ),
+        ),
+    ),
+    LEDGER: Facts(
+        text="Ren Hale bought the mill wheel.",
+        entities={"Ren Hale": "Person", "mill wheel": "Thing"},
+        claims=(
+            Statement(
+                "Ren Hale owns the mill wheel.",
+                ("Ren Hale", "mill wheel"),
+                "Ren Hale bought the mill wheel.",
+            ),
+        ),
+    ),
+}
+
+
+class ScriptedExtractor(Extractor):
+    """Extractor that returns the written facts of a document, chunk by chunk."""
+
+    def __init__(self) -> None:
+        """Keep the facts of each document by its node id."""
+        self._facts = {
+            Document.node_id_for(document_key=key): facts
+            for key, facts in DOCUMENTS.items()
+        }
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return the entities and claims whose words are in the chunk."""
+        facts = self._facts[chunk.document_node_id]
+        names = [name for name in facts.entities if name in chunk.text]
+        return ExtractionResult(
+            entities=[
+                ExtractedEntity(
+                    chunk_id=chunk.id,
+                    label=facts.entities[name],
+                    text=name,
+                    char_start=chunk.text.index(name),
+                    char_end=chunk.text.index(name) + len(name),
+                )
+                for name in names
+            ],
+            claims=[
+                ExtractedClaim(
+                    chunk_id=chunk.id,
+                    text=claim.text,
+                    about_indexes=sorted(names.index(name) for name in claim.about),
+                    holder_index=names.index(claim.holder) if claim.holder else None,
+                    polarity="affirmed",
+                    modality=claim.modality,
+                    spans=[
+                        (
+                            chunk.text.index(claim.cites),
+                            chunk.text.index(claim.cites) + len(claim.cites),
+                        )
+                    ],
+                )
+                for claim in facts.claims
+                if claim.cites in chunk.text
+            ],
+            relations=[],
+            extractor_name="scripted",
+        )
+
+
+async def open_mill(store: GraphStore) -> Graph:
+    """Write the documents to an empty store and return the graph that wrote them."""
+    graph = await Graph.open(
+        schema=SCHEMA,
+        graph_store=store,
+        embedder=BagOfWordsEmbedder(),
+        extractor=ScriptedExtractor(),
+        extraction_settings=ExtractionSettings(mode="gliner"),
+        chunker=Chunker(size=200),
+    )
+    await await_indexes(store)
+    await graph.add(
+        documents=[make_document(key, f.text) for key, f in DOCUMENTS.items()]
+    )
+    return graph
