@@ -233,6 +233,30 @@ class TestRerankFailure:
         assert _evidence_ids(failed.hits) == _evidence_ids(baseline.hits)
         assert "10.0.0.7" not in failed.model_dump_json()
 
+        # A failure that leaves the ranking as it was does not refuse the cursor.
+        first = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            _QUERY,
+            mode=EvidenceSearchMode.HYBRID,
+            limit=2,
+            scope=_full_scope(evidence_env),
+        )
+        later = await search_evidence(
+            evidence_env.store,
+            BagOfWordsEmbedder(),
+            _QUERY,
+            mode=EvidenceSearchMode.HYBRID,
+            limit=2,
+            cursor=first.next_cursor,
+            scope=_full_scope(evidence_env),
+            reranker=_ExplodingReranker(),
+        )
+
+        assert first.next_cursor is not None
+        assert _evidence_ids(later.hits) == _evidence_ids(baseline.hits)[2:4]
+        assert later.failures == failed.failures
+
     async def test_slow_reranker_times_out_and_keeps_the_fused_order(
         self, evidence_env: EvidenceEnv
     ) -> None:
