@@ -52,6 +52,7 @@ bounds and description from here, so the three surfaces stay identical.
 - [**RelationTypes**](RelationTypes.md) –
 - [**SEARCH_EVIDENCE**](SEARCH_EVIDENCE.md) –
 - [**SEARCH_THEMES**](SEARCH_THEMES.md) –
+- [**SearchCursor**](SearchCursor.md) –
 - [**SearchLimit**](SearchLimit.md) –
 - [**SearchMode**](SearchMode.md) –
 - [**SupportLimit**](SupportLimit.md) –

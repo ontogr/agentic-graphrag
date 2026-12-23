@@ -15,6 +15,7 @@ their queries. Evidence ids name passage text of one version of a document.
 
 - [**citation**](citation/index.md) – Check that cited evidence ids trace to evidence the caller fetched.
 - [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
+- [**cursors**](cursors/index.md) – Continue a passage search from where an earlier page of it ended.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
@@ -29,6 +30,7 @@ their queries. Evidence ids name passage text of one version of a document.
 **Classes:**
 
 - [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
+- [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search it was passed to.
 
 **Functions:**
 
