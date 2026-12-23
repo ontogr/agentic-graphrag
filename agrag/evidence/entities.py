@@ -147,7 +147,8 @@ class _VisibleGroup:
         name: The name the group is shown by.
         other_names: The other names of the group, up to the reply cap.
         label: The effective type of the shown member.
-        properties: The schema properties of the shown member.
+        properties: The schema properties of the group, merged over its members
+            with a visible passage in scope.
         member_ids: The members with a passage in scope, the shown one first.
         supports: Visible passages of the members, up to the support limit.
     """
@@ -257,8 +258,9 @@ async def entity_search(  # noqa: PLR0911, PLR0912
     ``unsupported`` and an empty support list.
 
     Matched entities are returned as one hit per group, shown by the member with
-    the most passages in scope. The hit has the passages of all its members and
-    takes the best rank of them. ``limit`` counts hits, so it counts groups.
+    the most passages in scope. The hit has the passages and properties of all
+    its members and takes the best rank of them. ``limit`` counts hits, so it
+    counts groups.
 
     Args:
         store: The graph store to search.
@@ -466,7 +468,8 @@ async def _leg_outcome(
     when the first read filled up without enough visible entities. The support
     read failure marks the outcome instead of raising.
     """
-    candidate_count = min(limit * 2, candidate_cap)
+    # Members of one group count as one hit, so read well past the limit.
+    candidate_count = min(limit * 10, candidate_cap)
     while True:
         results = await asyncio.gather(
             *(
@@ -1071,7 +1074,8 @@ async def _visible_groups(
     A member joins the group only when a passage in scope mentions it, so a
     member outside the scope adds no name, passage or edge. The group is shown
     by its member with the most passages in scope. An id with no member in
-    scope is left out of the result.
+    scope is left out of the result. So is the id of a member that may not be
+    shown, because its group would reveal what it was joined with.
 
     Args:
         store: The graph store to read.
@@ -1125,7 +1129,9 @@ async def _visible_groups(
             if str(member.id) in visible
         ]
         members = [member for member in members if member.passage_count > 0]
-        if not members:
+        shown_ids = {member.id for member in members}
+        hidden_ids = {member.id for member in group.members} - shown_ids
+        if not members or requested in hidden_ids:
             continue
         scoped = EntityGroup(members=members)
         shown = visible[str(scoped.shown_id)]
@@ -1143,11 +1149,30 @@ async def _visible_groups(
             name=scoped.shown_name,
             other_names=scoped.other_names[:MAX_OTHER_NAMES],
             label=shown.label,
-            properties=shown.properties,
+            properties=_merged_properties([visible[key] for key in member_keys]),
             member_ids=member_keys,
             supports=supports[:support_limit],
         )
     return result
+
+
+def _merged_properties(members: Sequence[_VisibleEntity]) -> dict[str, object]:
+    """Return the properties of a group, one value per key.
+
+    The first member that has a key gives its value. Distinct descriptions are
+    joined with " | " in member order.
+    """
+    merged: dict[str, object] = {}
+    for member in members:
+        for key, value in member.properties.items():
+            merged.setdefault(key, value)
+    descriptions = dict.fromkeys(
+        str(member.properties.get("description") or "") for member in members
+    )
+    descriptions.pop("", None)
+    if descriptions:
+        merged["description"] = " | ".join(descriptions)
+    return merged
 
 
 def _properties(entity: Mapping[str, Any]) -> dict[str, object]:

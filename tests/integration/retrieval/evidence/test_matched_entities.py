@@ -57,6 +57,9 @@ from tests.integration.retrieval.evidence._corpus import sha256_of
 
 _DRUG_NAMES = ("Aspirin", "ASA")
 _CONDITION_NAMES = ("Headache", "Fever")
+_BRAND_NAMES = ("Ecotrin", "Bufferin")
+# Longer than the other names, so a word search ranks it below them.
+_OTHER_DRUG = "Ibuprofen slow release tablet"
 
 
 class _FixedEmbedder(Embedder):
@@ -90,7 +93,8 @@ class _NameExtractor(Extractor):
         mentions: list[ExtractedEntity] = []
         drug_indexes: list[int] = []
         condition_indexes: list[int] = []
-        for name in (*_DRUG_NAMES, *_CONDITION_NAMES):
+        names = (*_DRUG_NAMES, *_BRAND_NAMES, _OTHER_DRUG, *_CONDITION_NAMES)
+        for name in names:
             start = chunk.text.find(name)
             if start < 0:
                 continue
@@ -104,7 +108,7 @@ class _NameExtractor(Extractor):
                     char_end=start + len(name),
                 )
             )
-            if name in _DRUG_NAMES:
+            if name not in _CONDITION_NAMES:
                 drug_indexes.append(index)
             else:
                 condition_indexes.append(index)
@@ -158,10 +162,12 @@ class MatchedEnv:
         headache_id: The id of the Headache entity.
         fever_id: The id of the Fever entity.
         resolved_id: The id of the resolved entity that joins Aspirin and ASA.
+        graph: The graph that wrote the notes.
     """
 
     run: str
     store: GraphStore
+    graph: Graph
     schema: GraphSchema
     drug: str
     condition: str
@@ -265,10 +271,8 @@ async def matched_env() -> AsyncGenerator[MatchedEnv, None]:
     )
     store = build_test_store()
     labels = {
-        "Aspirin": drug,
-        "ASA": drug,
-        "Headache": condition,
-        "Fever": condition,
+        **dict.fromkeys((*_DRUG_NAMES, *_BRAND_NAMES, _OTHER_DRUG), drug),
+        **dict.fromkeys(_CONDITION_NAMES, condition),
     }
     graph = await Graph.open(
         schema=schema,
@@ -281,6 +285,7 @@ async def matched_env() -> AsyncGenerator[MatchedEnv, None]:
     env = MatchedEnv(
         run=run,
         store=store,
+        graph=graph,
         schema=schema,
         drug=drug,
         condition=condition,
@@ -451,6 +456,89 @@ class TestMatchedEntitySearch:
         )
 
         assert result.hits == []
+
+    async def test_properties_come_from_every_member_in_scope(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """Each member's description shows only while its passages are in scope."""
+        for entity_id, description in (
+            (matched_env.aspirin_id, "A tablet."),
+            (matched_env.asa_id, "A salicylate."),
+        ):
+            await matched_env.store.execute_write(
+                "MATCH (entity:_Node {id: $id}) SET entity.description = $text",
+                {"id": entity_id, "text": description},
+            )
+
+        both = await entity_search(
+            matched_env.store,
+            _FixedEmbedder(),
+            "Aspirin",
+            scope=matched_env.scope,
+            labels=[matched_env.drug],
+            mode=EvidenceSearchMode.LEXICAL,
+        )
+        one = await explore_relationships(
+            matched_env.store,
+            matched_env.aspirin_id,
+            scope=frozenset({matched_env.aspirin_note}),
+        )
+
+        [hit] = both.hits
+        assert hit.properties["description"] == "A salicylate. | A tablet."
+        assert one.root is not None
+        assert one.root.properties["description"] == "A tablet."
+
+    async def test_members_of_one_group_do_not_crowd_out_another_entity(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """Four names of one drug leave room for a second drug in two hits."""
+        brands = [matched_env.key(name) for name in _BRAND_NAMES]
+        other = matched_env.key("other")
+        await matched_env.graph.add(
+            documents=[
+                *(
+                    _document(key, f"{name} treats Headache.")
+                    for key, name in zip(brands, _BRAND_NAMES, strict=True)
+                ),
+                _document(other, f"{_OTHER_DRUG} treats Fever."),
+            ]
+        )
+        brand_ids = [
+            UUID(await _entity_id(matched_env.store, matched_env.drug, name))
+            for name in _BRAND_NAMES
+        ]
+        aspirin_id = UUID(matched_env.aspirin_id)
+        members = await load_entities(matched_env.store, [aspirin_id, *brand_ids])
+        rebuild = await write_matches_and_rebuild(
+            [
+                MatchDecision(
+                    entity_a_id=aspirin_id,
+                    entity_b_id=brand_id,
+                    comparator="FuzzyMatch",
+                    decided_at=datetime.now(UTC),
+                )
+                for brand_id in brand_ids
+            ],
+            graph_store=matched_env.store,
+            schema=matched_env.schema,
+            members=list(members.values()),
+        )
+        [resolved] = rebuild.resolved_entities
+        # The new group replaces the fixture's, and cleanup deletes it by this id.
+        matched_env.resolved_id = str(resolved.id)
+
+        result = await entity_search(
+            matched_env.store,
+            _FixedEmbedder(),
+            " ".join((*_DRUG_NAMES, *_BRAND_NAMES, "Ibuprofen")),
+            scope=matched_env.scope | {*brands, other},
+            labels=[matched_env.drug],
+            mode=EvidenceSearchMode.LEXICAL,
+            limit=2,
+        )
+
+        assert [hit.name for hit in result.hits] == ["ASA", _OTHER_DRUG]
 
 
 class TestMatchedExploration:
@@ -628,6 +716,18 @@ class TestMatchedExploration:
         assert {passage.document_key for passage in edge.evidence} == {
             matched_env.aspirin_note
         }
+
+    async def test_hidden_member_id_does_not_reveal_its_group(
+        self, matched_env: MatchedEnv
+    ) -> None:
+        """An id whose own passages are out of scope is unavailable."""
+        result = await explore_relationships(
+            matched_env.store,
+            matched_env.asa_id,
+            scope=frozenset({matched_env.aspirin_note}),
+        )
+
+        assert result.status is ExplorationStatus.UNAVAILABLE
 
     async def test_undoing_the_match_restores_separate_entities(
         self, matched_env: MatchedEnv
