@@ -12,7 +12,7 @@ Entity resolution public API.
 - [**candidate_source**](candidate_source/index.md) – Candidate generation for in-batch and persisted graph entities.
 - [**comparators**](comparators/index.md) – Comparison strategies used by entity resolution.
 - [**exact_groups**](exact_groups/index.md) – Exact-name grouping for permanent raw entity records.
-- [**resolution**](resolution/index.md) – Resolve mentions and persisted entities against the graph.
+- [**resolution**](resolution/index.md) – Find the persisted raw entity of each mention, and group mentions by it.
 - [**resolver**](resolver/index.md) – Entity resolution: deciding which ExtractedEntity mentions are the same thing.
 - [**shortlist**](shortlist/index.md) – Build the short list of similar entities that each question asks about.
 - [**zone_classifier**](zone_classifier/index.md) – The name gate and thresholds of entity resolution.
@@ -35,9 +35,9 @@ Entity resolution public API.
 
 **Functions:**
 
-- [**exact_resolution_groups**](exact_groups/exact_resolution_groups.md) – Group mentions only when they share exact raw-entity identity.
+- [**exact_resolution_groups**](exact_groups/exact_resolution_groups.md) – Group mentions that share one raw entity.
 - [**find_exact_matches**](resolution/find_exact_matches.md) – Return each mention index's matching persisted Entity, if it has one.
-- [**resolve_batch**](resolution/resolve_batch.md) – Resolve one extraction batch against itself and the persisted graph.
+- [**resolve_batch**](resolution/resolve_batch.md) – Find the persisted raw entity of each mention in one extraction batch.
 
 **Attributes:**
 

@@ -15,15 +15,12 @@ The outcome of resolving one batch of mentions.
 
 - [**exact_matches**](#agrag-ingestion-resolve-resolution-BatchResolution-exact_matches) (<code>dict\[int, [Entity](../../../common/data_models/entity/Entity-ref.md)\]</code>) – Mention index to the persisted entity it matches by
   merge key.
-- [**groups**](#agrag-ingestion-resolve-resolution-BatchResolution-groups) (<code>list\[[ResolutionGroup](../resolver/ResolutionGroup.md)\]</code>) – Mentions that share one raw entity identity.
-- [**result**](#agrag-ingestion-resolve-resolution-BatchResolution-result) (<code>[ResolutionResult](../resolver/ResolutionResult.md) | None</code>) – The semantic resolver pass over the mentions and their
-  persisted candidates. `None` when the batch has no mentions.
-- [**persisted_ids**](#agrag-ingestion-resolve-resolution-BatchResolution-persisted_ids) (<code>dict\[int, UUID\]</code>) – Index of each synthetic candidate mention to the id of
-  the persisted entity it stands for.
-- [**candidate_entities**](#agrag-ingestion-resolve-resolution-BatchResolution-candidate_entities) (<code>dict\[UUID, [Entity](../../../common/data_models/entity/Entity-ref.md)\]</code>) – Persisted candidates by id.
-- [**failures**](#agrag-ingestion-resolve-resolution-BatchResolution-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Candidate-read failures.
-- [**unresolved_indices**](#agrag-ingestion-resolve-resolution-BatchResolution-unresolved_indices) (<code>set\[int\]</code>) – Mentions whose candidate read failed. They do
-  not start or join a comparison.
+- [**groups**](#agrag-ingestion-resolve-resolution-BatchResolution-groups) (<code>list\[[ResolutionGroup](../resolver/ResolutionGroup.md)\]</code>) – Mentions that share one raw entity.
+- [**result**](#agrag-ingestion-resolve-resolution-BatchResolution-result) (<code>[ResolutionResult](../resolver/ResolutionResult.md) | None</code>) – Always None: no resolver pass runs on write.
+- [**persisted_ids**](#agrag-ingestion-resolve-resolution-BatchResolution-persisted_ids) (<code>dict\[int, UUID\]</code>) – Always empty: no candidates are read on write.
+- [**candidate_entities**](#agrag-ingestion-resolve-resolution-BatchResolution-candidate_entities) (<code>dict\[UUID, [Entity](../../../common/data_models/entity/Entity-ref.md)\]</code>) – Always empty: no candidates are read on write.
+- [**failures**](#agrag-ingestion-resolve-resolution-BatchResolution-failures) (<code>list\[[StageFailure](../../../common/data_models/stage_failure/StageFailure.md)\]</code>) – Always empty: no candidates are read on write.
+- [**unresolved_indices**](#agrag-ingestion-resolve-resolution-BatchResolution-unresolved_indices) (<code>set\[int\]</code>) – Always empty: no candidates are read on write.
 
 ## `candidate_entities` \{#agrag-ingestion-resolve-resolution-BatchResolution-candidate_entities}
 

@@ -9,10 +9,13 @@ Bases: <code>BaseModel</code>
 
 Entities that matches join into one thing. A lone entity is a group of one.
 
+Each member is one name in one passage, so the same name can appear on several
+members. The order ranks a name by the passages of all members with that name.
+
 **Attributes:**
 
-- [**members**](#agrag-common-data_models-entity_group-EntityGroup-members) (<code>list\[[GroupMember](GroupMember.md)\]</code>) – The entities, the shown one first: most passages, then the longer
-  name, then the lower id.
+- [**members**](#agrag-common-data_models-entity_group-EntityGroup-members) (<code>list\[[GroupMember](GroupMember.md)\]</code>) – The entities, the shown one first: most passages of its name, then
+  the longer name, then the most passages of the member, then the lower id.
 
 ## `member_ids` \{#agrag-common-data_models-entity_group-EntityGroup-member_ids}
 

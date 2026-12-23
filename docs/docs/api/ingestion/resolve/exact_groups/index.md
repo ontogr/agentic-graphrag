@@ -9,4 +9,4 @@ Exact-name grouping for permanent raw entity records.
 
 **Functions:**
 
-- [**exact_resolution_groups**](exact_resolution_groups.md) – Group mentions only when they share exact raw-entity identity.
+- [**exact_resolution_groups**](exact_resolution_groups.md) – Group mentions that share one raw entity.

@@ -7,13 +7,12 @@ sidebar_label: Entity
 
 Bases: <code>[DataPoint](../data_point/DataPoint.md)</code>
 
-A permanent mention-level node, never destroyed once written.
+A permanent graph node for one name in one passage, never destroyed.
 
-Each Entity is one raw record. Exact-match accumulation only folds a
-new mention into the existing node for its normalized name. Fuzzy,
-embedding, and LLM matches never absorb a node. They persist as
-MATCHES edges with a derived ResolvedEntity instead, so both raw
-records and their relationships survive resolution.
+Each Entity is one raw record: one name, in one passage. Same-name
+entities from different passages are never joined on write. Matches
+persist as MATCHES edges with a derived ResolvedEntity instead, so both
+raw records and their relationships survive resolution.
 
 **Attributes:**
 
@@ -34,6 +33,12 @@ records and their relationships survive resolution.
 - [**source_chunk_ids**](#agrag-common-data_models-entity-Entity-source_chunk_ids) (<code>list\[UUID\]</code>) – Ids of every Chunk a mention contributing to this
   entity's data came from. Each also backs one MENTIONED_IN edge
   from that Chunk to this Entity.
+- [**occurrence**](#agrag-common-data_models-entity-Entity-occurrence) (<code>int</code>) – Which entity of this label and name in its reply this is.
+  The first is 1, so its raw key has no suffix.
+- [**extracted_aliases**](#agrag-common-data_models-entity-Entity-extracted_aliases) (<code>list\[str\]</code>) – Other names the passage gives this entity, as the
+  extraction found them in the passage. Not part of the schema.
+- [**extraction_id**](#agrag-common-data_models-entity-Entity-extraction_id) (<code>str | None</code>) – The id of the extraction reply this entity came from,
+  or None when it did not come from a reply.
 
 **Functions:**
 
@@ -64,6 +69,18 @@ declares one. Decided once, here, so every embedding call site
 (resolution's future embedding tier, storage-stage population,
 Graph.consolidate()) embeds the same text for the same entity.
 
+## `extracted_aliases` \{#agrag-common-data_models-entity-Entity-extracted_aliases}
+
+```python
+extracted_aliases: list[str] = Field(default_factory=list)
+```
+
+## `extraction_id` \{#agrag-common-data_models-entity-Entity-extraction_id}
+
+```python
+extraction_id: str | None = None
+```
+
 ## `id` \{#agrag-common-data_models-entity-Entity-id}
 
 ```python
@@ -88,13 +105,11 @@ merge_count: int = 1
 merge_key: str
 ```
 
-Return this entity's global exact-match lookup key.
+Return this entity's exact-match lookup key.
 
-The key is (label, normalized name). It uses the same identity that
-ExactMatch already uses in-batch, applied to a persisted store lookup.
-A derived value, not stored redundantly anywhere else on this model.
-to_node_record() computes it fresh from label and name on every write,
-so it can never drift from what the fields it's derived from actually say.
+The key is built by `raw_entity_key` from the label, the normalized
+name and the first passage of the entity. A derived value, not stored
+redundantly anywhere else on this model.
 
 ## `metadata` \{#agrag-common-data_models-entity-Entity-metadata}
 
@@ -106,6 +121,12 @@ metadata: dict[str, Any] = Field(default_factory=dict)
 
 ```python
 name: str
+```
+
+## `occurrence` \{#agrag-common-data_models-entity-Entity-occurrence}
+
+```python
+occurrence: int = 1
 ```
 
 ## `properties` \{#agrag-common-data_models-entity-Entity-properties}
@@ -128,9 +149,10 @@ to_node_record(*, ancestor_labels:Sequence[str] = ()) -> NodeRecord
 
 Return this entity as a GraphStore write record.
 
-Name, merge_key, merge_count, and source_chunk_ids are
-flattened into properties as plain JSON-safe values. GraphStore has
-no reason to know these fields are special.
+Name, merge_key, name_key, merge_count, occurrence, source_chunk_ids,
+extracted_aliases and alias_keys are flattened into properties as plain
+JSON-safe values. GraphStore has no reason to know these fields are
+special.
 
 **Parameters:**
 

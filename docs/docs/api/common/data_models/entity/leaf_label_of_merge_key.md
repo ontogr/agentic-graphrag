@@ -13,7 +13,7 @@ Return the label that prefixes a merge key, the entity's own type.
 
 **Parameters:**
 
-- **merge_key** (<code>str</code>) – A stored `label:normalized name` merge key.
+- **merge_key** (<code>str</code>) – A stored merge key as built by `raw_entity_key`.
 
 **Returns:**
 

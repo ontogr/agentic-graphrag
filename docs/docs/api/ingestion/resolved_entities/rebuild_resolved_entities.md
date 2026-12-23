@@ -16,9 +16,10 @@ The resolved nodes and their `RESOLVED_AS` memberships are rebuilt,
 each membership carrying the newest committed match time when one
 exists. Each component is read as it stands now, replacing whatever
 resolved entities its members belonged to. A seed whose entity is
-gone, or whose component has fewer than two members, is skipped:
-nothing is left to rebuild for it. Safe to run again on the same
-seeds.
+gone is skipped. A component with fewer than two members gets no
+resolved entity, and the resolved entity its seed belonged to is removed
+when nothing else is left in it; its id is reported. Safe to run again on
+the same seeds.
 
 **Parameters:**
 

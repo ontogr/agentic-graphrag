@@ -22,7 +22,7 @@ Shared data models used by agrag components.
 - [**document**](document/index.md) – The Document model: one unit of source text, before chunking.
 - [**document_run**](document_run/index.md) – Names, states and status of the run that saves one document chunk by chunk.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
-- [**entity**](entity/index.md) – A permanent mention-level graph node, accumulated by exact-name matching.
+- [**entity**](entity/index.md) – A permanent graph node for one name in one passage.
 - [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
 - [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
@@ -65,7 +65,7 @@ Shared data models used by agrag components.
 - [**Document**](document/Document-ref.md) – One unit of source text, before chunking.
 - [**DocumentFamily**](document/DocumentFamily.md) – The shape of a document's source.
 - [**DocumentSection**](document/DocumentSection.md) – One heading of a document and the content directly under it.
-- [**Entity**](entity/Entity-ref.md) – A permanent mention-level node, never destroyed once written.
+- [**Entity**](entity/Entity-ref.md) – A permanent graph node for one name in one passage, never destroyed.
 - [**EntityType**](graph_schema/EntityType.md) – One kind of entity a schema recognizes.
 - [**GraphSchema**](graph_schema/GraphSchema.md) – A versioned contract of entity and relation types.
 - [**HeaderChange**](decision/HeaderChange.md) – One source header value before and after a metadata-only re-ingest.

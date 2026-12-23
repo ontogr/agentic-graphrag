@@ -5,10 +5,9 @@ sidebar_label: resolution
 
 # `agrag.ingestion.resolve.resolution` \{#agrag-ingestion-resolve-resolution}
 
-Resolve mentions and persisted entities against the graph.
+Find the persisted raw entity of each mention, and group mentions by it.
 
-Ingestion calls the functions here. They build the candidates, run one
-`Resolver` pass, and return the result.
+Ingestion calls the functions here. Each mention is one name in one passage.
 
 **Classes:**
 
@@ -17,7 +16,7 @@ Ingestion calls the functions here. They build the candidates, run one
 **Functions:**
 
 - [**find_exact_matches**](find_exact_matches.md) – Return each mention index's matching persisted Entity, if it has one.
-- [**resolve_batch**](resolve_batch.md) – Resolve one extraction batch against itself and the persisted graph.
+- [**resolve_batch**](resolve_batch.md) – Find the persisted raw entity of each mention in one extraction batch.
 
 **Attributes:**
 

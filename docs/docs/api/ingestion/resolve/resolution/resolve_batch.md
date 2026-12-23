@@ -6,33 +6,22 @@ sidebar_label: resolve_batch
 # `agrag.ingestion.resolve.resolution.resolve_batch` \{#agrag-ingestion-resolve-resolution-resolve_batch}
 
 ```python
-resolve_batch(mentions:list[ExtractedEntity], *, graph_store:GraphStore, embedder:Embedder, entity_labels:Sequence[str], tracer:Tracer | None, error_policy:ErrorPolicy, vector_store:VectorStore | None = None, job_id:UUID | str | None = None) -> BatchResolution
+resolve_batch(mentions:list[ExtractedEntity], *, graph_store:GraphStore, tracer:Tracer | None, job_id:UUID | str | None = None) -> BatchResolution
 ```
 
-Resolve one extraction batch against itself and the persisted graph.
+Find the persisted raw entity of each mention in one extraction batch.
 
-The resolver sees the real mentions plus one synthetic mention per
-persisted ANN candidate, so a new mention can join a persisted cluster
-through one pass. Synthetic mentions never initiate a comparison.
+Mentions are not compared with each other or with candidates here. Each
+mention is one name in one passage, so only the exact lookup and the
+grouping by raw key run.
 
 **Parameters:**
 
 - **mentions** (<code>list\[[ExtractedEntity](../../../common/data_models/extraction/ExtractedEntity.md)\]</code>) – The batch's extracted mentions.
-- **graph_store** (<code>[GraphStore](../../../graphdb/base/GraphStore.md)</code>) – Where exact-match, candidate, and neighbor reads run.
-- **embedder** (<code>[Embedder](../../../embedding/base/Embedder.md)</code>) – Embeds mention text for candidate search.
-- **vector_store** (<code>[VectorStore](../../../vectordb/base/VectorStore.md) | None</code>) – External dense candidate index. None uses graph indexes.
-- **entity_labels** (<code>Sequence\[str\]</code>) – The labels the schema defines.
-- **tracer** (<code>Tracer | None</code>) – Opens the phase spans and traces the resolver.
-- **error_policy** (<code>[ErrorPolicy](../../../loaders/types/ErrorPolicy.md)</code>) – RAISE propagates candidate-read failures.
-  Other policies record candidate-read failures and leave those
-  mentions unresolved. Telemetry reads never change the result.
+- **graph_store** (<code>[GraphStore](../../../graphdb/base/GraphStore.md)</code>) – Where the exact-match read runs.
+- **tracer** (<code>Tracer | None</code>) – Opens the exact-match span.
 - **job_id** (<code>UUID | str | None</code>) – The in-flight Cutover Job's id for the exact-match read.
 
 **Returns:**
 
-- <code>[BatchResolution](BatchResolution.md)</code> – The exact matches, exact groups, resolver result, persisted
-- <code>[BatchResolution](BatchResolution.md)</code> – candidates, and candidate-read failures.
-
-**Raises:**
-
-- <code>Exception</code> – A candidate read failed and `error_policy` is RAISE.
+- <code>[BatchResolution](BatchResolution.md)</code> – The exact matches and exact groups. `result` is None.
