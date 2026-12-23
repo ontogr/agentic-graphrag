@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -48,6 +48,7 @@ class _FinalModel(BaseChatModel):
     answer: AgentAnswer | None
     repair_answer: AgentAnswer | None = None
     fetch_ids: list[str] = []
+    search_args: list[dict[str, Any]] = []
     calls: int = 0
     _tool_name: str = PrivateAttr(default="AgentAnswer")
 
@@ -73,27 +74,19 @@ class _FinalModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         """Return the typed answer as a tool call."""
-        if self.fetch_ids and not self.calls:
+        scripted = [("search_evidence", args) for args in self.search_args]
+        if self.fetch_ids:
+            scripted.append(("fetch_evidence", {"evidence_ids": self.fetch_ids}))
+        if self.calls < len(scripted):
+            name, args = scripted[self.calls]
             self.calls += 1
+            call = {"name": name, "args": args, "id": f"scripted-{self.calls}"}
             return ChatResult(
                 generations=[
-                    ChatGeneration(
-                        message=AIMessage(
-                            content="",
-                            tool_calls=[
-                                {
-                                    "name": "fetch_evidence",
-                                    "args": {"evidence_ids": self.fetch_ids},
-                                    "id": "fetch-source",
-                                }
-                            ],
-                        )
-                    )
+                    ChatGeneration(message=AIMessage(content="", tool_calls=[call]))
                 ]
             )
-        answer = (
-            self.repair_answer if self.calls > bool(self.fetch_ids) else self.answer
-        )
+        answer = self.repair_answer if self.calls > len(scripted) else self.answer
         self.calls += 1
         if answer is None:
             return ChatResult(
@@ -440,6 +433,47 @@ class TestAgentAnswerIntegration:
 
             assert result["status"] == "budget_exhausted"
             assert result["answer"].startswith("Aspirin is effective")
+        finally:
+            await _delete_project_history(store, project_id)
+            await store.close()
+
+    async def test_refused_cursor_is_a_tool_error_the_agent_can_recover_from(
+        self, monkeypatch: MonkeyPatch
+    ) -> None:
+        """The refusal is an error result, and the run stays partial after a retry."""
+        store = build_test_store()
+        await store.connect()
+        await publish_fixture_schema(store, _AGENT_SCHEMA)
+        project_id = f"cursor-answer-{uuid4().hex}"
+        model = _FinalModel(
+            search_args=[
+                {"query": "aspirin", "cursor": "not-a-cursor"},
+                {"query": "aspirin"},
+            ],
+            answer=AgentAnswer(
+                answer="Nothing was found.",
+                support_status="insufficient_evidence",
+                citations=[],
+            ),
+        )
+        try:
+            result = await _build_agent_with_model(
+                monkeypatch,
+                store,
+                project_id,
+                model,
+                scope=frozenset({"cursor-scope"}),
+            ).ainvoke({"task_name": f"task-{uuid4().hex}", "question": "Aspirin?"})
+
+            searches = [
+                message
+                for message in result["messages"]
+                if isinstance(message, ToolMessage)
+                and message.name == "search_evidence"
+            ]
+            assert [message.status for message in searches] == ["error", "success"]
+            assert "Copy next_cursor from the last result" in searches[0].content
+            assert result["status"] == "partial_retrieval"
         finally:
             await _delete_project_history(store, project_id)
             await store.close()

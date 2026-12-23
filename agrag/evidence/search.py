@@ -50,9 +50,9 @@ from agrag.evidence._shared import (
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
 from agrag.evidence.cursors import (
     SearchCursorError,
-    digest,
-    read_cursor,
-    write_cursor,
+    _digest,
+    _read_cursor,
+    _write_cursor,
 )
 from agrag.evidence.ids import encode_evidence_id
 from agrag.evidence.rerank import Reranker
@@ -189,14 +189,16 @@ async def search_evidence(  # noqa: PLR0911, PLR0912
     Raises:
         ValueError: ``limit`` is not positive.
         SearchCursorError: The cursor is malformed, belongs to another query,
-            mode or scope, or the ranking changed since it was written. A leg or
-            rerank that fails on only one of two pages also changes the ranking.
+            mode or scope, or the ranked passages, their order or their document
+            versions changed since it was written. A leg or rerank that fails on
+            one page makes the cursor stale only when it changes those. Otherwise
+            the page is returned with the failure in ``failures``.
     """
     retrieval = settings or RetrievalSettings()
     if limit <= 0:
         raise ValueError(f"limit must be positive, got {limit}")
-    request = digest([query, mode.value, sorted(scope)])
-    offset, expected_ranking = read_cursor(cursor, request)
+    request = _digest([query, mode.value, sorted(scope)])
+    offset, expected_ranking = _read_cursor(cursor, request)
     if not scope:
         return EvidenceSearchResult(status=EvidenceSearchStatus.EMPTY_SCOPE)
 
@@ -267,7 +269,7 @@ async def search_evidence(  # noqa: PLR0911, PLR0912
     if mode is EvidenceSearchMode.HYBRID and reranker is not None and len(fused) >= 2:
         fused, reranked = await _rerank(fused, query, reranker, retrieval, failures)
 
-    ranking = digest(
+    ranking = _digest(
         [
             [
                 entry.visible.evidence_id,
@@ -304,7 +306,7 @@ async def search_evidence(  # noqa: PLR0911, PLR0912
             hit.model_copy(update={"run": runs.get(hit.document_key)}) for hit in hits
         ],
         has_more=has_more,
-        next_cursor=write_cursor(end, request, ranking) if has_more else None,
+        next_cursor=_write_cursor(end, request, ranking) if has_more else None,
         coverage=_coverage(
             interrupted=bool(leg_failures) or semantic_failure is not None,
             no_index_read=(

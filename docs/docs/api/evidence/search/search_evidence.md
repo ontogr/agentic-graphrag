@@ -69,5 +69,7 @@ empty.
 
 - <code>ValueError</code> – `limit` is not positive.
 - <code>[SearchCursorError](../cursors/SearchCursorError.md)</code> – The cursor is malformed, belongs to another query,
-  mode or scope, or the ranking changed since it was written. A leg or
-  rerank that fails on only one of two pages also changes the ranking.
+  mode or scope, or the ranked passages, their order or their document
+  versions changed since it was written. A leg or rerank that fails on
+  one page makes the cursor stale only when it changes those. Otherwise
+  the page is returned with the failure in `failures`.

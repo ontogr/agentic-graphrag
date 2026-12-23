@@ -126,13 +126,13 @@ while page.has_more:
 
 Each page runs the search again, so a later page costs the same as the first. A cursor is not a durable reference to a passage. Keep the [evidence id](./fetch-evidence.mdx) for that.
 
-Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. The built-in agent tool returns the error message as text, and the MCP tool returns a tool error. Search again without a cursor to start over.
+Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. The built-in agent tool and the MCP tool return a tool error with the same message. In an agent run, a refused cursor gives the run the status `partial_retrieval`, also when a later search succeeds. Search again without a cursor to start over.
 
 | `reason` | Cause |
 |---|---|
 | `malformed` | The value is not a cursor that a search returned. |
 | `different_search` | The cursor belongs to another query, mode, or scope. |
-| `stale` | The ranking or the document versions changed. A search or reranker that fails on only one of the pages, or an embedder that is not deterministic, can change the ranking while the data stays the same. |
+| `stale` | The ranking or the document versions changed. A search or reranker that fails on one of the pages, or an embedder that is not deterministic, can change the ranking while the data stays the same. A failure that leaves the passages, their order and their versions unchanged does not make the cursor stale, and the page lists it in `failures`. |
 
 ## Result
 

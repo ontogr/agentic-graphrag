@@ -190,8 +190,9 @@ def make_core_tools(  # noqa: PLR0915
                     settings=retrieval_settings,
                     timeout=timeout,
                 )
-            except SearchCursorError as exc:
-                return str(exc)
+            except SearchCursorError:
+                run_state.retrieval_failed = True
+                raise
             run_state.retrieval_failed |= (
                 found.status.value not in {"ok", "no_match", "empty_scope"}
                 or found.truncated

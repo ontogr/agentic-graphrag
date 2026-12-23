@@ -316,7 +316,8 @@ class TestParity:
             await evidence_env.graph.update(evidence_env.keep, text=GOLD_SENTENCE)
             with pytest.raises(SearchCursorError) as error:
                 await python_search(1, first.next_cursor)
-            agent_stale = await agent_search.ainvoke(arguments(first.next_cursor))
+            with pytest.raises(SearchCursorError) as agent_error:
+                await agent_search.ainvoke(arguments(first.next_cursor))
             served_stale = await client.call_tool(
                 "agrag_search_evidence", arguments(first.next_cursor)
             )
@@ -325,7 +326,7 @@ class TestParity:
         assert [hit.evidence_id for page in pages for hit in page.hits] == [
             hit.evidence_id for hit in whole.hits
         ]
-        assert str(error.value) in agent_stale
+        assert str(agent_error.value) == str(error.value)
         assert served_stale.is_error
         assert str(error.value) in str(served_stale.content)
 

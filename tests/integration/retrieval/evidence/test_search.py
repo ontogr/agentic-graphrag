@@ -450,7 +450,7 @@ class TestHybridSearch:
         assert "10.0.0.5" not in result.model_dump_json()
 
 
-class _LongestFirstReranker:
+class _FakeLongestFirstReranker:
     """Reranker that prefers long passages, which reverses the fused favourite."""
 
     async def __call__(self, query: str, texts: Sequence[str]) -> list[float]:
@@ -465,7 +465,7 @@ class TestHybridSearchFusion:
         ("mode", "reranker"),
         [
             *((mode, None) for mode in EvidenceSearchMode),
-            (EvidenceSearchMode.HYBRID, _LongestFirstReranker()),
+            (EvidenceSearchMode.HYBRID, _FakeLongestFirstReranker()),
         ],
     )
     async def test_every_limit_and_page_size_reads_one_ranking(
@@ -473,7 +473,7 @@ class TestHybridSearchFusion:
         evidence_env: EvidenceEnv,
         embedder: BagOfWordsEmbedder,
         mode: EvidenceSearchMode,
-        reranker: _LongestFirstReranker | None,
+        reranker: _FakeLongestFirstReranker | None,
     ) -> None:
         """A limit gives the start of the ranking and cursor pages give all of it.
 
@@ -515,7 +515,9 @@ class TestHybridSearchFusion:
         cursor = None
         for size in itertools.cycle((1, 3, 2)):
             page = await search(size, cursor)
+            assert page.hits
             read.extend(page.hits)
+            assert len(read) <= len(ranked)
             cursor = page.next_cursor
             assert page.has_more is (cursor is not None)
             assert page.has_more is (len(read) < len(ranked))

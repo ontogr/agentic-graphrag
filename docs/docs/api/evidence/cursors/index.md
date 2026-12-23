@@ -14,9 +14,3 @@ same, so pages of any size never repeat or skip a passage.
 **Classes:**
 
 - [**SearchCursorError**](SearchCursorError.md) – A cursor that cannot continue the search it was passed to.
-
-**Functions:**
-
-- [**digest**](digest.md) – Return a short digest of a JSON value, for comparison only.
-- [**read_cursor**](read_cursor.md) – Return the offset and the ranking digest that a cursor names.
-- [**write_cursor**](write_cursor.md) – Return the cursor for a place in the ranking of one search.

@@ -43,12 +43,12 @@ class SearchCursorError(ValueError):
         super().__init__(_CURSOR_MESSAGES[reason])
 
 
-def digest(value: Any) -> str:
+def _digest(value: Any) -> str:
     """Return a short digest of a JSON value, for comparison only."""
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()[:16]
 
 
-def write_cursor(offset: int, request: str, content: str) -> str:
+def _write_cursor(offset: int, request: str, content: str) -> str:
     """Return the cursor for a place in the ranking of one search.
 
     Args:
@@ -62,7 +62,7 @@ def write_cursor(offset: int, request: str, content: str) -> str:
     return f"es1:{offset}:{request}:{content}"
 
 
-def read_cursor(cursor: str | None, request: str) -> tuple[int, str | None]:
+def _read_cursor(cursor: str | None, request: str) -> tuple[int, str | None]:
     """Return the offset and the ranking digest that a cursor names.
 
     Args:
