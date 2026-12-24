@@ -145,7 +145,7 @@ class _VisibleEntity:
 
 
 @dataclass(frozen=True)
-class _VisibleGroup:
+class VisibleGroup:
     """A matched group, with the members that have a passage in scope.
 
     Attributes:
@@ -447,7 +447,7 @@ class _LegOutcome:
 
     rankings: dict[EvidenceSearchLeg, _Ranked]
     leg_failures: list[LegFailure]
-    visible: dict[str, _VisibleGroup]
+    visible: dict[str, VisibleGroup]
     store_failed: bool
 
 
@@ -512,7 +512,7 @@ async def _leg_outcome(
             for candidate in ranked.candidates
         }
         try:
-            groups = await _visible_groups(
+            groups = await visible_groups(
                 store,
                 sorted(candidate_ids),
                 resolved,
@@ -819,7 +819,7 @@ async def explore_relationships(  # noqa: PLR0911
         return ExplorationResult(status=ExplorationStatus.UNAVAILABLE)
 
     try:
-        groups = await _visible_groups(
+        groups = await visible_groups(
             store, [entity_id], resolved, 1, schema=schema, timeout=timeout
         )
     except Exception:
@@ -1019,6 +1019,8 @@ async def _load_visible(
     *,
     schema: GraphSchema,
     allowed: frozenset[str] | None = None,
+    bodies: bool = True,
+    current_only: bool = False,
     timeout: float | None = None,
 ) -> dict[str, _VisibleEntity]:
     """Return visible entities that have a passage in scope, with their support.
@@ -1032,7 +1034,7 @@ async def _load_visible(
     if not ids:
         return {}
     rows = await store.execute_read(
-        entity_mentions_query(),
+        entity_mentions_query(bodies=bodies, current_only=current_only),
         {
             "entity_ids": ids,
             "scope_ids": sorted(resolved.node_ids),
@@ -1065,7 +1067,7 @@ async def _load_visible(
     return visible
 
 
-async def _visible_groups(
+async def visible_groups(
     store: GraphStore,
     entity_ids: Sequence[str],
     resolved: ResolvedScope,
@@ -1073,8 +1075,10 @@ async def _visible_groups(
     *,
     schema: GraphSchema,
     allowed: frozenset[str] | None = None,
+    bodies: bool = True,
+    current_only: bool = False,
     timeout: float | None = None,
-) -> dict[str, _VisibleGroup]:
+) -> dict[str, VisibleGroup]:
     """Return the matched group of each id, with the members that are in scope.
 
     A member joins the group only when a passage in scope mentions it, so a
@@ -1090,6 +1094,9 @@ async def _visible_groups(
         support_limit: The most passages listed for the group.
         schema: The schema the entities belong to.
         allowed: The labels that may show, or None for every declared type.
+        bodies: Whether to load the text of the passages. No result holds it.
+        current_only: Whether a passage counts only when it has the current
+            content of its document. See ``entity_mentions_query``.
         timeout: Timeout in seconds for each store read.
 
     Returns:
@@ -1111,6 +1118,8 @@ async def _visible_groups(
         support_limit,
         schema=schema,
         allowed=allowed,
+        bodies=bodies,
+        current_only=current_only,
         timeout=timeout,
     )
     count_rows = await store.execute_read(
@@ -1123,7 +1132,7 @@ async def _visible_groups(
         timeout=timeout,
     )
     counts = {str(row["entity_id"]): int(row["passage_count"]) for row in count_rows}
-    result: dict[str, _VisibleGroup] = {}
+    result: dict[str, VisibleGroup] = {}
     for requested, group in groups.items():
         members = [
             GroupMember(
@@ -1150,7 +1159,7 @@ async def _visible_groups(
                 for support in visible[key].supports
             }.values()
         )
-        result[str(requested)] = _VisibleGroup(
+        result[str(requested)] = VisibleGroup(
             entity_id=str(scoped.shown_id),
             name=scoped.shown_name,
             other_names=scoped.other_names[:MAX_OTHER_NAMES],
@@ -1289,7 +1298,7 @@ async def _load_derived_relationships(
 
 def _combine(
     rankings: Mapping[EvidenceSearchLeg, _Ranked],
-    visible: Mapping[str, _VisibleGroup],
+    visible: Mapping[str, VisibleGroup],
     *,
     mode: EvidenceSearchMode,
     limit: int,
@@ -1341,7 +1350,7 @@ def _combine(
 
 async def _walk(  # noqa: PLR0912, PLR0915
     store: GraphStore,
-    start: _VisibleGroup,
+    start: VisibleGroup,
     *,
     schema: GraphSchema,
     resolved: ResolvedScope,
@@ -1363,7 +1372,7 @@ async def _walk(  # noqa: PLR0912, PLR0915
     scope_ids = sorted(resolved.node_ids)
     all_documents = resolved.all_documents
     followed_types = list(relation_types)
-    groups_by_member: dict[str, _VisibleGroup] = dict.fromkeys(start.member_ids, start)
+    groups_by_member: dict[str, VisibleGroup] = dict.fromkeys(start.member_ids, start)
     visited = {start.entity_id}
     frontier = list(start.member_ids)
     edge_index: dict[tuple[str, str, str], int] = {}
@@ -1409,7 +1418,7 @@ async def _walk(  # noqa: PLR0912, PLR0915
         )
         if unknown:
             groups_by_member.update(
-                await _visible_groups(
+                await visible_groups(
                     store, unknown, resolved, 1, schema=schema, timeout=timeout
                 )
             )

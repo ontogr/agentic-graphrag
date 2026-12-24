@@ -20,13 +20,32 @@ from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
 
 
+_CHUNK_PROPERTIES = (
+    ".id, .document_node_id, .content_hash, .index, .provenance, "
+    ".heading_path, .content_kind, .chunker, .chunker_hash, "
+    ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at"
+)
 # Chunk fields that evidence reads. The embedding is left out, and the text of a
 # candidate is returned only when its document was found to be visible.
-CHUNK_FIELDS = (
-    "{.id, .document_node_id, .content_hash, .index, .text, .body_text, .provenance, "
-    ".heading_path, .content_kind, .chunker, .chunker_hash, "
-    ".schema_fingerprint, .extraction_fingerprint, .section_ids, .created_at}"
-)
+CHUNK_FIELDS = f"{{{_CHUNK_PROPERTIES}, .text, .body_text}}"
+
+
+def chunk_fields(chunk: str, *, bodies: bool) -> str:
+    """Return the projection of a chunk, without its words when ``bodies`` is False.
+
+    The sizes of the text take its place, which is all that evidence ids and offsets
+    need. ``chunk_from_row`` reads both forms.
+    """
+    if bodies:
+        return f"{chunk} {CHUNK_FIELDS}"
+    body = (
+        f"CASE WHEN coalesce({chunk}.body_text, '') = '' THEN {chunk}.text "
+        f"ELSE {chunk}.body_text END"
+    )
+    return (
+        f"{chunk} {{{_CHUNK_PROPERTIES}, text_size: size({chunk}.text), "
+        f"body_size: size({body}), body_ends_text: {chunk}.text ENDS WITH {body}}}"
+    )
 
 
 def _candidate_tail() -> str:
@@ -377,7 +396,7 @@ def entity_candidates_query(label: str, search_call: str) -> str:
     )
 
 
-def entity_mentions_query() -> str:
+def entity_mentions_query(*, bodies: bool = True, current_only: bool = False) -> str:
     """Build the query that returns the mention passages of entities in scope.
 
     For each entity, the query returns up to ``$support_limit`` passages of
@@ -385,12 +404,30 @@ def entity_mentions_query() -> str:
     first. An entity with no passage in scope gives no row, so the caller drops
     it. An entity with only hidden passages gives rows with ``visible`` false.
 
+    Args:
+        bodies: Whether to return the text of the passages. See ``chunk_fields``.
+        current_only: Whether a passage is visible only when it also has the
+            current content hash of its document. It also fixes the order of
+            passages that share a position.
+
     Returns:
         Parameterized Cypher expecting $entity_ids, $scope_ids and
         $support_limit. Each row holds ``entity_id``, the entity map with the
         embedding removed, the chunk map, the version id, the close time of
         the edge, the document key, the current content hash and ``visible``.
     """
+    visible = "part.invalid_at IS NULL"
+    position = "chunk.index AS position"
+    order = "visible DESC, position"
+    row_order = "entity_id, visible DESC, position"
+    if current_only:
+        # Null sorts first, so a document without a current version must give false.
+        visible += (
+            " AND coalesce(chunk.content_hash = document.current_content_hash, false)"
+        )
+        position += ", chunk.id AS chunk_id"
+        order += ", document_key, chunk_id, version_id"
+        row_order += ", document_key, chunk_id, version_id"
     return (
         "UNWIND $entity_ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
@@ -409,16 +446,16 @@ def entity_mentions_query() -> str:
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "
         f"AND {pending_filter_clause('mention')} "
-        f"RETURN DISTINCT chunk {CHUNK_FIELDS} AS chunk, "
+        f"RETURN DISTINCT {chunk_fields('chunk', bodies=bodies)} AS chunk, "
         "part.version_id AS version_id, toString(part.invalid_at) AS closed_at, "
         "document.document_key AS document_key, "
         "document.current_content_hash AS current_content_hash, "
-        "part.invalid_at IS NULL AS visible, chunk.index AS position "
-        "ORDER BY visible DESC, position LIMIT $support_limit "
+        f"{visible} AS visible, {position} "
+        f"ORDER BY {order} LIMIT $support_limit "
         "} "
         "RETURN entity.id AS entity_id, entity {.*, embedding: null} AS entity, "
         "chunk, version_id, closed_at, document_key, current_content_hash, visible "
-        "ORDER BY entity_id, visible DESC, position"
+        f"ORDER BY {row_order}"
     )
 
 

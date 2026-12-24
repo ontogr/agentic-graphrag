@@ -14,7 +14,12 @@ no passages. Exploration follows entity-to-entity relations with bounded depth,
 size and edge count. A relation with a visible passage is an assertion, and a
 connection with no passage is a path.
 
+**Classes:**
+
+- [**VisibleGroup**](VisibleGroup.md) – A matched group, with the members that have a passage in scope.
+
 **Functions:**
 
 - [**entity_search**](entity_search.md) – Find up to `limit` entities that match a query by name or by meaning.
 - [**explore_relationships**](explore_relationships.md) – Explore the entity relations around one entity, within bounds.
+- [**visible_groups**](visible_groups.md) – Return the matched group of each id, with the members that are in scope.
