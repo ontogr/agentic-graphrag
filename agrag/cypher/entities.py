@@ -584,6 +584,7 @@ def filter_clause(
         non-empty, otherwise an empty string) and the parameter dict to pass
         with it.
     """
+    validate_identifier(node_var)
     if not filters:
         return "", {}
     clauses: list[str] = []

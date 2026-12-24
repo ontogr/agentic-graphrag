@@ -4,6 +4,9 @@ Covers the empty case and label routing: labels never appear in the
 property-only filter, since they are node labels rather than node properties.
 """
 
+import pytest
+
+from agrag.cypher.entities import filter_clause
 from agrag.retrieval.filters import SearchFilters
 
 
@@ -22,3 +25,14 @@ class TestSearchFilters:
         """Labels are node labels, never a node property."""
         filters = SearchFilters(labels=["Person"], properties={"status": "active"})
         assert filters.to_property_filter() == {"status": "active"}
+
+    def test_to_cypher_where_rejects_invalid_node_var(self) -> None:
+        """Invalid Cypher variable names are rejected before interpolation."""
+        filters = SearchFilters(labels=["Person"])
+        with pytest.raises(ValueError, match="valid Cypher identifier"):
+            filters.to_cypher_where(node_var="n) RETURN n //")
+
+    def test_filter_clause_rejects_invalid_node_var(self) -> None:
+        """filter_clause validates node_var alongside property keys."""
+        with pytest.raises(ValueError, match="valid Cypher identifier"):
+            filter_clause({"status": "active"}, node_var="n) RETURN n //")

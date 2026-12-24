@@ -56,6 +56,7 @@ class SearchFilters(BaseModel):
         Returns:
             The WHERE clause text and parameters dict.
         """
+        validate_identifier(node_var)
         # Labels become native node-label checks.
         label_clauses: list[str] = []
         for label in self.labels:
