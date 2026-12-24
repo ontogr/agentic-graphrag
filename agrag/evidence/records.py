@@ -8,7 +8,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.evidence import (
@@ -405,15 +405,14 @@ def _original_text(
 ) -> tuple[ItemStatus, str]:
     """Return original text with its place."""
     if isinstance(loaded, ItemStatus):
-        assert source_scope is not None
-        return loaded, (
-            f"There is no {source_scope.value} passage in this version of the document."
-        )
+        # Only a read of a neighbouring passage gives a status or a navigation item.
+        wanted = cast(SourceScope, source_scope).value
+        return loaded, f"There is no {wanted} passage in this version of the document."
     if isinstance(loaded, NavigationItem):
-        assert source_scope is not None
+        wanted = cast(SourceScope, source_scope).value
         handle = view.handle(HandleKind.PASSAGE, loaded.evidence_id)
         return ItemStatus.OK, (
-            f"The {source_scope.value} passage is {handle}, {place(view, loaded)}. "
+            f"The {wanted} passage is {handle}, {place(view, loaded)}. "
             f'Original text.\n"{loaded.text}"\n{_LASTING} {loaded.evidence_id}'
         )
     span = address.kind is HandleKind.SPAN

@@ -118,7 +118,6 @@ class EvidenceView:
     _handles: dict[tuple[HandleKind, str], str] = field(default_factory=dict)
     _continuations: dict[str, Continuation] = field(default_factory=dict)
     _earlier: Mapping[HandleKind, int] = field(default_factory=dict)
-    _shown_as: dict[str, str] = field(default_factory=dict)
 
     def require(self, view_id: str, scope: frozenset[str]) -> None:
         """Raise ``ViewChangedError`` for another view id or another scope."""
@@ -138,8 +137,6 @@ class EvidenceView:
         Returns:
             The handle. Handles are numbered by kind in the order they are given.
         """
-        if kind is HandleKind.ENTITY:
-            record_id = self._shown_as.get(record_id, record_id)
         key = (kind, record_id)
         if key not in self._handles:
             self._given[kind] += 1
@@ -147,14 +144,6 @@ class EvidenceView:
             self._handles[key] = handle
             self._addresses[handle] = RecordAddress(kind, record_id, passage_id)
         return self._handles[key]
-
-    def show_as(self, shown: Mapping[str, str]) -> None:
-        """Give some entity ids the handle of the id that shows their group.
-
-        A read in a part of the scope can show a matched group by another member
-        than this view does. Both are the same entity here.
-        """
-        self._shown_as.update(shown)
 
     def address(self, handle: str) -> RecordAddress | None:
         """Return the stored record behind a handle, or None when it has none here."""
