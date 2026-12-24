@@ -8,6 +8,7 @@ from agrag.evidence.citation import check_citations
 from agrag.evidence.cursors import SearchCursorError
 from agrag.evidence.discovery import discover, find_relations
 from agrag.evidence.entities import entity_search, explore_relationships
+from agrag.evidence.expand import expand, expand_many
 from agrag.evidence.fetch import fetch_evidence
 from agrag.evidence.inspection import (
     inspect_claim,
@@ -29,6 +30,8 @@ __all__ = [
     "check_citations",
     "discover",
     "entity_search",
+    "expand",
+    "expand_many",
     "explore_relationships",
     "fetch_evidence",
     "find_relations",

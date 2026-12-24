@@ -180,7 +180,7 @@ async def navigate_document_tree(  # noqa: PLR0911
         items=selected,
         truncated=bool(truncated_by),
         truncated_by=truncated_by,
-        version_status=_version_status(anchor),
+        version_status=version_status_of(anchor),
         multi_section=len(anchor.chunk.section_ids) > 1,
     )
 
@@ -248,7 +248,7 @@ def _anchor(
     return None
 
 
-def _version_status(anchor: StoredChunk) -> VersionStatus:
+def version_status_of(anchor: StoredChunk) -> VersionStatus:
     """Return whether the version of the starting chunk is the current one."""
     if (
         anchor.closed_at is None

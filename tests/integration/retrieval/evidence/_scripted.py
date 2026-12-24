@@ -36,6 +36,7 @@ from tests.integration.retrieval.evidence._corpus import (
 NOTES = "mill://notes"
 LEDGER = "mill://ledger"
 HARBOUR = "mill://harbour"
+LOG = "mill://log"
 OPEN_SCOPE = frozenset({NOTES})
 FULL_SCOPE = frozenset({NOTES, LEDGER})
 
@@ -148,6 +149,14 @@ LATER = {
         entities={"Ren Hale": "Thing", "Ira Moss": "Person", "Ada Brook": "Person"},
         relations=(("TRUSTS", "Ira Moss", "Ada Brook", IRA_TRUSTS),),
         claims=(Statement("Ira Moss trusts Ada Brook.", ("Ira Moss",), IRA_TRUSTS),),
+    ),
+    # Long enough to be more than one passage.
+    LOG: Facts(
+        text="\n\n".join(
+            " ".join(f"Entry {part}.{line} records rain." for line in range(120))
+            for part in range(2)
+        ),
+        entities={},
     ),
 }
 
