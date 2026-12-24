@@ -39,3 +39,7 @@ ends show the matched group of their entities.
 - [**relations_by_id**](relations_by_id.md) – Return the visible relation of each id. Both ids of a mirrored one give it.
 - [**stored_properties**](stored_properties.md) – Return the schema properties of a group besides its description.
 - [**without_mirrors**](without_mirrors.md) – Return the relations with one record for each that is stored once each way.
+
+**Attributes:**
+
+- [**EndReader**](EndReader.md) –

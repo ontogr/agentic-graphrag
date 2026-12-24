@@ -19,6 +19,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**cursors**](cursors/index.md) – Continue a search or a list from where an earlier page of it ended.
 - [**discovery**](discovery/index.md) – Find entities, relations, claims and passages for one question, independently.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
+- [**expand**](expand/index.md) – Read the immediate connections of entities, relations, claims and passages.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
@@ -40,6 +41,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**check_citations**](citation/check_citations.md) – Return one verdict for each cited evidence id, in the order given.
 - [**discover**](discovery/discover.md) – Run the requested routes for one question and return each result separately.
 - [**entity_search**](entities/entity_search.md) – Find up to `limit` entities that match a query by name or by meaning.
+- [**expand_many**](expand/expand_many.md) – Return what `expand` returns for each record, with shared reads.
 - [**explore_relationships**](entities/explore_relationships.md) – Explore the entity relations around one entity, within bounds.
 - [**fetch_evidence**](fetch/fetch_evidence.md) – Return the whole text of each evidence id, in the order given.
 - [**find_relations**](discovery/find_relations.md) – Return the stated relations that fit the given parts. Nothing is ranked.

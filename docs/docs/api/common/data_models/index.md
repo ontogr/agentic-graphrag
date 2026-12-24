@@ -28,6 +28,7 @@ Shared data models used by agrag components.
 - [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
 - [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
+- [**expansion**](expansion/index.md) – Models for the immediate connections of one entity, relation, claim or passage.
 - [**extraction**](extraction/index.md) – Pre-resolution entity, relation and claim mentions produced by an Extractor.
 - [**extraction_reply**](extraction_reply/index.md) – The typed reply one extraction call can return.
 - [**graph_record**](graph_record/index.md) – Graph storage record shapes for GraphStore.
