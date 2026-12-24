@@ -141,7 +141,7 @@ DOCUMENTS = {
 }
 
 
-# Added by a test that needs it: a boat that has the name of a person, and a claim
+# A boat that has the name of a person, and a claim
 # that cites the words of a relation.
 LATER = {
     HARBOUR: Facts(
