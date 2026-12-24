@@ -6,14 +6,14 @@ sidebar_label: SearchCursorError
 # `agrag.evidence.cursors.SearchCursorError` \{#agrag-evidence-cursors-SearchCursorError}
 
 ```python
-SearchCursorError(reason:Literal['malformed', 'different_search', 'stale']) -> None
+SearchCursorError(reason:Literal['malformed', 'different_search', 'stale'], *, listing:bool = False) -> None
 ```
 
 Bases: <code>ValueError</code>
 
-A cursor that cannot continue the search it was passed to.
+A cursor that cannot continue the search or list it was passed to.
 
-Start again without a cursor to get the current passages.
+Start again without a cursor to get the current results.
 
 **Attributes:**
 

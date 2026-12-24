@@ -16,7 +16,8 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**citation**](citation/index.md) – Check that cited evidence ids trace to evidence the caller fetched.
 - [**claims**](claims/index.md) – Read claims with their participants and the sources of their sentences.
 - [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
-- [**cursors**](cursors/index.md) – Continue a passage search from where an earlier page of it ended.
+- [**cursors**](cursors/index.md) – Continue a search or a list from where an earlier page of it ended.
+- [**discovery**](discovery/index.md) – Look up entities and stated relations under a document scope.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
@@ -31,7 +32,7 @@ their queries. Evidence ids name passage text of one version of a document.
 **Classes:**
 
 - [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
-- [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search it was passed to.
+- [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search or list it was passed to.
 
 **Functions:**
 
@@ -39,6 +40,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**entity_search**](entities/entity_search.md) – Find up to `limit` entities that match a query by name or by meaning.
 - [**explore_relationships**](entities/explore_relationships.md) – Explore the entity relations around one entity, within bounds.
 - [**fetch_evidence**](fetch/fetch_evidence.md) – Return the whole text of each evidence id, in the order given.
+- [**find_relations**](discovery/find_relations.md) – Return the stated relations that fit the given parts. Nothing is ranked.
 - [**navigate_document_tree**](navigate/navigate_document_tree.md) – Return the passages that one relation reaches from an evidence id.
 - [**render_citations**](render/render_citations.md) – Replace validated inline IDs with numbered citations and a source list.
 - [**search_evidence**](search/search_evidence.md) – Find up to `limit` visible passages that match a query.
