@@ -17,6 +17,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**claims**](claims/index.md) – Read claims with their participants and the sources of their sentences.
 - [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
 - [**cursors**](cursors/index.md) – Continue a search or a list from where an earlier page of it ended.
+- [**delivery**](delivery/index.md) – Deliver an answer as text in parts that a caller can continue.
 - [**discovery**](discovery/index.md) – Find entities, relations, claims and passages for one question, independently.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
 - [**expand**](expand/index.md) – Read the immediate connections of entities, relations, claims and passages.
@@ -24,21 +25,27 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
 - [**navigate**](navigate/index.md) – Navigate from one evidence passage to its neighbors, within scope and bounds.
+- [**record_text**](record_text/index.md) – Write stored records and original text in full, for a model.
+- [**records**](records/index.md) – Open records and list their links by handle, and deliver the answer in parts.
 - [**render**](render/index.md) – Render validated evidence citations without changing their fetched provenance.
 - [**rerank**](rerank/index.md) – Cross-encoder reranker for fused evidence hits.
 - [**run_status**](run_status/index.md) – Reads the document runs that replies and document listings report.
 - [**search**](search/index.md) – Find visible passages by full-text search, vector search, or both.
 - [**source_status**](source_status/index.md) – Read the committed lifecycle and index state of a document source.
 - [**themes**](themes/index.md) – Find themes: entity communities with the passages that mention their members.
+- [**view**](view/index.md) – Keep one caller's view of the graph, and the short ids of what it has shown.
 
 **Classes:**
 
 - [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
+- [**EvidenceView**](view/EvidenceView.md) – One caller's view. `open_view` makes it, and only the host may hold it.
 - [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search or list it was passed to.
+- [**ViewChangedError**](view/ViewChangedError.md) – The view cannot be used for this call. Open a new one.
 
 **Functions:**
 
 - [**check_citations**](citation/check_citations.md) – Return one verdict for each cited evidence id, in the order given.
+- [**check_view**](view/check_view.md) – Check that a view is the one a caller means and still shows the present state.
 - [**discover**](discovery/discover.md) – Run the requested routes for one question and return each result separately.
 - [**entity_search**](entities/entity_search.md) – Find up to `limit` entities that match a query by name or by meaning.
 - [**expand_many**](expand/expand_many.md) – Return what `expand` returns for each record, with shared reads.
@@ -49,6 +56,8 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**inspect_entity**](inspection/inspect_entity.md) – Return the identity of one entity, and the requested categories about it.
 - [**inspect_relationship**](inspection/inspect_relationship.md) – Return one stated relation, and the requested categories about it.
 - [**navigate_document_tree**](navigate/navigate_document_tree.md) – Return the passages that one relation reaches from an evidence id.
+- [**open_records**](records/open_records.md) – Return the full stored record or the original text behind each handle.
+- [**open_view**](view/open_view.md) – Open a view of the graph for one caller.
 - [**render_citations**](render/render_citations.md) – Replace validated inline IDs with numbered citations and a source list.
 - [**search_evidence**](search/search_evidence.md) – Find up to `limit` visible passages that match a query.
 - [**search_themes**](themes/search_themes.md) – Find up to `limit` themes whose member passages match a query.

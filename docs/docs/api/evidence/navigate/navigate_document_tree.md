@@ -6,7 +6,7 @@ sidebar_label: navigate_document_tree
 # `agrag.evidence.navigate.navigate_document_tree` \{#agrag-evidence-navigate-navigate_document_tree}
 
 ```python
-navigate_document_tree(store:GraphStore, evidence_id:str, relation:NavigationRelation, *, scope:frozenset[str], limit:int = DEFAULT_NAV_LIMIT, max_chars:int = DEFAULT_NAV_MAX_CHARS, timeout:float | None = None) -> NavigationResult
+navigate_document_tree(store:GraphStore, evidence_id:str, relation:NavigationRelation, *, scope:frozenset[str], limit:int = DEFAULT_NAV_LIMIT, max_chars:int | None = DEFAULT_NAV_MAX_CHARS, timeout:float | None = None) -> NavigationResult
 ```
 
 Return the passages that one relation reaches from an evidence id.
@@ -36,8 +36,8 @@ total, and items beyond `limit`, are dropped. Either bound sets
 - **scope** (<code>frozenset\[str\]</code>) – Keys of the documents the caller may read. An empty scope makes
   every id unavailable.
 - **limit** (<code>int</code>) – The most items to return. Must be between 1 and 50.
-- **max_chars** (<code>int</code>) – The most characters of item text to return. Must be between 1
-  and 20000.
+- **max_chars** (<code>int | None</code>) – The most characters of item text to return, between 1 and 20000.
+  None returns every item whole.
 - **timeout** (<code>float | None</code>) – Server-side transaction timeout in seconds for each store read.
   None uses the server's default.
 
