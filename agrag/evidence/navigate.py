@@ -73,7 +73,7 @@ async def navigate_document_tree(  # noqa: PLR0911
     *,
     scope: frozenset[str],
     limit: int = DEFAULT_NAV_LIMIT,
-    max_chars: int = DEFAULT_NAV_MAX_CHARS,
+    max_chars: int | None = DEFAULT_NAV_MAX_CHARS,
     timeout: float | None = None,
 ) -> NavigationResult:
     """Return the passages that one relation reaches from an evidence id.
@@ -102,8 +102,8 @@ async def navigate_document_tree(  # noqa: PLR0911
         scope: Keys of the documents the caller may read. An empty scope makes
             every id unavailable.
         limit: The most items to return. Must be between 1 and 50.
-        max_chars: The most characters of item text to return. Must be between 1
-            and 20000.
+        max_chars: The most characters of item text to return, between 1 and 20000.
+            None returns every item whole.
         timeout: Server-side transaction timeout in seconds for each store read.
             None uses the server's default.
 
@@ -115,7 +115,7 @@ async def navigate_document_tree(  # noqa: PLR0911
     """
     if not 1 <= limit <= _MAX_NAV_LIMIT:
         raise ValueError(f"limit must be between 1 and {_MAX_NAV_LIMIT}, got {limit}")
-    if not 1 <= max_chars <= MAX_NAV_MAX_CHARS:
+    if max_chars is not None and not 1 <= max_chars <= MAX_NAV_MAX_CHARS:
         raise ValueError(
             f"max_chars must be between 1 and {MAX_NAV_MAX_CHARS}, got {max_chars}"
         )
@@ -169,7 +169,9 @@ async def navigate_document_tree(  # noqa: PLR0911
         _navigation_item(passage.stored, passage.heading_path)
         for passage in passages[:limit]
     ]
-    selected, dropped = _within_budget(items, max_chars)
+    selected, dropped = (
+        (items, False) if max_chars is None else _within_budget(items, max_chars)
+    )
     truncated_by: list[TruncationReason] = []
     if overflow:
         truncated_by.append(TruncationReason.LIMIT)

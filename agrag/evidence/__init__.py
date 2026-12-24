@@ -16,18 +16,28 @@ from agrag.evidence.inspection import (
     inspect_relationship,
 )
 from agrag.evidence.navigate import navigate_document_tree
+from agrag.evidence.records import open_records
 from agrag.evidence.render import render_citations
 from agrag.evidence.rerank import CrossEncoderReranker, Reranker
 from agrag.evidence.search import search_evidence
 from agrag.evidence.source_status import source_status
 from agrag.evidence.themes import search_themes
+from agrag.evidence.view import (
+    EvidenceView,
+    ViewChangedError,
+    check_view,
+    open_view,
+)
 
 
 __all__ = [
     "CrossEncoderReranker",
+    "EvidenceView",
     "Reranker",
     "SearchCursorError",
+    "ViewChangedError",
     "check_citations",
+    "check_view",
     "discover",
     "entity_search",
     "expand",
@@ -39,6 +49,8 @@ __all__ = [
     "inspect_entity",
     "inspect_relationship",
     "navigate_document_tree",
+    "open_records",
+    "open_view",
     "render_citations",
     "search_evidence",
     "search_themes",

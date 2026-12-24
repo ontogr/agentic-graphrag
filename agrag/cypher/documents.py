@@ -483,3 +483,25 @@ def purge_document_nodes_query() -> str:
         f"OR n:{FIGURE_LABEL}) "
         "DETACH DELETE n RETURN count(n) AS deleted"
     )
+
+
+def visible_documents_query() -> str:
+    """Build the read of the current state of the committed documents in a scope.
+
+    Returns:
+        Parameterized Cypher expecting $scope_ids and $all_documents. Each row holds
+        ``id``, ``document_key``, ``title``, ``uri``, ``published_at``, ``metadata``,
+        ``content_hash`` and ``activation_sequence``, ordered by document key. A
+        document without a current version gives no row.
+    """
+    return (
+        f"MATCH (d:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL}) "
+        "WHERE ($all_documents OR d.id IN $scope_ids) "
+        "AND d.current_content_hash IS NOT NULL "
+        f"AND {pending_filter_clause('d')} "
+        "RETURN d.id AS id, d.document_key AS document_key, d.title AS title, "
+        "d.uri AS uri, d.published_at AS published_at, d.metadata AS metadata, "
+        "d.current_content_hash AS content_hash, "
+        "coalesce(d.activation_sequence, 0) AS activation_sequence "
+        "ORDER BY document_key"
+    )
