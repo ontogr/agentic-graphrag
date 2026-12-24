@@ -6,7 +6,6 @@ property-only filter, since they are node labels rather than node properties.
 
 import pytest
 
-from agrag.cypher.entities import filter_clause
 from agrag.retrieval.filters import SearchFilters
 
 
@@ -21,18 +20,23 @@ class TestSearchFilters:
         assert where == ""
         assert params == {}
 
+    def test_empty_filters_ignore_unused_node_var(self) -> None:
+        """Empty SearchFilters returns no WHERE clause without validating node_var."""
+        where, params = SearchFilters().to_cypher_where(node_var="n) RETURN n //")
+        assert where == ""
+        assert params == {}
+
     def test_labels_absent_from_property_filter(self) -> None:
         """Labels are node labels, never a node property."""
         filters = SearchFilters(labels=["Person"], properties={"status": "active"})
         assert filters.to_property_filter() == {"status": "active"}
 
-    def test_to_cypher_where_rejects_invalid_node_var(self) -> None:
+    @pytest.mark.parametrize("bad_node_var", ["n) RETURN n //", "node\n"])
+    def test_to_cypher_where_rejects_invalid_node_var(self, bad_node_var: str) -> None:
         """Invalid Cypher variable names are rejected before interpolation."""
-        filters = SearchFilters(labels=["Person"])
-        with pytest.raises(ValueError, match="valid Cypher identifier"):
-            filters.to_cypher_where(node_var="n) RETURN n //")
-
-    def test_filter_clause_rejects_invalid_node_var(self) -> None:
-        """filter_clause validates node_var alongside property keys."""
-        with pytest.raises(ValueError, match="valid Cypher identifier"):
-            filter_clause({"status": "active"}, node_var="n) RETURN n //")
+        for filters in (
+            SearchFilters(labels=["Person"]),
+            SearchFilters(properties={"status": "active"}),
+        ):
+            with pytest.raises(ValueError, match="valid Cypher identifier"):
+                filters.to_cypher_where(node_var=bad_node_var)

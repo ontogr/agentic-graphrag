@@ -22,10 +22,19 @@ class TestValidateIdentifier:
 
     @pytest.mark.parametrize(
         "bad",
-        ["", " ", "Person Node", "Person`x", "Person;DROP", "1Node", "Person.Node"],
+        [
+            "",
+            " ",
+            "Person Node",
+            "Person`x",
+            "Person;DROP",
+            "1Node",
+            "Person.Node",
+            "Person\n",
+        ],
     )
     def test_rejects_injection(self, bad: str) -> None:
-        """A space, backtick, semicolon, leading digit, or dot is rejected."""
+        """Spaces, punctuation, leading digits, and trailing newlines fail."""
         with pytest.raises(ValueError):
             validate_identifier(bad)
 
@@ -79,3 +88,15 @@ class TestFilterClause:
         """A non-identifier field name raises."""
         with pytest.raises(ValueError):
             filter_clause({"bad field": 1})
+
+    @pytest.mark.parametrize("bad_node_var", ["n) RETURN n //", "node\n"])
+    def test_rejects_invalid_node_var(self, bad_node_var: str) -> None:
+        """Invalid Cypher variable names raise when filters are non-empty."""
+        with pytest.raises(ValueError, match="valid Cypher identifier"):
+            filter_clause({"status": "active"}, node_var=bad_node_var)
+
+    def test_empty_filters_ignore_unused_node_var(self) -> None:
+        """Empty filters return an empty WHERE clause without validating node_var."""
+        where, params = filter_clause({}, node_var="n) RETURN n //")
+        assert where == ""
+        assert params == {}
