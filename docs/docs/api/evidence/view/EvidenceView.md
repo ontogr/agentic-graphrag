@@ -6,7 +6,7 @@ sidebar_label: EvidenceView
 # `agrag.evidence.view.EvidenceView` \{#agrag-evidence-view-EvidenceView}
 
 ```python
-EvidenceView(view_id:str, store:GraphStore, scope:frozenset[str], timeout:float | None, revision:str, schema:GraphSchema, resolved:ResolvedScope, documents:Mapping[str, ViewDocument], tag:str = '', _given:dict[HandleKind, int] = (lambda: defaultdict(int))(), _addresses:dict[str, RecordAddress] = dict(), _handles:dict[tuple[HandleKind, str], str] = dict(), _continuations:dict[str, Continuation] = dict(), _earlier:Mapping[HandleKind, int] = dict(), _shown_as:dict[str, str] = dict()) -> None
+EvidenceView(view_id:str, store:GraphStore, scope:frozenset[str], timeout:float | None, revision:str, schema:GraphSchema, resolved:ResolvedScope, documents:Mapping[str, ViewDocument], tag:str = '', _given:dict[HandleKind, int] = (lambda: defaultdict(int))(), _addresses:dict[str, RecordAddress] = dict(), _handles:dict[tuple[HandleKind, str], str] = dict(), _continuations:dict[str, Continuation] = dict(), _earlier:Mapping[HandleKind, int] = dict()) -> None
 ```
 
 One caller's view. `open_view` makes it, and only the host may hold it.
@@ -32,7 +32,6 @@ One caller's view. `open_view` makes it, and only the host may hold it.
 - [**keep**](#agrag-evidence-view-EvidenceView-keep) – Return the cursor of a continuation. It is valid while the view is open.
 - [**require**](#agrag-evidence-view-EvidenceView-require) – Raise `ViewChangedError` for another view id or another scope.
 - [**resume**](#agrag-evidence-view-EvidenceView-resume) – Return what a cursor continues.
-- [**show_as**](#agrag-evidence-view-EvidenceView-show_as) – Give some entity ids the handle of the id that shows their group.
 
 ## `address` \{#agrag-evidence-view-EvidenceView-address}
 
@@ -132,17 +131,6 @@ schema: GraphSchema
 ```python
 scope: frozenset[str]
 ```
-
-## `show_as` \{#agrag-evidence-view-EvidenceView-show_as}
-
-```python
-show_as(shown:Mapping[str, str]) -> None
-```
-
-Give some entity ids the handle of the id that shows their group.
-
-A read in a part of the scope can show a matched group by another member
-than this view does. Both are the same entity here.
 
 ## `store` \{#agrag-evidence-view-EvidenceView-store}
 
