@@ -37,6 +37,8 @@ NOTES = "mill://notes"
 LEDGER = "mill://ledger"
 HARBOUR = "mill://harbour"
 LOG = "mill://log"
+PUPILS = "mill://pupils"
+SECRET = "mill://secret"
 OPEN_SCOPE = frozenset({NOTES})
 FULL_SCOPE = frozenset({NOTES, LEDGER})
 
@@ -157,6 +159,30 @@ LATER = {
             for part in range(2)
         ),
         entities={},
+    ),
+    # Two equally short ways from Ana to Dov, and one that no relation closes.
+    PUPILS: Facts(
+        text=(
+            "Ana trusts Ben. Dov trusts Ben. Ana trusts Cem. Cem trusts Dov. "
+            "Cem and Dov are neighbours. Dov trusts Fay. Eli met Ana."
+        ),
+        entities=dict.fromkeys(("Ana", "Ben", "Cem", "Dov", "Eli", "Fay"), "Person"),
+        relations=(
+            ("TRUSTS", "Ana", "Ben", "Ana trusts Ben."),
+            ("TRUSTS", "Dov", "Ben", "Dov trusts Ben."),
+            ("TRUSTS", "Ana", "Cem", "Ana trusts Cem."),
+            ("TRUSTS", "Cem", "Dov", "Cem trusts Dov."),
+            ("TRUSTS", "Dov", "Fay", "Dov trusts Fay."),
+            ("NEIGHBOUR_OF", "Cem", "Dov", "Cem and Dov are neighbours."),
+            ("NEIGHBOUR_OF", "Dov", "Cem", "Cem and Dov are neighbours."),
+        ),
+        claims=(Statement("Eli met Ana.", ("Eli", "Ana"), "Eli met Ana."),),
+    ),
+    # A shorter way from Ana to Fay, for a document that a scope leaves out.
+    SECRET: Facts(
+        text="Ana trusts Fay.",
+        entities={"Ana": "Person", "Fay": "Person"},
+        relations=(("TRUSTS", "Ana", "Fay", "Ana trusts Fay."),),
     ),
 }
 

@@ -17,6 +17,7 @@ from agrag.evidence.inspection import (
 )
 from agrag.evidence.links import list_connections
 from agrag.evidence.navigate import navigate_document_tree
+from agrag.evidence.paths import find_paths
 from agrag.evidence.record_text import record_rows
 from agrag.evidence.records import open_records
 from agrag.evidence.render import render_citations
@@ -46,6 +47,7 @@ __all__ = [
     "expand_many",
     "explore_relationships",
     "fetch_evidence",
+    "find_paths",
     "find_relations",
     "inspect_claim",
     "inspect_entity",
