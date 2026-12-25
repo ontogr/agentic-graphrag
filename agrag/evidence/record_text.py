@@ -1,8 +1,10 @@
-"""Write stored records and original text in full, for a model.
+"""Write stored records and original text as short rows or in full, for a model.
 
-Extracted records and original text have different labels.
+A row holds stored words only and is never cut inside a sentence. What a row leaves
+out is named at its end. Extracted records and original text have different labels.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from agrag.common.data_models.chunk import Chunk
@@ -26,9 +28,123 @@ from agrag.common.data_models.evidence import (
 from agrag.common.data_models.expansion import Expansion, SourceRef
 from agrag.common.data_models.navigation import NavigationItem
 from agrag.common.data_models.record_view import HandleKind
+from agrag.common.text import sentence_spans
 from agrag.evidence._shared import chunk_location, chunk_reference
 from agrag.evidence.ids import decode_evidence_id, encode_evidence_id
 from agrag.evidence.view import EvidenceView, ViewDocument
+
+
+Record = (
+    DiscoveredEntity
+    | DiscoveredRelation
+    | ClaimRecord
+    | EvidenceSearchHit
+    | FetchOutcome
+    | SourceRef
+    | ViewDocument
+)
+
+_ROW_SENTENCES = 2
+_WORD = re.compile(r"\w{4,}")
+
+
+def record_rows(
+    view: EvidenceView, records: Sequence[Record], *, query: str = ""
+) -> list[str]:
+    """Return one row for each record, and give each of them a handle.
+
+    The records must come from reads in the scope of the view. Call ``check_view``
+    between those reads and this function.
+
+    Args:
+        view: The view that gives the handles.
+        records: The records to write. A fetched passage must have text.
+        query: The question. The row of a passage then shows the sentence that shares
+            the most words with it, instead of the first one.
+
+    Returns:
+        The rows, in the order of the records.
+    """
+    return [_row(view, record, query) for record in records]
+
+
+def _row(view: EvidenceView, record: Record, query: str) -> str:
+    """Return the row of one record."""
+    match record:
+        case DiscoveredEntity():
+            return _entity_row(view, record)
+        case DiscoveredRelation():
+            return _relation_row(view, record)
+        case ClaimRecord():
+            return _claim_row(view, record)
+        case SourceRef():
+            return _quoted_source(view, record, record.quote)
+        case ViewDocument():
+            handle = view.handle(HandleKind.DOCUMENT, record.key)
+            return f"{handle}  {_ended(record.title)} Document."
+        case _:
+            return _passage_row(view, record, query)
+
+
+def _entity_row(view: EvidenceView, entity: DiscoveredEntity) -> str:
+    """Return the row of an entity with the start of its stored description."""
+    handle = view.handle(HandleKind.ENTITY, entity.entity_id)
+    sentences = [
+        text[start:end]
+        for text in _descriptions(entity)
+        for start, end in sentence_spans(text)
+    ]
+    more = [
+        *_count(len(sentences) - _ROW_SENTENCES, "more sentence"),
+        *_count(len(_more_names(entity)), "other name"),
+        *sorted(entity.properties),
+        *_count(len(entity.shared_name_ids), "other entity", "with one of its names"),
+    ]
+    row = " ".join(
+        [
+            f"{handle}  {_ended(entity.name)}",
+            _ended(entity.label),
+            *sentences[:_ROW_SENTENCES],
+        ]
+    )
+    if entity.kind is EntityKind.UNSUPPORTED:
+        row += " No current passage mentions it."
+    return row + _rest(handle, more)
+
+
+def _relation_row(view: EvidenceView, relation: DiscoveredRelation) -> str:
+    """Return the row of a stated relation in its stored direction."""
+    handle = view.handle(HandleKind.RELATIONSHIP, relation.relation_id)
+    sources = "; ".join(_source(view, item) for item in _relation_sources(relation))
+    row = f"{handle}  {_arrow(view, relation)}. Stated in {sources}."
+    if relation.mirror_id:
+        row += " Stored in both directions."
+    # Which extractor found it says nothing about the relation, so only the full record
+    # has it.
+    return row + _rest(handle, sorted(relation.properties.keys() - {"extractors"}))
+
+
+def _claim_row(view: EvidenceView, claim: ClaimRecord) -> str:
+    """Return the row of a claim with how its passage presents it."""
+    sources = "; ".join(_source(view, item) for item in _claim_sources(claim))
+    return f"{_claim_head(view, claim)} From {sources}."
+
+
+def _passage_row(
+    view: EvidenceView, passage: EvidenceSearchHit | FetchOutcome, query: str
+) -> str:
+    """Return the row of a passage with one of its sentences."""
+    handle = view.handle(HandleKind.PASSAGE, passage.evidence_id)
+    text = passage.text or ""
+    words = set(_WORD.findall(query.casefold()))
+    sentences = [text[start:end] for start, end in sentence_spans(text)]
+    best = max(
+        sentences,
+        key=lambda item: sum(word in item.casefold() for word in words),
+        default="",
+    )
+    row = f'{handle}  Passage of {place(view, passage)}. Original text: "{best}"'
+    return row + _rest(handle, _count(len(sentences) - 1, "more sentence"))
 
 
 def entity_text(
@@ -313,6 +429,18 @@ def _fields(properties: Mapping[str, object]) -> list[str]:
 def _listed(label: str, values: Sequence[str]) -> list[str]:
     """Return a labelled line, or nothing when there are no values."""
     return [f"{label}: {', '.join(values)}"] if values else []
+
+
+def _rest(handle: str, more: Sequence[str]) -> str:
+    """Return what a row leaves out."""
+    return f" [Open {handle} for {', '.join(more)}.]" if more else ""
+
+
+def _count(number: int, noun: str, rest: str = "") -> list[str]:
+    """Return a counted noun as a list, which is empty when there are none."""
+    if number <= 0:
+        return []
+    return [f"{counted(number, noun)} {rest}".strip()]
 
 
 def counted(number: int, noun: str) -> str:

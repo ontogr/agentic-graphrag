@@ -2,14 +2,17 @@
 
 import re
 from collections.abc import AsyncGenerator
+from typing import Any
 
 import pytest
 
+from agrag.common.data_models.evidence import EvidenceCoverage
 from agrag.common.data_models.record_view import HandleKind, SourceScope
 from agrag.evidence import (
     EvidenceView,
     ViewChangedError,
     find_relations,
+    list_connections,
     open_records,
     open_view,
     search_evidence,
@@ -26,6 +29,7 @@ from tests.integration.retrieval.evidence._corpus import (
 from tests.integration.retrieval.evidence._scripted import (
     CRACKED,
     HARBOUR,
+    IRA_TRUSTS,
     LATER,
     LEDGER,
     LOG,
@@ -65,6 +69,36 @@ async def stored(store: GraphStore, view: EvidenceView) -> dict[str, str]:
         "document": view.handle(HandleKind.DOCUMENT, NOTES),
         "evidence": claim.sources[0].evidence_id,
     }
+
+
+async def entity(store: GraphStore, view: EvidenceView, name: str) -> str:
+    """Give a handle to a person that a relation of the notes names."""
+    found = await find_relations(store, scope=OPEN_SCOPE, relation_types=["TRUSTS"])
+    [entity_id] = [r.source.entity_id for r in found.relations if r.source.name == name]
+    return view.handle(HandleKind.ENTITY, entity_id)
+
+
+# A stored arrow as a row draws it.
+TRUSTS = "\u2500\u2500TRUSTS\u2500\u2500\u2192"
+
+
+class FlakyStore:
+    """A store whose reads fail while a word of the query is set."""
+
+    def __init__(self, store: GraphStore) -> None:
+        """Wrap a store that reads as usual until a word is set."""
+        self._store = store
+        self.failing: str | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        """Return everything else from the real store."""
+        return getattr(self._store, name)
+
+    async def execute_read(self, statement: str, *args: Any, **kwargs: Any) -> Any:
+        """Raise as a lost connection does, or read."""
+        if self.failing and self.failing in statement:
+            raise RuntimeError("connection lost")
+        return await self._store.execute_read(statement, *args, **kwargs)
 
 
 class TestOpenRecords:
@@ -212,3 +246,116 @@ class TestOpenRecords:
         raise_if_refused(caplog)
         assert [item.status for item in reply.items] == ["ok"]
         assert "3 relationships" in reply.text
+
+
+class TestListConnections:
+    """The records linked to a record come as rows, for what the caller may see."""
+
+    @refused_on_falkordb
+    async def test_rows_keep_direction_and_how_a_claim_is_presented(
+        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Opposite facts stay apart, and a mirrored one is shown once."""
+        store, _ = mill
+        view = await open_view(store, scope=OPEN_SCOPE)
+        ada = await entity(store, view, "Ada Brook")
+
+        reply = await list_connections(
+            view, [ada], view_id=view.view_id, scope=OPEN_SCOPE
+        )
+
+        rows = re.sub(r" \[[A-Z]\d+\]", "", reply.text)
+        assert "reported: The mill wheel is cracked." in rows
+        assert "Held by Ada Brook." in rows
+        raise_if_refused(caplog)
+        assert (
+            rows.count("Ada Brook \u2500\u2500TRUSTS\u2500\u2500\u2192 Ren Hale") == 1
+        )
+        assert (
+            rows.count("Ren Hale \u2500\u2500TRUSTS\u2500\u2500\u2192 Ada Brook") == 1
+        )
+        [neighbours] = [row for row in rows.split("\n") if "NEIGHBOUR_OF" in row]
+        assert "Stored in both directions." in neighbours
+
+    async def test_pages_of_changing_size_give_every_link_once(
+        self, mill: tuple[GraphStore, Graph]
+    ) -> None:
+        """The size of a page changes neither the order nor the rows."""
+        store, _ = mill
+        view = await open_view(store, scope=OPEN_SCOPE)
+        handles = await stored(store, view)
+        asked = [handles["claim"], handles["document"]]
+        here = {"view_id": view.view_id, "scope": OPEN_SCOPE}
+        whole = await list_connections(view, asked, **here)
+
+        page = await list_connections(view, asked, limit=1, **here)
+        read = list(page.items)
+        while cursor := page.next_cursor:
+            page = await list_connections(view, cursor=cursor, limit=2, **here)
+            read += page.items
+
+        assert len(whole.items) == whole.total > 3
+        assert read == whole.items
+
+    @refused_on_falkordb
+    async def test_a_relation_shows_every_open_source_and_no_hidden_one(
+        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """One relation is stated by two open documents and a hidden one."""
+        store, graph = mill
+        await graph.add(documents=[make_document(HARBOUR, LATER[HARBOUR].text)])
+        for key, quote in (
+            (HARBOUR, IRA_TRUSTS),
+            (LEDGER, "Ren Hale bought the mill wheel."),
+        ):
+            await store.execute_write(
+                "MATCH (:Document {document_key: $key})-[:HAS_PART]->(c:Chunk), "
+                "(:Document {document_key: $notes})-[:HAS_PART]->(:Chunk)"
+                "-[:MENTIONED_IN]->(a:_Node {name: 'Ada Brook'})"
+                "-[r:TRUSTS]->(b:_Node {name: 'Ren Hale'}) "
+                "CREATE (c)-[:MENTIONED_IN]->(a) CREATE (c)-[:MENTIONED_IN]->(b) "
+                "SET r.source_chunk_ids = r.source_chunk_ids + [c.id], "
+                "r.quotes = r.quotes + [c.id + ' ' + $quote] RETURN r.id AS id",
+                {"key": key, "notes": NOTES, "quote": quote},
+            )
+        scope = frozenset({NOTES, HARBOUR})
+        view = await open_view(store, scope=scope)
+        found = await find_relations(store, scope=scope, relation_types=["TRUSTS"])
+        [relation] = [
+            r
+            for r in found.relations
+            if (r.source.name, r.target.name) == ("Ada Brook", "Ren Hale")
+        ]
+        handle = view.handle(HandleKind.RELATIONSHIP, relation.relation_id)
+
+        reply = await list_connections(
+            view,
+            [handle],
+            view_id=view.view_id,
+            scope=scope,
+            kinds=[HandleKind.SPAN],
+        )
+
+        assert "bought" not in reply.text
+        raise_if_refused(caplog)
+        assert len(re.findall(r"^S\d+", reply.text, re.MULTILINE)) == 2
+        assert "Ada Brook trusts Ren Hale." in reply.text
+        assert IRA_TRUSTS in reply.text
+
+    async def test_a_failed_read_is_not_a_zero(
+        self, mill: tuple[GraphStore, Graph]
+    ) -> None:
+        """The part that failed is named, and the rest is given."""
+        real, _ = mill
+        store = FlakyStore(real)
+        view = await open_view(store, scope=OPEN_SCOPE)
+        ada = await entity(store, view, "Ada Brook")
+        store.failing = "CLAIM_ABOUT"
+
+        reply = await list_connections(
+            view, [ada], view_id=view.view_id, scope=OPEN_SCOPE
+        )
+
+        assert "The read of its claims failed. This is not a zero." in reply.text
+        assert "Passage of notes" in reply.text
+        assert reply.coverage is EvidenceCoverage.INTERRUPTED

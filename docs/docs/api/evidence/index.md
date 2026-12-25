@@ -24,8 +24,9 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
+- [**links**](links/index.md) – List the links of known records by handle, one row for each linked record.
 - [**navigate**](navigate/index.md) – Navigate from one evidence passage to its neighbors, within scope and bounds.
-- [**record_text**](record_text/index.md) – Write stored records and original text in full, for a model.
+- [**record_text**](record_text/index.md) – Write stored records and original text as short rows or in full, for a model.
 - [**records**](records/index.md) – Open records and list their links by handle, and deliver the answer in parts.
 - [**render**](render/index.md) – Render validated evidence citations without changing their fetched provenance.
 - [**rerank**](rerank/index.md) – Cross-encoder reranker for fused evidence hits.
@@ -55,9 +56,11 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**inspect_claim**](inspection/inspect_claim.md) – Return one claim, and the requested categories about it.
 - [**inspect_entity**](inspection/inspect_entity.md) – Return the identity of one entity, and the requested categories about it.
 - [**inspect_relationship**](inspection/inspect_relationship.md) – Return one stated relation, and the requested categories about it.
+- [**list_connections**](links/list_connections.md) – Return one row for each record that the graph links to each given record.
 - [**navigate_document_tree**](navigate/navigate_document_tree.md) – Return the passages that one relation reaches from an evidence id.
 - [**open_records**](records/open_records.md) – Return the full stored record or the original text behind each handle.
 - [**open_view**](view/open_view.md) – Open a view of the graph for one caller.
+- [**record_rows**](record_text/record_rows.md) – Return one row for each record, and give each of them a handle.
 - [**render_citations**](render/render_citations.md) – Replace validated inline IDs with numbered citations and a source list.
 - [**search_evidence**](search/search_evidence.md) – Find up to `limit` visible passages that match a query.
 - [**search_themes**](themes/search_themes.md) – Find up to `limit` themes whose member passages match a query.
