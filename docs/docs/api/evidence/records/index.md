@@ -13,4 +13,10 @@ after its reads. A cursor keeps the request and not the answer.
 **Functions:**
 
 - [**open_records**](open_records.md) – Return the full stored record or the original text behind each handle.
+- [**passages_of**](passages_of.md) – Return the current passages of a document, in reading order.
 - [**refusal**](refusal.md) – Return why a handle stands for nothing here, without a sign of hidden records.
+
+**Attributes:**
+
+- [**FAILED_TEXT**](FAILED_TEXT.md) –
+- [**NOT_OPEN_TEXT**](NOT_OPEN_TEXT.md) –

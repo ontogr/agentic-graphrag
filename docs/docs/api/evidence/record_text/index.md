@@ -5,9 +5,10 @@ sidebar_label: record_text
 
 # `agrag.evidence.record_text` \{#agrag-evidence-record_text}
 
-Write stored records and original text in full, for a model.
+Write stored records and original text as short rows or in full, for a model.
 
-Extracted records and original text have different labels.
+A row holds stored words only and is never cut inside a sentence. What a row leaves
+out is named at its end. Extracted records and original text have different labels.
 
 **Functions:**
 
@@ -17,4 +18,9 @@ Extracted records and original text have different labels.
 - [**document_text**](document_text.md) – Return what is stored about the current version of a document.
 - [**entity_text**](entity_text.md) – Return everything stored about an entity, with the number of its links.
 - [**place**](place.md) – Return the document and headings of a passage, and where its text stands.
+- [**record_rows**](record_rows.md) – Return one row for each record, and give each of them a handle.
 - [**relation_text**](relation_text.md) – Return everything stored about a relation, with every quote.
+
+**Attributes:**
+
+- [**Record**](Record.md) –
