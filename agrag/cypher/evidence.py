@@ -222,6 +222,76 @@ def evidence_chunk_at_offset_query() -> str:
     )
 
 
+def passages_query(*, by_chunk_id: bool) -> str:
+    """Build the query that loads chunks of many document versions, without text.
+
+    The rules are those of ``evidence_chunks_query``.
+
+    Args:
+        by_chunk_id: True to load the chunk that each entry of ``$wanted`` names, or
+            False to load every chunk of its version.
+
+    Returns:
+        Parameterized Cypher expecting $wanted, a list of distinct maps with
+        ``document_node_id``, ``content_hash_prefix`` and, when ``by_chunk_id`` is
+        set, ``chunk_id``. Each row holds ``document_node_id`` and the columns of
+        ``evidence_chunks_query`` that locate a passage.
+    """
+    chunk_filter = "AND chunk.id = wanted.chunk_id " if by_chunk_id else ""
+    return (
+        "UNWIND $wanted AS wanted "
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: wanted.document_node_id})"
+        f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
+        "WHERE chunk.content_hash STARTS WITH wanted.content_hash_prefix "
+        f"{chunk_filter}"
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('chunk')} "
+        f"{_document_has_open_chunk_clause()}"
+        "RETURN document.id AS document_node_id, "
+        f"{chunk_fields('chunk', bodies=False)} AS chunk, "
+        "part.version_id AS version_id, toString(part.invalid_at) AS closed_at, "
+        "document.document_key AS document_key, document.title AS title, "
+        "document.current_content_hash AS current_content_hash"
+    )
+
+
+def adjacent_passages_query(*, previous: bool) -> str:
+    """Build the query for the chunks right before or after many chunks, without text.
+
+    The rules are those of ``navigation_chunks_query``.
+
+    Args:
+        previous: True for the chunks before, or False for the chunks after.
+
+    Returns:
+        Parameterized Cypher expecting $anchors, a list of maps with ``chunk_id``,
+        ``document_node_id`` and ``version_id``. Each row holds ``anchor_id`` and the
+        columns of ``navigation_chunks_query``, in reading order for each anchor.
+    """
+    anchor = f"(:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: wanted.chunk_id}})"
+    neighbor = f"(neighbor:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
+    first, second = (neighbor, anchor) if previous else (anchor, neighbor)
+    return (
+        "UNWIND $anchors AS wanted "
+        f"MATCH {first}-[:NEXT_CHUNK]->{second} "
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
+        "{id: wanted.document_node_id})"
+        f"-[part:{HAS_PART}]->(neighbor) "
+        "WHERE part.version_id = wanted.version_id "
+        f"AND {pending_filter_clause('neighbor')} "
+        f"AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('document')} "
+        "RETURN wanted.chunk_id AS anchor_id, "
+        f"{chunk_fields('neighbor', bodies=False)} AS chunk, "
+        "part.version_id AS version_id, toString(part.invalid_at) AS closed_at, "
+        "document.document_key AS document_key, "
+        "document.current_content_hash AS current_content_hash, "
+        "neighbor.index AS position ORDER BY anchor_id, position"
+    )
+
+
 def _neighbor_chunks_head(relation: NavigationRelation) -> str:
     """Return the match clause that binds the chunks next to an anchor chunk."""
     anchor = f"(anchor:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: $chunk_id}})"
@@ -456,6 +526,28 @@ def entity_mentions_query(*, bodies: bool = True, current_only: bool = False) ->
         "RETURN entity.id AS entity_id, entity {.*, embedding: null} AS entity, "
         "chunk, version_id, closed_at, document_key, current_content_hash, visible "
         f"ORDER BY {row_order}"
+    )
+
+
+def chunk_mentions_query() -> str:
+    """Build the query that returns the entities mentioned in chunks.
+
+    The caller passes chunks it already knows to be visible, so the query applies
+    only the pending-write filters. A chunk with no mention gives no row.
+
+    Returns:
+        Parameterized Cypher expecting $chunk_ids. Each row holds ``chunk_id``
+        and ``entity_id``, ordered by chunk and entity.
+    """
+    return (
+        "UNWIND $chunk_ids AS chunk_id "
+        f"MATCH (chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: chunk_id}})"
+        f"-[mention:MENTIONED_IN]->(entity:{NODE_IDENTITY_LABEL}) "
+        f"WHERE {pending_filter_clause('chunk')} "
+        f"AND {pending_filter_clause('mention')} "
+        f"AND {pending_filter_clause('entity')} "
+        "RETURN DISTINCT chunk.id AS chunk_id, entity.id AS entity_id "
+        "ORDER BY chunk_id, entity_id"
     )
 
 

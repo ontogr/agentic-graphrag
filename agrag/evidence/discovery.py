@@ -84,6 +84,7 @@ from agrag.vectordb.base import VectorStore
 
 
 _T = TypeVar("_T")
+EndReader = Callable[[Collection[str]], Awaitable[Mapping[str, RelationEndpoint]]]
 _Method = Literal["exact", "lexical", "semantic"]
 _MatchedAs = Literal["name", "group_name", "alias"]
 
@@ -770,6 +771,7 @@ async def read_relations(
     choice: RelationChoice | None = None,
     ids: Collection[str] = (),
     symmetric: bool | None = None,
+    ends_of: EndReader | None = None,
 ) -> list[DiscoveredRelation]:
     """Return every relation that a current passage in scope states, by id.
 
@@ -777,7 +779,8 @@ async def read_relations(
     the ``mirror_id`` of the other. ``without_mirrors`` keeps one of them.
 
     ``choice`` and ``ids`` keep the relations that ``asserted_relations_query``
-    describes. ``symmetric`` keeps only the types that are, or are not, symmetric.
+    describes. ``symmetric`` keeps only the types that are, or are not, symmetric. With
+    ``ends_of``, the ends are read by it, and no passage text is loaded.
     """
     types = {
         relation.label: relation
@@ -785,7 +788,7 @@ async def read_relations(
         if symmetric is None or relation.symmetric is symmetric
     }
     rows = await store.execute_read(
-        asserted_relations_query(choice),
+        asserted_relations_query(choice, bodies=ends_of is None),
         {
             "ids": sorted(ids),
             "relation_types": sorted(types),
@@ -797,7 +800,11 @@ async def read_relations(
     if not rows:
         return []
     stored_ids = {str(row[end]) for row in rows for end in ("source_id", "target_id")}
-    ends = await read_endpoints(store, resolved, schema, stored_ids, timeout)
+    ends = await (
+        ends_of(stored_ids)
+        if ends_of
+        else read_endpoints(store, resolved, schema, stored_ids, timeout)
+    )
     found: dict[str, DiscoveredRelation] = {}
     for row in rows:
         source, target = (ends.get(str(row[end])) for end in ("source_id", "target_id"))
@@ -874,6 +881,8 @@ async def relations_by_id(
     schema: GraphSchema,
     timeout: float | None,
     relation_ids: Collection[str],
+    *,
+    ends_of: EndReader | None = None,
 ) -> dict[str, DiscoveredRelation]:
     """Return the visible relation of each id. Both ids of a mirrored one give it."""
 
@@ -888,6 +897,7 @@ async def relations_by_id(
             choice=choice,
             ids=ids,
             symmetric=symmetric,
+            ends_of=ends_of,
         )
         return {item.relation_id: item for item in relations}
 
@@ -953,8 +963,11 @@ def _support(row: dict[str, Any]) -> RelationSupport:
     quote = quotes_by_chunk(row["quotes"]).get(str(chunk.id))
     passage = supporting_passage(chunk, row["document_key"], quote)
     source = ClaimSource(evidence_id=passage.evidence_id, exact=False)
-    once = quote and chunk.text.count(quote) == 1
-    start = chunk.text.index(quote) if once else None
+    if "quote_start" in row:
+        start = row["quote_start"]
+    else:
+        once = quote and chunk.text.count(quote) == 1
+        start = chunk.text.index(quote) if once else None
     if quote and start is not None:
         source = passage_source(start, start + len(quote), chunk)
     return RelationSupport(

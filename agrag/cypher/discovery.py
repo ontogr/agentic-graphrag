@@ -8,10 +8,10 @@ from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-from agrag.cypher.evidence import CHUNK_FIELDS
+from agrag.cypher.evidence import chunk_fields
 
 
-RelationChoice = Literal["id", "source", "target", "either", "between"]
+RelationChoice = Literal["id", "source", "target", "either", "between", "passage"]
 _CHOSEN_RELATIONS: dict[RelationChoice | None, str] = {
     None: "",
     "id": "AND relation.id IN $ids ",
@@ -19,6 +19,8 @@ _CHOSEN_RELATIONS: dict[RelationChoice | None, str] = {
     "target": "AND target.id IN $ids ",
     "either": "AND (source.id IN $ids OR target.id IN $ids) ",
     "between": "AND source.id IN $ids AND target.id IN $ids ",
+    "passage": "AND any(item IN coalesce(relation.source_chunk_ids, []) "
+    "WHERE item IN $ids) ",
 }
 
 
@@ -57,8 +59,22 @@ def scoped_entities_query(*, by_id: bool = False, vectors: bool = True) -> str:
     )
 
 
+# The one place of the stored quote in the passage, or null when it is there more often
+# or not at all. A relation stores a quote as the chunk id, a space and the words.
+# The quote gives way to a mark that no text holds, because a store may refuse to
+# split a long text by a long quote.
+_MARK = "\ufdd0"
+_QUOTE_START = (
+    f"[item IN coalesce(relation.{QUOTES_PROPERTY}, []) "
+    "WHERE item STARTS WITH chunk.id + ' ' AND size(item) > size(chunk.id) + 1 "
+    "| [part IN [split(replace(chunk.text, "
+    f"substring(item, size(chunk.id) + 1), '{_MARK}'), '{_MARK}')] "
+    "| CASE WHEN size(part) = 2 THEN size(part[0]) END][0]][0]"
+)
+
+
 def asserted_relations_query(
-    choice: RelationChoice | None = None,
+    choice: RelationChoice | None = None, *, bodies: bool = True
 ) -> str:
     """Build the query that returns the relations that current passages state.
 
@@ -70,7 +86,10 @@ def asserted_relations_query(
     Args:
         choice: Which relations to return. ``id`` keeps the relations in $ids. The
             others keep the relations with their source, their target, either end or
-            both ends in $ids. None keeps every relation.
+            both ends in $ids. ``passage`` keeps the relations that a chunk in $ids
+            states, with all their passages. None keeps every relation.
+        bodies: Whether to return the text of the passages. See ``chunk_fields``.
+            Without it, ``quote_start`` tells where the quote of the passage starts.
 
     Returns:
         Parameterized Cypher expecting $relation_types, $scope_ids and
@@ -79,6 +98,7 @@ def asserted_relations_query(
         ``source_id``, ``target_id``, ``quotes``, ``stored`` (every property of the
         relation), ``chunk``, ``document_key`` and ``version_id``.
     """
+    quote_start = "" if bodies else f"{_QUOTE_START} AS quote_start, "
     return (
         f"MATCH (source:{NODE_IDENTITY_LABEL})-[relation]->"
         f"(target:{NODE_IDENTITY_LABEL}) "
@@ -103,7 +123,7 @@ def asserted_relations_query(
         "source.id AS source_id, target.id AS target_id, "
         f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
         "properties(relation) AS stored, "
-        f"chunk {CHUNK_FIELDS} AS chunk, "
+        f"{quote_start}{chunk_fields('chunk', bodies=bodies)} AS chunk, "
         "document.document_key AS document_key, chunk.index AS position, "
         # A chunk can have an open edge for more than one version.
         "chunk.id AS chunk_id, min(part.version_id) AS version_id "

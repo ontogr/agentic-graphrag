@@ -16,3 +16,4 @@ keeps its own neighbors.
 **Functions:**
 
 - [**navigate_document_tree**](navigate_document_tree.md) – Return the passages that one relation reaches from an evidence id.
+- [**version_status_of**](version_status_of.md) – Return whether the version of the starting chunk is the current one.
