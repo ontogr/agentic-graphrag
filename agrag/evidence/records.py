@@ -58,8 +58,8 @@ from agrag.evidence.view import Continuation, EvidenceView, check_view, is_handl
 
 
 _LOGGER = logging.getLogger(__name__)
-_FAILED = "Not read. The read failed for now. Ask for it again."
-_NOT_OPEN = "Not opened. No such id is open to you in this view."
+FAILED_TEXT = "Not read. The read failed for now. Ask for it again."
+NOT_OPEN_TEXT = "Not opened. No such id is open to you in this view."
 _LASTING = "Lasting id:"
 _SHORT_ITEM = 200
 _SOURCES = (HandleKind.SPAN, HandleKind.PASSAGE)
@@ -193,7 +193,7 @@ def refusal(view: EvidenceView, handle: str) -> tuple[ItemStatus, str]:
             "Not opened. This id is not of the current view. Copy ids whole, or find "
             "the record again.",
         )
-    return ItemStatus.UNAVAILABLE, _NOT_OPEN
+    return ItemStatus.UNAVAILABLE, NOT_OPEN_TEXT
 
 
 # Full records.
@@ -294,10 +294,10 @@ async def _full_document(
     view: EvidenceView, handle: str, address: RecordAddress
 ) -> dict[str, Any]:
     """Return a document with its passages."""
-    return {handle: (view.documents[address.id], await _passages_of(view, address.id))}
+    return {handle: (view.documents[address.id], await passages_of(view, address.id))}
 
 
-async def _passages_of(view: EvidenceView, document_key: str) -> list[Chunk]:
+async def passages_of(view: EvidenceView, document_key: str) -> list[Chunk]:
     """Return the current passages of a document, in reading order."""
     document = view.documents[document_key]
     rows = await view.store.execute_read(
@@ -373,9 +373,9 @@ def _full_text(
 ) -> tuple[ItemStatus, str]:
     """Return the text of one opened record."""
     if isinstance(loaded, Exception):
-        return ItemStatus.FAILED, _FAILED
+        return ItemStatus.FAILED, FAILED_TEXT
     if loaded is None:
-        return ItemStatus.UNAVAILABLE, _NOT_OPEN
+        return ItemStatus.UNAVAILABLE, NOT_OPEN_TEXT
     if address.kind in _SOURCES:
         return _original_text(view, address, loaded, source_scope)
     whole = True

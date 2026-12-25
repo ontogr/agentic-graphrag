@@ -15,7 +15,9 @@ from agrag.evidence.inspection import (
     inspect_entity,
     inspect_relationship,
 )
+from agrag.evidence.links import list_connections
 from agrag.evidence.navigate import navigate_document_tree
+from agrag.evidence.record_text import record_rows
 from agrag.evidence.records import open_records
 from agrag.evidence.render import render_citations
 from agrag.evidence.rerank import CrossEncoderReranker, Reranker
@@ -48,9 +50,11 @@ __all__ = [
     "inspect_claim",
     "inspect_entity",
     "inspect_relationship",
+    "list_connections",
     "navigate_document_tree",
     "open_records",
     "open_view",
+    "record_rows",
     "render_citations",
     "search_evidence",
     "search_themes",

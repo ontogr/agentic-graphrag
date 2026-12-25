@@ -43,10 +43,10 @@ class QuoteStartRefusedError(Exception):
     """FalkorDB refused the query that reads relations without passage text."""
 
 
-# Only the reads of relations without passage text. See register entry A25.
+# Only the reads of relations without passage text.
 refused_on_falkordb = pytest.mark.xfail(
     selected_backend() == "falkordb",
-    reason="FalkorDB refuses the quote_start expression (register A25)",
+    reason="FalkorDB refuses the quote_start expression",
     raises=QuoteStartRefusedError,
     strict=True,
 )
