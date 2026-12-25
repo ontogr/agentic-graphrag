@@ -43,6 +43,7 @@ Shared data models used by agrag components.
 - [**owner_readiness**](owner_readiness/index.md) – Readiness of a shared graph owner.
 - [**presets**](presets/index.md) – Preset schema fragments that add entity types to a base schema.
 - [**provenance**](provenance/index.md) – Provenance types for a chunk.
+- [**record_view**](record_view/index.md) – Models for reading records by the short ids that one view of the graph gives out.
 - [**relation**](relation/index.md) – The canonical, deduped graph relationship that merge mechanics produces.
 - [**resolved_entity**](resolved_entity/index.md) – Identity clusters for non-destructive entity resolution.
 - [**retention**](retention/index.md) – Models for project-scoped event redaction and task deletion.

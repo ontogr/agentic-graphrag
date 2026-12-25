@@ -1,0 +1,327 @@
+"""Write stored records and original text in full, for a model.
+
+Extracted records and original text have different labels.
+"""
+
+from collections.abc import Iterable, Mapping, Sequence
+
+from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.claim import (
+    ClaimParticipant,
+    ClaimRecord,
+    ClaimSource,
+)
+from agrag.common.data_models.discovery import (
+    DiscoveredEntity,
+    DiscoveredRelation,
+    DiscoveryStatus,
+    RelationEndpoint,
+)
+from agrag.common.data_models.entity_search import EntityKind
+from agrag.common.data_models.evidence import (
+    EvidenceLocation,
+    EvidenceSearchHit,
+    FetchOutcome,
+)
+from agrag.common.data_models.expansion import Expansion, SourceRef
+from agrag.common.data_models.navigation import NavigationItem
+from agrag.common.data_models.record_view import HandleKind
+from agrag.evidence._shared import chunk_location, chunk_reference
+from agrag.evidence.ids import decode_evidence_id, encode_evidence_id
+from agrag.evidence.view import EvidenceView, ViewDocument
+
+
+def entity_text(
+    view: EvidenceView, entity: DiscoveredEntity, links: Expansion
+) -> tuple[str, bool]:
+    """Return everything stored about an entity, with the number of its links.
+
+    Args:
+        view: The view that gives the handles.
+        entity: The entity.
+        links: Its expansion with the ``assertion``, ``participant``, ``holder`` and
+            ``mention`` connections.
+
+    Returns:
+        The text, and whether every kind of link could be read.
+    """
+    lines = [
+        f"{_ended(entity.name)} Graph entity.",
+        f"Type: {entity.label}",
+        *_listed("Other names", _more_names(entity)),
+        *(f"Description: {text}" for text in _descriptions(entity)),
+        *_fields(entity.properties),
+    ]
+    if entity.shared_name_ids:
+        others = [view.handle(HandleKind.ENTITY, i) for i in entity.shared_name_ids]
+        lines.append(
+            f"Separate entities with one of its names: {', '.join(others)}. "
+            "The graph does not say that they are the same."
+        )
+    if entity.kind is EntityKind.UNSUPPORTED:
+        lines.append("No current passage mentions it. The text is of an older version.")
+    links_read, missing = [], []
+    for name, inventory in {
+        "relationship": links.assertion,
+        "claim about it": links.participant,
+        "claim held by it": links.holder,
+        "passage naming it": links.mention,
+    }.items():
+        if inventory is None or inventory.status is DiscoveryStatus.FAILED:
+            missing.append(name)
+            continue
+        ids = {
+            (item.backing.id if item.backing else item.target.id)
+            for item in inventory.records
+        }
+        noun, _, rest = name.partition(" ")
+        links_read.append(f"{counted(len(ids), noun)} {rest}".strip())
+    if links_read:
+        lines.append(f"Links: {', '.join(links_read)}")
+    if missing:
+        lines.append(
+            f"Not counted, because the read failed: {', '.join(missing)}. "
+            "This is not a zero."
+        )
+    documents = sorted(
+        {item.document_key for item in entity.support},
+        key=lambda key: (_title(view, key), key),
+    )
+    lines += _listed("Documents", [document_name(view, key) for key in documents])
+    return "\n".join(lines), not missing
+
+
+def relation_text(view: EvidenceView, relation: DiscoveredRelation) -> str:
+    """Return everything stored about a relation, with every quote."""
+    lines = [
+        f"{_arrow(view, relation)}. Graph relationship.",
+        f"Meaning of {relation.relation_type}: {relation.meaning}",
+        *_fields(relation.properties),
+    ]
+    if relation.symmetric:
+        lines.append("It holds in both directions.")
+    if relation.mirror_id:
+        lines.append("The graph stores it once in each direction, with these sources.")
+    lines.append("Stated in, with the stored quote:")
+    lines += [
+        _quoted_source(view, source, source.quote)
+        for source in _relation_sources(relation)
+    ]
+    return "\n".join(lines)
+
+
+def claim_text(view: EvidenceView, claim: ClaimRecord, cited: Sequence[str]) -> str:
+    """Return a claim with the original words that it cites."""
+    quoted = [
+        _quoted_source(view, source, words)
+        for source, words in zip(_claim_sources(claim), cited, strict=True)
+    ]
+    head = _claim_head(view, claim).split("  ", 1)[1]
+    return "\n".join([head, "Cites these original words:", *quoted])
+
+
+def document_text(
+    view: EvidenceView, document: ViewDocument, passages: Sequence[Chunk]
+) -> str:
+    """Return what is stored about the current version of a document.
+
+    Args:
+        view: The view that gives the handles.
+        document: The document.
+        passages: Its current passages, in reading order.
+
+    Returns:
+        The stored fields, and the address and headings of each passage.
+    """
+    lines = [
+        f"{_ended(document.title)} Document.",
+        f"Key: {document.key}",
+        *([f"Address: {document.uri}"] if document.uri else []),
+        *([f"Published: {document.published_at}"] if document.published_at else []),
+        *_fields(document.metadata),
+        f"Passages in the current version, in reading order: {len(passages)}",
+    ]
+    for chunk in passages:
+        evidence_id = encode_evidence_id(chunk_reference(chunk))
+        handle = view.handle(HandleKind.PASSAGE, evidence_id)
+        headings = [" > ".join(chunk.heading_path)] if chunk.heading_path else []
+        where = _position(chunk_location(chunk))
+        lines.append(f"{handle}  {', '.join([*headings, where])}")
+    return "\n".join(lines)
+
+
+def place(
+    view: EvidenceView,
+    passage: EvidenceSearchHit | FetchOutcome | NavigationItem,
+    location: EvidenceLocation | None = None,
+) -> str:
+    """Return the document and headings of a passage, and where its text stands.
+
+    Args:
+        view: The view that gives the handles.
+        passage: The passage.
+        location: The place of a part of it. None gives the whole passage.
+
+    Returns:
+        The place in words.
+    """
+    return ", ".join(
+        [
+            document_name(view, passage.document_key or ""),
+            *([" > ".join(passage.heading_path)] if passage.heading_path else []),
+            _position(location or passage.location),
+        ]
+    )
+
+
+def _position(location: EvidenceLocation | None) -> str:
+    """Return a stored position in words."""
+    if location and location.char_start is not None and location.char_end is not None:
+        return f"characters {location.char_start} to {location.char_end}"
+    if location and location.page_numbers:
+        return f"page {', '.join(map(str, location.page_numbers))}"
+    return "no position stored"
+
+
+def document_name(view: EvidenceView, document_key: str) -> str:
+    """Return the title and the handle of a document."""
+    handle = view.handle(HandleKind.DOCUMENT, document_key)
+    return f"{_title(view, document_key)} [{handle}]"
+
+
+def _title(view: EvidenceView, document_key: str) -> str:
+    """Return the title of a document, or its key when the view does not hold it."""
+    document = view.documents.get(document_key)
+    return document.title if document else document_key
+
+
+def _arrow(view: EvidenceView, relation: DiscoveredRelation) -> str:
+    """Return the ends of a relation, joined by its type in the stored direction.
+
+    A symmetric relation has no direction, so the names decide which end is first.
+    """
+    if relation.symmetric:
+        start, end = _by_name(view, [relation.source, relation.target])
+        return f"{start} ←─{relation.relation_type}─→ {end}"
+    start, end = (_end(view, item) for item in (relation.source, relation.target))
+    return f"{start} ──{relation.relation_type}──→ {end}"
+
+
+def _by_name(
+    view: EvidenceView, items: Iterable[RelationEndpoint | ClaimParticipant]
+) -> list[str]:
+    """Return the names and handles of entities that have no order of their own.
+
+    The stored ids change when a graph is built again, so they do not decide the order.
+    Entities with the same name and type stand in the order of their handles.
+    """
+    # The first sort decides which entity gets the next free handle.
+    ordered = sorted(items, key=lambda item: (item.name, item.label))
+    return sorted(_end(view, item) for item in ordered)
+
+
+def _end(view: EvidenceView, end: RelationEndpoint | ClaimParticipant) -> str:
+    """Return the name and the handle of an entity."""
+    return f"{end.name} [{view.handle(HandleKind.ENTITY, end.entity_id)}]"
+
+
+def _claim_head(view: EvidenceView, claim: ClaimRecord) -> str:
+    """Return a claim, how it is presented, and whom it links."""
+    handle = view.handle(HandleKind.CLAIM, claim.claim_id)
+    # A negated claim is worded as its opposite, so this stands before the text.
+    parts = [
+        f"{handle}  Extracted claim, {claim.polarity}, {claim.modality}:",
+        _ended(claim.text),
+    ]
+    for label, role in (("About", "about"), ("Held by", "holder")):
+        linked = _by_name(
+            view, (item for item in claim.participants if role in item.roles)
+        )
+        if linked:
+            parts.append(f"{label} {', '.join(linked)}.")
+    return " ".join(parts)
+
+
+def _relation_sources(relation: DiscoveredRelation) -> list[SourceRef]:
+    """Return every place that states a relation."""
+    return [
+        _source_ref(item.quote_source, item.evidence_id, item.document_key, item.quote)
+        for item in relation.support
+    ]
+
+
+def _claim_sources(claim: ClaimRecord) -> list[SourceRef]:
+    """Return every place that a claim cites."""
+    return [
+        _source_ref(item, claim.chunk_evidence_id, claim.document_key)
+        for item in claim.sources
+    ]
+
+
+def _source_ref(
+    source: ClaimSource, passage_id: str, document_key: str, quote: str | None = None
+) -> SourceRef:
+    """Return a source with the passage that holds it."""
+    return SourceRef(
+        evidence_id=source.evidence_id,
+        exact=source.exact,
+        passage_id=passage_id,
+        document_key=document_key,
+        quote=quote,
+    )
+
+
+def _source(view: EvidenceView, source: SourceRef) -> str:
+    """Return the handle of a source with its document.
+
+    Without an exact place, the whole passage takes its place and the text says so.
+    """
+    document = document_name(view, source.document_key)
+    if source.exact:
+        handle = view.handle(HandleKind.SPAN, source.evidence_id, source.passage_id)
+        return f"{handle}, {document}"
+    handle = view.handle(HandleKind.PASSAGE, source.passage_id)
+    return f"{handle}, {document}, whole passage, no exact place stored"
+
+
+def _quoted_source(view: EvidenceView, source: SourceRef, words: str | None) -> str:
+    """Return a source with its position and its stored words."""
+    text = _source(view, source)
+    if source.exact:
+        reference = decode_evidence_id(source.evidence_id)
+        text += f", characters {reference.char_start} to {reference.char_end}"
+    return f'{text}: "{words}"' if words else text
+
+
+def _descriptions(entity: DiscoveredEntity) -> list[str]:
+    """Return the stored descriptions. A matched group joins those of its members."""
+    return [text for text in entity.description.split(" | ") if text]
+
+
+def _more_names(entity: DiscoveredEntity) -> list[str]:
+    """Return every stored name of an entity besides the shown one."""
+    names = dict.fromkeys([*entity.other_names, *entity.aliases])
+    names.pop(entity.name, None)
+    return list(names)
+
+
+def _fields(properties: Mapping[str, object]) -> list[str]:
+    """Return one line for each stored field."""
+    return [f"{key}: {value}" for key, value in sorted(properties.items())]
+
+
+def _listed(label: str, values: Sequence[str]) -> list[str]:
+    """Return a labelled line, or nothing when there are no values."""
+    return [f"{label}: {', '.join(values)}"] if values else []
+
+
+def counted(number: int, noun: str) -> str:
+    """Return a number with its noun in the form that fits it."""
+    if number != 1:
+        noun = f"{noun[:-1]}ies" if noun.endswith("y") else f"{noun}s"
+    return f"{number} {noun}"
+
+
+def _ended(text: str) -> str:
+    """Return a text that ends as a sentence."""
+    return text if text.endswith((".", "!", "?")) else f"{text}."
