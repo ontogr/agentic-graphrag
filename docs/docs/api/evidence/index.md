@@ -26,6 +26,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
 - [**links**](links/index.md) – List the links of known records by handle, one row for each linked record.
 - [**navigate**](navigate/index.md) – Navigate from one evidence passage to its neighbors, within scope and bounds.
+- [**paths**](paths/index.md) – Find the shortest chains of stated relations between two entities.
 - [**record_text**](record_text/index.md) – Write stored records and original text as short rows or in full, for a model.
 - [**records**](records/index.md) – Open records and list their links by handle, and deliver the answer in parts.
 - [**render**](render/index.md) – Render validated evidence citations without changing their fetched provenance.
@@ -52,6 +53,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**expand_many**](expand/expand_many.md) – Return what `expand` returns for each record, with shared reads.
 - [**explore_relationships**](entities/explore_relationships.md) – Explore the entity relations around one entity, within bounds.
 - [**fetch_evidence**](fetch/fetch_evidence.md) – Return the whole text of each evidence id, in the order given.
+- [**find_paths**](paths/find_paths.md) – Return the shortest chains of stated relations between two entities.
 - [**find_relations**](discovery/find_relations.md) – Return the stated relations that fit the given parts. Nothing is ranked.
 - [**inspect_claim**](inspection/inspect_claim.md) – Return one claim, and the requested categories about it.
 - [**inspect_entity**](inspection/inspect_entity.md) – Return the identity of one entity, and the requested categories about it.
