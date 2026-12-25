@@ -35,11 +35,13 @@ from tests.integration.retrieval.evidence._corpus import (
 
 NOTES = "mill://notes"
 LEDGER = "mill://ledger"
+HARBOUR = "mill://harbour"
 OPEN_SCOPE = frozenset({NOTES})
 FULL_SCOPE = frozenset({NOTES, LEDGER})
 
 CRACKED = "Ada Brook said that the mill wheel is cracked."
 NEIGHBOURS = "Ada Brook and Ren Hale are neighbours."
+IRA_TRUSTS = "Ira Moss trusts Ada Brook."
 
 SCHEMA = GraphSchema(
     name="mill",
@@ -138,6 +140,18 @@ DOCUMENTS = {
 }
 
 
+# A boat that has the name of a person, and a claim
+# that cites the words of a relation.
+LATER = {
+    HARBOUR: Facts(
+        text=f"The boat Ren Hale is at the quay. {IRA_TRUSTS}",
+        entities={"Ren Hale": "Thing", "Ira Moss": "Person", "Ada Brook": "Person"},
+        relations=(("TRUSTS", "Ira Moss", "Ada Brook", IRA_TRUSTS),),
+        claims=(Statement("Ira Moss trusts Ada Brook.", ("Ira Moss",), IRA_TRUSTS),),
+    ),
+}
+
+
 class ScriptedExtractor(Extractor):
     """Extractor that returns the written facts of a document, chunk by chunk."""
 
@@ -145,7 +159,7 @@ class ScriptedExtractor(Extractor):
         """Keep the facts of each document by its node id."""
         self._facts = {
             Document.node_id_for(document_key=key): facts
-            for key, facts in DOCUMENTS.items()
+            for key, facts in (DOCUMENTS | LATER).items()
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:

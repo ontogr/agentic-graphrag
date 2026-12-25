@@ -11,10 +11,13 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.evidence import CHUNK_FIELDS
 
 
-RelationChoice = Literal["id", "between"]
+RelationChoice = Literal["id", "source", "target", "either", "between"]
 _CHOSEN_RELATIONS: dict[RelationChoice | None, str] = {
     None: "",
     "id": "AND relation.id IN $ids ",
+    "source": "AND source.id IN $ids ",
+    "target": "AND target.id IN $ids ",
+    "either": "AND (source.id IN $ids OR target.id IN $ids) ",
     "between": "AND source.id IN $ids AND target.id IN $ids ",
 }
 
@@ -65,8 +68,9 @@ def asserted_relations_query(
     passage search.
 
     Args:
-        choice: Which relations to return. ``id`` keeps the relations in $ids, and
-            ``between`` those with both ends in $ids. None keeps every relation.
+        choice: Which relations to return. ``id`` keeps the relations in $ids. The
+            others keep the relations with their source, their target, either end or
+            both ends in $ids. None keeps every relation.
 
     Returns:
         Parameterized Cypher expecting $relation_types, $scope_ids and

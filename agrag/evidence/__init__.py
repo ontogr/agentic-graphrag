@@ -9,6 +9,11 @@ from agrag.evidence.cursors import SearchCursorError
 from agrag.evidence.discovery import discover, find_relations
 from agrag.evidence.entities import entity_search, explore_relationships
 from agrag.evidence.fetch import fetch_evidence
+from agrag.evidence.inspection import (
+    inspect_claim,
+    inspect_entity,
+    inspect_relationship,
+)
 from agrag.evidence.navigate import navigate_document_tree
 from agrag.evidence.render import render_citations
 from agrag.evidence.rerank import CrossEncoderReranker, Reranker
@@ -27,6 +32,9 @@ __all__ = [
     "explore_relationships",
     "fetch_evidence",
     "find_relations",
+    "inspect_claim",
+    "inspect_entity",
+    "inspect_relationship",
     "navigate_document_tree",
     "render_citations",
     "search_evidence",

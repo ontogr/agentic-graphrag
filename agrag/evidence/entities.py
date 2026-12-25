@@ -61,6 +61,7 @@ from agrag.evidence._shared import (
     EMBEDDING_MISMATCH_MESSAGE,
     IndexSpec,
     ResolvedScope,
+    StoredChunk,
     chunk_location,
     chunk_reference,
     embedding_matches,
@@ -119,6 +120,7 @@ _INTERNAL_PROPERTIES = frozenset(
 _EXPLORE_ROW_LIMIT = 1000
 _DERIVED_EDGE_LIMIT = 20
 _EDGE_SUPPORT_LIMIT = 3
+_EVERY_PASSAGE = 2**31 - 1
 _PREMISES = TypeAdapter(list[RelationPremise])
 
 
@@ -1065,6 +1067,43 @@ async def _load_visible(
             stored = stored_chunk(row)
             entry.supports.append(supporting_passage(stored.chunk, stored.document_key))
     return visible
+
+
+async def read_mentions(
+    store: GraphStore,
+    entity_ids: Sequence[str],
+    resolved: ResolvedScope,
+    *,
+    bodies: bool = True,
+    timeout: float | None = None,
+) -> list[tuple[str, StoredChunk]]:
+    """Return every current passage in scope that mentions one of the entities.
+
+    Args:
+        store: The graph store to read.
+        entity_ids: Stored entity ids.
+        resolved: The document scope the passages must belong to.
+        bodies: Whether to load the text of the passages.
+        timeout: Timeout in seconds for the store read.
+
+    Returns:
+        One pair for each entity and passage, in document and reading order.
+    """
+    rows = await store.execute_read(
+        entity_mentions_query(bodies=bodies, current_only=True),
+        {
+            "entity_ids": list(entity_ids),
+            "scope_ids": sorted(resolved.node_ids),
+            "all_documents": resolved.all_documents,
+            "support_limit": _EVERY_PASSAGE,
+        },
+        timeout=timeout,
+    )
+    found = [
+        (str(row["entity_id"]), stored_chunk(row)) for row in rows if row["visible"]
+    ]
+    found.sort(key=lambda item: (item[1].document_key, item[1].chunk.index, item[0]))
+    return found
 
 
 async def visible_groups(
