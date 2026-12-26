@@ -642,7 +642,6 @@ async def write_group_answer(
                 transaction,
                 blocks,
                 block_source=BlockSource.MODEL,
-                pending_job_id=None,
             )
             await close(transaction)
 

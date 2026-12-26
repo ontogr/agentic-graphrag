@@ -1,6 +1,5 @@
 """Cypher reads for local entity-resolution rebuild."""
 
-from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
     MATCHES,
     RESOLVED_AS,
@@ -173,15 +172,4 @@ def list_matches_query() -> str:
         "r.active AS active, r.comparator AS comparator, r.score AS score, "
         "r.decided_at AS decided_at "
         "ORDER BY r.decided_at, r.id LIMIT $limit"
-    )
-
-
-def fetch_pending_matches_query() -> str:
-    """Read one job's pending match edges for the commit admission check."""
-    return (
-        f"MATCH (a:{NODE_IDENTITY_LABEL})-[r:{MATCHES}]->"
-        f"(b:{NODE_IDENTITY_LABEL}) "
-        f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
-        "RETURN r.id AS match_id, a.id AS entity_a_id, "
-        "b.id AS entity_b_id"
     )

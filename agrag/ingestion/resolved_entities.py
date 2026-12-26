@@ -10,11 +10,7 @@ from pydantic import BaseModel, Field
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.entity_group import EntityGroup, GroupMember
-from agrag.common.data_models.graph_record import (
-    DeferredWrites,
-    RelationRecord,
-    UpsertResult,
-)
+from agrag.common.data_models.graph_record import RelationRecord, UpsertResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import (
     RESOLVED_AS,
@@ -47,7 +43,6 @@ from agrag.cypher.resolution_write import (
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreFenceError
 from agrag.graphdb.serialize import parse_entity_node
-from agrag.ingestion._deferred import run_staged_transaction
 from agrag.ingestion.match_blocks import (
     acquire_match_write_lock,
     admit_decisions,
@@ -74,7 +69,6 @@ class Component(BaseModel):
 async def fetch_active_component_members(
     transaction: GraphStoreTransaction,
     seed_ids: Sequence[str],
-    job_id: str | None,
 ) -> list[Component]:
     """Return each active-match component reached from the seeds, once.
 
@@ -87,7 +81,6 @@ async def fetch_active_component_members(
     Args:
         transaction: The transaction to read in.
         seed_ids: Ids of the entities to start from.
-        job_id: The in-flight job's id, or None outside a job.
 
     Returns:
         One component per distinct component of visible seeds, in seed order.
@@ -95,7 +88,7 @@ async def fetch_active_component_members(
         seed has no component.
     """
     ordered_seeds = list(dict.fromkeys(seed_ids))
-    params: dict[str, Any] = {"ids": ordered_seeds, "job_id": job_id}
+    params: dict[str, Any] = {"ids": ordered_seeds, "job_id": None}
     nodes = {
         str(row["id"]): row["member"]
         for row in await transaction.execute_read(fetch_visible_nodes_query(), params)
@@ -107,7 +100,7 @@ async def fetch_active_component_members(
     while frontier:
         rows = await transaction.execute_read(
             fetch_active_match_neighbors_query(),
-            {"ids": sorted(frontier), "job_id": job_id},
+            {"ids": sorted(frontier), "job_id": None},
         )
         frontier = set()
         for row in rows:
@@ -145,22 +138,10 @@ async def fetch_active_component_members(
     ]
 
 
-class ResolvedEntityWriteError(Exception):
-    """A job wrote its match edges but not the resolved entity built from them.
-
-    The edges carry the job's tag. Committing the job would publish matches
-    whose resolved entity is missing, so the job must fail as a whole under
-    every error policy.
-    """
-
-
 # A job that hits one of these can no longer commit consistently, so a
 # pending-phase handler re-raises it under every error policy instead of
 # recording a stage failure and letting the job commit.
-_JOB_LEVEL_ERRORS: tuple[type[Exception], ...] = (
-    GraphStoreFenceError,
-    ResolvedEntityWriteError,
-)
+_JOB_LEVEL_ERRORS: tuple[type[Exception], ...] = (GraphStoreFenceError,)
 
 
 class MatchDecision(BaseModel):
@@ -329,8 +310,6 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     graph_store: GraphStore,
     schema: GraphSchema,
     members: list[Entity],
-    pending_job_id: str | None = None,
-    deferred: DeferredWrites | None = None,
     vector_sync: VectorSync | None = None,
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
     pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
@@ -344,10 +323,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     the admitted writes can return parts that are no longer connected, and
     each part gets its own resolved entity.
 
-    Outside a job, the checks, matches and resolved entities are written in
-    one transaction. For a job's writes they use two transactions, with the
-    resolved-entity summaries between them so a slow summary does not hold
-    the job's lock.
+    The checks, matches and resolved entities are written in one transaction.
 
     With ``all_or_nothing``, the admission check runs before any write, and
     a refused decision leaves the store unchanged.
@@ -357,44 +333,26 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         graph_store: Where matches and resolved entities are written.
         schema: The schema the members belong to.
         members: The component members the resolved node is computed from.
-        pending_job_id: The in-flight Cutover Job's id, tagging the writes
-            until that job commits. None writes untagged rows.
-        deferred: Receives writes over committed rows. Required when
-            ``pending_job_id`` is set.
         vector_sync: Removes stale resolved-entity vectors when set.
         model_blocks: Fresh no-match pairs to record as model blocks before
             the admission check runs.
         pending_check: Runs in that transaction under the match write lock,
             before the first write. It raises to abort the write.
         all_or_nothing: When True and a decision is refused, nothing is
-            written. The result then holds only ``refused_decisions``. Not
-            for a job's writes.
+            written. The result then holds only ``refused_decisions``.
         on_written: Runs in the same transaction after the resolved entities
-            are written. It is skipped when nothing was written. Not for a
-            job's writes.
+            are written. It is skipped when nothing was written.
 
     Returns:
         The rebuilt resolved entities, the derived ids replaced, and the
         decisions the admission check refused.
 
     Raises:
-        ValueError: No decisions are supplied, a decision references a
-            member outside the supplied component, or ``pending_job_id`` is
-            set and ``deferred`` is None, or ``pending_job_id`` is set with
-            ``all_or_nothing`` or ``on_written``.
-        GraphStoreFenceError: The job no longer holds a live lease. Raised under
-            every error policy.
-        ResolvedEntityWriteError: A job's matches were written but its
-            resolved entity was not. The caller must fail the job.
+        ValueError: No decisions are supplied, or a decision references a
+            member outside the supplied component.
     """
     if not decisions:
         raise ValueError("At least one match decision is required")
-    if pending_job_id is not None and deferred is None:
-        raise ValueError("deferred is required when pending_job_id is set")
-    if pending_job_id is not None and (all_or_nothing or on_written is not None):
-        raise ValueError(
-            "all_or_nothing and on_written are not supported for a job's writes"
-        )
     members = sorted(members, key=lambda member: str(member.id))
     member_ids = {member.id for member in members}
     if any(
@@ -409,17 +367,14 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     decided_at = max(decision.decided_at for decision in decisions)
 
     async def prepare(  # noqa: PLR0912
-        transaction: GraphStoreTransaction, staged: DeferredWrites | None
+        transaction: GraphStoreTransaction,
     ) -> tuple[list[list[Entity]], list[MatchDecision]]:
         await acquire_match_write_lock(transaction)
         if pending_check is not None:
             await pending_check(transaction)
         if model_blocks and not all_or_nothing:
             await write_keep_apart_blocks(
-                transaction,
-                model_blocks,
-                block_source=BlockSource.MODEL,
-                pending_job_id=pending_job_id,
+                transaction, model_blocks, block_source=BlockSource.MODEL
             )
         seed_ids = list(
             dict.fromkeys(
@@ -428,9 +383,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 for entity_id in (decision.entity_a_id, decision.entity_b_id)
             )
         )
-        components = await fetch_active_component_members(
-            transaction, seed_ids, pending_job_id
-        )
+        components = await fetch_active_component_members(transaction, seed_ids)
         entity_by_id = {member.id: member for member in members}
         groups: list[set[UUID]] = []
         for component in components:
@@ -446,9 +399,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         for group in groups:
             for member_id in group:
                 group_of[member_id] = group
-        blocked_partners = await fetch_blocked_partners(
-            transaction, list(group_of), pending_job_id=pending_job_id
-        )
+        blocked_partners = await fetch_blocked_partners(transaction, list(group_of))
         for first_id, second_id in model_blocks:
             blocked_partners.setdefault(first_id, set()).add(second_id)
             blocked_partners.setdefault(second_id, set()).add(first_id)
@@ -467,39 +418,30 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 return [], refused
             if model_blocks:
                 await write_keep_apart_blocks(
-                    transaction,
-                    model_blocks,
-                    block_source=BlockSource.MODEL,
-                    pending_job_id=pending_job_id,
+                    transaction, model_blocks, block_source=BlockSource.MODEL
                 )
         for decision in admitted:
             first_id, second_id = sorted(
                 (decision.entity_a_id, decision.entity_b_id), key=str
             )
-            match_params = {
-                "entity_a_id": str(first_id),
-                "entity_b_id": str(second_id),
-                "match_id": str(match_id_for(first_id, second_id)),
-                "comparator": decision.comparator,
-                "score": decision.score,
-                "reasoning": decision.reasoning,
-                "decided_at": decision.decided_at.isoformat(),
-                "similarity": decision.similarity,
-                "batch_id": str(decision.batch_id)
-                if decision.batch_id is not None
-                else None,
-                "pending_job_id": pending_job_id,
-            }
             match_rows = await transaction.execute_write(
-                upsert_matches_query(), match_params
+                upsert_matches_query(),
+                {
+                    "entity_a_id": str(first_id),
+                    "entity_b_id": str(second_id),
+                    "match_id": str(match_id_for(first_id, second_id)),
+                    "comparator": decision.comparator,
+                    "score": decision.score,
+                    "reasoning": decision.reasoning,
+                    "decided_at": decision.decided_at.isoformat(),
+                    "similarity": decision.similarity,
+                    "batch_id": str(decision.batch_id)
+                    if decision.batch_id is not None
+                    else None,
+                },
             )
             if not match_rows:
                 raise ValueError("Cannot rebuild a match whose entities do not exist")
-            if staged is not None and match_rows[0].get("written") is False:
-                staged.add(
-                    upsert_matches_query(),
-                    {**match_params, "pending_job_id": None},
-                )
         admitted_seeds = list(
             dict.fromkeys(
                 str(entity_id)
@@ -507,9 +449,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 for entity_id in (decision.entity_a_id, decision.entity_b_id)
             )
         )
-        components = await fetch_active_component_members(
-            transaction, admitted_seeds, pending_job_id
-        )
+        components = await fetch_active_component_members(transaction, admitted_seeds)
         parts: dict[frozenset[UUID], list[Entity]] = {}
         for component in components:
             part_ids: set[UUID] = set()
@@ -529,12 +469,9 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
 
     async def persist(
         transaction: GraphStoreTransaction,
-        staged: DeferredWrites | None,
         computed: list[tuple[ResolvedEntity, list[Entity]]],
         refused: list[MatchDecision],
     ) -> RebuildResult:
-        if pending_job_id is not None:
-            await acquire_match_write_lock(transaction)
         removed: list[UUID] = []
         resolved_entities: list[ResolvedEntity] = []
         for resolved, part in computed:
@@ -543,9 +480,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                     transaction,
                     resolved,
                     part,
-                    pending_job_id=pending_job_id,
                     decided_at=decided_at,
-                    deferred=staged,
                 )
             )
             resolved_entities.append(resolved)
@@ -555,57 +490,22 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             refused_decisions=refused,
         )
 
-    if pending_job_id is None:
-
-        async def write(
-            transaction: GraphStoreTransaction, staged: DeferredWrites | None
-        ) -> RebuildResult:
-            parts, refused = await prepare(transaction, staged)
-            computed = [
-                (
-                    await compute_resolved_entity(part, schema),
-                    part,
-                )
-                for part in parts
-                if len(part) >= 2
-            ]
-            result = await persist(transaction, staged, computed, refused)
-            if on_written is not None and computed:
-                await on_written(transaction)
-            return result
-
-        result = await run_staged_transaction(graph_store, write, deferred=deferred)
-    else:
-        # A job's fenced writes hold the job's lock until their transaction
-        # ends, and lease renewal waits for that lock. The summary runs
-        # between two transactions instead of inside one.
-        parts, refused = await run_staged_transaction(
-            graph_store, prepare, deferred=deferred
-        )
-        try:
-            computed = [
-                (
-                    await compute_resolved_entity(part, schema),
-                    part,
-                )
-                for part in parts
-                if len(part) >= 2
-            ]
-
-            async def write_resolved(
-                transaction: GraphStoreTransaction, staged: DeferredWrites | None
-            ) -> RebuildResult:
-                return await persist(transaction, staged, computed, refused)
-
-            result = await run_staged_transaction(
-                graph_store, write_resolved, deferred=deferred
+    async def write(transaction: GraphStoreTransaction) -> RebuildResult:
+        parts, refused = await prepare(transaction)
+        computed = [
+            (
+                await compute_resolved_entity(part, schema),
+                part,
             )
-        except GraphStoreFenceError:
-            raise
-        except Exception as exc:
-            raise ResolvedEntityWriteError(
-                f"Job {pending_job_id} wrote matches but not their resolved entity"
-            ) from exc
+            for part in parts
+            if len(part) >= 2
+        ]
+        result = await persist(transaction, computed, refused)
+        if on_written is not None and computed:
+            await on_written(transaction)
+        return result
+
+    result = await graph_store.run_in_transaction(write)
     if vector_sync is not None:
         await vector_sync.delete_absent(
             VectorKind.RESOLVED_ENTITY, result.removed_entity_ids
@@ -653,7 +553,7 @@ async def rebuild_resolved_entities(
             seed_id: UUID = seed_id,
         ) -> tuple[RebuildResult, list[Entity]]:
             components = await fetch_active_component_members(
-                transaction, [str(seed_id)], None
+                transaction, [str(seed_id)]
             )
             members = sorted(
                 {
@@ -693,7 +593,6 @@ async def rebuild_resolved_entities(
                 transaction,
                 resolved,
                 members,
-                pending_job_id=None,
                 decided_at=max(decided_at_values, default=None),
             )
             return (
@@ -722,9 +621,7 @@ async def _write_resolved_entity(
     resolved: ResolvedEntity,
     members: list[Entity],
     *,
-    pending_job_id: str | None,
     decided_at: datetime | None,
-    deferred: DeferredWrites | None = None,
 ) -> list[UUID]:
     """Replace the resolved entity of one component inside an open transaction.
 
@@ -732,21 +629,17 @@ async def _write_resolved_entity(
         transaction: The transaction the writes join.
         resolved: The resolved entity computed from ``members``.
         members: The component's current members.
-        pending_job_id: The in-flight Cutover Job's id, or None outside a job.
         decided_at: When the newest match was decided, stored on each
             membership edge. None stores no timestamp.
-        deferred: Receives the writes over committed rows. Required when
-            ``pending_job_id`` is set.
 
     Returns:
         The resolved entity ids this replacement removed.
     """
-    job_uuid = UUID(pending_job_id) if pending_job_id is not None else None
     removed_rows = await transaction.execute_write(
         replace_component_resolved_entities_query(),
         {
             "member_ids": [str(member.id) for member in members],
-            "pending_job_id": pending_job_id,
+            "pending_job_id": None,
         },
     )
     removed_entity_ids = [
@@ -757,10 +650,7 @@ async def _write_resolved_entity(
     ]
     _raise_for_write_failure(
         await transaction.upsert_nodes(
-            RESOLVED_ENTITY_LABEL,
-            [resolved.to_node_record()],
-            pending_job_id=job_uuid,
-            deferred=deferred,
+            RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
         )
     )
     _raise_for_write_failure(
@@ -778,9 +668,7 @@ async def _write_resolved_entity(
                     ),
                 )
                 for member in members
-            ],
-            pending_job_id=job_uuid,
-            deferred=deferred,
+            ]
         )
     )
     return list(dict.fromkeys(removed_entity_ids))
@@ -823,13 +711,10 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
         if block_source is not None:
             first, second = sorted(set(endpoints), key=str)
             await write_keep_apart_blocks(
-                transaction,
-                [(first, second)],
-                block_source=block_source,
-                pending_job_id=None,
+                transaction, [(first, second)], block_source=block_source
             )
         reached_components = await fetch_active_component_members(
-            transaction, [str(endpoint_id) for endpoint_id in endpoints], None
+            transaction, [str(endpoint_id) for endpoint_id in endpoints]
         )
         components: dict[frozenset[UUID], list[Entity]] = {}
         for reached in reached_components:
