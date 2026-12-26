@@ -109,20 +109,17 @@ async def write_keep_apart_blocks(
     pairs: Sequence[tuple[UUID, UUID]],
     *,
     block_source: BlockSource,
-    pending_job_id: str | None,
     reason: str | None = None,
 ) -> None:
     """Upsert keep apart blocks for each pair in an open transaction.
 
     A user block replaces a model block, while a model block leaves an
-    existing user block unchanged. Blocks written by a job carry its id so
-    commit publishes them and rollback removes them.
+    existing user block unchanged.
 
     Args:
         txn: The transaction to write in.
         pairs: Entity id pairs to keep apart.
         block_source: Whether the block comes from a user or the model.
-        pending_job_id: The in-flight job's id, or None outside a job.
         reason: Optional explanation to store with the block.
     """
     for first_id, second_id in pairs:
@@ -138,7 +135,6 @@ async def write_keep_apart_blocks(
                 "source": block_source.value,
                 "reason": reason,
                 "created_at": datetime.now(UTC).isoformat(),
-                "pending_job_id": pending_job_id,
             },
         )
 
@@ -146,18 +142,13 @@ async def write_keep_apart_blocks(
 async def fetch_blocked_partners(
     graph_store: GraphStore | GraphStoreTransaction,
     entity_ids: Sequence[UUID],
-    *,
-    pending_job_id: str | None = None,
 ) -> dict[UUID, set[UUID]]:
     """Return keep apart partners among the given entities."""
     if not entity_ids:
         return {}
     rows = await graph_store.execute_read(
         fetch_keep_apart_query(),
-        {
-            "entity_ids": [str(entity_id) for entity_id in entity_ids],
-            "pending_job_id": pending_job_id,
-        },
+        {"entity_ids": [str(entity_id) for entity_id in entity_ids]},
     )
     partners: dict[UUID, set[UUID]] = {}
     for row in rows:

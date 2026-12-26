@@ -133,8 +133,11 @@ class RecordGroup(RecordReply):
 
     Attributes:
         route: The kind of record.
-        searched: Whether the search for this kind ran. When it is False, no rows say
-            nothing about the graph, and the text gives the reason.
+        searched: Whether the search for this kind ran. When it is False, an empty
+            group says nothing about the graph, and the text gives the reason.
+        total: For entities, relationships and claims, all that were ranked. For
+            passages, the rows that this page of the passage search returned, because
+            the search does not count all matches.
     """
 
     route: DiscoveryRoute

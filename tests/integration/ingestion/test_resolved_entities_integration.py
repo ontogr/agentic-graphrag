@@ -543,7 +543,6 @@ class TestMatchRebuildIntegration:
                 transaction,
                 [(first.id, second.id)],
                 block_source=BlockSource.USER,
-                pending_job_id=None,
             )
 
         try:
@@ -670,7 +669,6 @@ class TestMatchRebuildIntegration:
                         txn,
                         [(x_id, y_id)],
                         block_source=BlockSource.USER,
-                        pending_job_id=None,
                     )
 
                 await store.run_in_transaction(block)
@@ -724,7 +722,7 @@ class TestMatchRebuildIntegration:
     async def test_decision_that_joins_a_blocked_pair_is_refused_in_the_same_call(
         self,
     ) -> None:
-        """A chain cannot join two entities that a block keeps apart."""
+        """A chain or a direct decision cannot join a blocked pair."""
         store = build_test_store()
         await store.connect()
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
@@ -748,7 +746,6 @@ class TestMatchRebuildIntegration:
                     txn,
                     [(first.id, third.id)],
                     block_source=BlockSource.USER,
-                    pending_job_id=None,
                 )
 
             await store.run_in_transaction(block)
@@ -774,6 +771,21 @@ class TestMatchRebuildIntegration:
 
             assert len(rebuild.refused_decisions) == 1
             assert rebuild.refused_decisions[0].entity_b_id == third.id
+            direct = await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=third.id,
+                        comparator="fuzzy_fast_path",
+                        decided_at=now,
+                    )
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second, third],
+            )
+
+            assert len(direct.refused_decisions) == 1
             rows = await store.execute_read(
                 "MATCH (a)-[edge:MATCHES]->(b) "
                 "WHERE a.id IN $ids AND b.id IN $ids RETURN edge.active AS active",

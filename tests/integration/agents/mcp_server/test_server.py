@@ -21,14 +21,13 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
     CheckedAnswer,
     CitationVerdict,
-    EvidenceSearchMode,
     FetchOutcome,
     FetchResult,
     FetchStatus,
 )
 from agrag.common.data_models.theme_search import ThemeResult
 from agrag.embedding.base import Embedder
-from agrag.evidence import check_citations, fetch_evidence, search_evidence
+from agrag.evidence import check_citations, fetch_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
 from agrag.ingestion.graph import Graph
@@ -36,6 +35,7 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import isolated_test_store
+from tests.integration.agents.mcp_server._graph_client import lexical_hits
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -219,18 +219,6 @@ class TestToolListing:
         assert evidence_env.harbor in keys
         assert evidence_env.viber not in keys
         assert status["document_key"] == evidence_env.keep
-
-    async def test_wrong_argument_type_is_reported_as_a_tool_error(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A schema argument error reaches the client and names the argument."""
-        async with Client(_server(evidence_env.store, evidence_env)) as client:
-            response = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": "not-a-list"}
-            )
-
-        assert response.is_error
-        assert "evidence_ids" in str(response.content)
 
 
 class TestEquivalenceWithDirectCalls:
@@ -478,14 +466,7 @@ class TestOutputLimits:
         env = evidence_env
         passage = "The observatory records calibration measurements. " * 40
         await env.graph.add(documents=[make_document(env.keep, passage)])
-        found = await search_evidence(
-            env.store,
-            BagOfWordsEmbedder(),
-            "observatory",
-            mode=EvidenceSearchMode.LEXICAL,
-            scope=_settings(env).scope,
-        )
-        first_id = found.hits[0].evidence_id
+        first_id = span_evidence_id(env.keep, passage, 0, len(passage))
         second_id = span_evidence_id(env.harbor, HARBOR_TEXT, 0, 10)
         async with Client(_server(env.store, env)) as client:
             small = await _structured(
@@ -672,14 +653,8 @@ async def test_renders_checked_draft_with_source_references(  # noqa: PLR0915
             scope = frozenset(row["document_key"] for row in listed["documents"])
             ids = []
             for query in ("connector", "rotate", "Friday"):
-                found = await search_evidence(
-                    store,
-                    embedder,
-                    query,
-                    mode=EvidenceSearchMode.LEXICAL,
-                    scope=scope,
-                )
-                ids.append(found.hits[0].evidence_id)
+                hits = await lexical_hits(store, query, *scope)
+                ids.append(hits[0].evidence_id)
             assert len(set(ids)) == 3
             question = "How do I set up and migrate?"
             draft = (

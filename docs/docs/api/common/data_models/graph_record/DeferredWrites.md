@@ -26,16 +26,7 @@ needs nothing from this list, and the commit transaction is atomic.
 
 **Functions:**
 
-- [**add**](#agrag-common-data_models-graph_record-DeferredWrites-add) – Defer one statement whose parameters already carry no job id.
 - [**add_unwritten**](#agrag-common-data_models-graph_record-DeferredWrites-add_unwritten) – Defer the records whose result row says `written` is false.
-
-## `add` \{#agrag-common-data_models-graph_record-DeferredWrites-add}
-
-```python
-add(query:str, parameters:Mapping[str, Any]) -> None
-```
-
-Defer one statement whose parameters already carry no job id.
 
 ## `add_unwritten` \{#agrag-common-data_models-graph_record-DeferredWrites-add_unwritten}
 
