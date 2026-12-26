@@ -105,7 +105,6 @@ from agrag.ingestion.match_blocks import (
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 from agrag.ingestion.resolved_entities import (
-    MatchComponent,
     MatchDecision,
     fetch_active_component_members,
 )
@@ -514,15 +513,6 @@ async def _settle_failed_commit(
     return None
 
 
-def _component_seed_ids(components: Sequence[MatchComponent]) -> list[UUID]:
-    """Return one member id for each component, the lowest by string order."""
-    return [
-        min((member.id for member in members), key=str)
-        for _, members in components
-        if members
-    ]
-
-
 async def _purge_document_content(
     txn: GraphStoreTransaction, *, document_node_id: UUID
 ) -> None:
@@ -854,7 +844,6 @@ async def apply_commit_steps(
     token: UUID,
     skip: int,
     docs_applied: bool,
-    component_seed_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
 ) -> int:
     """Run the commit steps that have not run yet, then flip the job to committed.
@@ -873,7 +862,6 @@ async def apply_commit_steps(
         token: The lease token the caller holds.
         skip: How many deferred steps already ran.
         docs_applied: Whether the closing document writes already ran.
-        component_seed_ids: Components the cleanup rebuilds.
         created_entity_ids: Entities the cleanup reconciles.
 
     Returns:
@@ -919,7 +907,6 @@ async def apply_commit_steps(
         {
             "job_id": str(job_id),
             "lease_token": str(token),
-            "component_seed_ids": [str(seed_id) for seed_id in component_seed_ids],
             "created_entity_ids": [str(entity_id) for entity_id in created_entity_ids],
         },
     )
@@ -935,7 +922,6 @@ async def _commit_pending_writes(
     graph_store: GraphStore,
     close_document_node_id: UUID | None,
     keep_node_ids: Sequence[UUID],
-    component_seed_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
     deferred: DeferredWrites,
     vector_work: VectorWork,
@@ -963,7 +949,6 @@ async def _commit_pending_writes(
     """
     job_id_text = str(job_id)
     lease_token_text = str(token)
-    seed_id_strings = [str(seed_id) for seed_id in component_seed_ids]
     created_id_strings = [str(entity_id) for entity_id in created_entity_ids]
     plan = CommitPlan(
         close_document_node_id=close_document_node_id,
@@ -993,7 +978,6 @@ async def _commit_pending_writes(
                 "job_id": job_id_text,
                 "lease_token": lease_token_text,
                 "commit_plan": plan_json,
-                "component_seed_ids": seed_id_strings,
                 "created_entity_ids": created_id_strings,
             },
         )
@@ -1008,7 +992,6 @@ async def _commit_pending_writes(
             token=token,
             skip=0,
             docs_applied=False,
-            component_seed_ids=component_seed_ids,
             created_entity_ids=created_entity_ids,
         )
 
@@ -1038,7 +1021,6 @@ async def _commit_pending_writes(
                 token=token,
                 skip=skip,
                 docs_applied=docs_applied,
-                component_seed_ids=component_seed_ids,
                 created_entity_ids=created_entity_ids,
             )
             return recorded_parts_closed if docs_applied else parts_closed
@@ -1153,7 +1135,6 @@ async def run_cutover_job(
     cleanup: Callable[[list[UUID], list[UUID], list[UUID], VectorWork], Awaitable[S]],
     deferred: DeferredWrites,
     created_entity_ids: Sequence[UUID],
-    components: Sequence[MatchComponent] = (),
     close_document_node_id: UUID | None = None,
     in_place: InPlaceRefresh | None = None,
     keep_node_ids: Sequence[UUID] = (),
@@ -1172,9 +1153,9 @@ async def run_cutover_job(
         settings: Lease and renewal timing for the job.
         pending_write: Writes the job's pending rows. Receives the job id.
         cleanup: Removes superseded rows. Receives the affected entity ids,
-            component seed ids, created entity ids and recorded vector work.
+            the seed ids an earlier attempt recorded, created entity ids and
+            recorded vector work.
         deferred: The writes over committed rows that the commit replays.
-        components: The resolver components the job rebuilt.
         close_document_node_id: The document whose open HAS_PART edges are
             closed by the commit, if any.
         in_place: The refresh of a document that keeps its chunks, if any. Its
@@ -1238,7 +1219,6 @@ async def run_cutover_job(
                 pending_write=pending_write,
                 cleanup=cleanup,
                 affected_entity_ids=affected_entity_ids,
-                components=components,
                 close_document_node_id=close_document_node_id,
                 in_place=in_place,
                 keep_node_ids=keep_node_ids,
@@ -1286,7 +1266,6 @@ async def _run_leased(  # noqa: PLR0915
     pending_write: Callable[[UUID], Awaitable[T]],
     cleanup: Callable[[list[UUID], list[UUID], list[UUID], VectorWork], Awaitable[S]],
     affected_entity_ids: list[UUID],
-    components: Sequence[MatchComponent],
     close_document_node_id: UUID | None,
     in_place: InPlaceRefresh | None,
     keep_node_ids: Sequence[UUID],
@@ -1311,7 +1290,6 @@ async def _run_leased(  # noqa: PLR0915
             vector_sync=vector_sync,
         )
         raise
-    component_seed_ids = _component_seed_ids(components)
     created = list(created_entity_ids)
     try:
         vector_work = await _build_vector_work(
@@ -1332,7 +1310,6 @@ async def _run_leased(  # noqa: PLR0915
             graph_store=graph_store,
             close_document_node_id=close_document_node_id,
             keep_node_ids=keep_node_ids,
-            component_seed_ids=component_seed_ids,
             created_entity_ids=created,
             deferred=deferred,
             vector_work=vector_work,
@@ -1375,9 +1352,11 @@ async def _run_leased(  # noqa: PLR0915
     )
     if not started:
         raise CutoverJobLeaseError(f"Job {job_id_text} lost its lease before cleanup.")
+    # Pruning adds the seeds it finds, and recovery passes the ones an earlier
+    # attempt recorded, so a live run starts with none.
     cleanup_result = await cleanup(
         affected_entity_ids,
-        component_seed_ids,
+        [],
         created,
         vector_work,
     )

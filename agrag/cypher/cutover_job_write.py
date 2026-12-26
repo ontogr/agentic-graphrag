@@ -341,15 +341,16 @@ def begin_commit_query() -> str:
     (roll it back) from one that died part way through the commit (finish it).
     It applies only under the same fence as ``commit_job_query``. It also
     stores ``$commit_plan``, the serialized document writes of the commit, so
-    recovery can repeat the ones that had not finished. The component seeds
-    and created entities are stored here too, so recovery can run the same
-    cleanup when the worker dies before the flip.
+    recovery can repeat the ones that had not finished. The created entities
+    are stored here too, so recovery can run the same cleanup when the worker
+    dies before the flip. A job row is reused for the next job on its
+    document, so the mark also clears the seeds the previous job's pruning
+    recorded on it.
 
     Returns:
         Parameterized Cypher expecting $job_id, $lease_token, $commit_plan
-        (a JSON string), $component_seed_ids and $created_entity_ids (lists
-        of string ids). Returns the job id when the mark was set, no row on
-        fencing failure.
+        (a JSON string) and $created_entity_ids (a list of string ids).
+        Returns the job id when the mark was set, no row on fencing failure.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -358,8 +359,7 @@ def begin_commit_query() -> str:
         "AND job.lease_expires_at_ms >= timestamp() "
         "AND job.state = 'pending' "
         "SET job.commit_started = true, job.commit_plan = $commit_plan, "
-        "job.commit_replayed = 0, "
-        "job.component_seed_ids = $component_seed_ids, "
+        "job.commit_replayed = 0, job.component_seed_ids = [], "
         "job.created_entity_ids = $created_entity_ids "
         "RETURN job.id AS id"
     )
@@ -400,17 +400,15 @@ def commit_job_query() -> str:
     that lost its lease cannot complete a stale commit even if it is still
     alive and slow.
 
-    The flip also records ``$component_seed_ids`` and
-    ``$created_entity_ids``, so the post-commit cleanup can rebuild the
-    job's components and reconcile the entities it created against
-    committed state after a crash.
+    The flip also records ``$created_entity_ids``, so the post-commit cleanup
+    can reconcile the entities it created against committed state after a
+    crash.
 
     Returns:
-        Parameterized Cypher expecting $job_id, $lease_token,
-        $component_seed_ids (list of string ids, one per rebuilt
-        component), and $created_entity_ids (list of string ids, the
-        entities the job created). Returns the job id when the flip
-        applied, no row on fencing failure.
+        Parameterized Cypher expecting $job_id, $lease_token and
+        $created_entity_ids (list of string ids, the entities the job
+        created). Returns the job id when the flip applied, no row on
+        fencing failure.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -421,7 +419,6 @@ def commit_job_query() -> str:
         "SET job.state = 'committed', job.commit_started = false, "
         "job.commit_docs_applied = false, "
         "job.commit_replayed = 0, "
-        "job.component_seed_ids = $component_seed_ids, "
         "job.created_entity_ids = $created_entity_ids "
         "RETURN job.id AS id"
     )

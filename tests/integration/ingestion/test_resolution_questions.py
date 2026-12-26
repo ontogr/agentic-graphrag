@@ -17,7 +17,6 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import name_groups
-from agrag.ingestion.client_work.enrichment import source_document_keys
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
@@ -199,9 +198,6 @@ class TestResolutionQuestions:
             items = await _pending(graph)
             assert len(items) == 1
             assert card_names(items[0]) == set(names)
-            assert await source_document_keys(
-                "match_verification", store, {"item_id": items[0].item_id}
-            ) == {"doc-plain", "doc-prefixed"}
 
             await _answer(graph, items[0], names)
 

@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
     NodeRecord,
@@ -366,23 +365,13 @@ class TestCutoverRecovery:
             )
             await store.close()
 
-    async def test_recovery_passes_recorded_seeds_and_created_entities_to_cleanup(
+    async def test_recovery_passes_recorded_created_entities_to_cleanup(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A commit that died before its flip hands its recorded lists to cleanup."""
+        """A commit that died before its flip hands its recorded created entities."""
         store = build_test_store()
         await store.connect()
         probe, created = uuid4().hex, uuid4()
-        low, high = sorted((uuid4(), uuid4()), key=str)
-        components = [
-            (
-                [],
-                [
-                    Entity(id=high, label="Person", name="high"),
-                    Entity(id=low, label="Person", name="low"),
-                ],
-            )
-        ]
         recorded: list[tuple[list[UUID], list[UUID], list[UUID]]] = []
 
         async def pending(job_id: UUID) -> str:
@@ -431,7 +420,6 @@ class TestCutoverRecovery:
                     pending_write=pending,
                     cleanup=cleanup,
                     deferred=DeferredWrites(),
-                    components=components,
                     created_entity_ids=[created],
                 )
             monkeypatch.undo()
@@ -441,11 +429,10 @@ class TestCutoverRecovery:
                 # passes on.
                 stored = await store.execute_read(
                     f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                    "RETURN job.component_seed_ids AS seeds, "
-                    "job.created_entity_ids AS created",
+                    "RETURN job.created_entity_ids AS created",
                     {"probe": probe},
                 )
-                assert stored == [{"seeds": [str(low)], "created": [str(created)]}]
+                assert stored == [{"created": [str(created)]}]
             await store.execute_write(
                 f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
                 "SET job.lease_expires_at_ms = timestamp() - 60000",
@@ -459,7 +446,7 @@ class TestCutoverRecovery:
                 # so there is no commit left for recovery to finish.
                 assert recorded == []
             else:
-                assert recorded == [([], [low], [created])]
+                assert recorded == [([], [], [created])]
             cleanup_inputs = [
                 {
                     "seeds": [str(seed) for seed in seeds],

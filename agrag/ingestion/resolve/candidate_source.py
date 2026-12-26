@@ -1,7 +1,4 @@
-"""Candidate generation for in-batch and persisted graph entities."""
-
-from abc import ABC, abstractmethod
-from collections.abc import Sequence
+"""Candidate search over the persisted graph entities."""
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
@@ -13,25 +10,14 @@ from agrag.retrieval.methods.vector import vector_search
 from agrag.vectordb.base import VectorStore
 
 
-class CandidateSource(ABC):
-    """Narrows which in-batch entity pairs resolution compares."""
-
-    @abstractmethod
-    async def candidates_for(
-        self, index: int, entities: list[ExtractedEntity]
-    ) -> list[int]:
-        """Return indices worth comparing against ``entities[index]``."""
-
-
-class GraphCandidateSource(CandidateSource):
-    """Block by label in-batch. Search persisted entities globally with ANN."""
+class GraphCandidateSource:
+    """Search persisted entities globally with ANN over the configured indexes."""
 
     def __init__(
         self,
         *,
         graph_store: GraphStore,
         embedder: Embedder,
-        entity_labels: Sequence[str] = (),
         limit: int = 50,
         vector_store: VectorStore | None = None,
     ) -> None:
@@ -39,19 +25,7 @@ class GraphCandidateSource(CandidateSource):
         self.graph_store = graph_store
         self.embedder = embedder
         self.vector_store = vector_store
-        self.entity_labels = tuple(entity_labels)
         self.limit = limit
-
-    async def candidates_for(
-        self, index: int, entities: list[ExtractedEntity]
-    ) -> list[int]:
-        """Return every other mention sharing the indexed mention's label."""
-        label = entities[index].label
-        return [
-            other_index
-            for other_index, entity in enumerate(entities)
-            if other_index != index and entity.label == label
-        ]
 
     async def global_candidates_for(
         self, mention: ExtractedEntity

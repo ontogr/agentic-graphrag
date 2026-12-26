@@ -148,13 +148,12 @@ raises `GraphStoreAliasConflictError`. Under `SKIP` and
   mentions. A join comes from an answer to a question about their
   names, and is persisted as MATCHES edges with derived
   ResolvedEntity nodes. `resolution.exact_match_hits`
-  counts mentions that matched a stored entity by equal name, and
-  `resolution.in_batch_groups` counts groups of at least two
-  mentions from this batch. After the job commits, each entity it
-  created is checked against similar entities of its type. The
-  server LLM answers those questions when LLM settings exist.
-  Questions without an answer, including those whose LLM call
-  failed, stay pending for client work.
+  counts mentions that matched a stored entity by equal name.
+  After the job commits, each entity it created is checked
+  against similar entities of its type. The server LLM answers
+  those questions when LLM settings exist. Questions without an
+  answer, including those whose LLM call failed, stay pending for
+  client work.
   `escalation` counts the chunks the LLM extractor read in this
   call. The call logs that report at INFO when an LLM extractor
   is set.

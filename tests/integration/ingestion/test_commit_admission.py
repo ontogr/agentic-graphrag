@@ -20,7 +20,7 @@ from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.entities import validate_identifier
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.ingestion._cutover import run_cutover_job
-from agrag.ingestion.match_blocks import write_keep_apart_blocks, write_model_blocks
+from agrag.ingestion.match_blocks import write_keep_apart_blocks
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
 from agrag.ingestion.settings import CutoverJobSettings
@@ -125,9 +125,16 @@ class TestCommitAdmission:
                 job_id=job_id,
                 deferred=deferred,
             )
-            await write_model_blocks(
-                store, [(first.id, second.id)], pending_job_id=str(job_id)
-            )
+
+            async def block(transaction: GraphStoreTransaction) -> None:
+                await write_keep_apart_blocks(
+                    transaction,
+                    [(first.id, second.id)],
+                    block_source=BlockSource.MODEL,
+                    pending_job_id=str(job_id),
+                )
+
+            await store.run_in_transaction(block)
             await write_matches_and_rebuild(
                 _decision(second.id, third.id),
                 graph_store=store,

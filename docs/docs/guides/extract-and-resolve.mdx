@@ -245,7 +245,6 @@ async def main() -> None:
     try:
         result = await graph.add(text="Ada Lovelace wrote the first algorithm.")
         print(result.resolution.exact_match_hits)
-        print(result.resolution.in_batch_groups)
     finally:
         await graph_store.close()
 
@@ -253,7 +252,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Resolution uses the schema and the embedder that you pass. The resolution stats on the returned `AddResult` hold two counts. `exact_match_hits` counts mentions that are already stored, with the same name, passage and extraction. `in_batch_groups` counts groups of at least two mentions of one name within one passage. An entity that no answer places stays separate. Run `consolidate(apply=True)` to have a server LLM answer pending questions, or answer them through the MCP server.
+Resolution uses the schema and the embedder that you pass. The resolution stats on the returned `AddResult` hold one count, `exact_match_hits`, which counts mentions that are already stored, with the same name, passage and extraction. An entity that no answer places stays separate. Run `consolidate(apply=True)` to have a server LLM answer pending questions, or answer them through the MCP server.
 
 ## Consolidate the whole graph
 

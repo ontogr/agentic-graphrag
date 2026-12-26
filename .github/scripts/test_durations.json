@@ -425,10 +425,6 @@
           "seconds": 0.858,
           "tests": 1
         },
-        "tests.integration.cypher.test_fetch_relation_edges_pagination_integration.TestFetchRelationEdgesPaginationIntegration": {
-          "seconds": 0.886,
-          "tests": 1
-        },
         "tests.integration.graphdb.history.test_decision_read_concurrency": {
           "seconds": 4.387,
           "tests": 2
@@ -1051,10 +1047,6 @@
           "seconds": 36.529,
           "tests": 1
         },
-        "tests.integration.cypher.test_fetch_relation_edges_pagination_integration.TestFetchRelationEdgesPaginationIntegration": {
-          "seconds": 35.734,
-          "tests": 1
-        },
         "tests.integration.retrieval.test_vector_search_integration.TestVectorSearchGraphStorePath": {
           "seconds": 130.602,
           "tests": 5
@@ -1464,10 +1456,6 @@
         "tests.integration.embedding.test_embedder.TestSentenceTransformerEmbedderIntegration": {
           "seconds": 35.423,
           "tests": 4
-        },
-        "tests.integration.embedding.test_model_readiness.TestEmbeddingModelState": {
-          "seconds": 0.031,
-          "tests": 2
         },
         "tests.integration.embedding.test_model_readiness.TestPrepareEmbeddingModel": {
           "seconds": 1.875,

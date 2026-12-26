@@ -55,7 +55,6 @@ from agrag.ingestion.match_blocks import (
     write_keep_apart_blocks,
 )
 from agrag.ingestion.merge import compute_merge
-from agrag.ingestion.resolve.resolver import ResolvedMatch
 from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 from agrag.ingestion.vector_sync import VectorSync
 
@@ -225,37 +224,6 @@ class PruningResult(BaseModel):
     removed_entity_ids: list[UUID]
     removed_resolved_entity_ids: list[UUID]
     seed_ids: list[UUID]
-
-
-def decisions_by_component(
-    matches: list[ResolvedMatch], mention_to_entity: dict[int, UUID]
-) -> list[list[MatchDecision]]:
-    """Map resolution evidence to raw ids and group it by connected component."""
-    decisions: list[MatchDecision] = []
-    seen_match_ids: set[UUID] = set()
-    for match in matches:
-        left_id = mention_to_entity.get(match.left_index)
-        right_id = mention_to_entity.get(match.right_index)
-        if left_id is None or right_id is None or left_id == right_id:
-            continue
-        match_id = match_id_for(left_id, right_id)
-        if match_id in seen_match_ids:
-            continue
-        seen_match_ids.add(match_id)
-        decisions.append(
-            MatchDecision(
-                entity_a_id=left_id,
-                entity_b_id=right_id,
-                comparator=match.comparator,
-                score=match.score,
-                reasoning=match.reasoning,
-                decided_at=match.decided_at,
-                similarity=match.similarity,
-                batch_id=match.batch_id,
-            )
-        )
-
-    return match_decision_components(decisions)
 
 
 def match_decision_components(

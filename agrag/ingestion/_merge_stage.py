@@ -1,6 +1,6 @@
 """Entity merge stage of one ingestion batch.
 
-Mentions that the resolver grouped are merged into one survivor per entity.
+Mentions that resolution grouped are merged into one survivor per entity.
 Relations and MENTIONED_IN edges are then mapped onto those survivors and
 deduplicated against the edges the graph already holds.
 """
@@ -32,13 +32,7 @@ from agrag.ingestion.merge import (
     relation_id,
 )
 from agrag.ingestion.resolve.resolution import BatchResolution
-from agrag.ingestion.resolved_embeddings import embed_resolved_entities
-from agrag.ingestion.resolved_entities import (
-    _JOB_LEVEL_ERRORS,
-    MatchComponent,
-    decisions_by_component,
-    write_matches_and_rebuild,
-)
+from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS
 from agrag.ingestion.stats import MergeStats
 from agrag.ingestion.stats.dropped import DroppedCount
 from agrag.loaders.types import ErrorPolicy
@@ -54,8 +48,6 @@ class MergeStageResult:
         survivors: The merged entities this call wrote, keyed by id.
         created_entity_ids: The ids of survivors that no committed entity existed
             for, so this call created them.
-        resolved_vector_failures: Failures from embedding resolved entities.
-        refused_matches: Match decisions rejected by the admission check.
         relation_records: Domain relations between the batch's survivors, merged
             with the relations the graph already holds.
         mentioned_in_records: MENTIONED_IN edges from each real mention's chunk
@@ -66,11 +58,9 @@ class MergeStageResult:
     stats: MergeStats
     survivors: dict[UUID, Entity]
     created_entity_ids: list[UUID]
-    resolved_vector_failures: list[StageFailure]
     relation_records: list[RelationRecord]
     mentioned_in_records: list[RelationRecord]
     mention_to_entity: dict[int, UUID]
-    refused_matches: int = 0
 
 
 async def merge_stage(
@@ -80,23 +70,19 @@ async def merge_stage(
     stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
-    rebuilt_components: list[MatchComponent] | None,
 ) -> MergeStageResult:
     """Merge resolved mentions into survivors and map relations onto them.
 
-    Each group of mentions becomes one merged entity. Components from resolution are
-    then rebuilt around their members. Mentions and relations that point at
-    no survivor are left out of the relation records.
+    Each group of mentions becomes one merged entity. Mentions and relations
+    that point at no survivor are left out of the relation records.
 
     Args:
         entities: The mentions extracted from this batch's chunks.
         relations: The relations extracted from this batch's chunks.
         batch: The resolution output for the same mentions.
-        stage_context: The store the merged entities are written to, the embedder, the
-            error policy, the job and the tracer.
-        graph_schema: The schema the merge and rebuild work against.
-        rebuilt_components: When set, each rebuilt component is appended with
-            its decisions and members.
+        stage_context: The store the merged entities are written to, the error
+            policy, the job, the deferred writes and the tracer.
+        graph_schema: The schema the merge works against.
 
     Returns:
         The survivors, relation records, merge counts and mention-to-entity map.
@@ -104,17 +90,14 @@ async def merge_stage(
     Raises:
         GraphStoreAliasConflictError: A merge found one of its names claimed by
             another entity, under every ``error_policy``.
-        Exception: The first failed merge or rebuild, when ``error_policy`` is
-            ``RAISE``.
+        Exception: The first failed merge, when ``error_policy`` is ``RAISE``.
         GraphStoreFenceError: The job no longer holds a live lease. Raised under
             every error policy.
-        ResolvedEntityWriteError: A job's matches were written but its resolved
-            entity was not. Raised under every error policy.
     """
     pending_job_id = (
         str(stage_context.job_id) if stage_context.job_id is not None else None
     )
-    merge_failures: list[StageFailure] = list(batch.failures)
+    merge_failures: list[StageFailure] = []
     (
         survivors,
         mention_to_entity,
@@ -128,16 +111,6 @@ async def merge_stage(
         merge_failures,
         stage_context,
         graph_schema=graph_schema,
-    )
-    resolved_vector_failures, refused_matches = await _rebuild_components(
-        batch,
-        survivors,
-        mention_to_entity,
-        merge_failures,
-        stage_context,
-        graph_schema=graph_schema,
-        pending_job_id=pending_job_id,
-        rebuilt_components=rebuilt_components,
     )
     relation_records, relations_dropped = await _domain_relation_records(
         relations,
@@ -168,8 +141,6 @@ async def merge_stage(
         stats=stats,
         survivors=survivors,
         created_entity_ids=created_entity_ids,
-        resolved_vector_failures=resolved_vector_failures,
-        refused_matches=refused_matches,
         relation_records=relation_records,
         mentioned_in_records=mentioned_in_records,
         mention_to_entity=mention_to_entity,
@@ -206,13 +177,7 @@ async def _merge_mention_groups(
     nodes_updated = 0
     conflicts_resolved = 0
     for group in batch.groups:
-        group_indices = [
-            index
-            for index in group.entity_indices
-            if index not in batch.unresolved_indices
-        ]
-        if not group_indices:
-            continue
+        group_indices = group.entity_indices
         group_mentions = [entities[i] for i in group_indices]
         with resolved_tracer.start_as_current_span(
             "agrag.merge.merge_group",
@@ -293,92 +258,6 @@ async def _merge_mention_groups(
         conflicts_resolved,
         created_entity_ids,
     )
-
-
-async def _rebuild_components(
-    batch: BatchResolution,
-    survivors: dict[UUID, Entity],
-    mention_to_entity: dict[int, UUID],
-    merge_failures: list[StageFailure],
-    stage_context: StageContext,
-    *,
-    graph_schema: GraphSchema,
-    pending_job_id: str | None,
-    rebuilt_components: list[MatchComponent] | None,
-) -> tuple[list[StageFailure], int]:
-    """Rebuild each resolver component around its merged members.
-
-    Components that raise are appended to ``merge_failures``. Returns the
-    resolved-entity embedding failures and the number of refused decisions.
-
-    Raises:
-        GraphStoreFenceError: The job no longer holds a live lease. Raised under
-            every error policy.
-        ResolvedEntityWriteError: A job's matches were written but its resolved
-            entity was not. Raised under every error policy.
-    """
-    if batch.result is None:
-        return [], 0
-    resolved_tracer = stage_context.tracer
-    resolved_vector_failures: list[StageFailure] = []
-    refused_matches = 0
-    mention_to_entity.update(batch.persisted_ids)
-    components = decisions_by_component(batch.result.matches, mention_to_entity)
-    for decisions in components:
-        member_ids = {decision.entity_a_id for decision in decisions} | {
-            decision.entity_b_id for decision in decisions
-        }
-        members = [
-            survivors.get(member_id) or batch.candidate_entities[member_id]
-            for member_id in member_ids
-        ]
-        with resolved_tracer.start_as_current_span(
-            "agrag.merge.rebuild_component",
-            attributes={"agrag.member_count": len(members)},
-        ):
-            try:
-                rebuild = await write_matches_and_rebuild(
-                    decisions,
-                    graph_store=stage_context.graph_store,
-                    schema=graph_schema,
-                    members=members,
-                    pending_job_id=pending_job_id,
-                    deferred=stage_context.deferred,
-                )
-            except Exception as exc:  # noqa: BLE001
-                if stage_context.error_policy is ErrorPolicy.RAISE or isinstance(
-                    exc, _JOB_LEVEL_ERRORS
-                ):
-                    raise
-                trace_id, span_id = record_stage_failure(exc)
-                merge_failures.append(
-                    StageFailure(
-                        item_id=",".join(str(member_id) for member_id in member_ids),
-                        error_type=type(exc).__name__,
-                        error_message=str(exc),
-                        trace_id=trace_id,
-                        span_id=span_id,
-                    )
-                )
-                continue
-            if rebuilt_components is not None:
-                rebuilt_components.append((decisions, members))
-            # Embedded per component, not batched after the loop, so a later
-            # component's failure under ErrorPolicy.RAISE does not skip the
-            # embeddings of components already committed above.
-            resolved_vector_failures.extend(
-                await embed_resolved_entities(
-                    rebuild.resolved_entities,
-                    embedder=stage_context.embedder,
-                    graph_store=stage_context.graph_store,
-                    error_policy=stage_context.error_policy,
-                    pending_job_id=stage_context.job_id,
-                    deferred=stage_context.deferred,
-                    vector_sync=stage_context.vector_sync,
-                )
-            )
-            refused_matches += len(rebuild.refused_decisions)
-    return resolved_vector_failures, refused_matches
 
 
 async def _domain_relation_records(  # noqa: PLR0912, PLR0915
@@ -506,14 +385,10 @@ async def _mentioned_in_records(
     failures: list[StageFailure],
 ) -> list[RelationRecord]:
     """Build one MENTIONED_IN edge per real mention, reusing stored edge ids."""
-    # One edge per (chunk, entity) pair, for real mentions only. Synthetic
-    # persisted-candidate indices (>= len(entities)) carry no chunk evidence
-    # from this call: their chunks were never written.
-    mentioned_pairs: set[tuple[UUID, UUID]] = set()
-    for mention_index, entity_id in mention_to_entity.items():
-        if mention_index >= len(entities):
-            continue
-        mentioned_pairs.add((entities[mention_index].chunk_id, entity_id))
+    mentioned_pairs: set[tuple[UUID, UUID]] = {
+        (entities[mention_index].chunk_id, entity_id)
+        for mention_index, entity_id in mention_to_entity.items()
+    }
 
     # Look up by endpoint rather than trusting mentioned_in_id() alone,
     # so an edge whose stored id differs from the recomputed one is

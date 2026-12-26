@@ -5,8 +5,6 @@ extraction work. This module owns only the two enrichment kinds, so both
 halves can be combined without changing either handler.
 """
 
-from collections.abc import Mapping
-
 from pydantic import BaseModel, ValidationError
 
 from agrag.common.data_models.client_enrichment import (
@@ -17,15 +15,8 @@ from agrag.common.data_models.client_enrichment import (
 from agrag.common.data_models.client_work import RESULT_ENVELOPE_INSTRUCTION
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.match_question import GroupAnswer, MatchAnswer
-from agrag.cypher.client_enrichment import (
-    community_source_document_keys_query,
-    count_pending_communities_query,
-    entity_source_document_keys_query,
-)
-from agrag.cypher.match_questions import (
-    count_pending_match_questions_query,
-    match_question_edges_query,
-)
+from agrag.cypher.client_enrichment import count_pending_communities_query
+from agrag.cypher.match_questions import count_pending_match_questions_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.client_work.communities import (
@@ -37,11 +28,7 @@ from agrag.ingestion.client_work.matches import (
     apply_match_answer,
     list_pending_matches,
 )
-from agrag.ingestion.name_groups import (
-    GROUP_ITEM_PREFIXES,
-    apply_group_answer,
-    find_open_question,
-)
+from agrag.ingestion.name_groups import GROUP_ITEM_PREFIXES, apply_group_answer
 from agrag.ingestion.vector_sync import VectorSync
 
 
@@ -286,55 +273,4 @@ async def apply_enrichment_item(
         embedder=embedder,
         schema=schema,
         vector_sync=vector_sync,
-    )
-
-
-async def source_document_keys(
-    kind: str, graph_store: GraphStore, item: Mapping[str, object]
-) -> frozenset[str]:
-    """Return the document keys an item derives from.
-
-    A caller with a narrow document scope can refuse an item whose sources
-    are outside that scope instead of applying work across documents.
-
-    Args:
-        kind: An enrichment kind name.
-        graph_store: Store to read.
-        item: A listed item with an ``item_id``.
-
-    Returns:
-        Distinct document keys backing the item.
-    """
-    parsed = enrichment_kind(kind)
-    if parsed is EnrichmentKind.COMMUNITY_REPORT:
-        query = community_source_document_keys_query()
-        ids = [str(item["item_id"])]
-    else:
-        query = entity_source_document_keys_query()
-        asking = str(item["item_id"])
-        if asking.startswith(GROUP_ITEM_PREFIXES):
-            question = await find_open_question(graph_store, asking)
-            ids = (
-                []
-                if question is None
-                else [
-                    str(member) for unit in question.units for member in unit.member_ids
-                ]
-            )
-        else:
-            edges = await graph_store.execute_read(
-                match_question_edges_query(), {"ids": [asking]}
-            )
-            ids = [
-                str(row["candidate_id"])
-                for row in edges
-                if str(row["entity_id"]) == asking
-            ]
-            if ids:
-                ids.append(asking)
-    if not ids:
-        return frozenset()
-    rows = await graph_store.execute_read(query, {"ids": ids})
-    return frozenset(
-        str(row["document_key"]) for row in rows if row.get("document_key") is not None
     )

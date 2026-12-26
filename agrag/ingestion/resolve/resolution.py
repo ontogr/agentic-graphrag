@@ -4,7 +4,7 @@ Ingestion calls the functions here. Each mention is one name in one passage.
 """
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -14,7 +14,6 @@ from agrag.common.data_models.community import MEMBER_OF
 from agrag.common.data_models.entity import Entity, raw_entity_key
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
-from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
     HAS_ACTIVATION,
     HAS_CHILD,
@@ -24,8 +23,10 @@ from agrag.common.data_models.structure import (
 from agrag.cypher.entities import fetch_by_merge_keys_query
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.serialize import parse_entity_node
-from agrag.ingestion.resolve.exact_groups import exact_resolution_groups
-from agrag.ingestion.resolve.resolver import ResolutionGroup, ResolutionResult
+from agrag.ingestion.resolve.exact_groups import (
+    ResolutionGroup,
+    exact_resolution_groups,
+)
 from agrag.observability import get_tracer
 
 
@@ -55,20 +56,10 @@ class BatchResolution:
         exact_matches: Mention index to the persisted entity it matches by
             merge key.
         groups: Mentions that share one raw entity.
-        result: Always None: no resolver pass runs on write.
-        persisted_ids: Always empty: no candidates are read on write.
-        candidate_entities: Always empty: no candidates are read on write.
-        failures: Always empty: no candidates are read on write.
-        unresolved_indices: Always empty: no candidates are read on write.
     """
 
     exact_matches: dict[int, Entity]
     groups: list[ResolutionGroup]
-    result: ResolutionResult | None
-    persisted_ids: dict[int, UUID] = field(default_factory=dict)
-    candidate_entities: dict[UUID, Entity] = field(default_factory=dict)
-    failures: list[StageFailure] = field(default_factory=list)
-    unresolved_indices: set[int] = field(default_factory=set)
 
 
 async def find_exact_matches(
@@ -162,7 +153,7 @@ async def resolve_batch(
         job_id: The in-flight Cutover Job's id for the exact-match read.
 
     Returns:
-        The exact matches and exact groups. ``result`` is None.
+        The exact matches and exact groups.
     """
     with get_tracer(tracer).start_as_current_span(
         "agrag.resolution.global_exact_match",
@@ -175,5 +166,4 @@ async def resolve_batch(
     return BatchResolution(
         exact_matches=exact_matches,
         groups=exact_resolution_groups(mentions, exact_matches),
-        result=None,
     )

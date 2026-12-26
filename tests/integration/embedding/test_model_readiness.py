@@ -21,7 +21,6 @@ from agrag.embedding import readiness
 from agrag.embedding.readiness import (
     ModelArtifact,
     ModelReadiness,
-    embedding_model_state,
     prepare_embedding_model,
 )
 from agrag.embedding.settings import EmbeddingSettings
@@ -159,7 +158,11 @@ class TestPrepareEmbeddingModel:
         assert len(completed_output) == 1
         assert model_name in completed_output[0]
         assert (
-            embedding_model_state(_settings(tmp_path), artifact=FAKE_ARTIFACT).state
+            prepare_embedding_model(
+                _settings(tmp_path),
+                artifact=FAKE_ARTIFACT,
+                downloader=_refusing_downloader,
+            ).state
             == "ready"
         )
 
@@ -241,9 +244,6 @@ class TestPrepareEmbeddingModel:
         assert readiness.state == "failed"
         assert readiness.cause is not None
         assert corrupt_name in readiness.cause
-        later = embedding_model_state(settings, artifact=FAKE_ARTIFACT)
-        assert later.state == "failed"
-        assert later.cause == readiness.cause
 
     def test_warm_cache_starts_without_network(self, tmp_path: Path) -> None:
         """A verified cached snapshot is ready and makes no download call."""
@@ -264,9 +264,6 @@ class TestPrepareEmbeddingModel:
         )
 
         assert readiness == ModelReadiness(state="ready")
-        assert embedding_model_state(settings, artifact=FAKE_ARTIFACT) == (
-            ModelReadiness(state="ready")
-        )
 
     def test_model_without_managed_artifact_is_ready_without_download(
         self, tmp_path: Path
@@ -280,46 +277,3 @@ class TestPrepareEmbeddingModel:
         readiness = prepare_embedding_model(settings, downloader=_refusing_downloader)
 
         assert readiness == ModelReadiness(state="ready")
-        assert embedding_model_state(settings) == ModelReadiness(state="ready")
-
-
-class TestEmbeddingModelState:
-    """The readiness state before, during and after a download."""
-
-    def test_undownloaded_model_reports_preparing(self, tmp_path: Path) -> None:
-        """Before the first download nothing has failed, so the state is preparing."""
-        readiness = embedding_model_state(_settings(tmp_path), artifact=FAKE_ARTIFACT)
-
-        assert readiness == ModelReadiness(
-            state="preparing", cause="not downloaded yet"
-        )
-
-    def test_download_in_progress_reports_preparing(self, tmp_path: Path) -> None:
-        """A worker holding the download lock is reported as preparing."""
-        settings = _settings(tmp_path)
-        download_started = threading.Event()
-        release_download = threading.Event()
-        fake_downloader = _recording_downloader([])
-
-        def paused_downloader(artifact: ModelArtifact, destination: Path) -> None:
-            download_started.set()
-            release_download.wait(timeout=60)
-            fake_downloader(artifact, destination)
-
-        worker = threading.Thread(
-            target=prepare_embedding_model,
-            args=(settings,),
-            kwargs={"artifact": FAKE_ARTIFACT, "downloader": paused_downloader},
-        )
-        worker.start()
-        try:
-            assert download_started.wait(timeout=60)
-            readiness = embedding_model_state(settings, artifact=FAKE_ARTIFACT)
-        finally:
-            release_download.set()
-            worker.join()
-
-        assert readiness == ModelReadiness(state="preparing")
-        assert embedding_model_state(settings, artifact=FAKE_ARTIFACT) == (
-            ModelReadiness(state="ready")
-        )

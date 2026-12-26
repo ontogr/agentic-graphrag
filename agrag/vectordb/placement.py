@@ -113,8 +113,8 @@ async def validate_placement(
     row = rows[0]
     if row.get("embedding_model") is None or row.get("probe_vector") is None:
         raise VectorPlacementError(
-            "The vector placement record has no embedding model; "
-            "rebuild the graph before using it with this embedder"
+            "The vector placement record has no embedding model or probe "
+            "vector; rebuild the graph before using it with this embedder"
         )
     for key, value in expected.items():
         if row.get(key) != value:

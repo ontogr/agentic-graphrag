@@ -2,9 +2,21 @@
 
 from collections import defaultdict
 
+from pydantic import BaseModel
+
 from agrag.common.data_models.entity import Entity, raw_entity_key
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.ingestion.resolve.resolver import ResolutionGroup
+
+
+class ResolutionGroup(BaseModel):
+    """One set of ExtractedEntity indices that are the same entity.
+
+    Attributes:
+        entity_indices: Indices into the mention list the grouping read.
+            A group of one means no other mention joins that entity.
+    """
+
+    entity_indices: list[int]
 
 
 def exact_resolution_groups(

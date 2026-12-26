@@ -34,7 +34,6 @@ The docling loaders live in `agrag.loaders.docling`. PDF and image files need th
 - [**DocumentConversionError**](errors/DocumentConversionError.md) – A loader could not parse or convert a source's content.
 - [**DocumentTooLargeError**](errors/DocumentTooLargeError.md) – A prose source is larger than the configured byte limit.
 - [**ErrorPolicy**](types/ErrorPolicy.md) – The action to take when one source in a batch fails.
-- [**IngestResult**](types/IngestResult.md) – The result of one ingest call.
 - [**IngestionError**](errors/IngestionError.md) – The base class for every ingestion error.
 - [**JsonLoader**](records/JsonLoader.md) – Reads JSON files, disambiguating arrays from objects.
 - [**JsonlLoader**](records/JsonlLoader.md) – Reads JSON Lines files as one document per line.

@@ -1,9 +1,9 @@
-"""Check which edges and neighbors are visible in the entity graph."""
+"""Check which edges are visible in the entity graph."""
 
 from uuid import uuid4
 
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
-from agrag.cypher.relations import bfs_expand_query, fetch_all_relations_query_cursor
+from agrag.cypher.relations import fetch_all_relations_query_cursor
 from tests.integration._backend import isolated_test_store
 
 
@@ -74,23 +74,3 @@ class TestFetchAllRelationsQueryIntegration:
                 },
             )
             assert [row["rel_id"] for row in rows] == [str(edges[0].id)]
-            params = {"seed_ids": [str(source)], "job_id": None}
-
-            for label in ("Section", "Table", "Figure", "Source", "DocumentActivation"):
-                node = NodeRecord(id=uuid4(), labels=[label], properties={})
-                await store.upsert_nodes(label, [node])
-                written = await store.upsert_relations(
-                    [
-                        RelationRecord(
-                            id=uuid4(),
-                            type="KNOWS",
-                            start_id=source,
-                            end_id=node.id,
-                            properties={},
-                        )
-                    ]
-                )
-                assert written.written == 1
-            query, filters = bfs_expand_query(depth=1)
-            neighbors = await store.execute_read(query, {**params, **filters})
-            assert [row["id"] for row in neighbors] == [str(target)]

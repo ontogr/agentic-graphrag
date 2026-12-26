@@ -14,7 +14,7 @@ Retrieval configuration, filters and shared search helpers.
 - [**filters**](filters/index.md) – Constraints applied across every retrieval method in one call.
 - [**methods**](methods/index.md) – Low-level search method helpers shared by evidence search and ingestion.
 - [**settings**](settings/index.md) – Env-backed configuration for evidence search and rerank.
-- [**tracing**](tracing/index.md) – Span helpers shared by the retrieval spans.
+- [**tracing**](tracing/index.md) – Span attribute helpers for retrieval spans.
 
 **Classes:**
 

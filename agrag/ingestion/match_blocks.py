@@ -143,34 +143,6 @@ async def write_keep_apart_blocks(
         )
 
 
-async def write_model_blocks(
-    graph_store: GraphStore,
-    pairs: Sequence[tuple[UUID, UUID]],
-    *,
-    pending_job_id: str | None = None,
-) -> None:
-    """Write standalone model rejections under the match-write lock.
-
-    Args:
-        graph_store: The graph holding the entities.
-        pairs: Entity id pairs the model refused to match.
-        pending_job_id: The in-flight job's id, or None for a committed block.
-    """
-    if not pairs:
-        return
-
-    async def write(transaction: GraphStoreTransaction) -> None:
-        await acquire_match_write_lock(transaction)
-        await write_keep_apart_blocks(
-            transaction,
-            pairs,
-            block_source=BlockSource.MODEL,
-            pending_job_id=pending_job_id,
-        )
-
-    await graph_store.run_in_transaction(write)
-
-
 async def fetch_blocked_partners(
     graph_store: GraphStore | GraphStoreTransaction,
     entity_ids: Sequence[UUID],

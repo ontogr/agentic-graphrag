@@ -520,19 +520,3 @@ def _drop_to_budget(
 def _serialized_size(model: BaseModel) -> int:
     """Return the size of a result as the SDK sends it, text and structured copies."""
     return 2 * len(model.model_dump_json())
-
-
-async def serve_stdio(server: MCPServer, store: GraphStore) -> None:
-    """Serve over stdio, then close the store in the same event loop.
-
-    The store opens its driver inside the server's event loop, so it has to
-    close in that loop too.
-
-    Args:
-        server: The server to run. Its lifespan connects the store.
-        store: The graph store that the server reads.
-    """
-    try:
-        await server.run_stdio_async()
-    finally:
-        await store.close()

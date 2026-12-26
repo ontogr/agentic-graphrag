@@ -26,6 +26,7 @@ from agrag.common.data_models.resolved_entity import (
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
+    add_component_seeds_query,
     begin_rollback_query,
     claim_pending_job_query,
     commit_job_query,
@@ -221,7 +222,6 @@ class TestCutoverJobLeaseLifetime:
                     "lease_expires_at": _epoch_millis(
                         datetime.now(UTC) + timedelta(seconds=300)
                     ),
-                    "component_seed_ids": [],
                     "created_entity_ids": [],
                 },
             )
@@ -266,7 +266,6 @@ class TestCutoverJobLeaseLifetime:
                 {
                     "job_id": job_id,
                     "lease_token": token,
-                    "component_seed_ids": [],
                     "created_entity_ids": [],
                 },
             )
@@ -384,6 +383,7 @@ class TestCutoverJobLeaseLifetime:
         key = f"cutover-cleaning-lease-{uuid4().hex}"
         job_id = str(uuid4())
         token = str(uuid4())
+        affected_entity_id = str(uuid4())
         try:
             await store.ensure_unique_constraint(
                 label=CUTOVER_JOB_LABEL, properties=["document_key"]
@@ -397,19 +397,22 @@ class TestCutoverJobLeaseLifetime:
                     "verb": "add",
                     "lease_token": token,
                     "lease_expires_at": _epoch_millis(expires),
-                    "affected_entity_ids": [],
+                    "affected_entity_ids": [affected_entity_id],
                     "created_at": datetime.now(UTC).isoformat(),
                 },
             )
-            seed_id = str(uuid4())
             params = {
                 "job_id": job_id,
                 "lease_token": token,
-                "component_seed_ids": [seed_id],
                 "created_entity_ids": [],
             }
             assert await store.execute_write(commit_job_query(), params)
             assert await store.execute_write(start_cleaning_query(), params)
+            seed_id = str(uuid4())
+            assert await store.execute_write(
+                add_component_seeds_query(),
+                {"entity_ids": [affected_entity_id], "seed_ids": [seed_id]},
+            )
 
             cleaned_seeds: list[UUID] = []
 

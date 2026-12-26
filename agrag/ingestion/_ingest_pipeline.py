@@ -72,7 +72,7 @@ from agrag.ingestion.extract import (
 )
 from agrag.ingestion.reports import AddResult
 from agrag.ingestion.reports.escalation_report import EscalationReport
-from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS, MatchComponent
+from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS
 from agrag.ingestion.settings import (
     CLIENT_EXTRACTION_PROMPT_ID,
     ExtractionSettings,
@@ -91,7 +91,6 @@ from agrag.observability import (
     get_tracer,
     record_stage_failure,
 )
-from agrag.vectordb.base import VectorStore
 
 
 # Names this long are usually whole sentences that cannot match other mentions.
@@ -747,11 +746,10 @@ async def _resolve_and_merge(
     stage_context: StageContext,
     *,
     graph_schema: GraphSchema,
-    rebuilt_components: list[MatchComponent] | None,
 ) -> tuple[ResolutionStats, MergeStageResult]:
     """Resolve and merge the mentions of a batch.
 
-    A batch with no chunks has no mentions, so the resolver and the merge are
+    A batch with no chunks has no mentions, so resolution and the merge are
     skipped and their empty results are returned.
     """
     if not chunks:
@@ -759,7 +757,6 @@ async def _resolve_and_merge(
             stats=MergeStats(),
             survivors={},
             created_entity_ids=[],
-            resolved_vector_failures=[],
             relation_records=[],
             mentioned_in_records=[],
             mention_to_entity={},
@@ -771,7 +768,6 @@ async def _resolve_and_merge(
         resolution.batch,
         stage_context,
         graph_schema=graph_schema,
-        rebuilt_components=rebuilt_components,
     )
     return resolution.stats, merge
 
@@ -791,14 +787,12 @@ async def ingest_chunks(
     placements: Mapping[UUID, ChunkPlacement],
     return_chunks: bool = False,
     job_id: UUID | str | None = None,
-    rebuilt_components: list[MatchComponent] | None = None,
     tracer: Tracer | None = None,
     embed_heading_path: bool = True,
     dropped: Sequence[DroppedCount] = (),
     claims: Sequence[ExtractedClaim] = (),
     deferred: DeferredWrites | None = None,
     reuse_chunks: bool = False,
-    vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     previous_chunk: Chunk | None = None,
     next_chunk: Chunk | None = None,
@@ -819,20 +813,17 @@ async def ingest_chunks(
         extraction_failures: Failures recorded before this stage.
         graph_store: The store every stage reads and writes.
         embedder: Embeds chunks, mentions and survivors.
-        graph_schema: The schema the resolver and merge work against.
+        graph_schema: The schema resolution and merge work against.
         error_policy: How a failed record, write or embed is reported.
         ingestion: The ingestion stats carried into the result.
         placements: Where each chunk sits in its document's structure.
         return_chunks: Whether the result carries the chunks.
         job_id: The in-flight cutover job, if any.
-        rebuilt_components: When set, each rebuilt resolver component is
-            appended with its decisions and members.
         tracer: Opens the spans. None disables them.
         embed_heading_path: Whether the chunk embedder gets each heading path.
         deferred: Receives the writes over committed rows that a job must not
             apply itself. Required when ``job_id`` is set; the caller replays
             it in the job's commit transaction.
-        vector_store: External vector index for resolution candidates, or None.
         vector_sync: Mirrors graph-owned vectors to an external store when set.
         reuse_chunks: Whether the chunks already exist in the graph and keep
             their current nodes. The chunk and structure nodes are not written
@@ -861,7 +852,6 @@ async def ingest_chunks(
         tracer=get_tracer(tracer),
         job_id=job_uuid,
         deferred=deferred,
-        vector_store=vector_store,
         vector_sync=vector_sync,
     )
     with stage_context.tracer.start_as_current_span("agrag.ingestion.ingest_chunks"):
@@ -871,7 +861,6 @@ async def ingest_chunks(
             chunks,
             stage_context,
             graph_schema=graph_schema,
-            rebuilt_components=rebuilt_components,
         )
         nodes = await write_nodes_stage(
             chunks,
@@ -933,7 +922,6 @@ async def ingest_chunks(
         storage_capped = cap_failures(
             [
                 *nodes.record_failures,
-                *merge.resolved_vector_failures,
                 *nodes.node_failures,
                 *chunk_embeds.failures,
                 *relation_writes.failures,
@@ -975,7 +963,6 @@ async def ingest_chunks(
         merge=merge.stats,
         storage=storage,
         chunks=list(chunks) if return_chunks else [],
-        refused_matches=merge.refused_matches,
     )
     return BatchResult(
         add_result=add_result,
