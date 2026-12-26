@@ -48,19 +48,6 @@ class TestCsvLoader:
         assert [d.record_id for d in docs] == ["1", "2", "3"]
         assert docs[0].id is not None
 
-    def test_resume_skips_rows_before_start_at(self) -> None:
-        """Resume skips rows before start at."""
-        ref = _ref("sample.csv", ".csv")
-        docs = list(
-            CsvLoader().load(
-                ref,
-                BytesIO((_FIXTURES / "sample.csv").read_bytes()),
-                ReadOptions(),
-                start_at=1,
-            )
-        )
-        assert [d.record_index for d in docs] == [1, 2]
-
     def test_table_mode_yields_one_prose_document(self) -> None:
         """Table mode yields one prose document."""
         docs = _docs(
@@ -77,13 +64,30 @@ class TestCsvLoader:
         assert len(docs) == 2
         assert docs[0].text == "first"
 
+    @pytest.mark.parametrize(
+        ("source", "text_column", "expected"),
+        [
+            (b"a,b\n1,2\n", "a", "1"),
+            (b"id,body,extra\n1,text,x\n", None, "text"),
+            (b"id,col\n1,last\n", None, "last"),
+        ],
+        ids=["named", "known-default", "last-column"],
+    )
+    def test_text_comes_from_the_resolved_column(
+        self, source: bytes, text_column: str | None, expected: str
+    ) -> None:
+        """The named column wins, then a known text column, then the last one."""
+        ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
+        options = ReadOptions(text_column=text_column)
+
+        [document] = list(CsvLoader().load(ref, BytesIO(source), options))
+
+        assert document.text == expected
+
     def test_missing_text_column_raises(self) -> None:
         """Missing text column raises."""
-        try:
+        with pytest.raises(MalformedRecordError):
             _docs(CsvLoader(), "sample.csv", ".csv", ReadOptions(text_column="missing"))
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
 
     def test_store_raw_record_keeps_row(self) -> None:
         """Store raw record keeps row."""
@@ -125,30 +129,21 @@ class TestCsvLoader:
 
     @pytest.mark.parametrize(
         "source",
-        [b"body,published\ntext,\n", b"body,published\ntext,   \n"],
+        [
+            b"body,published\ntext,\n",
+            b"body,published\ntext,   \n",
+            b"body\ntext\n",
+        ],
+        ids=["blank", "spaces", "no-column"],
     )
-    def test_blank_date_values_give_none(self, source: bytes) -> None:
-        """Blank date cells produce no date."""
+    def test_blank_or_absent_date_gives_none(self, source: bytes) -> None:
+        """A blank date cell or an absent date column produces no date."""
         ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
 
         [document] = list(
             CsvLoader().load(
                 ref,
                 BytesIO(source),
-                ReadOptions(published_at_column="published"),
-            )
-        )
-
-        assert document.published_at is None
-
-    def test_missing_date_column_gives_none(self) -> None:
-        """An absent optional date column produces no date."""
-        ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
-
-        [document] = list(
-            CsvLoader().load(
-                ref,
-                BytesIO(b"body\ntext\n"),
                 ReadOptions(published_at_column="published"),
             )
         )
@@ -173,21 +168,15 @@ class TestCsvLoader:
         """Missing id column value raises."""
         ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
         source = b"id,body\n,first\n"
-        try:
+        with pytest.raises(MalformedRecordError):
             list(CsvLoader().load(ref, BytesIO(source), ReadOptions(id_column="id")))
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
 
     def test_malformed_quoting_raises(self) -> None:
         """An unterminated quoted field raises instead of ingesting garbled data."""
         ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
         source = b'id,body\n1,"unterminated\n2,ok\n'
-        try:
+        with pytest.raises(MalformedRecordError):
             list(CsvLoader().load(ref, BytesIO(source), ReadOptions()))
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
 
 
 class TestJsonlLoader:
@@ -201,17 +190,12 @@ class TestJsonlLoader:
         assert docs[0].family == DocumentFamily.RECORD
         assert docs[1].family == DocumentFamily.PROSE
 
-    def test_blank_lines_do_not_shift_record_index(self) -> None:
-        """Record index counts emitted records, skipping blank physical lines."""
-        ref = SourceRef(uri="x.jsonl", extension=".jsonl", byte_size=None)
-        source = b'{"body": "one"}\n\n{"body": "two"}\n\n{"body": "three"}\n'
-        docs = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions()))
-        assert [d.record_index for d in docs] == [0, 1, 2]
-
     def test_resume_after_blank_line_uses_record_count_not_line_number(self) -> None:
         """Resuming with start_at counts logical records, not physical lines."""
         ref = SourceRef(uri="x.jsonl", extension=".jsonl", byte_size=None)
         source = b'{"body": "one"}\n\n{"body": "two"}\n\n{"body": "three"}\n'
+        full = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions()))
+        assert [d.record_index for d in full] == [0, 1, 2]
         docs = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions(), start_at=1))
         assert [d.record_index for d in docs] == [1, 2]
         assert docs[0].text == "two"
@@ -229,6 +213,40 @@ class TestJsonlLoader:
         )
 
         assert document.published_at is None
+
+    def test_null_text_becomes_an_empty_string(self) -> None:
+        """A null field value is not turned into the literal ``"None"``."""
+        [document] = self._load(b'{"body": null}\n', ReadOptions())
+
+        assert document.text == ""
+
+    def test_absent_title_column_falls_back_to_the_default_title(self) -> None:
+        """A record without the title column keeps the title it would have had."""
+        source = b'{"body": "text"}\n'
+
+        [default] = self._load(source, ReadOptions())
+        [configured] = self._load(source, ReadOptions(title_column="name"))
+
+        assert configured.title == default.title != ""
+
+    @pytest.mark.parametrize(
+        "source",
+        [b'{"body": "text"}\n', b'{"id": null, "body": "text"}\n'],
+        ids=["absent", "null"],
+    )
+    def test_missing_id_column_value_raises(self, source: bytes) -> None:
+        """An absent or null id raises, instead of colliding document ids."""
+        with pytest.raises(MalformedRecordError):
+            self._load(source, ReadOptions(id_column="id"))
+
+    def test_record_with_no_columns_raises(self) -> None:
+        """An empty object has no text column, so it raises the record error."""
+        with pytest.raises(MalformedRecordError):
+            self._load(b"{}\n", ReadOptions())
+
+    def _load(self, source: bytes, options: ReadOptions) -> list:
+        ref = SourceRef(uri="x.jsonl", extension=".jsonl", byte_size=None)
+        return list(JsonlLoader().load(ref, BytesIO(source), options))
 
 
 class TestJsonLoader:

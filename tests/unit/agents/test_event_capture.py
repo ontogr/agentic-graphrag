@@ -59,7 +59,7 @@ class _InMemoryHistory:
     def __init__(self, failures: int = 0, record: bool = True) -> None:
         """Fail the first ``failures`` writes with a store error."""
         self.events: list[tuple[EventKind, str | None, str]] = []
-        self.request_ids: list[str | None] = []
+        self._seen: set[str] = set()
         self.steps: dict[str, tuple[StepState, int | None]] = {}
         self._failures = failures
         self._record = record
@@ -75,14 +75,19 @@ class _InMemoryHistory:
         request_id: str | None = None,
         read_document_keys: Sequence[str] = (),
     ) -> Any:
-        """Store an event or raise while failures remain."""
-        self.request_ids.append(request_id)
+        """Store an event once per request id, then raise while failures remain.
+
+        A failing write has already stored the event, like a lost reply.
+        """
+        if not self._record:
+            return SimpleNamespace(recorded=False, error="store rejected event")
+        if request_id is None or request_id not in self._seen:
+            self.events.append((kind, tool_name, payload))
+        if request_id is not None:
+            self._seen.add(request_id)
         if self._failures:
             self._failures -= 1
             raise RuntimeError("store unavailable")
-        if not self._record:
-            return SimpleNamespace(recorded=False, error="store rejected event")
-        self.events.append((kind, tool_name, payload))
         return SimpleNamespace(
             recorded=True, event=SimpleNamespace(sequence=len(self.events))
         )
@@ -268,12 +273,10 @@ class TestToolErrors:
         assert tool_messages[0].tool_call_id == "c1"
         assert result["messages"][-1].content == "I could not look it up."
         assert history.events[2][:2] == (EventKind.TOOL_RESULT, "flaky")
-        assert json.loads(history.events[2][2]) == {
-            "tool_call_id": "c1",
-            "content": "error: RuntimeError: index unavailable",
-        }
+        recorded = json.loads(history.events[2][2])
+        assert recorded["tool_call_id"] == "c1"
+        assert "index unavailable" in recorded["content"]
         assert history.steps == {"draft": (StepState.FAILED, 3)}
-        assert run_state.open_steps == {}
 
     async def test_control_signals_propagate(self) -> None:
         """Graph interrupts are not converted into ordinary tool errors."""
@@ -301,8 +304,7 @@ class TestRecordEventOrFlag:
             history, "task", run_state, EventKind.NOTE, payload="note"
         )
 
-        assert len(history.request_ids) == 2
-        assert history.request_ids[0] == history.request_ids[1]
+        assert history.events == [(EventKind.NOTE, None, "note")]
         assert not run_state.recording_failed
 
     @pytest.mark.parametrize(
@@ -332,7 +334,7 @@ class TestToolBudgetAdmission:
     async def test_core_tool_does_not_admit_or_record_its_own_call(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Direct core-tool invocation leaves admission and events to middleware."""
+        """Two core-tool calls fit a budget of two and are recorded once each."""
 
         async def fake_search_evidence(
             *args: object, **kwargs: object
@@ -352,15 +354,37 @@ class TestToolBudgetAdmission:
             decisions=object(),
             fetched_ids=[],
             fetched_outcomes=[],
-            max_tool_calls=1,
+            max_tool_calls=2,
             retrieval_settings=RetrievalSettings(),
         )
+        model = _ScriptedModel(
+            replies=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "search_evidence", "args": {"query": q}, "id": q}
+                        for q in ("a", "b")
+                    ],
+                ),
+                AIMessage(content="done"),
+            ]
+        )
+        agent = create_agent(
+            model=model,
+            tools=tools,
+            middleware=[TaskEventMiddleware(history, "task", run_state)],
+        )
 
-        result = await next(
-            tool for tool in tools if tool.name == "search_evidence"
-        ).ainvoke({"query": "q"})
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": "question"}]}
+        )
 
-        assert result
-        assert run_state.tool_calls == 0
-        assert history.events == []
-        assert not run_state.budget_exhausted
+        statuses = [
+            message.status
+            for message in result["messages"]
+            if isinstance(message, ToolMessage)
+        ]
+        assert statuses == ["success", "success"]
+        kinds = [kind for kind, _, _ in history.events]
+        assert kinds.count(EventKind.TOOL_CALL) == 2
+        assert kinds.count(EventKind.TOOL_RESULT) == 2

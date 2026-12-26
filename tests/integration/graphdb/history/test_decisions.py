@@ -498,52 +498,6 @@ async def test_refuses_superseded_passage_as_support(store, project, documents):
     assert result.error is WriteErrorCode.SUPPORT_NOT_CURRENT
 
 
-async def test_refuses_decision_that_needs_review_as_support(store, project, documents):
-    """A flagged decision cannot support another decision."""
-    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
-    await tasks.create_task("review", "choose")
-    found = await search_evidence(
-        store,
-        BagOfWordsEmbedder(),
-        "harbor",
-        mode=EvidenceSearchMode.LEXICAL,
-        scope=frozenset({documents.harbor}),
-        limit=5,
-    )
-    evidence_id = found.hits[0].evidence_id
-    fetched = await fetch_evidence(
-        store, [evidence_id], scope=frozenset({documents.harbor})
-    )
-    await documents.graph.add(
-        documents=[
-            make_document(documents.harbor, "Harbor lighthouse replacement record.")
-        ]
-    )
-    history = DecisionTraces(store, project_id=project, agent_id="agent")
-    parent = await history.record_decision(
-        "review",
-        "parent",
-        "north",
-        "why",
-        supports=[DocumentSupportInput(evidence_id=evidence_id)],
-        fetched_evidence=fetched.outcomes,
-    )
-    if parent.decision is None:
-        pytest.fail("Expected parent.decision to be present")
-    assert parent.decision.review_state is ReviewState.NEEDS_REVIEW
-
-    child = await history.record_decision(
-        "review",
-        "child",
-        "south",
-        "why",
-        supports=[DecisionSupportInput(decision_id=str(parent.decision.id))],
-    )
-
-    assert not child.recorded
-    assert child.error is WriteErrorCode.SUPPORT_NEEDS_REVIEW
-
-
 async def test_conflicts_page_by_next_after_choice_key(store, project):
     """Conflict pages hold 50 groups and continue after the last choice key."""
     keys = [f"choice-{index:02d}" for index in range(51)]

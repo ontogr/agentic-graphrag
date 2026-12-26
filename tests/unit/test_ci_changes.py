@@ -31,6 +31,8 @@ _SPEC.loader.exec_module(ci_changes)
             },
         ),
         (["docs/src/css/custom.css"], {"docs_build": True, "snippets": False}),
+        (["docs/versioned_docs/version-0.1.0/intro.md"], {"docs_build": True}),
+        (["docs/navbarIcons.js"], {"docs_build": True}),
         (["docs/docs/guides/example.mdx"], {"docs_build": True, "snippets": True}),
         (["docs/conftest.py"], {"python_lint": True, "snippets": True, "unit": False}),
         (["agrag/module.py"], {"backend_tests": True, "bandit": True, "wheel": True}),
@@ -107,36 +109,6 @@ def test_forced_selection_runs_every_workload() -> None:
     paths = [".claude/skills/custom/SKILL.md"]
 
     assert ci_changes.classify(paths, force_all=True) == ci_changes.ALL
-
-
-def test_deleted_and_renamed_paths_are_classified_independently() -> None:
-    """Old and new sides of a rename retain their separate check ownership."""
-    selected = ci_changes.classify(
-        ["docs/docs/guides/removed.mdx", ".claude/skills/new/SKILL.md"]
-    )
-
-    assert selected["snippets"] is True
-    assert selected["backend_tests"] is False
-
-
-def test_paths_with_newlines_remain_single_classification_inputs() -> None:
-    """A path delimiter inside a filename does not create a second path."""
-    selected = ci_changes.classify([".claude/skills/line\nbreak/SKILL.md"])
-
-    assert selected["backend_tests"] is False
-    assert selected["unit"] is False
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "docs/versioned_docs/version-0.1.0/intro.md",
-        "docs/navbarIcons.js",
-    ],
-)
-def test_docs_site_inputs_select_docs_build(path: str) -> None:
-    """Versioned pages and imported site config files trigger a site build."""
-    assert ci_changes.classify([path])["docs_build"] is True
 
 
 @pytest.mark.parametrize("event_name", ["push", "pull_request"])

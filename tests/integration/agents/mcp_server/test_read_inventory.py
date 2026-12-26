@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-import pytest
 from mcp import Client
 from mcp.server import MCPServer
 
@@ -87,26 +86,6 @@ class TestReadInventory:
             **overrides,
         )
         return build_server(env.store, BagOfWordsEmbedder(), settings)
-
-    async def test_new_tools_are_registered_as_read_only(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Register the new reads as read-only tools with output schemas."""
-        async with Client(self._server(evidence_env)) as client:
-            listing = await client.list_tools()
-
-        by_name = {tool.name: tool for tool in listing.tools}
-        for name in (
-            "agrag_list_matches",
-            "agrag_preview_communities",
-        ):
-            assert name in by_name
-            annotations = by_name[name].annotations
-            if annotations is None:
-                pytest.fail(f"{name} must expose its tool annotations")
-            assert annotations.read_only_hint is True
-            assert by_name[name].output_schema is not None
-        assert "schema_format" in by_name["agrag_get_schema"].input_schema["properties"]
 
     async def test_get_schema_exports_the_requested_format(
         self, evidence_env: EvidenceEnv

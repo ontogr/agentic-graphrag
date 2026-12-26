@@ -16,49 +16,14 @@ class TestToShacl:
     """The exporter describes a schema as SHACL shapes in Turtle."""
 
     def test_matches_the_company_fixture(self, company_schema: GraphSchema) -> None:
-        """The Turtle output equals the committed fixture."""
-        expected = (FIXTURES / "company.shacl.ttl").read_text(encoding="utf-8")
-
-        assert to_shacl(company_schema) == expected
-
-    def test_output_parses_as_turtle(self, company_schema: GraphSchema) -> None:
-        """The output parses as Turtle and carries triples."""
+        """The Turtle output states the same graph as the committed fixture."""
         rdflib = pytest.importorskip("rdflib")
+        compare = pytest.importorskip("rdflib.compare")
+        expected = rdflib.Graph().parse(FIXTURES / "company.shacl.ttl", format="turtle")
 
-        graph = rdflib.Graph()
-        graph.parse(data=to_shacl(company_schema), format="turtle")
+        graph = rdflib.Graph().parse(data=to_shacl(company_schema), format="turtle")
 
-        assert len(graph) > 0
-
-    def test_required_properties_declare_min_count(self) -> None:
-        """A required property gets sh:minCount 1; an optional one does not."""
-        schema = GraphSchema(
-            name="t",
-            version="1",
-            entities=[
-                EntityType(
-                    label="Person",
-                    description="A named individual.",
-                    properties={
-                        "email": PropertySpec(type="string", required=True),
-                        "nick": PropertySpec(type="string"),
-                    },
-                )
-            ],
-            relations=[],
-        )
-
-        result = to_shacl(schema)
-
-        assert result.count("sh:minCount 1") == 1
-
-    def test_enum_values_appear_in_sh_in(self, company_schema: GraphSchema) -> None:
-        """The status enum values appear in an sh:in list."""
-        result = to_shacl(company_schema)
-
-        assert "sh:in" in result
-        assert '"active"' in result
-        assert '"dissolved"' in result
+        assert compare.isomorphic(graph, expected)
 
     @pytest.mark.parametrize(
         ("property_type", "datatype"),
@@ -88,27 +53,6 @@ class TestToShacl:
         )
 
         assert datatype in to_shacl(schema)
-
-    def test_parent_links_become_subclass(self, company_schema: GraphSchema) -> None:
-        """Company keeps one rdfs:subClassOf link to Organization."""
-        result = to_shacl(company_schema)
-
-        assert result.count("rdfs:subClassOf") == 1
-        assert "Organization" in result
-
-    def test_symmetric_relations_are_marked(self, company_schema: GraphSchema) -> None:
-        """The symmetric relation carries the agrag symmetric marker."""
-        result = to_shacl(company_schema)
-
-        assert result.count("x-agrag:symmetric") == 1
-
-    def test_max_per_source_becomes_max_count(
-        self, company_schema: GraphSchema
-    ) -> None:
-        """The single-target limit on WORKS_FOR becomes sh:maxCount 1."""
-        result = to_shacl(company_schema)
-
-        assert result.count("sh:maxCount 1") == 1
 
     def test_base_iri_override_replaces_the_default_namespace(
         self, company_schema: GraphSchema
@@ -175,21 +119,3 @@ class TestToShacl:
 
         with pytest.raises(ValueError, match="collide"):
             to_shacl(schema)
-
-    def test_descendant_targets_appear_in_endpoint_shapes(
-        self, company_schema: GraphSchema
-    ) -> None:
-        """A pattern on a parent also constrains its child targets."""
-        result = to_shacl(company_schema)
-
-        assert "ex:Company" in result
-        assert "sh:or" in result
-
-    def test_relation_descriptions_appear_as_comments(
-        self, company_schema: GraphSchema
-    ) -> None:
-        """Each relation description is kept as an rdfs:comment."""
-        result = to_shacl(company_schema)
-
-        assert "Two people work together." in result
-        assert "A person is employed by an organization." in result

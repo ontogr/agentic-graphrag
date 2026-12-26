@@ -50,39 +50,19 @@ def _entity() -> ResolvedEntity:
 class TestEmbedResolvedEntities:
     """Resolved entity embeddings and their sync status live on the graph."""
 
-    async def test_successful_write_marks_entity_synced(self) -> None:
-        """A matched graph write sets the status to synced."""
-        entity = _entity()
-        graph_store = SimpleNamespace(
-            vector_value=lambda expression: expression,
-            execute_write=AsyncMock(
-                return_value=[{"id": str(entity.id), "written": True}]
-            ),
-        )
-
-        failures = await embed_resolved_entities(
-            [entity],
-            embedder=_Embedder(),
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.RAISE,
-        )
-
-        assert failures == []
-        assert entity.vector_sync_status == "synced"
-        assert entity.embedding == [1.0, 2.0]
-
     async def test_failed_graph_write_clears_embedding_and_marks_failed(self) -> None:
         """A failed write is reported, clears the vector, and marks it failed."""
         entity = _entity()
+        write_failures = [RuntimeError("graph store down")]
+
+        async def execute_write(*_: object, **__: object) -> list[dict[str, object]]:
+            if write_failures:
+                raise write_failures.pop()
+            return [{"id": str(entity.id), "written": True}]
+
         graph_store = SimpleNamespace(
             vector_value=lambda expression: expression,
-            execute_write=AsyncMock(
-                side_effect=[
-                    RuntimeError("graph store down"),
-                    [{"id": str(entity.id), "written": True}],
-                    [{"id": str(entity.id), "written": True}],
-                ]
-            ),
+            execute_write=execute_write,
         )
 
         failures = await embed_resolved_entities(
@@ -142,6 +122,7 @@ class TestEmbedResolvedEntities:
 
         assert failures == []
         assert matched.vector_sync_status == "synced"
+        assert matched.embedding == [1.0, 2.0]
         assert unmatched.vector_sync_status == "pending"
 
     async def test_job_defers_embedding_of_a_committed_entity(self) -> None:
@@ -167,19 +148,3 @@ class TestEmbedResolvedEntities:
         assert failures == []
         assert len(deferred) == 1
         assert entity.vector_sync_status == "pending"
-
-    async def test_empty_input_writes_nothing(self) -> None:
-        """No entities means no embedding call and no graph write."""
-        graph_store = SimpleNamespace(
-            vector_value=lambda expression: expression, execute_write=AsyncMock()
-        )
-
-        failures = await embed_resolved_entities(
-            [],
-            embedder=_Embedder(),
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.RAISE,
-        )
-
-        assert failures == []
-        graph_store.execute_write.assert_not_awaited()

@@ -5,6 +5,7 @@ round-trip every valid reference exactly and reject every malformed variant.
 The tests use no database.
 """
 
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -23,33 +24,28 @@ _HASH_PREFIX = "0123456789abcdef"
 class TestEvidenceIdCodec:
     """Span and chunk ids round-trip and malformed ids are rejected."""
 
-    def test_span_id_round_trips(self) -> None:
-        """A span reference decodes to the same fields it was encoded from."""
+    @pytest.mark.parametrize(
+        ("kind", "location", "prefix"),
+        [
+            (EvidenceKind.SPAN, {"char_start": 1221, "char_end": 1361}, "ev1:s:"),
+            (EvidenceKind.CHUNK, {"chunk_id": uuid4()}, "ev1:c:"),
+        ],
+        ids=["span", "chunk"],
+    )
+    def test_reference_round_trips(
+        self, kind: EvidenceKind, location: dict[str, Any], prefix: str
+    ) -> None:
+        """A reference decodes to the same fields it was encoded from."""
         reference = EvidenceReference(
-            kind=EvidenceKind.SPAN,
+            kind=kind,
             document_node_id=uuid4(),
             content_hash_prefix=_HASH_PREFIX,
-            char_start=1221,
-            char_end=1361,
+            **location,
         )
 
         evidence_id = encode_evidence_id(reference)
 
-        assert evidence_id.startswith("ev1:s:")
-        assert decode_evidence_id(evidence_id) == reference
-
-    def test_chunk_id_round_trips(self) -> None:
-        """A chunk reference decodes to the same fields it was encoded from."""
-        reference = EvidenceReference(
-            kind=EvidenceKind.CHUNK,
-            document_node_id=uuid4(),
-            content_hash_prefix=_HASH_PREFIX,
-            chunk_id=uuid4(),
-        )
-
-        evidence_id = encode_evidence_id(reference)
-
-        assert evidence_id.startswith("ev1:c:")
+        assert evidence_id.startswith(prefix)
         assert decode_evidence_id(evidence_id) == reference
 
     @pytest.mark.parametrize(

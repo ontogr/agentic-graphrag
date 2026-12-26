@@ -140,20 +140,26 @@ class TestReadableCitations:
         assert uri not in fetched.model_dump_json()
 
     def test_invalid_mixed_groups_and_incomplete_fetches_stay_visible(self) -> None:
-        """A partial fetch cannot become a source link despite a supplied ID."""
-        fetched = FetchOutcome(
+        """A partial fetch or a mixed group cannot become a source link."""
+        partial = FetchOutcome(
             evidence_id=_ID,
             status=FetchStatus.PARTIAL,
             text="The lamp",
             covered_range=(0, 8),
             partial=True,
         )
-        text = f"Claim [{_ID}, ev1:bad]. Other [{_ID}]."
+        local_id = span_evidence_id("local-report", _TEXT, 0, 31)
+        local = FetchOutcome(
+            evidence_id=local_id, status=FetchStatus.OK, title="Local report"
+        )
+        refused = f"Claim [{local_id}, ev1:bad]. Other [{_ID}]."
 
-        answer, sources = render_citations(text, [_ID], [fetched])
+        answer, sources = render_citations(
+            f"{refused} Whole [{local_id}].", [_ID, local_id], [partial, local]
+        )
 
-        assert answer == text
-        assert sources == []
+        assert answer == f"{refused} Whole [1].\n\n### Sources\n\n[1] Local report"
+        assert sources == [local]
 
     def test_existing_markdown_links_are_not_nested(self) -> None:
         """Formatting canonical brackets does not rewrite existing Markdown links."""
@@ -163,8 +169,11 @@ class TestReadableCitations:
             title="Report",
             uri="https://example.org/report",
         )
-        answer, _ = render_citations(
-            f"Claim [{_ID}](https://wrong.example/report).", [_ID], [fetched]
-        )
+        linked = f"Claim [{_ID}](https://wrong.example/report)."
 
-        assert answer == f"Claim [{_ID}](https://wrong.example/report)."
+        answer, _ = render_citations(f"{linked} Again [{_ID}].", [_ID], [fetched])
+
+        assert answer == (
+            f"{linked} Again [[1]](https://example.org/report)."
+            "\n\n### Sources\n\n[1] [Report](https://example.org/report)"
+        )

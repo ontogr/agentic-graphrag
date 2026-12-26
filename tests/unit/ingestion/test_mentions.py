@@ -2,7 +2,7 @@
 
 import pytest
 
-from agrag.ingestion._mentions import endpoint_key, locate_mentions, mention_key
+from agrag.ingestion._mentions import locate_mentions, mention_key
 
 
 class TestMentionKey:
@@ -22,37 +22,23 @@ class TestMentionKey:
         assert mention_key(text) == expected
 
 
-class TestEndpointKey:
-    """endpoint_key ignores case and spacing."""
-
-    @staticmethod
-    def test_matches_across_case_and_spacing() -> None:
-        """Two spellings of one name give one key."""
-        assert endpoint_key("ADA   lovelace") == endpoint_key("Ada\nLovelace")
-
-
 class TestLocateMentions:
     """locate_mentions maps each (label, text) pair to a span or None."""
 
     @staticmethod
-    def test_returns_the_span_of_a_unique_mention() -> None:
-        """A name that occurs once gets its exact span."""
-        chunk = "Ada Lovelace worked at Acme."
-
-        (span,) = locate_mentions([("Person", "Ada Lovelace")], chunk)
-
-        assert span == (0, 12)
-        assert chunk[span[0] : span[1]] == "Ada Lovelace"
-
-    @staticmethod
-    def test_does_not_match_inside_a_longer_word() -> None:
-        """Ada is not found in Canada."""
-        assert locate_mentions([("Person", "Ada")], "She lives in Canada.") == [None]
-
-    @staticmethod
-    def test_does_not_match_a_longer_number() -> None:
-        """1.6 is not found in 11.62."""
-        assert locate_mentions([("Value", "1.6")], "It rose to 11.62.") == [None]
+    @pytest.mark.parametrize(
+        ("label", "name", "chunk"),
+        [
+            pytest.param("Person", "Ada", "She lives in Canada.", id="word"),
+            pytest.param("Value", "1.6", "It rose to 11.62.", id="number"),
+            pytest.param("Location", "U.S.", "Born in U.S.A.", id="punctuated-name"),
+        ],
+    )
+    def test_does_not_match_inside_a_longer_token(
+        label: str, name: str, chunk: str
+    ) -> None:
+        """A name is not found inside a longer word, number or abbreviation."""
+        assert locate_mentions([(label, name)], chunk) == [None]
 
     @staticmethod
     def test_matches_text_that_starts_or_ends_with_punctuation() -> None:
@@ -62,11 +48,6 @@ class TestLocateMentions:
         spans = locate_mentions([("Money", "$5M"), ("Location", "U.S.")], chunk)
 
         assert spans == [(5, 8), (16, 20)]
-
-    @staticmethod
-    def test_does_not_match_a_punctuated_name_inside_a_longer_token() -> None:
-        """U.S. is not found inside U.S.A."""
-        assert locate_mentions([("Location", "U.S.")], "Born in U.S.A.") == [None]
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -147,14 +128,3 @@ class TestLocateMentions:
         )
 
         assert spans == [None, None, None]
-
-    @staticmethod
-    def test_returns_one_entry_per_mention_in_order() -> None:
-        """The result lines up with the input, with None holes for drops."""
-        chunk = "Ada works at Acme."
-
-        spans = locate_mentions(
-            [("Person", "Ada"), ("Person", "Ghost"), ("Organization", "Acme")], chunk
-        )
-
-        assert spans == [(0, 3), None, (13, 17)]

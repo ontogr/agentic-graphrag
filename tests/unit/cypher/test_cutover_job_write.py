@@ -25,13 +25,10 @@ UNSAFE_IDENTIFIERS = [
     "",
 ]
 
-LABEL_BUILDERS: list[Callable[[str], str]] = [
+BUILDERS: list[Callable[[str], str]] = [
     clear_pending_node_tags_query,
     delete_pending_nodes_query,
     pending_node_index_query,
-]
-
-RELATION_TYPE_BUILDERS: list[Callable[[str], str]] = [
     clear_pending_relation_tags_query,
     delete_pending_relations_query,
     pending_relation_index_query,
@@ -42,19 +39,10 @@ class TestPendingBuildersRejectUnsafeIdentifiers:
     """Every builder that takes a label or type refuses unsafe input."""
 
     @pytest.mark.parametrize("unsafe", UNSAFE_IDENTIFIERS)
-    @pytest.mark.parametrize("build", LABEL_BUILDERS)
-    def test_label_argument_raises_for_unsafe_identifier(
+    @pytest.mark.parametrize("build", BUILDERS)
+    def test_builder_raises_for_unsafe_identifier(
         self, build: Callable[[str], str], unsafe: str
     ) -> None:
-        """An unsafe label raises before any query text is produced."""
-        with pytest.raises(ValueError):
-            build(unsafe)
-
-    @pytest.mark.parametrize("unsafe", UNSAFE_IDENTIFIERS)
-    @pytest.mark.parametrize("build", RELATION_TYPE_BUILDERS)
-    def test_relation_type_argument_raises_for_unsafe_identifier(
-        self, build: Callable[[str], str], unsafe: str
-    ) -> None:
-        """An unsafe relationship type raises before any query text is produced."""
+        """An unsafe label or type raises before any query text is produced."""
         with pytest.raises(ValueError):
             build(unsafe)

@@ -467,9 +467,11 @@ class TestDocumentPurge:
         await store.connect()
         probe = f"purgeprobe{uuid4().hex[:8]}"
         key = f"purge://{uuid4().hex}"
-        graph = await _open_graph(store, probe, (probe,))
+        graph = await _open_graph(store, probe, (probe,), describe=True)
         try:
             await graph.add(documents=[_structured_document(key, probe)])
+            # An entity description carries document text too.
+            assert await _text_hits(store, f"{probe} dredging ledger") > 0
             first_ids = await _searched_ids(store, key, probe)
             assert await _works_for_sources(store, probe)
             await graph.add(
@@ -630,34 +632,6 @@ class TestDocumentPurge:
             )
             assert stale[0]["stale"] == 0
             assert await _text_hits(store, probe) == 0
-        finally:
-            await _cleanup(store, [key], probe)
-            await store.close()
-
-    async def test_purge_leaves_no_document_text_in_any_property(self) -> None:
-        """A search over every node and relation property finds none of the text.
-
-        The document's chunk text, section heading, table cell and entity
-        description all carry the probe or a distinct phrase. After the purge
-        none of them is found on any node or relation.
-        """
-        store = build_test_store()
-        await store.connect()
-        probe = f"purgeprobe{uuid4().hex[:8]}"
-        phrase = f"{probe} dredging ledger"
-        key = f"purge://{uuid4().hex}"
-        graph = await _open_graph(store, probe, (probe,), describe=True)
-        try:
-            await graph.add(documents=[_structured_document(key, probe)])
-            assert await _text_hits(store, probe) > 0
-            assert await _text_hits(store, phrase) > 0
-
-            await graph.purge_document(key)
-
-            assert await _text_hits(store, probe) == 0
-            assert await _text_hits(store, phrase) == 0
-            assert await _text_hits(store, f"{probe} heading") == 0
-            assert await _text_hits(store, f"{probe} pier") == 0
         finally:
             await _cleanup(store, [key], probe)
             await store.close()

@@ -1,12 +1,11 @@
-"""Validate verdict statuses and the verifier's model calls."""
+"""Validate the verifier's verdicts and model calls."""
 
 from typing import Any
 
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import ValidationError
 
 from agrag.agents.verification import VerificationResult, verify_findings
 
@@ -17,7 +16,6 @@ class _ScriptedModel(BaseChatModel):
     reply: AIMessage | None = None
     error: Exception | None = None
     seen: list[Any] = []
-    bound_tools: list[Any] = []
 
     @property
     def _llm_type(self) -> str:
@@ -25,8 +23,7 @@ class _ScriptedModel(BaseChatModel):
         return "scripted"
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> "_ScriptedModel":
-        """Record the tools the agent binds, and the tool choice."""
-        self.bound_tools = [tools, kwargs]
+        """Accept the tools the agent binds."""
         return self
 
     def _generate(
@@ -57,24 +54,11 @@ def _verdict_call(status: str = "PASS") -> AIMessage:
     )
 
 
-class TestVerificationResult:
-    """VerificationResult validates its status literal."""
-
-    def test_invalid_status_rejected(self) -> None:
-        """A value outside the three literals is a validation error."""
-        payload: dict[str, Any] = {
-            "reasoning": "checked",
-            "status": "MAYBE",
-        }
-        with pytest.raises(ValidationError):
-            VerificationResult(**payload)
-
-
 class TestVerifyFindings:
     """verify_findings runs the verifier agent on fixed inputs."""
 
-    async def test_sends_prompt_and_inputs_and_returns_verdict(self) -> None:
-        """The system message is the verifier prompt and the user message the inputs."""
+    async def test_sends_inputs_and_returns_verdict(self) -> None:
+        """The inputs arrive as user text, apart from the system instruction."""
         model = _ScriptedModel(reply=_verdict_call("INSUFFICIENT"))
 
         result = await verify_findings(
@@ -83,11 +67,10 @@ class TestVerifyFindings:
 
         assert result == VerificationResult(reasoning="ok", status="INSUFFICIENT")
         system, user = model.seen
-        assert isinstance(system, SystemMessage)
-        assert "Return a structured\nverdict." in system.content
-        assert isinstance(user, HumanMessage)
-        for part in ("Q-main?", "1. sub one", "2. sub two", "[E1] finding text"):
-            assert part in user.content
+        assert (system.type, user.type) == ("system", "human")
+        assert "[E1] finding text" not in str(system.content)
+        for part in ("Q-main?", "sub one", "sub two", "[E1] finding text"):
+            assert part in str(user.content)
 
     async def test_model_error_propagates(self) -> None:
         """A failing model call raises; no default verdict is invented."""

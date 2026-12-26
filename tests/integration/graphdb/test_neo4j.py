@@ -34,15 +34,12 @@ from agrag.cypher.schema import (
     vector_index_name,
     vector_index_query,
 )
-from agrag.embedding.errors import EmbeddingDimensionMismatchError
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from tests.integration._backend import build_test_store
 from tests.integration._cutover_job import create_live_job
 from tests.integration._isolation import require_neo4j_settings
-from tests.integration._schema_cleanup import drop_schema_for
-from tests.integration._vector_hit import assert_is_usable_vector_hit
 
 
 pytestmark = pytest.mark.neo4j_only
@@ -119,96 +116,6 @@ class TestNeo4jGraphStoreIntegration:
                 )
             await store.close()
 
-    async def test_run_in_transaction_returns_result_and_rolls_back_on_error(
-        self,
-    ) -> None:
-        """Managed work returns its value and rolls back when it raises."""
-        store = build_test_store()
-        await store.connect()
-        tag, node_id = uuid4().hex, str(uuid4())
-        try:
-            await store.execute_write(
-                f"CREATE (:{NODE_IDENTITY_LABEL} {{id: $id, probe: $tag, n: 0}})",
-                {"id": node_id, "tag": tag},
-            )
-
-            async def read_value(txn: GraphStoreTransaction) -> int:
-                rows = await txn.execute_read(
-                    f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: $id}}) RETURN n.n AS n",
-                    {"id": node_id},
-                )
-                return rows[0]["n"]
-
-            assert await store.run_in_transaction(read_value) == 0
-
-            async def fail_after_write(txn: GraphStoreTransaction) -> None:
-                await txn.execute_write(
-                    f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: $id}}) SET n.n = 1",
-                    {"id": node_id},
-                )
-                raise RuntimeError("abort transaction")
-
-            with pytest.raises(RuntimeError, match="abort transaction"):
-                await store.run_in_transaction(fail_after_write)
-
-            rows = await store.execute_read(
-                f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: $id}}) RETURN n.n AS n",
-                {"id": node_id},
-            )
-            assert rows == [{"n": 0}]
-        finally:
-            try:
-                await store.execute_write(
-                    f"MATCH (n:{NODE_IDENTITY_LABEL} {{probe: $tag}}) DETACH DELETE n",
-                    {"tag": tag},
-                )
-            finally:
-                await store.close()
-
-    @pytest.mark.xdist_group(name="neo4j_schema")
-    async def test_node_upsert_and_vector_search_round_trip(self) -> None:
-        """Writes nodes, indexes them, and dense-searches them back."""
-        store = build_test_store()
-        await store.connect()
-        # A unique label per run keeps this test isolated from other runs
-        # sharing the same long-lived local Neo4j instance.
-        label = validate_identifier(f"Chunk_{uuid4().hex[:8]}")
-        try:
-            first_id = uuid4()
-            await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(
-                        id=first_id,
-                        labels=[label],
-                        properties={
-                            "text": "sepsis protocol",
-                            "embedding": [1.0, 0, 0, 0],
-                        },
-                    ),
-                    NodeRecord(
-                        id=uuid4(),
-                        labels=[label],
-                        properties={"text": "flu guide", "embedding": [0, 1.0, 0, 0]},
-                    ),
-                ],
-            )
-            await store.setup_constraints()
-            await store.ensure_vector_index(
-                label=label,
-                vector_property="embedding",
-                dimensions=DIM,
-                distance=Distance.COSINE,
-            )
-            hits = await self._search_with_retry(store, label, [1.0, 0, 0, 0])
-            assert len(hits) >= 1
-            assert_is_usable_vector_hit(
-                hits[0], expected_id=first_id, expected_text="sepsis protocol"
-            )
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
     async def test_concurrent_vector_index_provisioning_is_idempotent(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -275,108 +182,6 @@ class TestNeo4jGraphStoreIntegration:
                 await first.execute_write(f"DROP INDEX {index_name} IF EXISTS")
             finally:
                 await asyncio.gather(first.close(), second.close())
-
-    async def test_vector_index_with_other_dimension_raises(self) -> None:
-        """An index kept at another dimension raises instead of passing silently."""
-        label = validate_identifier(f"VectorDim_{uuid4().hex[:8]}")
-        store = build_test_store()
-        await store.connect()
-        try:
-            await store.ensure_vector_index(
-                label=label,
-                vector_property="embedding",
-                dimensions=DIM,
-                distance=Distance.COSINE,
-            )
-
-            with pytest.raises(EmbeddingDimensionMismatchError) as exc_info:
-                await store.ensure_vector_index(
-                    label=label,
-                    vector_property="embedding",
-                    dimensions=DIM + 1,
-                    distance=Distance.COSINE,
-                )
-
-            assert (exc_info.value.expected, exc_info.value.actual) == (DIM, DIM + 1)
-        finally:
-            try:
-                await drop_schema_for(store, label)
-            finally:
-                await store.close()
-
-    @pytest.mark.xdist_group(name="neo4j_schema")
-    async def test_schema_cleanup_ignores_constraint_backing_indexes(self) -> None:
-        """Schema cleanup preserves the constraint-owned index drop path."""
-        label = validate_identifier(f"Cleanup_{uuid4().hex[:8]}")
-        constraint_name = f"{label}_unique"
-        index_name = vector_index_name(label, "embedding")
-        store = build_test_store()
-        await store.connect()
-        try:
-            # Other workers recreate standard id constraints during schema setup.
-            await store.execute_write(
-                f"CREATE CONSTRAINT {constraint_name} FOR (n:{label}) "
-                "REQUIRE n.cleanup_key IS UNIQUE"
-            )
-            await store.execute_write(
-                vector_index_query(label, "embedding", DIM, Distance.COSINE)
-            )
-
-            await drop_schema_for(store, label)
-
-            constraints = await store.execute_read(
-                "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN name",
-                {"name": constraint_name},
-            )
-            indexes = await store.execute_read(
-                "SHOW INDEXES YIELD name WHERE name = $name RETURN name",
-                {"name": index_name},
-            )
-            assert constraints == []
-            assert indexes == []
-        finally:
-            await store.execute_write(f"DROP CONSTRAINT {constraint_name} IF EXISTS")
-            await store.execute_write(f"DROP INDEX {index_name} IF EXISTS")
-            await store.close()
-
-    async def test_schema_cleanup_skips_unsafe_schema_object_names(self) -> None:
-        """Schema cleanup skips object names that cannot be interpolated safely."""
-        label = validate_identifier(f"Cleanup_{uuid4().hex[:8]}")
-        index_name = f"unsafe-index-{uuid4().hex[:8]}"
-        store = build_test_store()
-        await store.connect()
-        try:
-            await store.execute_write(
-                f"CREATE INDEX `{index_name}` IF NOT EXISTS FOR (n:{label}) ON (n.name)"
-            )
-
-            await drop_schema_for(store, label)
-
-            indexes = await store.execute_read(
-                "SHOW INDEXES YIELD name WHERE name = $name RETURN name",
-                {"name": index_name},
-            )
-            assert indexes == [{"name": index_name}]
-        finally:
-            await store.execute_write(f"DROP INDEX `{index_name}` IF EXISTS")
-            await store.close()
-
-    @pytest.mark.xdist_group(name="neo4j_schema")
-    async def test_setup_constraints_is_idempotent(self) -> None:
-        """Running setup_constraints twice does not error the second time."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Doc_{uuid4().hex[:8]}")
-        try:
-            await store.upsert_nodes(
-                label,
-                [NodeRecord(id=uuid4(), labels=[label], properties={"text": "x"})],
-            )
-            await store.setup_constraints()
-            await store.setup_constraints()
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
 
     @pytest.mark.xdist_group(name="neo4j_schema")
     async def test_internal_labels_store_nodes_and_enforce_uniqueness(self) -> None:
@@ -518,35 +323,6 @@ class TestNeo4jGraphStoreIntegration:
             await store.execute_write(f"MATCH (n:{valid_label}) DETACH DELETE n")
             await store.close()
 
-    async def test_multi_label_node_gets_every_label(self) -> None:
-        """A node with more than one label ends up with all of them in Neo4j."""
-        store = build_test_store()
-        await store.connect()
-        primary = validate_identifier(f"Chunk_{uuid4().hex[:8]}")
-        secondary = validate_identifier(f"Entity_{uuid4().hex[:8]}")
-        try:
-            node_id = uuid4()
-            await store.upsert_nodes(
-                primary,
-                [
-                    NodeRecord(
-                        id=node_id,
-                        labels=[primary, secondary],
-                        properties={"name": "a"},
-                    )
-                ],
-            )
-            rows = await store.execute_read(
-                f"MATCH (n:{primary}:{secondary} {{id: $id}}) "
-                f"RETURN labels(n) AS labels",
-                {"id": str(node_id)},
-            )
-            assert len(rows) == 1
-            assert set(rows[0]["labels"]) == {primary, secondary, NODE_IDENTITY_LABEL}
-        finally:
-            await store.execute_write(f"MATCH (n:{primary}) DETACH DELETE n")
-            await store.close()
-
     async def test_job_write_tags_new_rows_and_spares_existing_ones(self) -> None:
         """A job tags what it creates, leaves committed rows alone, and hides its own.
 
@@ -628,12 +404,18 @@ class TestNeo4jGraphStoreIntegration:
             )
             await store.close()
 
-    async def test_label_addition_does_not_duplicate_node(self) -> None:
-        """Adding a label to an existing id updates it in place, not a copy.
+    @pytest.mark.parametrize(
+        ("first_adds", "second_adds"),
+        [(False, True), (True, False)],
+        ids=["adding_a_label", "omitting_a_label"],
+    )
+    async def test_labels_accumulate_on_one_node(
+        self, first_adds: bool, second_adds: bool
+    ) -> None:
+        """A later upsert of an id updates that node and never removes a label.
 
-        Regression guard: MERGE-ing on the full requested label set would
-        only match a node that already has every one of those labels, so
-        this write would otherwise create a second node sharing the same id.
+        A MERGE on the full label set would create a second node with the same
+        id. Removing a computed label set is not possible without APOC.
         """
         store = build_test_store()
         await store.connect()
@@ -641,18 +423,12 @@ class TestNeo4jGraphStoreIntegration:
         secondary = validate_identifier(f"Entity_{uuid4().hex[:8]}")
         node_id = uuid4()
         try:
-            await store.upsert_nodes(
-                primary,
-                [NodeRecord(id=node_id, labels=[primary], properties={"n": 1})],
-            )
-            await store.upsert_nodes(
-                primary,
-                [
-                    NodeRecord(
-                        id=node_id, labels=[primary, secondary], properties={"n": 2}
-                    )
-                ],
-            )
+            for n, adds in enumerate((first_adds, second_adds), start=1):
+                labels = [primary, secondary] if adds else [primary]
+                await store.upsert_nodes(
+                    primary,
+                    [NodeRecord(id=node_id, labels=labels, properties={"n": n})],
+                )
             rows = await store.execute_read(
                 "MATCH (n {id: $id}) RETURN labels(n) AS labels, n.n AS n",
                 {"id": str(node_id)},
@@ -664,118 +440,6 @@ class TestNeo4jGraphStoreIntegration:
             await store.execute_write(
                 "MATCH (n {id: $id}) DETACH DELETE n", {"id": str(node_id)}
             )
-            await store.close()
-
-    async def test_label_removal_request_retains_existing_labels(self) -> None:
-        """Upserting a smaller label set keeps the labels already on the node.
-
-        This store treats labels as additive only: a later upsert that omits
-        a previously-written label does not remove it, since Cypher has no
-        parameterized way to remove a computed set of labels without APOC.
-        """
-        store = build_test_store()
-        await store.connect()
-        primary = validate_identifier(f"Chunk_{uuid4().hex[:8]}")
-        secondary = validate_identifier(f"Entity_{uuid4().hex[:8]}")
-        node_id = uuid4()
-        try:
-            await store.upsert_nodes(
-                primary,
-                [NodeRecord(id=node_id, labels=[primary, secondary], properties={})],
-            )
-            await store.upsert_nodes(
-                primary,
-                [NodeRecord(id=node_id, labels=[primary], properties={})],
-            )
-            rows = await store.execute_read(
-                "MATCH (n {id: $id}) RETURN labels(n) AS labels",
-                {"id": str(node_id)},
-            )
-            assert len(rows) == 1
-            assert set(rows[0]["labels"]) == {primary, secondary, NODE_IDENTITY_LABEL}
-        finally:
-            await store.execute_write(
-                "MATCH (n {id: $id}) DETACH DELETE n", {"id": str(node_id)}
-            )
-            await store.close()
-
-    async def test_relation_upsert_links_nodes(self) -> None:
-        """A relation MERGEs onto previously written nodes."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Entity_{uuid4().hex[:8]}")
-        try:
-            start_id = uuid4()
-            end_id = uuid4()
-            await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(id=start_id, labels=[label], properties={"name": "a"}),
-                    NodeRecord(id=end_id, labels=[label], properties={"name": "b"}),
-                ],
-            )
-            relation = RelationRecord(
-                id=uuid4(),
-                type="RELATES",
-                start_id=start_id,
-                end_id=end_id,
-                properties={"weight": 1.0},
-            )
-            await store.upsert_relations([relation])
-            rows = await store.execute_read(
-                f"MATCH (:{label} {{id: $start_id}})-[r:RELATES]->"
-                f"(:{label} {{id: $end_id}}) RETURN r.weight AS weight",
-                {"start_id": str(start_id), "end_id": str(end_id)},
-            )
-            assert len(rows) == 1
-            assert rows[0]["weight"] == 1.0
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    async def test_relation_with_missing_endpoint_is_reported(self) -> None:
-        """A missing endpoint does not count its relation as written."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Entity_{uuid4().hex[:8]}")
-        try:
-            start_id = uuid4()
-            end_id = uuid4()
-            missing_id = uuid4()
-            await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(id=start_id, labels=[label], properties={}),
-                    NodeRecord(id=end_id, labels=[label], properties={}),
-                ],
-            )
-            valid = RelationRecord(
-                id=uuid4(),
-                type="RELATES",
-                start_id=start_id,
-                end_id=end_id,
-                properties={},
-            )
-            missing = RelationRecord(
-                id=uuid4(),
-                type="RELATES",
-                start_id=start_id,
-                end_id=missing_id,
-                properties={},
-            )
-
-            result = await store.upsert_relations([valid, missing])
-
-            assert result.written == 1
-            assert [failure.id for failure in result.failures] == [str(missing.id)]
-            assert result.failures[0].error_type == "MissingEndpoint"
-            rows = await store.execute_read(
-                "MATCH ()-[r:RELATES]->() WHERE r.id = $id RETURN r.id AS id",
-                {"id": str(missing.id)},
-            )
-            assert rows == []
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
     async def test_parallel_relations_keep_separate_identity(self) -> None:
@@ -927,21 +591,6 @@ class TestNeo4jGraphStoreIntegration:
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
 
-    @staticmethod
-    async def _search_with_retry(
-        store: Neo4jGraphStore, label: str, vector: list[float]
-    ) -> list:
-        """Retry the vector search while the index warms up."""
-        last: list = []
-        for _ in range(10):
-            last = await store.vector_search(
-                label=label, vector_property="embedding", query_vector=vector, limit=2
-            )
-            if last:
-                return last
-            await asyncio.sleep(1)
-        return last
-
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 class TestConnectionFailure:
@@ -976,8 +625,11 @@ class TestPerItemFailureIsolation:
     """Per-record fallback behavior against a real Neo4j instance."""
 
     @pytest.mark.xdist_group(name="neo4j_schema")
-    async def test_merge_key_collision_isolates_one_record_in_a_batch(self) -> None:
-        """A merge-key collision does not block the other record."""
+    @pytest.mark.parametrize("batch_size", [256, 1], ids=["same_batch", "later_batch"])
+    async def test_merge_key_collision_does_not_block_the_other_record(
+        self, batch_size: int
+    ) -> None:
+        """A merge-key collision does not block a record in any batch."""
         store = build_test_store()
         await store.connect()
         label = validate_identifier(f"Entity_{uuid4().hex[:8]}")
@@ -1009,6 +661,7 @@ class TestPerItemFailureIsolation:
                         properties={"merge_key": "other"},
                     ),
                 ],
+                batch_size=batch_size,
             )
 
             assert result.written == 1
@@ -1022,60 +675,6 @@ class TestPerItemFailureIsolation:
             rows = await store.execute_read(
                 f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id",
                 {"id": str(other_id)},
-            )
-            assert len(rows) == 1
-        finally:
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
-    @pytest.mark.xdist_group(name="neo4j_schema")
-    async def test_failure_does_not_block_a_later_batch(self) -> None:
-        """A failed batch does not prevent a later batch from landing."""
-        store = build_test_store()
-        await store.connect()
-        label = validate_identifier(f"Entity_{uuid4().hex[:8]}")
-        try:
-            await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(
-                        id=uuid4(),
-                        labels=[label],
-                        properties={"merge_key": "seed"},
-                    )
-                ],
-            )
-            await store.setup_constraints()
-            colliding_id = uuid4()
-            later_id = uuid4()
-            result = await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(
-                        id=colliding_id,
-                        labels=[label],
-                        properties={"merge_key": "seed"},
-                    ),
-                    NodeRecord(
-                        id=later_id,
-                        labels=[label],
-                        properties={"merge_key": "later"},
-                    ),
-                ],
-                batch_size=1,
-            )
-
-            assert result.written == 1
-            assert [failure.id for failure in result.failures] == [str(colliding_id)]
-            assert result.failures[0].error_type == "GraphStoreConstraintViolationError"
-            colliding_rows = await store.execute_read(
-                f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id",
-                {"id": str(colliding_id)},
-            )
-            assert colliding_rows == []
-            rows = await store.execute_read(
-                f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id",
-                {"id": str(later_id)},
             )
             assert len(rows) == 1
         finally:

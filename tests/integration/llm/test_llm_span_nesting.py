@@ -2,13 +2,12 @@
 
 Each case drives real BAML calls against a local OpenAI-compatible server and
 checks the parent/child structure of the exported spans: under
-``asyncio.gather``, in a thread with a copied context, across retries, across a
-provider fallback, and through DeepEval's own scheduler. Nothing below the HTTP
+``asyncio.gather``, across retries, across a provider fallback, and through
+DeepEval's own scheduler. Nothing below the HTTP
 boundary is mocked, so a span that lost its parent fails here.
 """
 
 import asyncio
-import contextvars
 import hashlib
 from typing import Any
 from uuid import uuid4
@@ -130,35 +129,6 @@ class TestGather:
         write_span_tree(span_tree_path("nesting_gather.json"), spans)
 
 
-class TestThreadWithCopiedContext:
-    """A call in a thread keeps the caller's context."""
-
-    async def test_a_thread_with_copied_context_stays_under_the_root(
-        self, local: LocalLLM
-    ) -> None:
-        """The request spans nest under the root across the thread boundary."""
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        tracer = provider.get_tracer("test")
-        extractor = BAMLExtractor(settings=_settings(local), tracer=tracer)
-
-        async def run() -> None:
-            """Run one extraction."""
-            await extractor.extract(
-                _chunk("Ada Lovelace founded a clinic."), DEFAULT_SCHEMA
-            )
-
-        with tracer.start_as_current_span("root"):
-            await asyncio.to_thread(contextvars.copy_context().run, asyncio.run, run())
-
-        spans = exporter.get_finished_spans()
-        requests = _requests(spans)
-        assert len(requests) == 1
-        assert "root" in _ancestor_names(requests[0], spans)
-        write_span_tree(span_tree_path("nesting_thread.json"), spans)
-
-
 class TestRetries:
     """Each attempt gets its own span under one call span."""
 
@@ -212,39 +182,6 @@ class TestRetries:
             assert (request.attributes or {})["http.response.status_code"] == 500
         assert requests[2].status.status_code.name == "UNSET"
         write_span_tree(span_tree_path("nesting_retries.json"), spans)
-
-    @staticmethod
-    async def test_http_408_retries_over_real_baml_http(local: LocalLLM) -> None:
-        """A first-attempt HTTP 408 is retried and the next response succeeds."""
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        tracer = provider.get_tracer("test")
-        settings = ExtractionLLMSettings(
-            clients=[
-                LLMClientConfig(
-                    name="primary",
-                    provider="openai-generic",
-                    model="requested-model",
-                    api_key="sk-nesting-test-key",
-                    base_url=local.url("408-first"),
-                )
-            ],
-            retry=RetryConfig(max_retries=1, delay_ms=1),
-        )
-
-        await BAMLExtractor(settings=settings, tracer=tracer).extract(
-            _chunk("Ada Lovelace founded a clinic."), DEFAULT_SCHEMA
-        )
-
-        spans = exporter.get_finished_spans()
-        requests = _requests(spans)
-        assert len(local.received) == 2
-        assert len(requests) == 2
-        assert requests[0].status.status_code.name == "ERROR"
-        assert (requests[0].attributes or {})["http.response.status_code"] == 408
-        assert requests[1].status.status_code.name == "UNSET"
-        write_span_tree(span_tree_path("nesting_http_408_retry.json"), spans)
 
     @staticmethod
     async def test_request_timeout_retries_successfully_and_records_socket_close(
@@ -508,8 +445,11 @@ class TestJudgeUnderDeepEvalScheduler:
             assert "root" in _ancestor_names(span, spans)
         return spans
 
-    def test_sync_evaluation_nests_the_judge_spans(self, local: LocalLLM) -> None:
-        """deepeval.evaluate with run_async=False keeps the nesting."""
+    @pytest.mark.parametrize("run_async", [False, True], ids=["sync", "async"])
+    def test_evaluation_nests_the_judge_spans(
+        self, local: LocalLLM, run_async: bool
+    ) -> None:
+        """deepeval.evaluate keeps the nesting with either scheduler."""
         from deepeval import evaluate  # noqa: PLC0415
         from deepeval.evaluate.configs import AsyncConfig  # noqa: PLC0415
 
@@ -523,29 +463,9 @@ class TestJudgeUnderDeepEvalScheduler:
             evaluate(
                 test_cases=self._cases(),
                 metrics=[metric],
-                async_config=AsyncConfig(run_async=False),
+                async_config=AsyncConfig(run_async=run_async),
             )
 
         spans = self._assert_judges_nested(exporter, 2)
-        write_span_tree(span_tree_path("nesting_judge_sync.json"), spans)
-
-    def test_async_evaluation_nests_the_judge_spans(self, local: LocalLLM) -> None:
-        """deepeval.evaluate with run_async=True keeps the nesting too."""
-        from deepeval import evaluate  # noqa: PLC0415
-        from deepeval.evaluate.configs import AsyncConfig  # noqa: PLC0415
-
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        tracer = provider.get_tracer("test")
-        metric = self._metric(self._judge(local, tracer))
-
-        with tracer.start_as_current_span("root"):
-            evaluate(
-                test_cases=self._cases(),
-                metrics=[metric],
-                async_config=AsyncConfig(run_async=True),
-            )
-
-        spans = self._assert_judges_nested(exporter, 2)
-        write_span_tree(span_tree_path("nesting_judge_async.json"), spans)
+        name = "async" if run_async else "sync"
+        write_span_tree(span_tree_path(f"nesting_judge_{name}.json"), spans)

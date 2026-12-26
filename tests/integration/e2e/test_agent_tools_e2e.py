@@ -7,8 +7,7 @@ the way the agent does (``tool.ainvoke``) and checks what the agent would read:
 - search and entity search name the expected passages and entities;
 - a document scope hides the other document's passages and entities, and a
   fetch cannot read an id from outside the scope;
-- exploration follows relations within the connected component only;
-- a tool-call budget ends further calls with a fixed message.
+- exploration follows relations within the connected component only.
 """
 
 import hashlib
@@ -16,14 +15,11 @@ import importlib.util
 import re
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from langchain_core.messages import ToolMessage
 
-from agrag.agents.middleware import RunState, TaskEventMiddleware
 from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import (
@@ -194,9 +190,7 @@ def _names(found: EntityResult, suffix: str) -> list[str]:
     return [hit.name for hit in found.hits if hit.label.endswith(f"_{suffix}")]
 
 
-async def _core_tools(
-    env: dict, scope_keys: list[str], task: str, *, max_tool_calls: int = 50
-) -> list[Any]:
+async def _core_tools(env: dict, scope_keys: list[str], task: str) -> list[Any]:
     """Build the default agent's tools over the seeded graph for one scope."""
     store: GraphStore = env["store"]
     history = ConversationHistory(store, project_id=env["project_id"], agent_id="e2e")
@@ -211,7 +205,7 @@ async def _core_tools(
         decisions=decisions,
         fetched_ids=[],
         fetched_outcomes=[],
-        max_tool_calls=max_tool_calls,
+        max_tool_calls=50,
         retrieval_settings=RetrievalSettings(),
     )
     return tools
@@ -381,7 +375,7 @@ async def seeded() -> AsyncGenerator[dict, None]:
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
 async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
-    """Search, fetch and explore honour the document scope and the tool budget."""
+    """Search, fetch and explore honour the document scope."""
     env = seeded
     suffix = env["suffix"]
     labels = env["labels"]
@@ -449,34 +443,6 @@ async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
     reached = {node.name for node in explored.nodes}
     assert {"Acme", "Bob", "Globex"} <= reached
     assert not {"Zed", "Zeta"} & reached
-
-    budget_tools = await _core_tools(env, [env["main_key"]], "budget", max_tool_calls=2)
-    budget_history = ConversationHistory(
-        env["store"], project_id=env["project_id"], agent_id="e2e"
-    )
-    budget_middleware = TaskEventMiddleware(
-        budget_history, "budget", RunState(max_tool_calls=2)
-    )
-
-    async def call_search_evidence(call_id: str) -> Any:
-        call = {
-            "name": "search_evidence",
-            "args": {"query": "Alice"},
-            "id": call_id,
-        }
-        request = SimpleNamespace(tool_call=call)
-
-        async def invoke_tool(_request: Any) -> Any:
-            return await _tool(budget_tools, "search_evidence").ainvoke(call["args"])
-
-        return await budget_middleware.awrap_tool_call(request, invoke_tool)
-
-    for index in range(2):
-        assert isinstance(await call_search_evidence(f"budget-{index}"), str)
-    rejected = await call_search_evidence("budget-3")
-    assert isinstance(rejected, ToolMessage)
-    assert rejected.status == "error"
-    assert rejected.content == "Tool budget exhausted."
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

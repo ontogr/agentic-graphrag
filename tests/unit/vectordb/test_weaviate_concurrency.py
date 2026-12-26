@@ -207,6 +207,8 @@ def test_ensure_collection_propagates_non_duplicate_create_errors(
     """Only a duplicate-class response is accepted as a concurrent create."""
     state = _CollectionState()
     state.create_failure = failure
+    # One loop only, so there is no second existence check to wait for.
+    state.absent_checks = 2
     _install_weaviate(monkeypatch, state)
     store = WeaviateVectorStore(
         settings=WeaviateSettings(

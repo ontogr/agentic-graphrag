@@ -9,7 +9,8 @@
       "services": "milvus",
       "vector_store": "milvus",
       "timeout": 60,
-      "id": "neo4j-vector-milvus"
+      "id": "neo4j-vector-milvus",
+      "reuse_neo4j": true
     },
     {
       "name": "graphdb",
@@ -95,7 +96,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-ingestion-b"
+      "id": "neo4j-ingestion-b",
+      "reuse_neo4j": true
     },
     {
       "name": "store-isolation",
@@ -127,7 +129,8 @@
       "dist": "loadscope",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-cutover-concurrency"
+      "id": "neo4j-cutover-concurrency",
+      "reuse_neo4j": true
     },
     {
       "name": "cutover-concurrency",
@@ -157,7 +160,8 @@
       "dist": "loadgroup",
       "services": "",
       "timeout": 60,
-      "id": "neo4j-vector-seam"
+      "id": "neo4j-vector-seam",
+      "reuse_neo4j": true
     },
     {
       "name": "vector-seam",
@@ -218,7 +222,8 @@
       "services": "qdrant",
       "vector_store": "qdrant",
       "timeout": 60,
-      "id": "neo4j-vector-qdrant"
+      "id": "neo4j-vector-qdrant",
+      "reuse_neo4j": true
     },
     {
       "name": "vector-weaviate",
@@ -229,7 +234,8 @@
       "dist": "loadscope",
       "services": "weaviate",
       "timeout": 60,
-      "id": "neo4j-vector-weaviate"
+      "id": "neo4j-vector-weaviate",
+      "reuse_neo4j": true
     },
     {
       "id": "neo4j-benchmark-fixtures",
@@ -252,7 +258,8 @@
       "backend": "neo4j",
       "paths": "tests/integration/e2e/test_agent_tools_e2e.py tests/integration/e2e/test_community_e2e.py tests/integration/e2e/test_retrieval_and_agent.py",
       "workers": 4,
-      "dist": "loadscope"
+      "dist": "loadscope",
+      "reuse_neo4j": true
     },
     {
       "name": "ingest",
@@ -263,7 +270,8 @@
       "backend": "neo4j",
       "paths": "tests/integration/e2e/test_corpus_ingestion_e2e.py tests/integration/e2e/test_document_lifecycle_e2e.py tests/integration/e2e/test_resolution_merge_e2e.py tests/integration/e2e/test_sections_e2e.py",
       "workers": 4,
-      "dist": "loadscope"
+      "dist": "loadscope",
+      "reuse_neo4j": true
     }
   ],
   "pr": [
@@ -289,7 +297,7 @@
       "id": "pr-neo4j-graph",
       "name": "pr-neo4j-graph",
       "backend": "neo4j",
-      "paths": "tests/integration/graphdb/test_store_contract.py tests/integration/agents/mcp_server/test_writes.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints or list_does_not_create_indexes\"",
+      "paths": "tests/integration/graphdb/test_store_contract.py tests/integration/agents/mcp_server/test_writes.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints or list_does_not_create_indexes or defers_a_write_over_a_row_another_job_owns\"",
       "workers": 2,
       "dist": "loadscope",
       "services": "",
@@ -321,7 +329,8 @@
       "paths": "tests/integration/ingestion/test_document_lifecycle_integration.py tests/integration/e2e/test_sections_e2e.py -k \"update_same_text_twice_is_a_no_op or delete_document_prunes_entities_without_surviving_evidence or mixed_corpus_stores_document_structure\"",
       "workers": 2,
       "dist": "loadscope",
-      "services": ""
+      "services": "",
+      "reuse_neo4j": true
     },
     {
       "id": "pr-neo4j-cutover",
@@ -330,7 +339,8 @@
       "paths": "tests/integration/ingestion/test_cutover_job_concurrency.py tests/integration/ingestion/test_cutover_dead_lease.py -k \"simultaneous_acquire_yields_one_winner or expired_lease_cannot_advance_phase or stalled_job_writes_nothing_after_takeover or add_proceeds_after_killing_writer or live_writer_keeps_its_lease\"",
       "workers": 0,
       "dist": "loadscope",
-      "services": ""
+      "services": "",
+      "reuse_neo4j": true
     },
     {
       "id": "pr-falkordb-cutover",

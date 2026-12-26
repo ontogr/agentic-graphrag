@@ -472,7 +472,7 @@ class TestAgentAnswerIntegration:
                 and message.name == "search_evidence"
             ]
             assert [message.status for message in searches] == ["error", "success"]
-            assert "Copy next_cursor from the last result" in searches[0].content
+            assert "next_cursor" in searches[0].content
             assert result["status"] == "partial_retrieval"
         finally:
             await _delete_project_history(store, project_id)

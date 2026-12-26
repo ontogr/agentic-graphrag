@@ -228,22 +228,15 @@ class TestPrivacySwitchIsGone:
             pytest.fail("The exported LLM span has no attributes")
         return dict(attributes)
 
-    async def test_hide_variables_do_not_redact_input_messages(
+    async def test_hide_variables_do_not_redact_messages(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The first input message keeps its text too."""
+        """The prompt and the reply keep their text."""
         attributes = await self._llm_span(monkeypatch)
 
         content = str(attributes["llm.input_messages.0.message.content"])
         assert content != "__REDACTED__"
         assert "secret question" in content
-
-    async def test_hide_variables_do_not_redact_output_messages(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The reply text is recorded as well."""
-        attributes = await self._llm_span(monkeypatch)
-
-        content = str(attributes["llm.output_messages.0.message.content"])
-        assert content != "__REDACTED__"
-        assert "the answer" in content
+        reply = str(attributes["llm.output_messages.0.message.content"])
+        assert reply != "__REDACTED__"
+        assert "the answer" in reply

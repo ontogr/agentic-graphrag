@@ -153,10 +153,11 @@ class TestPrepareEmbeddingModel:
 
         assert setup_main(["setup", "codex"], run=run) == 0
 
+        model_name = _settings(tmp_path).model_name
         assert len(download_output) == 1
-        assert len(download_output[0].splitlines()) >= 2
+        assert model_name in download_output[0]
         assert len(completed_output) == 1
-        assert completed_output[0].strip()
+        assert model_name in completed_output[0]
         assert (
             embedding_model_state(_settings(tmp_path), artifact=FAKE_ARTIFACT).state
             == "ready"

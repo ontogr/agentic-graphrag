@@ -48,35 +48,35 @@ class TestComputeCommunities:
             } == {tuple(sorted(pair)) for pair in ((a, b), (c, d))}
 
     def test_internal_weight_only_internal_edges(self) -> None:
-        """Cross-cluster edge contributes to neither community's weight."""
-        ids = [str(uuid4()) for _ in range(4)]
-        a, b, c, d = ids
+        """Only edges between two members of one community add to its weight."""
+        ids = [str(uuid4()) for _ in range(5)]
+        a, b, c, d, unclustered = ids
         mock_clusters = [
-            HC(node=a, cluster=0, parent_cluster=None, level=0, is_final_cluster=True),
-            HC(node=b, cluster=0, parent_cluster=None, level=0, is_final_cluster=True),
-            HC(node=c, cluster=1, parent_cluster=None, level=0, is_final_cluster=True),
-            HC(node=d, cluster=1, parent_cluster=None, level=0, is_final_cluster=True),
+            HC(node=n, cluster=i, parent_cluster=None, level=0, is_final_cluster=True)
+            for n, i in ((a, 0), (b, 0), (c, 1), (d, 1))
         ]
-        edges = [(a, b, 2.0, "KNOWS"), (c, d, 1.0, "KNOWS"), (a, c, 5.0, "KNOWS")]
+        edges = [
+            (a, b, 2.0, "KNOWS"),
+            (c, d, 1.0, "KNOWS"),
+            (a, c, 5.0, "KNOWS"),
+            (a, unclustered, 9.0, "KNOWS"),
+        ]
         with patch.dict(
             "sys.modules",
             {"graspologic_native": _graspologic_native_returning(mock_clusters)},
         ):
             comms = compute_communities(edges)
-            for co in comms:
-                mstrs = {str(m) for m in co.member_ids}
-                if a in mstrs:
-                    assert co.internal_weight == 2.0
-                else:
-                    assert co.internal_weight == 1.0
+        assert {
+            frozenset(str(m) for m in co.member_ids): co.internal_weight for co in comms
+        } == {frozenset({a, b}): 2.0, frozenset({c, d}): 1.0}
 
     def test_member_ordering_by_local_weight(self) -> None:
-        """member_ids ordered descending by local weight; stable on tie."""
+        """member_ids follow local weight, not the clustering output order."""
         ids = [str(uuid4()) for _ in range(3)]
         x, y, z = ids
         mock_clusters = [
             HC(node=n, cluster=5, parent_cluster=None, level=0, is_final_cluster=True)
-            for n in ids
+            for n in (z, y, x)
         ]
         edges = [(x, y, 10.0, "KNOWS"), (x, z, 1.0, "KNOWS")]
         with patch.dict(
@@ -85,44 +85,3 @@ class TestComputeCommunities:
         ):
             comms = compute_communities(edges)
             assert [str(m) for m in comms[0].member_ids] == [x, y, z]
-
-    def test_tied_member_weights_keep_stable_order(self) -> None:
-        """Tie in member weight produces stable order."""
-        ids = [str(uuid4()) for _ in range(3)]
-        mock_clusters = [
-            HC(node=n, cluster=0, parent_cluster=None, level=0, is_final_cluster=True)
-            for n in ids
-        ]
-        edges = [
-            (ids[0], ids[1], 1.0, "KNOWS"),
-            (ids[1], ids[2], 1.0, "KNOWS"),
-            (ids[2], ids[0], 1.0, "KNOWS"),
-        ]
-        with patch.dict(
-            "sys.modules",
-            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
-        ):
-            comms = compute_communities(edges)
-            assert [str(m) for m in comms[0].member_ids] == ids
-
-    def test_edge_to_unclustered_node_is_ignored(self) -> None:
-        """An edge whose endpoint never got a level-0 cluster is skipped.
-
-        Only weight for edges between two clustered endpoints should count;
-        an edge naming a node absent from the clustering output must not
-        raise or contribute weight anywhere.
-        """
-        ids = [str(uuid4()) for _ in range(3)]
-        a, b, unclustered = ids
-        mock_clusters = [
-            HC(node=a, cluster=0, parent_cluster=None, level=0, is_final_cluster=True),
-            HC(node=b, cluster=0, parent_cluster=None, level=0, is_final_cluster=True),
-        ]
-        edges = [(a, b, 2.0, "KNOWS"), (a, unclustered, 9.0, "KNOWS")]
-        with patch.dict(
-            "sys.modules",
-            {"graspologic_native": _graspologic_native_returning(mock_clusters)},
-        ):
-            comms = compute_communities(edges)
-            assert len(comms) == 1
-            assert comms[0].internal_weight == 2.0

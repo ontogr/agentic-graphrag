@@ -16,19 +16,15 @@ from agrag.graphdb.settings import Neo4jSettings
 class TestEncryptedRemoteConnection:
     """A plaintext URI to a non-local host is rejected."""
 
-    def test_remote_plaintext_raises(self) -> None:
+    @pytest.mark.parametrize("scheme", ["bolt", "neo4j"])
+    def test_remote_plaintext_raises(self, scheme: str) -> None:
         """A remote host over a plaintext scheme raises.
 
         Neo4j always authenticates with a password, so a plaintext bolt://
         or neo4j:// scheme to a non-local host always sends it in the clear.
         """
         with pytest.raises(ValueError, match="unencrypted"):
-            Neo4jSettings(uri="bolt://example.com:7687")
-
-    def test_remote_plaintext_neo4j_scheme_raises(self) -> None:
-        """The neo4j:// routing scheme is plaintext too, unless +s/+ssc."""
-        with pytest.raises(ValueError, match="unencrypted"):
-            Neo4jSettings(uri="neo4j://example.com:7687")
+            Neo4jSettings(uri=f"{scheme}://example.com:7687")
 
 
 class TestSecretsStayOutOfErrors:

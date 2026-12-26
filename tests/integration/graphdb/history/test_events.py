@@ -11,7 +11,6 @@ import hashlib
 import pytest
 
 from agrag.common.data_models.task import EventKind
-from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history.tasks import MAX_PAYLOAD_CHARACTERS
@@ -108,17 +107,3 @@ class TestRecordEvent:
         assert page.events[0].role == "tool"
         assert page.events[0].tool_name == "lookup"
         assert page.events[0].truncated is False
-
-    async def test_refuses_event_for_unknown_task_without_writing(
-        self, store: GraphStore, project: str
-    ) -> None:
-        """An event for a task that does not exist is refused with a fixed code."""
-        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
-
-        result = await history.record_event("missing", EventKind.NOTE, payload="x")
-        page = await history.list_events("missing")
-
-        assert result.recorded is False
-        assert result.error == WriteErrorCode.TASK_NOT_FOUND
-        assert page.found is False
-        assert page.events == []

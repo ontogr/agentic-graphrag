@@ -37,6 +37,7 @@ class TestProjectScope:
         step = await outsider.set_step("shared name", "step", StepState.COMPLETED)
 
         assert lookup.found is False
+        assert lookup.view is None
         assert page.found is False
         assert page.events == []
         assert event.recorded is False

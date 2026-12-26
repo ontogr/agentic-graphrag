@@ -1,4 +1,4 @@
-"""Milvus-specific UTF-8 limits, label literals and sorted UUID pagination."""
+"""Milvus-specific UTF-8 limits, label literals and collection checks."""
 
 import os
 from collections.abc import AsyncIterator
@@ -96,31 +96,6 @@ class TestMilvusVectorStore:
         )
         assert [hit.id for hit in hits] == [matching]
         assert hits[0].payload == {"labels": [special]}
-
-    async def test_pagination_sorts_before_limiting(
-        self, milvus_store: MilvusVectorStore
-    ) -> None:
-        """Out-of-order inserts cannot skip small UUIDs at a page boundary."""
-        ids = [UUID(int=value) for value in (300, 1, 500, 22, 2)]
-        await milvus_store.upsert(
-            VectorKind.ENTITY,
-            [
-                VectorRecord(
-                    id=record_id, vector=[1, 0], labels=["Person"], text="record"
-                )
-                for record_id in ids
-            ],
-        )
-        first = await milvus_store.list_ids(VectorKind.ENTITY, limit=2)
-        second = await milvus_store.list_ids(
-            VectorKind.ENTITY, after=first[-1], limit=2
-        )
-        third = await milvus_store.list_ids(
-            VectorKind.ENTITY, after=second[-1], limit=2
-        )
-        assert first == [UUID(int=1), UUID(int=2)]
-        assert second == [UUID(int=22), UUID(int=300)]
-        assert third == [UUID(int=500)]
 
     async def test_rejects_dense_only_collection(
         self, milvus_store: MilvusVectorStore

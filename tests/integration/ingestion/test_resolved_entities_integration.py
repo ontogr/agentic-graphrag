@@ -29,7 +29,6 @@ from agrag.ingestion.match_blocks import (
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
-    fetch_active_component_members,
     match_id_for,
     prune_orphaned_entities,
     rebuild_resolved_entities,
@@ -323,20 +322,19 @@ class TestMatchRebuildIntegration:
                 {"id": str(unfinished.id)},
             )
 
-            async def walk(txn):  # noqa: ANN001
-                seeds = [str(m.id) for m in (first, third, single)]
-                seeds.insert(2, str(unfinished.id))
-                return await fetch_active_component_members(txn, seeds, None)
-
-            # Two seeds share a neighbour and one seed belongs to an unfinished job.
-            chain, alone = await store.run_in_transaction(walk)
-            assert set(chain.members) == {str(m.id) for m in (first, second, third)}
-            assert chain.seeds == [str(first.id), str(third.id)]
-            assert set(alone.members) == {str(single.id)}
-            assert alone.seeds == [str(single.id)]
+            # A match into an unfinished job's entity joins nothing yet.
+            await store.execute_write(
+                "MATCH (a:Person {id: $single}), (b:Person {id: $unfinished}) "
+                "CREATE (a)-[:MATCHES {id: $id, active: true}]->(b)",
+                {
+                    "single": str(single.id),
+                    "unfinished": str(unfinished.id),
+                    "id": str(uuid4()),
+                },
+            )
 
             results = await rebuild_resolved_entities(
-                [single.id, uuid4(), first.id, second.id],
+                [single.id, unfinished.id, uuid4(), first.id, second.id],
                 graph_store=store,
                 schema=schema,
             )

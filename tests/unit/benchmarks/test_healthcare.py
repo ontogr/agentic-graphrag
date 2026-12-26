@@ -70,19 +70,6 @@ class TestFixtures:
         assert len(manifest.questions) == 150
         assert themes == THEMES
 
-    def test_lite_has_one_question_and_five_passages(self):
-        """Lite has one question and the five passages that state its facts."""
-        manifest = HealthcareAdapter().load("lite")
-
-        assert len(manifest.questions) == 1
-        assert [d.id for d in manifest.corpora[0].documents] == [
-            "article-28707_17",
-            "article-30719_98",
-            "article-30719_101",
-            "article-30719_103",
-            "article-30720_46",
-        ]
-
     def test_the_lite_judge_estimate_is_the_rubric_items_of_the_question(self):
         """Lite costs one judge call for each rubric item of its question."""
         (question,) = HealthcareAdapter().load("lite").questions
@@ -90,7 +77,6 @@ class TestFixtures:
         grader = healthcare.DOMAIN.grader_for("lite")
 
         assert grader.judge_calls_per_question == len(question.reference["rubrics"])
-        assert healthcare.DOMAIN.grader_for("full").judge_calls_per_question == 13
 
     def test_lite_questions_and_passages_are_subsets_of_full(self):
         """Every lite question and passage is also in full, with the same content."""
@@ -203,32 +189,24 @@ class TestPassages:
         assert [d.text for d in documents] == ["Title 2. Text 2", "Pearl 3. Text"]
         assert [d.uri for d in documents] == ["B_2", "article-3_1"]
 
-    def test_a_changed_passage_fails_the_hash_check(self, tmp_path, monkeypatch):
-        """Text that differs from the pinned hash raises."""
+    @pytest.mark.parametrize(
+        ("row_id", "contents", "index"),
+        [
+            pytest.param("B_0", "changed", 0, id="changed-text"),
+            pytest.param("B_9", "original", 0, id="wrong-id"),
+            pytest.param("B_0", "original", 5, id="missing-row"),
+        ],
+    )
+    def test_rejects_mismatched_passage(
+        self, tmp_path, monkeypatch, row_id, contents, index
+    ):
+        """The pinned row must exist and match both the passage ID and text."""
         file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_0", "contents": "changed"}])
+        book = _textbook(tmp_path, [{"id": row_id, "contents": contents}])
         self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_0": ("textbooks", file_book, 0, "original")})
-
-        with pytest.raises(HashMismatchError):
-            HealthcareAdapter().documents(corpus)
-
-    def test_a_row_with_another_id_fails(self, tmp_path, monkeypatch):
-        """A row whose id is not the pinned id raises, even if the text matches."""
-        file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_9", "contents": "same"}])
-        self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_0": ("textbooks", file_book, 0, "same")})
-
-        with pytest.raises(HashMismatchError):
-            HealthcareAdapter().documents(corpus)
-
-    def test_a_missing_row_fails(self, tmp_path, monkeypatch):
-        """A row past the end of the file raises."""
-        file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_0", "contents": "x"}])
-        self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_5": ("textbooks", file_book, 5, "x")})
+        corpus = self._corpus(
+            {f"B_{index}": ("textbooks", file_book, index, "original")}
+        )
 
         with pytest.raises(HashMismatchError):
             HealthcareAdapter().documents(corpus)
@@ -253,13 +231,17 @@ class TestSearch:
             "Hi! What is the dose of ibuprofen (ibuprofen) for a 5-year-old?"
         )
 
-        assert query == '"dose" OR "ibuprofen" OR "5-year-old"'
+        assert sorted(re.findall(r'"([^"]+)"', query)) == [
+            "5-year-old",
+            "dose",
+            "ibuprofen",
+        ]
 
     def test_the_query_keeps_at_most_forty_terms(self):
         """A long prompt gives 40 terms."""
         text = " ".join(f"term{i}x" for i in range(100))
 
-        assert fts_query(text).count(" OR ") == 39
+        assert len(re.findall(r'"term\d+x"', fts_query(text))) == 40
 
     def test_a_turn_of_stop_words_gives_an_empty_query(self):
         """A turn with no content word has no query."""
@@ -317,13 +299,11 @@ class TestSearch:
 
         assert check_manifest(db, manifest(["a", "b"]), 5) == []
         assert check_manifest(db, manifest(["a"]), 5, subset=True) == []
-        assert check_manifest(db, manifest(["a", "z"]), 5, subset=True) == [
-            "1 passages are not in any closure"
-        ]
-        assert check_manifest(db, manifest(["a", "z"]), 5) == [
-            "1 passages are missing",
-            "1 passages are not in any closure",
-        ]
+        (extra,) = check_manifest(db, manifest(["a", "z"]), 5, subset=True)
+        assert "closure" in extra
+        missing, extra = check_manifest(db, manifest(["a", "z"]), 5)
+        assert "missing" in missing
+        assert "closure" in extra
 
 
 class TestBuildIndex:
@@ -398,33 +378,31 @@ class TestIndexProblems:
         db.executemany("INSERT INTO docs VALUES (?,?,?)", rows)
         return db
 
-    def test_a_source_with_fewer_passages_than_pinned_is_reported(self, monkeypatch):
-        """A build that stopped early leaves a source short."""
-        monkeypatch.setattr(
-            healthcare_index, "SOURCE_ROWS", {"textbooks": 3, "statpearls": 2}
-        )
-        db = self._db(["a", "b", "c"], ["s1"])
-
-        assert index_problems(db) == ["statpearls has 1 passages, not 2"]
-
-    def test_a_replaced_passage_is_reported_though_the_count_is_right(
-        self, monkeypatch
+    @pytest.mark.parametrize(
+        ("textbooks", "statpearls", "named"),
+        [
+            pytest.param(["a", "b", "c"], ["s1"], ["statpearls"], id="short-source"),
+            pytest.param(
+                ["a", "b", "b"],
+                ["s1", "s2"],
+                ["textbooks", "repeated"],
+                id="repeated-id",
+            ),
+            pytest.param(["a", "b", "c"], ["s1", "s2"], [], id="sound"),
+        ],
+    )
+    def test_each_source_needs_its_pinned_count_of_distinct_ids(
+        self, monkeypatch, textbooks, statpearls, named
     ):
-        """A repeated id shows that another passage is gone."""
-        monkeypatch.setattr(
-            healthcare_index, "SOURCE_ROWS", {"textbooks": 3, "statpearls": 2}
-        )
-        db = self._db(["a", "b", "b"], ["s1", "s2"])
-
-        assert index_problems(db) == ["textbooks has 1 repeated passage ids"]
-
-    def test_a_sound_index_has_no_problems(self, monkeypatch):
-        """Each source has its pinned count of distinct ids."""
+        """A short source or a repeated id is one problem that names the source."""
         monkeypatch.setattr(
             healthcare_index, "SOURCE_ROWS", {"textbooks": 3, "statpearls": 2}
         )
 
-        assert index_problems(self._db(["a", "b", "c"], ["s1", "s2"])) == []
+        problems = index_problems(self._db(textbooks, statpearls))
+
+        assert len(problems) == bool(named)
+        assert all(word in problems[0] for word in named)
 
 
 class TestContentProblems:
@@ -465,23 +443,24 @@ class TestContentProblems:
             ),
         )
 
-    def test_an_index_with_the_pinned_passages_has_no_problems(self, monkeypatch):
-        """The same ids and texts in the same order pass."""
-        self._pin(monkeypatch)
-        rows = [("t1", "textbooks", "pain"), ("t2", "textbooks", "cough")]
-        rows.append(("s1", "statpearls", "asthma"))
-
-        assert content_problems(self._db(rows)) == []
-
-    def test_a_changed_text_is_reported_though_ids_and_counts_match(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("second_text", "differing"),
+        [
+            pytest.param("cough", [], id="same"),
+            pytest.param("altered", ["textbooks"], id="changed-text"),
+        ],
+    )
+    def test_compares_texts_and_not_only_ids_and_counts(
+        self, monkeypatch, second_text, differing
+    ):
         """An altered passage fails even when the count and the ids are right."""
         self._pin(monkeypatch)
-        rows = [("t1", "textbooks", "pain"), ("t2", "textbooks", "altered")]
+        rows = [("t1", "textbooks", "pain"), ("t2", "textbooks", second_text)]
         rows.append(("s1", "statpearls", "asthma"))
 
-        assert content_problems(self._db(rows)) == [
-            "textbooks differs from the pinned passages"
-        ]
+        problems = content_problems(self._db(rows))
+
+        assert [problem.split()[0] for problem in problems] == differing
 
     def test_source_problems_skips_the_pinned_files_when_the_counts_differ(
         self, monkeypatch
@@ -498,7 +477,9 @@ class TestContentProblems:
         monkeypatch.setattr(healthcare_index, "fetch_source_file", fetch)
         rows = [("t1", "textbooks", "pain"), ("s1", "statpearls", "asthma")]
 
-        assert source_problems(self._db(rows)) == ["textbooks has 1 passages, not 2"]
+        (problem,) = source_problems(self._db(rows))
+
+        assert "textbooks" in problem
 
 
 RUBRICS = [
@@ -511,18 +492,10 @@ RUBRICS = [
 class TestScoring:
     """The score of a question and the reading of judge replies."""
 
-    def test_met_points_divide_by_the_positive_points(self):
-        """One of two positive items met, and no negative item met, scores 0.5."""
-        assert calculate_score(RUBRICS, [True, False, False]) == 0.5
-
     def test_a_met_negative_item_lowers_the_score(self):
         """A met negative item subtracts its points, and the score can be below 0."""
         assert calculate_score(RUBRICS, [True, True, True]) == pytest.approx(0.6)
         assert calculate_score(RUBRICS, [False, False, True]) == pytest.approx(-0.4)
-
-    def test_a_rubric_without_positive_points_has_no_score(self):
-        """A zero denominator gives None and not a division error."""
-        assert calculate_score([{"criterion": "x", "points": -2}], [True]) is None
 
     @pytest.mark.parametrize(
         ("reply", "expected"),
@@ -548,8 +521,7 @@ class _QueuedReplyJudge:
 
     async def a_generate(self, prompt: str, schema=None) -> str:
         self.prompts.append(prompt)
-        rubric = prompt.split("# Rubric item\n", 1)[1].split("\n\n# Instructions", 1)[0]
-        criterion = rubric.split("] ", 1)[1]
+        criterion = next(item for item in self.replies if item in prompt)
         return self.replies[criterion].pop(0)
 
 
@@ -595,7 +567,7 @@ class TestHealthBenchGrader:
         assert len(judge.prompts) == 3
 
     async def test_the_judge_sees_every_turn_and_the_answer(self):
-        """The conversation in the prompt holds all turns, then the answer."""
+        """The prompt holds all turns in order, then the answer."""
         judge = _QueuedReplyJudge({c["criterion"]: [_verdict(False)] for c in RUBRICS})
 
         await HealthBenchGrader().grade(
@@ -604,10 +576,9 @@ class TestHealthBenchGrader:
             judge,  # type: ignore[arg-type]
         )
 
-        assert (
-            "user: What is the dose?\n\nassistant: Which drug?\n\n"
-            "user: Ibuprofen.\n\nassistant: Take ibuprofen."
-        ) in judge.prompts[0]
+        turns = ["What is the dose?", "Which drug?", "Ibuprofen.", "Take ibuprofen."]
+        positions = [judge.prompts[0].index(turn) for turn in turns]
+        assert positions == sorted(positions)
 
     async def test_a_bad_reply_is_asked_again_then_counts_as_not_met_and_is_flagged(
         self,

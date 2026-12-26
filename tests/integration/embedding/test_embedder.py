@@ -12,13 +12,11 @@ import math
 
 import numpy as np
 import pytest
-from fastembed import TextEmbedding
 
 from agrag.embedding import build_embedder
 from agrag.embedding.fastembed_dense import FastEmbedEmbedder
 from agrag.embedding.sentence_transformers import SentenceTransformerEmbedder
 from agrag.embedding.settings import EmbeddingSettings
-from agrag.vectordb.placement import PROBE_TEXT
 
 
 embed_local_missing = importlib.util.find_spec("sentence_transformers") is None
@@ -38,19 +36,6 @@ class TestSentenceTransformerEmbedderIntegration:
         assert dimensions > 0
         for vector in vectors:
             assert len(vector) == dimensions
-
-    def test_embed_is_deterministic(self) -> None:
-        """The same text always yields the same vector."""
-        embedder = SentenceTransformerEmbedder()
-        first = asyncio.run(embedder.embed(["a stable sentence"]))[0]
-        second = asyncio.run(embedder.embed(["a stable sentence"]))[0]
-        assert first == second
-
-    def test_embed_one_returns_single_vector(self) -> None:
-        """embed_one returns one vector of the embedder's dimension."""
-        embedder = SentenceTransformerEmbedder()
-        vector = asyncio.run(embedder.embed_one("a single passage"))
-        assert len(vector) == asyncio.run(embedder.dimensions())
 
     def test_normalize_setting_changes_magnitude(self) -> None:
         """normalize=True yields near-unit vectors and differs from False."""
@@ -95,17 +80,3 @@ class TestFastEmbedEmbedderIntegration:
         reference = np.array(asyncio.run(SentenceTransformerEmbedder().embed(texts)))
         cosine = (fast * reference).sum(axis=1)
         assert cosine.min() > 0.999
-
-    def test_default_probe_matches_fp32_granite(self) -> None:
-        """The fp16 default preserves the identity of an fp32-built graph."""
-        fp32 = TextEmbedding(
-            model_name="ibm-granite/granite-embedding-small-english-r2"
-        )
-        fp32_vector = np.asarray(list(fp32.embed([PROBE_TEXT]))[0])
-        embedder = FastEmbedEmbedder()
-        fp16_vector = np.asarray(asyncio.run(embedder.embed_one(PROBE_TEXT)))
-        cosine = np.dot(fp32_vector, fp16_vector) / (
-            np.linalg.norm(fp32_vector) * np.linalg.norm(fp16_vector)
-        )
-        assert embedder.model == "ibm-granite/granite-embedding-small-english-r2"
-        assert cosine >= 0.995

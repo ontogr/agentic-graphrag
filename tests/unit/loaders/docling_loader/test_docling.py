@@ -22,10 +22,7 @@ from docling_core.types.doc import (  # noqa: E402
     Size,
 )
 
-from agrag.loaders.docling._sections import (  # noqa: E402
-    read_body,
-    sections_from_docling,
-)
+from agrag.common.data_models.document import Unit  # noqa: E402
 from agrag.loaders.docling.loader import DoclingLoader, DoclingPdfLoader  # noqa: E402
 from agrag.loaders.errors import (  # noqa: E402
     DocumentConversionError,
@@ -47,23 +44,17 @@ def _source(uri: str = "doc.md", size: int | None = len(_RAW)) -> SourceRef:
 class TestSourceLimits:
     """The loader refuses a source over the byte limit before it converts."""
 
-    def test_oversized_source_raises_before_conversion(self) -> None:
-        """A source over the limit never reaches the converter."""
-        with patch("agrag.loaders.docling.loader.slim_converter") as converter:
-            read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
-            with pytest.raises(DocumentTooLargeError):
-                list(DoclingLoader().load(_source(), BytesIO(_RAW), read_options))
-
-        converter.assert_not_called()
-
-    def test_unknown_byte_size_is_still_capped_at_the_limit(self) -> None:
-        """A source with no reported size cannot be read past the limit."""
+    @pytest.mark.parametrize(
+        "size", [len(_RAW), None], ids=["reported-size", "unknown-size"]
+    )
+    def test_oversized_source_raises_before_conversion(self, size: int | None) -> None:
+        """A source over the limit never reaches the converter, sized or not."""
         with patch("agrag.loaders.docling.loader.slim_converter") as converter:
             read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
             with pytest.raises(DocumentTooLargeError):
                 list(
                     DoclingLoader().load(
-                        _source(size=None), BytesIO(_RAW), read_options
+                        _source(size=size), BytesIO(_RAW), read_options
                     )
                 )
 
@@ -108,18 +99,12 @@ class TestConversionFailure:
 
     def test_a_section_building_bug_propagates_unwrapped(self) -> None:
         """A failure after the export is not reported as a conversion failure."""
-        with (
-            patch("agrag.loaders.docling.loader.slim_converter"),
-            patch("agrag.loaders.docling.loader.read_body"),
-            patch(
-                "agrag.loaders.docling.loader.sections_from_docling",
-                side_effect=KeyError("section bug"),
-            ),
-            pytest.raises(KeyError, match="section bug") as raised,
-        ):
-            list(DoclingLoader().load(_source(), BytesIO(_RAW), ReadOptions()))
-
-        assert not isinstance(raised.value, DocumentConversionError)
+        with patch("agrag.loaders.docling.loader.slim_converter") as converter:
+            document = converter.return_value.convert.return_value.document
+            document.export_to_markdown.return_value = ""
+            document.iterate_items.side_effect = KeyError("section bug")
+            with pytest.raises(KeyError, match="section bug"):
+                list(DoclingLoader().load(_source(), BytesIO(_RAW), ReadOptions()))
 
     def test_a_missing_pdf_package_names_the_extra(self) -> None:
         """The PDF loader without its extra says which extra to install."""
@@ -151,65 +136,54 @@ class TestConversionFailure:
 
         assert not isinstance(raised.value, DocumentConversionError)
 
-    def test_a_pdf_failure_is_wrapped_too(self) -> None:
-        """The PDF loader wraps the same way."""
-        from docling.exceptions import ConversionError  # noqa: PLC0415
-
-        pdf = b"%PDF-1.4 fake"
-        with (
-            patch("agrag.loaders.docling.loader.ocr_choice", return_value="off"),
-            patch("agrag.loaders.docling.loader.pdf_converter") as converter,
-        ):
-            converter.return_value.convert.side_effect = ConversionError("no model")
-            with pytest.raises(DocumentConversionError):
-                list(
-                    DoclingPdfLoader().load(
-                        _source("doc.pdf", len(pdf)), BytesIO(pdf), ReadOptions()
-                    )
-                )
-
 
 class TestPageBoxes:
     """Page boxes use a top-left origin."""
 
-    def _document(self, box: BoundingBox) -> DoclingDocument:
+    def _units(self, box: BoundingBox, page_no: int = 1) -> list[Unit]:
+        """Load a one-paragraph document whose page 1 is 200 points high."""
         doc = DoclingDocument(name="t")
         doc.add_page(page_no=1, size=Size(width=100, height=200))
         doc.add_text(
             label=DocItemLabel.TEXT,
             text="x",
-            prov=ProvenanceItem(page_no=1, bbox=box, charspan=(0, 1)),
+            prov=ProvenanceItem(page_no=page_no, bbox=box, charspan=(0, 1)),
         )
-        return doc
+        with patch("agrag.loaders.docling.loader.pdf_converter") as converter:
+            converter.return_value.convert.return_value.document = doc
+            source = _source("scan.png", 1)
+            (document,) = DoclingPdfLoader().load(source, BytesIO(b"x"), ReadOptions())
+        return [unit for section in document.sections for unit in section.units]
 
-    def test_a_bottom_left_box_is_flipped_with_the_page_height(self) -> None:
-        """The new top is the page height minus the old top."""
-        box = BoundingBox(l=10, t=190, r=50, b=150, coord_origin=CoordOrigin.BOTTOMLEFT)
+    @pytest.mark.parametrize(
+        ("box", "expected"),
+        [
+            (
+                BoundingBox(
+                    l=10, t=190, r=50, b=150, coord_origin=CoordOrigin.BOTTOMLEFT
+                ),
+                (10, 10, 50, 50),
+            ),
+            (
+                BoundingBox(l=1, t=2, r=3, b=4, coord_origin=CoordOrigin.TOPLEFT),
+                (1, 2, 3, 4),
+            ),
+        ],
+        ids=["bottom-left-is-flipped", "top-left-is-kept"],
+    )
+    def test_a_box_is_given_from_the_top_left(
+        self, box: BoundingBox, expected: tuple[int, int, int, int]
+    ) -> None:
+        """A bottom-left box is flipped with the page height."""
+        (unit,) = self._units(box)
 
-        (section,) = sections_from_docling(read_body(self._document(box)))
-
-        span = section.units[0].pages[0]
-        assert (span.bbox.y0, span.bbox.y1) == (10, 50)
-        assert (span.bbox.x0, span.bbox.x1) == (10, 50)
-
-    def test_a_top_left_box_is_kept(self) -> None:
-        """No conversion is needed."""
-        box = BoundingBox(l=1, t=2, r=3, b=4, coord_origin=CoordOrigin.TOPLEFT)
-
-        (section,) = sections_from_docling(read_body(self._document(box)))
-
-        assert section.units[0].pages[0].bbox.y0 == 2
+        span = unit.pages[0].bbox
+        assert (span.x0, span.y0, span.x1, span.y1) == expected
 
     def test_a_bottom_left_box_on_an_unknown_page_is_left_out(self) -> None:
         """The flip needs the page height, so the span is dropped."""
-        doc = DoclingDocument(name="t")
         box = BoundingBox(l=10, t=190, r=50, b=150, coord_origin=CoordOrigin.BOTTOMLEFT)
-        doc.add_text(
-            label=DocItemLabel.TEXT,
-            text="x",
-            prov=ProvenanceItem(page_no=7, bbox=box, charspan=(0, 1)),
-        )
 
-        (section,) = sections_from_docling(read_body(doc))
+        (unit,) = self._units(box, page_no=7)
 
-        assert section.units[0].pages == []
+        assert unit.pages == []

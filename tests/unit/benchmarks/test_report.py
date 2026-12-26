@@ -97,7 +97,13 @@ class TestReport:
             tmp_path / "b", model="m2", created_at="2026-02-01T00:00:00"
         )
 
-        assert "fake has runs on 2 model pairs" in report([one, two])
+        notes = [
+            line
+            for line in report([one, two]).splitlines()
+            if line and not line.startswith("|")
+        ]
+
+        assert any("fake" in line and "2 model" in line for line in notes)
 
     async def test_loads_records_from_a_results_tree(self, tmp_path):
         """Loads records from a results tree."""

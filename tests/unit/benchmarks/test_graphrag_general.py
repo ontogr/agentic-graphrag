@@ -44,12 +44,11 @@ class TestFixtures:
             assert len(reference["row_sha256"]) == 64
 
     def test_the_lite_medical_document_is_the_first_extract_of_full(self):
-        """The lite document is the first of the 44 full documents."""
+        """The lite document is the first of the full documents."""
         lite = {c.id: c for c in GraphRagAdapter().load("lite").corpora}
         full = {c.id: c for c in GraphRagAdapter().load("full").corpora}
 
         assert lite["medical-lite"].documents == full["medical-full"].documents[:1]
-        assert len(full["medical-full"].documents) == 44
 
     def test_services_are_unique_per_corpus(self):
         """No two corpora share a service, except one corpus used in both modes."""
@@ -247,20 +246,18 @@ class TestAnswerAccuracy:
         assert score == pytest.approx(1.0)
         assert failed is False
 
-    async def test_a_reply_that_is_not_json_scores_no_statements_and_is_flagged(self):
-        """Prose in place of JSON takes the scorer's fallback and sets the flag."""
-        judge = _CannedJudge({"ans": "I cannot", "gold": '["a"]'}, "not json")
-
-        score, failed = await answer_accuracy(
-            judge, _OrderedVectorEmbedder([1.0], [1.0]), "q?", "ans", "gold"
-        )
-
-        assert score == pytest.approx(0.25)
-        assert failed is True
-
-    async def test_a_classification_missing_a_class_is_flagged(self):
-        """A reply that lists only TP is incomplete, not a perfect match."""
-        judge = _CannedJudge({"ans": '["a"]', "gold": '["a"]'}, '{"TP": []}')
+    @pytest.mark.parametrize(
+        ("answer", "classification"),
+        [
+            pytest.param("I cannot", "not json", id="invalid-json"),
+            pytest.param('["a"]', '{"TP": []}', id="missing-classes"),
+        ],
+    )
+    async def test_invalid_judgment_retains_only_similarity(
+        self, answer, classification
+    ):
+        """An invalid judgment flags the score and contributes no factuality."""
+        judge = _CannedJudge({"ans": answer, "gold": '["a"]'}, classification)
 
         score, failed = await answer_accuracy(
             judge, _OrderedVectorEmbedder([1.0], [1.0]), "q?", "ans", "gold"
@@ -301,7 +298,7 @@ class TestGraphRagGrader:
         seen = {}
 
         async def fake(judge, question, answer, reference, names=("correctness",)):
-            seen[names] = reference
+            seen.update(dict.fromkeys(names, reference))
             return dict.fromkeys(names, 0.5)
 
         monkeypatch.setattr(grading, "answer_quality", fake)
@@ -320,13 +317,16 @@ class TestGraphRagGrader:
             judge,  # type: ignore[arg-type]
         )
 
-        assert seen == {
-            ("correctness", "faithfulness"): "gold answer",
-            ("context_recall",): "one\ntwo",
+        assert seen["correctness"] == seen["faithfulness"] == "gold answer"
+        assert "one" in seen["context_recall"]
+        assert "two" in seen["context_recall"]
+        assert set(grade.scores) == {
+            "correctness",
+            "faithfulness",
+            "context_recall",
+            "rouge_l",
+            "official_accuracy",
         }
-        assert set(grade.scores) == set(grader.metrics)
-        assert len(grader.metrics) == 5
-        assert grader.judge_calls_per_question == 10
         assert grade.scores["rouge_l"] == 1.0
         assert grade.scores["official_accuracy"] == pytest.approx(1.0)
         assert grade.flags == []

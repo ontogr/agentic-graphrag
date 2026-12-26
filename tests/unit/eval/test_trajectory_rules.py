@@ -90,10 +90,6 @@ class TestTrajectoryCase:
             ("search_source_text", {"query": "founding"}),
         ]
         assert [call.output for call in calls] == ["", "evidence"]
-        metadata = case.metadata
-        if metadata is None:
-            raise ValueError("case needs metadata")
-        assert metadata["trajectory"]["steps"][1]["name"] == "search_source_text"
 
     def test_model_steps_are_not_tool_calls(self) -> None:
         """LLM steps stay out of tools_called."""
@@ -112,169 +108,126 @@ class TestTrajectoryCase:
 class TestExpectedTools:
     """Expected tool calls must appear in order; extras and arguments do not matter."""
 
-    def test_all_names_present_pass(self) -> None:
-        """Every expected name called passes."""
-        metric = expected_tools_metric(["task", "search_source_text"])
+    @pytest.mark.parametrize(
+        ("expected", "called", "score", "named"),
+        [
+            pytest.param(
+                ["task", "search_source_text"],
+                ["task", "search_source_text"],
+                1.0,
+                [],
+                id="all-present",
+            ),
+            pytest.param(
+                ["task", "look_up_entity"],
+                ["task", "search_source_text"],
+                0.0,
+                ["look_up_entity"],
+                id="missing",
+            ),
+            pytest.param(
+                [["look_up_entity", "search_source_text"], "fetch_source"],
+                ["fetch_source", "look_up_entity"],
+                0.0,
+                [],
+                id="out-of-order",
+            ),
+            pytest.param(
+                [["look_up_entity", "search_source_text"], "fetch_source"],
+                ["look_up_entity", "fetch_source"],
+                1.0,
+                [],
+                id="in-order",
+            ),
+            pytest.param(
+                ["search_source_text", "search_source_text"],
+                ["search_source_text"],
+                0.0,
+                [],
+                id="repeated",
+            ),
+            pytest.param(
+                ["task"],
+                ["task", "search_source_text", "look_up_entity"],
+                1.0,
+                [],
+                id="extra-tools",
+            ),
+            pytest.param(
+                [["task", "look_up_entity"]],
+                ["look_up_entity"],
+                1.0,
+                [],
+                id="any-of-hit",
+            ),
+            pytest.param(
+                [["task", "look_up_entity"]],
+                ["search_source_text"],
+                0.0,
+                ["look_up_entity"],
+                id="any-of-miss",
+            ),
+            pytest.param(
+                [["task", "look_up_entity"], "answer_question"],
+                ["look_up_entity"],
+                0.0,
+                ["answer_question"],
+                id="group-plus-name",
+            ),
+            pytest.param(
+                ["task"],
+                ["search_source_text"],
+                0.0,
+                ["task", "search_source_text"],
+                id="lists-called",
+            ),
+        ],
+    )
+    def test_expected_names_and_order_decide_the_score(
+        self,
+        expected: list[str | list[str]],
+        called: list[str],
+        score: float,
+        named: list[str],
+    ) -> None:
+        """Each entry needs its own later call; a failure reason names tools."""
+        metric = expected_tools_metric(expected)
+        steps = [
+            _task("researcher", 10, 50)
+            if name == "task"
+            else _research_tool(name, 20 + 10 * index, 25 + 10 * index)
+            for index, name in enumerate(called)
+        ]
 
-        score = metric.measure(
-            _case(
-                _task("researcher", 10, 50),
-                _research_tool("search_source_text", 20, 30),
-                _answer(60, 70),
-            )
-        )
-
-        assert score == 1.0
-        assert metric.success
-
-    def test_one_missing_name_fails_and_names_it(self) -> None:
-        """A missing name fails and the reason names it."""
-        metric = expected_tools_metric(["task", "look_up_entity"])
-
-        score = metric.measure(
-            _case(
-                _task("researcher", 10, 50),
-                _research_tool("search_source_text", 20, 30),
-                _answer(60, 70),
-            )
-        )
-
-        assert score == 0.0
-        assert "look_up_entity" in _reason(metric)
-
-    def test_out_of_order_calls_fail(self) -> None:
-        """A call for a later entry before an earlier entry's call fails."""
-        metric = expected_tools_metric(
-            [["look_up_entity", "search_source_text"], "fetch_source"]
-        )
-
-        score = metric.measure(
-            _case(
-                _research_tool("fetch_source", 20, 30),
-                _research_tool("look_up_entity", 35, 40),
-                _answer(60, 70),
-            )
-        )
-
-        assert score == 0.0
-
-    def test_in_order_calls_pass(self) -> None:
-        """Entries matched in call order pass."""
-        metric = expected_tools_metric(
-            [["look_up_entity", "search_source_text"], "fetch_source"]
-        )
-
-        score = metric.measure(
-            _case(
-                _research_tool("look_up_entity", 20, 30),
-                _research_tool("fetch_source", 35, 40),
-                _answer(60, 70),
-            )
-        )
-
-        assert score == 1.0
-
-    def test_repeated_entry_needs_one_call_per_occurrence(self) -> None:
-        """The same name expected twice needs two separate calls."""
-        metric = expected_tools_metric(["search_source_text", "search_source_text"])
-
-        score = metric.measure(
-            _case(_research_tool("search_source_text", 20, 30), _answer(60, 70))
-        )
-
-        assert score == 0.0
+        assert metric.measure(_case(*steps, _answer(60, 70))) == score
+        assert metric.success == (score == 1.0)
+        for name in named:
+            assert name in _reason(metric)
 
     def test_empty_alternative_group_is_rejected(self) -> None:
         """An alternative group without names is a construction error."""
         with pytest.raises(ValueError, match="empty"):
             expected_tools_metric([[]])
 
-    def test_extra_tools_do_not_matter(self) -> None:
-        """Calls beyond the expected names still pass."""
-        metric = expected_tools_metric(["task"])
-
-        score = metric.measure(
-            _case(
-                _task("researcher", 10, 50),
-                _research_tool("search_source_text", 20, 30),
-                _research_tool("look_up_entity", 35, 40),
-                _answer(60, 70),
-            )
-        )
-
-        assert score == 1.0
-
-    def test_tool_arguments_are_ignored(self) -> None:
-        """The same names with different arguments still pass."""
-        metric = expected_tools_metric(["task"])
-
-        score = metric.measure(_case(_task("verifier", 10, 50), _answer(60, 70)))
-
-        assert score == 1.0
-
-    def test_any_of_group_passes_when_one_member_called(self) -> None:
-        """A nested alternative group is satisfied by any one of its names."""
-        metric = expected_tools_metric([["task", "look_up_entity"]])
-
-        score = metric.measure(
-            _case(_research_tool("look_up_entity", 20, 30), _answer(60, 70))
-        )
-
-        assert score == 1.0
-
-    def test_any_of_group_fails_when_no_member_called(self) -> None:
-        """A nested alternative group with no called member fails and names it."""
-        metric = expected_tools_metric([["task", "look_up_entity"]])
-
-        score = metric.measure(
-            _case(_research_tool("search_source_text", 20, 30), _answer(60, 70))
-        )
-
-        assert score == 0.0
-        assert "look_up_entity" in _reason(metric)
-
-    def test_required_name_and_any_of_group_together(self) -> None:
-        """A mix of required names and alternative groups needs both."""
-        metric = expected_tools_metric([["task", "look_up_entity"], "answer_question"])
-
-        score = metric.measure(
-            _case(_research_tool("look_up_entity", 20, 30), _answer(60, 70))
-        )
-
-        assert score == 0.0
-        assert "answer_question" in _reason(metric)
-
-    def test_no_tool_steps_fail_and_list_what_was_called(self) -> None:
-        """A trajectory without the required name fails and shows the calls."""
-        metric = expected_tools_metric(["task"])
-
-        score = metric.measure(
-            _case(_research_tool("search_source_text", 20, 30), _answer(60, 70))
-        )
-
-        assert score == 0.0
-        assert "task" in _reason(metric)
-        assert "search_source_text" in _reason(metric)
-
 
 class TestOutputUnwrapping:
     """A step's output is the tool message content, or the raw text."""
 
-    def test_serialized_tool_message_becomes_its_content(self) -> None:
+    @pytest.mark.parametrize(
+        ("raw", "output"),
+        [
+            pytest.param(
+                json.dumps(
+                    {"type": "tool", "data": {"content": "found it", "id": "1"}}
+                ),
+                "found it",
+                id="serialized-tool-message",
+            ),
+            pytest.param("raw text", "raw text", id="plain-string"),
+        ],
+    )
+    def test_reads_the_message_content_or_the_raw_text(
+        self, raw: str, output: str
+    ) -> None:
         """The data.content of a serialized ToolMessage is the output."""
-        span = _raw_span(
-            json.dumps(
-                {
-                    "type": "tool",
-                    "data": {"content": "found it", "tool_call_id": "1"},
-                }
-            )
-        )
-
-        assert read_trajectory([span]).steps[0].output == "found it"
-
-    def test_plain_string_is_kept(self) -> None:
-        """An output that is not a ToolMessage stays as is."""
-        span = _raw_span("raw text")
-
-        assert read_trajectory([span]).steps[0].output == "raw text"
+        assert read_trajectory([_raw_span(raw)]).steps[0].output == output

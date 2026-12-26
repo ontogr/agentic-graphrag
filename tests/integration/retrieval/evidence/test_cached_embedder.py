@@ -1,22 +1,17 @@
 """Integration tests for the cached embedder wrapper.
 
 The inner embedder is the deterministic bag-of-words fake, wrapped so that its
-calls are counted. The search-level test runs two hybrid searches through a
-real store to show the cache reaches the evidence tools.
+calls are counted.
 """
 
 import asyncio
-import contextlib
 from collections.abc import Sequence
 
-from agrag.common.data_models.evidence import EvidenceSearchMode
+import pytest
+
+from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder
 from agrag.embedding.cached import CachedEmbedder
-from agrag.evidence import search_evidence
-from tests.integration.retrieval.evidence._corpus import (
-    BagOfWordsEmbedder,
-)
-from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 class _CountingEmbedder(Embedder):
@@ -57,17 +52,19 @@ class TestCachedEmbedder:
             ["lighthouse lantern", "keep activity", "harbor fog"]
         )
 
-        assert inner.embed_calls == [
-            ["keep activity", "lighthouse lantern"],
-            ["harbor fog"],
-        ]
-        assert second[1] == first[0]
-        assert second[0] == first[1]
-        assert second[2] is not None
+        sent = [text for batch in inner.embed_calls for text in batch]
+        assert sent == ["keep activity", "lighthouse lantern", "harbor fog"]
+        assert second == [first[1], first[0], [0.01] * 4]
 
     async def test_concurrent_identical_embeds_share_one_call(self) -> None:
         """Two tools embedding the same query at the same time embed it once."""
-        inner = _CountingEmbedder()
+
+        class _YieldingEmbedder(_CountingEmbedder):
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                await asyncio.sleep(0)
+                return await super().embed(texts)
+
+        inner = _YieldingEmbedder()
         embedder = CachedEmbedder(inner)
 
         vectors = await asyncio.gather(
@@ -75,7 +72,7 @@ class TestCachedEmbedder:
             embedder.embed(["keep activity"]),
         )
 
-        assert vectors[0] == vectors[1]
+        assert vectors[0] == vectors[1] == [[0.01, 2.01, 0.01, 0.01]]
         assert len(inner.embed_calls) == 1
 
     async def test_failed_embed_is_retried_by_the_next_call(self) -> None:
@@ -95,7 +92,7 @@ class TestCachedEmbedder:
         inner = _FlakyEmbedder()
         embedder = CachedEmbedder(inner)
 
-        with contextlib.suppress(RuntimeError):
+        with pytest.raises(RuntimeError):
             await embedder.embed(["keep activity"])
         vectors = await embedder.embed(["keep activity"])
 
@@ -120,8 +117,9 @@ class TestCachedEmbedder:
 
         await embedder.embed(["a", "b"])
         await embedder.embed(["c"])
-        await embedder.embed(["a"])
+        vectors = await embedder.embed(["c", "a"])
 
+        assert vectors == [[0.01] * 4, [0.01] * 4]
         assert inner.embed_calls == [["a", "b"], ["c"], ["a"]]
 
     async def test_dimensions_is_cached(self) -> None:
@@ -137,39 +135,12 @@ class TestCachedEmbedder:
 
     async def test_distance_delegates_to_the_wrapped_embedder(self) -> None:
         """The distance of the wrapper is the distance of the inner embedder."""
-        embedder = CachedEmbedder(BagOfWordsEmbedder())
 
-        assert embedder.distance == BagOfWordsEmbedder().distance
+        class _EuclidEmbedder(_CountingEmbedder):
+            @property
+            def distance(self) -> Distance:
+                return Distance.EUCLID
 
+        embedder = CachedEmbedder(_EuclidEmbedder())
 
-class TestCachedEmbedderInSearch:
-    """Two hybrid searches with one query embed the query once."""
-
-    async def test_two_searches_with_one_query_embed_once(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """The second search reuses the cached query vector."""
-        inner = _CountingEmbedder()
-        embedder = CachedEmbedder(inner)
-        scope = frozenset({evidence_env.keep, evidence_env.viber, evidence_env.harbor})
-
-        first = await search_evidence(
-            evidence_env.store,
-            embedder,
-            "keep upload activity database",
-            mode=EvidenceSearchMode.HYBRID,
-            limit=3,
-            scope=scope,
-        )
-        second = await search_evidence(
-            evidence_env.store,
-            embedder,
-            "keep upload activity database",
-            mode=EvidenceSearchMode.HYBRID,
-            limit=3,
-            scope=scope,
-        )
-
-        assert first.status.value == "ok"
-        assert second.status.value == "ok"
-        assert list(inner.embed_calls) == [["keep upload activity database"]]
+        assert embedder.distance == Distance.EUCLID

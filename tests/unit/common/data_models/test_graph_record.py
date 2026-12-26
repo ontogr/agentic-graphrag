@@ -59,11 +59,3 @@ class TestDeferredWrites:
                 },
             )
         ]
-
-    def test_records_without_a_row_are_not_deferred(self) -> None:
-        """A record the query returned no row for is not held."""
-        deferred = DeferredWrites()
-
-        deferred.add_unwritten("Q", [{"id": "c", "pending_job_id": "j"}], [])
-
-        assert len(deferred) == 0

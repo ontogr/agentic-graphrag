@@ -273,15 +273,17 @@ class TestConcurrentAdds:
             await store.close()
 
     @staticmethod
-    async def test_same_new_name_ends_in_one_entity(
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize("verb", ["add", "update"])
+    async def test_same_new_name_in_concurrent_writes_ends_in_one_entity(
+        monkeypatch: pytest.MonkeyPatch, verb: str
     ) -> None:
-        """The add that loses a name to a pending add merges onto it later."""
+        """Two documents that bring one new name at once share one entity."""
         store = build_test_store()
         await store.connect()
         suffix = uuid4().hex[:8]
         name = f"Concurrent Pulsar {suffix}"
         keys = [f"concurrent://{suffix}-one", f"concurrent://{suffix}-two"]
+        texts = ["firstdoc alpha. " * 40, "seconddoc beta. " * 40]
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
@@ -289,62 +291,19 @@ class TestConcurrentAdds:
             extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
-        _hold_commits_until_two_jobs_claim(monkeypatch)
-        try:
-            await _run_adds(
-                graph.add(documents=[_document(keys[0], "firstdoc alpha. " * 40)]),
-                graph.add(documents=[_document(keys[1], "seconddoc beta. " * 40)]),
-            )
-            await _join_names(graph, [name])
-            entities = await store.execute_read(
-                "MATCH (e:Person {name: $name}) RETURN e.id AS id", {"name": name}
-            )
-            groups = await read_entity_groups(
-                store, [UUID(str(row["id"])) for row in entities]
-            )
-            assert len({group.shown_id for group in groups.values()}) == 1
-            mentioning_documents = await store.execute_read(
-                "MATCH (d:Document)-[:HAS_PART]->(:Chunk)-[:MENTIONED_IN]->"
-                "(:Person {name: $name}) "
-                "RETURN DISTINCT d.document_key AS key",
-                {"name": name},
-            )
-            assert sorted(row["key"] for row in mentioning_documents) == keys
-        finally:
-            await _delete_run(store, keys=keys, name=name)
 
-    @staticmethod
-    async def test_same_new_name_in_concurrent_updates_ends_in_one_entity(
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Two updates that add one new name end with both documents on one entity."""
-        store = build_test_store()
-        await store.connect()
-        suffix = uuid4().hex[:8]
-        name = f"Concurrent Magnetar {suffix}"
-        keys = [f"concurrent://{suffix}-one", f"concurrent://{suffix}-two"]
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_SuffixEmbedder(suffix),
-            extractor=_NameByKeywordExtractor({"firstdoc": name, "seconddoc": name}),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
+        def write(key: str, text: str) -> Awaitable[Any]:
+            if verb == "add":
+                return graph.add(documents=[_document(key, text)])
+            return graph.update(key, document=_document(key, text))
+
         try:
-            for key in keys:
-                await graph.add(documents=[_document(key, "plain words. " * 40)])
+            if verb == "update":
+                for key in keys:
+                    await graph.add(documents=[_document(key, "plain words. " * 40)])
             _hold_commits_until_two_jobs_claim(monkeypatch)
-
-            await _run_adds(
-                graph.update(
-                    keys[0], document=_document(keys[0], "firstdoc alpha. " * 40)
-                ),
-                graph.update(
-                    keys[1], document=_document(keys[1], "seconddoc beta. " * 40)
-                ),
-            )
+            await _run_adds(*map(write, keys, texts))
             await _join_names(graph, [name])
-
             entities = await store.execute_read(
                 "MATCH (e:Person {name: $name}) RETURN e.id AS id", {"name": name}
             )
@@ -354,8 +313,7 @@ class TestConcurrentAdds:
             assert len({group.shown_id for group in groups.values()}) == 1
             mentioning_documents = await store.execute_read(
                 "MATCH (d:Document)-[:HAS_PART]->(:Chunk)-[:MENTIONED_IN]->"
-                "(:Person {name: $name}) "
-                "RETURN DISTINCT d.document_key AS key",
+                "(:Person {name: $name}) RETURN DISTINCT d.document_key AS key",
                 {"name": name},
             )
             assert sorted(row["key"] for row in mentioning_documents) == keys

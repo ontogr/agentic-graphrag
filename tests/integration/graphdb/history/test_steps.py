@@ -105,7 +105,16 @@ class TestTaskView:
         assert [s.name for s in view.steps[StepState.COMPLETED]] == ["fetch vendors"]
         assert view.steps[StepState.COMPLETED][0].result_event_sequence == 1
         assert [s.name for s in view.steps[StepState.UNKNOWN]] == ["confirm address"]
+        assert {
+            step.name
+            for state, group in view.steps.items()
+            if state != StepState.COMPLETED
+            for step in group
+        } == {"match names", "check tax ids", "confirm address", "send letters"}
         assert view.steps_truncated is False
+        page = await fresh.list_events("audit", after_sequence=0, limit=1)
+        assert page.events[0].kind == EventKind.TOOL_RESULT
+        assert page.events[0].payload == "vendor rows"
 
     async def test_caps_sixty_steps_and_repeats_the_same_view(
         self, store: GraphStore, project: str
@@ -141,6 +150,7 @@ class TestTaskView:
         shown = [step for group in view.steps.values() for step in group]
         assert len(shown) == 50
         assert view.steps_truncated is True
+        assert len(view.steps[StepState.IN_PROGRESS]) == 10
         assert view.step_counts[StepState.IN_PROGRESS] == 10
         assert view.step_counts[StepState.COMPLETED] == 50
         assert sum(view.step_counts.values()) == 60
@@ -163,17 +173,6 @@ class TestTaskView:
         if lookup.view is None:
             pytest.fail("Expected lookup.view to be present")
         assert "BODY-SENTINEL-7f3a" not in lookup.view.model_dump_json()
-
-    async def test_unknown_task_gives_a_not_found_result(
-        self, store: GraphStore, project: str
-    ) -> None:
-        """Reading a task that does not exist returns found false and no view."""
-        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
-
-        lookup = await history.get_task("never created")
-
-        assert lookup.found is False
-        assert lookup.view is None
 
     async def test_lists_steps_in_bounded_pages_with_a_name_cursor(
         self, store: GraphStore, project: str

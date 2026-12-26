@@ -94,27 +94,8 @@ class TestTaskView:
         assert view.step_counts[StepState.IN_PROGRESS] == 2
         assert view.steps_truncated is False
 
-    def test_caps_shown_steps_and_reports_truncation_with_full_counts(self) -> None:
-        """Steps beyond the cap are hidden, and the counts still include them."""
-        steps = [_step(f"done-{i:02d}", StepState.COMPLETED) for i in range(60)]
-        counts = {StepState.COMPLETED: 60}
-
-        view = build_task_view(
-            task_name="t",
-            goal="g",
-            state=TaskState.OPEN,
-            last_event_sequence=0,
-            step_counts=counts,
-            steps=steps,
-        )
-
-        shown = [s for group in view.steps.values() for s in group]
-        assert len(shown) == STEP_VIEW_LIMIT
-        assert view.steps_truncated is True
-        assert view.step_counts[StepState.COMPLETED] == 60
-
     def test_hides_completed_steps_before_steps_that_need_work(self) -> None:
-        """Under the cap, steps that still need work are shown first."""
+        """The cap hides completed steps first and the counts include them."""
         steps = [_step(f"done-{i:02d}", StepState.COMPLETED) for i in range(50)]
         steps.append(_step("retry-me", StepState.FAILED))
         counts = {StepState.COMPLETED: 50, StepState.FAILED: 1}
@@ -131,6 +112,11 @@ class TestTaskView:
         assert [s.name for s in view.steps[StepState.FAILED]] == ["retry-me"]
         assert len(view.steps[StepState.COMPLETED]) == STEP_VIEW_LIMIT - 1
         assert view.steps_truncated is True
+        assert view.step_counts == {
+            **dict.fromkeys(StepState, 0),
+            StepState.COMPLETED: 50,
+            StepState.FAILED: 1,
+        }
 
 
 class TestModuleImports:

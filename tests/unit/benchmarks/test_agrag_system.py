@@ -62,6 +62,18 @@ def _agent_returning(run):
     return Agent(), seen
 
 
+def _run(answer: str, status: str) -> dict:
+    return {
+        "answer": answer,
+        "status": status,
+        "citations": [],
+        "invalid_citations": [],
+        "decisions_read": [],
+        "task": {"name": "q", "last_event_sequence": 0},
+        "messages": [],
+    }
+
+
 class TestAgragSystem:
     """Citation resolution, failures and the messages the agent gets."""
 
@@ -107,44 +119,27 @@ class TestAgragSystem:
         assert answer.source_chunks == []
         assert answer.decisions_read == ["id-1"]
         assert evidence_id in answer.text
-        assert seen["payload"] == {"task_name": "q", "question": "second"}
-        assert QUESTION.query == "second"
-        assert all(isinstance(m, dict) for m in QUESTION.messages)
+        assert seen["payload"]["task_name"] == "q"
+        assert seen["payload"]["question"] == "second"
 
-    async def test_recursion_limit_and_empty_answer_are_agent_failures(
-        self, monkeypatch
+    @pytest.mark.parametrize(
+        "run",
+        [
+            pytest.param(GraphRecursionError("limit"), id="recursion-limit"),
+            pytest.param(_run("  ", "answered"), id="empty-answer"),
+            pytest.param(_run("Incomplete", "budget_exhausted"), id="budget"),
+        ],
+    )
+    async def test_a_run_without_a_usable_answer_is_an_agent_failure(
+        self, monkeypatch, run
     ):
         """The runner scores these 0, so the system must raise its own error."""
         system = _system(text_document("hello " * 50, uri="d"))
+        agent, _ = _agent_returning(run)
+        monkeypatch.setattr(agrag_system, "build_agent", lambda **_: agent)
 
-        for run in (
-            GraphRecursionError("limit"),
-            {
-                "answer": "  ",
-                "status": "answered",
-                "citations": [],
-                "invalid_citations": [],
-                "decisions_read": [],
-                "task": {"name": "q", "last_event_sequence": 0},
-                "messages": [],
-            },
-            {
-                "answer": "Incomplete",
-                "status": "budget_exhausted",
-                "citations": [],
-                "invalid_citations": [],
-                "decisions_read": [],
-                "task": {"name": "q", "last_event_sequence": 0},
-                "messages": [],
-            },
-        ):
-            agent, _ = _agent_returning(run)
-            monkeypatch.setattr(
-                agrag_system, "build_agent", lambda agent=agent, **_: agent
-            )
-
-            with pytest.raises(AgentFailureError):
-                await system.answer(QUESTION)
+        with pytest.raises(AgentFailureError):
+            await system.answer(QUESTION)
 
     async def test_other_agent_errors_are_not_agent_failures(self, monkeypatch):
         """A connection error must abort the run, not score 0."""

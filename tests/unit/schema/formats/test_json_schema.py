@@ -100,22 +100,6 @@ class TestToJsonSchema:
 
         assert list(validator.iter_errors(document))
 
-    def test_pattern_accepts_descendants_of_the_target(
-        self, company_schema: GraphSchema
-    ) -> None:
-        """A pattern that names Organization also accepts Company."""
-        result = to_json_schema(company_schema)
-
-        allowed = result["$defs"]["relation-WORKS_FOR"]["anyOf"]
-        assert allowed == [
-            {
-                "properties": {
-                    "source_label": {"const": "Person"},
-                    "target_label": {"enum": ["Company", "Organization"]},
-                }
-            }
-        ]
-
     def test_schema_without_relations_rejects_every_relation(self) -> None:
         """An empty relation list gives a schema that no relation satisfies."""
         schema = GraphSchema(
@@ -125,9 +109,18 @@ class TestToJsonSchema:
             relations=[],
         )
         result = to_json_schema(schema)
+        validator = jsonschema.Draft202012Validator(result)
 
         jsonschema.Draft202012Validator.check_schema(result)
-        assert result["properties"]["relations"]["items"] is False
+        assert not list(validator.iter_errors({"entities": [], "relations": []}))
+        relation = {
+            "type": "R",
+            "source": "a",
+            "target": "b",
+            "source_label": "A",
+            "target_label": "A",
+        }
+        assert list(validator.iter_errors({"entities": [], "relations": [relation]}))
 
     def test_limits_and_symmetry_are_annotations(self) -> None:
         """Cardinality and symmetry appear as x-agrag annotations."""
@@ -192,7 +185,6 @@ class TestToJsonSchema:
             ],
         }
 
-        assert set(result["$defs"]) == {"entity-X", "relation-X"}
         assert not list(validator.iter_errors(document))
 
     def test_labels_with_pointer_characters_still_resolve(self) -> None:

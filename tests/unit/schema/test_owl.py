@@ -53,17 +53,6 @@ class TestOwlImport:
         """Text input preserves mapped terms in the full canonical dump."""
         result = loads_owl(ONTOLOGY, name="supply", version="4")
 
-        assert (result.schema.name, result.schema.version) == ("supply", "4")
-        assert result.schema.ancestors("Supplier") == ["Organization"]
-        supplier = next(
-            entity for entity in result.schema.entities if entity.label == "Supplier"
-        )
-        assert supplier.properties["registeredOn"].type == "date"
-        assert supplier.properties["active"].type == "boolean"
-        provides = next(
-            rel for rel in result.schema.relations if rel.label == "PROVIDES"
-        )
-        assert provides.patterns == [("Supplier", "Product")]
         assert [warning.code for warning in result.warnings] == [
             "missing_description",
             "missing_description",
@@ -185,30 +174,15 @@ class TestOwlImport:
         with pytest.raises(SchemaFormatError, match=message):
             loads_owl(text)
 
-    def test_missing_rdflib_extra_names_the_install_extra(self):
-        """A clean interpreter reports the optional extra when rdflib is blocked."""
-        script = (
-            "import importlib.abc, sys\n"
-            "class BlockRdfLib(importlib.abc.MetaPathFinder):\n"
-            "    def find_spec(self, fullname, path, target=None):\n"
-            "        if fullname == 'rdflib' or fullname.startswith('rdflib.'):\n"
-            "            raise ModuleNotFoundError(name=fullname)\n"
-            "        return None\n"
-            "sys.meta_path.insert(0, BlockRdfLib())\n"
-            "from agrag.schema.formats import loads_owl\n"
-            "from agrag.schema.formats import SchemaFormatMissingExtraError\n"
-            "try:\n"
-            "    loads_owl('')\n"
-            "except SchemaFormatMissingExtraError as error:\n"
-            "    assert error.extra == 'schema-formats'\n"
-            "else:\n"
-            "    raise AssertionError('missing extra was not reported')\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True, text=True, check=False
-        )
+    def test_missing_rdflib_extra_names_the_install_extra(self, monkeypatch):
+        """The error names the optional extra when rdflib cannot be imported."""
+        monkeypatch.setitem(sys.modules, "rdflib", None)
 
-        assert result.returncode == 0, result.stderr
+        with pytest.raises(SchemaFormatMissingExtraError) as caught:
+            loads_owl("")
+
+        assert caught.value.extra == "schema-formats"
+        assert "agentic-graphrag[schema-formats]" in str(caught.value)
 
     def test_package_import_does_not_load_rdflib(self):
         """Importing the formats package leaves the optional module unloaded."""
@@ -225,14 +199,6 @@ class TestOwlImport:
         )
 
         assert result.returncode == 0, result.stderr
-
-    def test_unsupported_suffix_is_rejected_before_reading(self, tmp_path):
-        """Files outside the documented suffix set fail as schema load errors."""
-        path = tmp_path / "supply.rdf"
-        path.write_text(ONTOLOGY)
-
-        with pytest.raises(SchemaLoadError, match=".ttl"):
-            load_schema(path)
 
     def test_object_property_union_domains_and_ranges_make_all_endpoint_pairs(self):
         """An asymmetric union yields its source-target cross product."""
@@ -449,6 +415,11 @@ class TestOwlWarnings:
         [
             ('ex:A rdfs:comment "one", "two" .', "comment_alternatives_dropped"),
             (
+                "ex:r a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B ; "
+                'rdfs:comment "one", "two" .',
+                "comment_alternatives_dropped",
+            ),
+            (
                 "ex:p a owl:DatatypeProperty ; rdfs:domain ex:A ; "
                 'rdfs:range [ owl:oneOf ( "a" 1 ) ] .',
                 "enum_types_widened",
@@ -532,15 +503,6 @@ class TestOwlWarnings:
 
         assert code in _codes(result)
 
-    def test_relation_with_several_comments_reports_dropped_alternatives(self):
-        """Extra comments on a relation add a warning."""
-        result = _import(
-            "ex:r a owl:ObjectProperty ; rdfs:domain ex:A ; rdfs:range ex:B ; "
-            'rdfs:comment "one", "two" .'
-        )
-
-        assert "comment_alternatives_dropped" in _codes(result)
-
     def test_mixed_range_and_enum_types_are_read_as_strings(self):
         """Mixed ranges and mixed enum types fall back to a string property."""
         result = _import(
@@ -605,43 +567,32 @@ class TestOwlWarnings:
         with pytest.raises(SchemaFormatError, match="cannot read Turtle file"):
             load_owl(broken)
 
-    def test_missing_extra_error_names_the_extra(self):
-        """The error for a missing optional package gives the install command."""
-        error = SchemaFormatMissingExtraError("OWL Turtle import", "schema-formats")
-
-        assert (error.component, error.extra) == ("OWL Turtle import", "schema-formats")
-        assert "agentic-graphrag[schema-formats]" in str(error)
-
 
 class TestLoadSchemaTurtle:
     """``load_schema`` reports Turtle problems as schema load errors."""
 
-    def test_unreadable_turtle_path_raises_schema_load_error(self, tmp_path):
-        """A missing .ttl file names the path in the error."""
-        path = tmp_path / "missing.ttl"
-
-        with pytest.raises(SchemaLoadError, match="missing.ttl"):
-            load_schema(str(path))
-
-    def test_invalid_turtle_file_raises_schema_load_error(self, tmp_path):
-        """Broken Turtle in a file is a schema load error that names the file."""
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            pytest.param(None, "broken.ttl", id="missing"),
+            pytest.param("not Turtle [", "invalid Turtle", id="invalid"),
+            pytest.param(
+                "@prefix ex: <https://example.test/> . "
+                "@prefix owl: <http://www.w3.org/2002/07/owl#> . "
+                "ex:Chunk a owl:Class .",
+                "Chunk",
+                id="reserved-label",
+            ),
+        ],
+    )
+    def test_bad_turtle_file_raises_schema_load_error(self, tmp_path, content, message):
+        """Unreadable, broken and rule-breaking files are schema load errors."""
         path = tmp_path / "broken.ttl"
-        path.write_text("not Turtle [")
+        if content is not None:
+            path.write_text(content)
 
-        with pytest.raises(SchemaLoadError, match="invalid Turtle"):
-            load_schema(path)
-
-    def test_reserved_label_in_turtle_file_raises_schema_load_error(self, tmp_path):
-        """Schema rules still apply to classes read from a Turtle file."""
-        path = tmp_path / "reserved.ttl"
-        path.write_text(
-            "@prefix ex: <https://example.test/> . "
-            "@prefix owl: <http://www.w3.org/2002/07/owl#> . "
-            "ex:Chunk a owl:Class ."
-        )
-
-        with pytest.raises(SchemaLoadError, match="Chunk"):
-            load_schema(path)
+        with pytest.raises(SchemaLoadError, match=message):
+            load_schema(str(path))
 
     def test_turtle_path_in_extends_is_resolved_next_to_the_file(self, tmp_path):
         """A schema file can extend a Turtle file by relative path."""

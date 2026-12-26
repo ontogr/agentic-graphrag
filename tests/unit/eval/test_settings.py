@@ -72,8 +72,14 @@ class TestEvalJudgeSettings:
         assert client.api_key.get_secret_value() == "judge-key"
         assert client.provider == "openai-generic"
 
-    def test_falls_back_to_llm_variables(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """LLM_* configures the judge when EVAL_JUDGE_* is unset."""
+    @pytest.mark.parametrize("judge_value", [None, ""], ids=["unset", "empty"])
+    def test_falls_back_to_llm_variables(
+        self, monkeypatch: pytest.MonkeyPatch, judge_value: str | None
+    ) -> None:
+        """LLM_* configures the judge when EVAL_JUDGE_* is unset or empty."""
+        if judge_value is not None:
+            monkeypatch.setenv("EVAL_JUDGE_MODEL_NAME", judge_value)
+            monkeypatch.setenv("EVAL_JUDGE_API_KEY", judge_value)
         monkeypatch.setenv("LLM_BASE_URL", "http://agent/v1")
         monkeypatch.setenv("LLM_API_KEY", "agent-key")
         monkeypatch.setenv("LLM_MODEL_NAME", "agent-model")
@@ -84,21 +90,6 @@ class TestEvalJudgeSettings:
         assert client.base_url == "http://agent/v1"
         assert client.api_key is not None
         assert client.api_key.get_secret_value() == "agent-key"
-
-    def test_falls_back_when_eval_judge_variables_are_empty(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An empty EVAL_JUDGE_* value falls back to LLM_*, like an unset one."""
-        monkeypatch.setenv("EVAL_JUDGE_MODEL_NAME", "")
-        monkeypatch.setenv("EVAL_JUDGE_API_KEY", "")
-        monkeypatch.setenv("LLM_MODEL_NAME", "agent-model")
-        monkeypatch.setenv("LLM_API_KEY", "shared-key")
-
-        client = EvalJudgeSettings.from_openai_compatible_env().client
-
-        assert client.model == "agent-model"
-        assert client.api_key is not None
-        assert client.api_key.get_secret_value() == "shared-key"
 
     def test_raises_without_a_model_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """No model name, or an empty one, is an error, never a default."""

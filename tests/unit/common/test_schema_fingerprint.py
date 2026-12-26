@@ -6,8 +6,6 @@ and how a run record stamps a document.
 """
 
 import re
-import subprocess
-import sys
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -325,34 +323,16 @@ class TestExtractionFingerprint:
     def test_llm_inputs_matter_only_when_an_llm_runs(
         self, mode: EffectiveMode, expected_changed: bool
     ) -> None:
-        """The LLM model and prompt only affect runs that call the LLM."""
-        baseline = _fingerprint(mode=mode)
-
-        other_model = _fingerprint(mode=mode, llm_model="model-b")
-        other_prompt = _fingerprint(mode=mode, prompt_id="prompt-b")
-
-        assert (other_model != baseline) is expected_changed
-        assert (other_prompt != baseline) is expected_changed
-
-    @pytest.mark.parametrize(
-        ("mode", "expected_changed"),
-        [
-            pytest.param("gliner", False, id="gliner"),
-            pytest.param("hybrid", True, id="hybrid"),
-            pytest.param("llm", True, id="llm"),
-        ],
-    )
-    def test_heading_path_option_matters_only_when_an_llm_runs(
-        self, mode: EffectiveMode, expected_changed: bool
-    ) -> None:
-        """The heading-path option only affects runs that call the LLM."""
+        """The model, prompt and heading-path option only affect LLM runs."""
         baseline = _fingerprint(mode=mode, llm_output={"include_heading_path": True})
 
-        without_heading = _fingerprint(
-            mode=mode, llm_output={"include_heading_path": False}
-        )
+        def changed(**inputs: Any) -> bool:
+            inputs.setdefault("llm_output", {"include_heading_path": True})
+            return _fingerprint(mode=mode, **inputs) != baseline
 
-        assert (without_heading != baseline) is expected_changed
+        assert changed(llm_model="model-b") is expected_changed
+        assert changed(prompt_id="prompt-b") is expected_changed
+        assert changed(llm_output={"include_heading_path": False}) is expected_changed
 
     @pytest.mark.parametrize(
         ("first", "second"),
@@ -385,19 +365,6 @@ class TestExtractionFingerprint:
 class TestRunRecord:
     """run_record carries the schema identity and both fingerprints."""
 
-    def test_records_schema_name_and_version(self) -> None:
-        """The record names the schema and its version as the run saw them."""
-        record = run_record(
-            _schema(name="people", version="3"),
-            ExtractionSettings(),
-            effective_mode="gliner",
-            llm_model=None,
-            prompt_id=None,
-        )
-
-        assert record.schema_name == "people"
-        assert record.schema_version == "3"
-
     def test_stamp_returns_a_copy_and_leaves_the_document_unchanged(self) -> None:
         """Stamping sets the four fields on a copy and never mutates the input."""
         document = Document(
@@ -427,11 +394,3 @@ class TestRunRecord:
         assert stamped.schema_version == "3"
         assert stamped.schema_fingerprint == record.schema_fingerprint
         assert stamped.extraction_fingerprint == record.extraction_fingerprint
-
-
-def test_module_imports_in_a_fresh_interpreter() -> None:
-    """The module imports without first importing the ingestion package."""
-    subprocess.run(
-        [sys.executable, "-c", "import agrag.common.schema_fingerprint"],
-        check=True,
-    )

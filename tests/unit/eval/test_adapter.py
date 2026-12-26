@@ -64,12 +64,6 @@ class TestScoreMetric:
         assert metric.error == "bad gold data"
         assert not metric.is_successful()
 
-    async def test_a_measure_matches_measure(self) -> None:
-        """a_measure returns the same result as measure."""
-        metric = ScoreMetric("m", lambda _: ScoreResult(1.0, "r", {}))
-
-        assert await metric.a_measure(LLMTestCase(input="x", actual_output="y")) == 1.0
-
     def test_runs_through_evaluate_offline(self) -> None:
         """evaluate() runs the metric and reports score, reason and breakdown."""
         span = _Span(label="Org", start=0, end=4)

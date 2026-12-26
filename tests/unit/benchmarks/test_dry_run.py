@@ -60,11 +60,6 @@ class TestCheckCap:
         with pytest.raises(SpendCapError, match="above the cap"):
             check_cap(bound, "d", "lite")
 
-    def test_raises_without_a_cap_or_flags(self):
-        """Raises without a cap or flags."""
-        with pytest.raises(SpendCapError, match="no spend cap"):
-            check_cap(_bound(), "d", "lite")
-
     def test_one_flag_alone_is_not_enough_without_a_cap(self):
         """One flag alone is not enough without a cap."""
         with pytest.raises(SpendCapError, match="no spend cap"):

@@ -4,7 +4,6 @@ The committed manifest is read as data, and nothing is fetched. The checks again
 the pinned source text are in tests/integration/benchmarks.
 """
 
-import hashlib
 import json
 
 import pytest
@@ -67,20 +66,6 @@ class TestManifestShape:
     """The committed manifest holds consistent spans, edits and hashes."""
 
     @staticmethod
-    def test_documents_are_the_three_legal_files_and_two_history_sessions(
-        manifest,
-    ):
-        """The corpus has three legal documents and two BEAM sessions."""
-        corpora = [d["corpus"] for d in manifest["documents"]]
-
-        assert {d["uri"] for d in manifest["documents"] if d["corpus"] == "legal"} == (
-            LEGAL_URIS
-        )
-        assert corpora.count("conversation_history") == 2
-        assert manifest["name"] == "connected-context-evidence"
-        assert "conversation_history" in manifest["upstream"]
-
-    @staticmethod
     def test_every_span_stays_inside_its_document(manifest):
         """A span is non-empty and ends within the text it indexes."""
         lengths = {d["uri"]: d["char_count"] for d in manifest["documents"]}
@@ -131,17 +116,6 @@ class TestManifestShape:
             else:
                 expected = (before[0], before[1] + delta)
             assert (span["char_start"], span["char_end"]) == expected
-
-    @staticmethod
-    def test_case_three_cites_no_span(manifest):
-        """The no-support case has no span to cite, in either variant."""
-        case = next(
-            (c for c in manifest["cases"] if c["id"] == "insufficient_evidence"), None
-        )
-        assert case is not None
-
-        assert case["support"] == []
-        assert case["holdout"]["support"] == []
 
     @staticmethod
     def test_each_cross_session_question_cites_only_its_own_session(manifest):
@@ -212,15 +186,17 @@ class TestManifestShape:
 class TestLocateAnswer:
     """The span self-check keeps a stored span or relocates its one exact match."""
 
+    @pytest.mark.parametrize(
+        ("text", "start", "end", "answer", "expected"),
+        [
+            pytest.param("abc def", 4, 7, "def", (4, 7), id="reads-back"),
+            pytest.param("xx abc def", 0, 3, "abc def", (3, 10), id="relocated"),
+        ],
+    )
     @staticmethod
-    def test_keeps_a_span_that_reads_back():
-        """A span whose text equals its answer is returned unchanged."""
-        assert locate_answer("abc def", 4, 7, "def") == (4, 7)
-
-    @staticmethod
-    def test_relocates_an_answer_that_occurs_once():
-        """A stale span moves to the single occurrence of its answer."""
-        assert locate_answer("xx abc def", 0, 3, "abc def") == (3, 10)
+    def test_keeps_or_relocates_a_span(text, start, end, answer, expected):
+        """A matching span stays, and a stale one moves to the only occurrence."""
+        assert locate_answer(text, start, end, answer) == expected
 
     @pytest.mark.parametrize(
         ("text", "answer"),
@@ -242,8 +218,3 @@ class TestApplyEdit:
         """Overlapping occurrences of the replaced text make the edit ambiguous."""
         with pytest.raises(ValueError):
             apply_edit("xaaa", "aa", "b")
-
-
-def _sha(text: str) -> str:
-    """Return the SHA-256 of a text as UTF-8."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()

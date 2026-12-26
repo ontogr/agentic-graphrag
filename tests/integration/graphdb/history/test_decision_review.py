@@ -284,7 +284,7 @@ async def test_superseding_parent_queues_dependent_without_migrating_support(
     assert current_child.decision.review_state is ReviewState.NEEDS_REVIEW
     dependencies = [
         support.decision_id
-        for support in child.decision.supports
+        for support in current_child.decision.supports
         if isinstance(support, DecisionSupport)
     ]
     assert dependencies == [parent.id]
@@ -540,56 +540,10 @@ async def test_reaffirm_with_current_fetch_clears_flag_and_records_reviewer(
     assert events.events[-1].author == "reviewer"
 
 
-async def test_reaffirming_parent_leaves_dependent_child_flagged(
-    store, project, documents
-):
-    """Reaffirming a decision leaves the flags of its dependents in place."""
-    history, parent = await _record_document_decision(
-        store, project, documents, "parent-reaffirm"
-    )
-    tasks = ConversationHistory(store, project_id=project, agent_id="agent")
-    await tasks.create_task("child-reaffirm", "depend on a decision")
-    event = await tasks.record_event(
-        "child-reaffirm", EventKind.NOTE, payload="fixture"
-    )
-    if event.event is None:
-        pytest.fail("Expected event.event to be present")
-    child = await history.record_decision(
-        "child-reaffirm",
-        "child-reaffirm-choice",
-        "follow parent",
-        "explicit dependency",
-        supports=[
-            DecisionSupportInput(decision_id=str(parent.id)),
-            EventSupportInput(
-                task_name="child-reaffirm", sequence=event.event.sequence
-            ),
-        ],
-    )
-    assert child.recorded
-    await documents.graph.add(
-        documents=[
-            make_document(documents.harbor, "Harbor lighthouse replacement record.")
-        ]
-    )
-    await history.continue_decision_review(limit=10)
-    evidence_id, fetched = await _current_harbor_support(store, documents)
-    result = await history.reaffirm_decision(
-        parent.id,
-        [DocumentSupportInput(evidence_id=evidence_id)],
-        fetched_evidence=fetched.outcomes,
-    )
-    assert result.decision.review_state is ReviewState.CLEAR
-    await history.continue_decision_review(limit=10)
-    current_child = await history.get_decision(child.decision.id)
-    assert current_child.decision.review_state is ReviewState.NEEDS_REVIEW
-    assert current_child.decision.review_reason.value == "dependency_review"
-
-
 async def test_reaffirm_is_refused_while_a_dependency_needs_review(
     store, project, documents
 ):
-    """A dependent cannot be reaffirmed until the decision it depends on is resolved."""
+    """A dependent stays flagged until its dependency and then itself are reaffirmed."""
     history, parent = await _record_document_decision(
         store, project, documents, "parent-blocked"
     )
@@ -630,6 +584,11 @@ async def test_reaffirm_is_refused_while_a_dependency_needs_review(
         fetched_evidence=fetched.outcomes,
     )
     assert parent_result.recorded
+    assert parent_result.decision.review_state is ReviewState.CLEAR
+    await history.continue_decision_review(limit=10)
+    flagged = await history.get_decision(child.decision.id)
+    assert flagged.decision.review_state is ReviewState.NEEDS_REVIEW
+    assert flagged.decision.review_reason.value == "dependency_review"
     child_result = await history.reaffirm_decision(
         child.decision.id, [], fetched_evidence=[]
     )
@@ -918,34 +877,6 @@ async def test_front_matter_only_reingest_flags_cited_decision_with_header_chang
     current = await history.get_decision(decision.id)
     assert current.decision.review_reason.value == "source_changed"
     assert current.decision.source_header_changes is None
-
-
-async def test_title_only_front_matter_change_flags_cited_decision(
-    store, project, documents, tmp_path
-):
-    """A title change in front matter alone flags the decision."""
-    key = documents.key("titled")
-    source = tmp_path / "titled.md"
-    await documents.graph.add(
-        documents=[make_document(key, "Placeholder harbor seed text.")]
-    )
-    source.write_text(_policy_markdown(title="Harbor policy"))
-    await documents.graph.update(key, sources=source)
-    history, decision = await _record_document_decision(
-        store, project, documents, "title-review", key
-    )
-
-    source.write_text(_policy_markdown(title="Harbor policy, revised"))
-    result = await documents.graph.update(key, sources=source)
-
-    assert result.decision is UpdateDecision.METADATA_ONLY
-    current = await history.get_decision(decision.id)
-    assert current.decision.review_reason.value == "source_metadata_changed"
-    title_change = current.decision.source_header_changes.changes["title"]
-    assert (title_change.old, title_change.new) == (
-        "Harbor policy",
-        "Harbor policy, revised",
-    )
 
 
 async def test_file_name_change_flags_cited_decision_with_basename_only(

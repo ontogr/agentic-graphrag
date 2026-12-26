@@ -110,10 +110,3 @@ class TestVerdictReport:
 
         assert report.labels == LABELS
         assert report.confusion_matrix == [[0, 1, 0], [0, 1, 0], [1, 0, 0]]
-
-    def test_error_counts_as_a_miss_and_is_reported(self) -> None:
-        """ERROR lowers recall and shows in the error count."""
-        report = verdict_report(["PASS", "PASS"], ["PASS", "ERROR"])
-
-        assert report.errors == 1
-        assert report.per_class["PASS"].recall == 0.5

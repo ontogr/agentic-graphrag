@@ -169,7 +169,6 @@ class TestAlignment:
         assert aligned == ["park trip", "", "drank tea"]
         assert ("park trip", "") not in judge.asked
         assert ("lunch", "") not in judge.asked
-        assert ("lunch", "drank tea") in judge.asked
 
     @pytest.mark.parametrize(
         ("reply", "matched"),

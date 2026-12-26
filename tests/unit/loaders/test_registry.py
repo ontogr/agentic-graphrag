@@ -51,14 +51,6 @@ class _DottedExtraLoader(Loader):
 class TestLoaderRegistry:
     """Verify lookup, double registration, conflicts and extra detection."""
 
-    def test_returns_the_loader_registered_for_the_extension(self) -> None:
-        """A registered extension maps to its loader."""
-        registry = LoaderRegistry()
-        loader = _StubLoader()
-        registry.register(loader)
-
-        assert registry.for_source(SourceRef(uri="x.stub", extension=".stub")) is loader
-
     def test_registering_the_same_loader_type_twice_keeps_the_first(self) -> None:
         """A second loader of the same type does not replace or duplicate the first."""
         registry = LoaderRegistry()
@@ -96,23 +88,23 @@ class TestLoaderRegistry:
         with pytest.raises(UnsupportedFormatError):
             registry.for_source(SourceRef(uri="x.fresh", extension=".fresh"))
 
-    def test_missing_extra_raises(self) -> None:
+    @pytest.mark.parametrize(
+        ("loader", "extension", "extra"),
+        [
+            (_ExtraLoader(), ".extra", "this_extra_does_not_exist"),
+            (_DottedExtraLoader(), ".dotted", "dotted_extra"),
+        ],
+        ids=["absent-module", "dotted-module-with-absent-parent"],
+    )
+    def test_missing_extra_raises(
+        self, loader: Loader, extension: str, extra: str
+    ) -> None:
         """A loader whose extra is not importable raises MissingExtraError."""
         registry = LoaderRegistry()
-        registry.register(_ExtraLoader())
+        registry.register(loader)
 
         with pytest.raises(MissingExtraError) as error:
-            registry.for_source(SourceRef(uri="x.extra", extension=".extra"))
+            registry.for_source(SourceRef(uri="x" + extension, extension=extension))
 
-        assert error.value.extension == ".extra"
-        assert error.value.extra == "this_extra_does_not_exist"
-
-    def test_dotted_extra_module_with_missing_parent_raises_missing_extra(self) -> None:
-        """A dotted extra module whose parent package is absent counts as missing."""
-        registry = LoaderRegistry()
-        registry.register(_DottedExtraLoader())
-
-        with pytest.raises(MissingExtraError) as error:
-            registry.for_source(SourceRef(uri="x.dotted", extension=".dotted"))
-
-        assert error.value.extra == "dotted_extra"
+        assert error.value.extension == extension
+        assert error.value.extra == extra

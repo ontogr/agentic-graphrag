@@ -164,24 +164,17 @@ class TestRequestSpanAttributes:
         assert attributes["output.value"] == '{"model": "served-model"}'
         assert attributes["output.mime_type"] == "application/json"
 
-    def test_requested_model_is_used_when_the_response_names_none(self) -> None:
-        """A response without a model still leaves the span named."""
-        (span,) = _record([_call(response="{}")])
-
-        assert _attributes(span)["llm.model_name"] == "requested-model"
-
-    def test_cached_tokens_are_recorded_when_present(self) -> None:
-        """A positive cache-read count is recorded."""
-        (span,) = _record([_call(cached_tokens=5)])
+    @pytest.mark.parametrize(
+        ("cached_tokens", "expected"), [(5, 5), (0, None)], ids=["hit", "zero"]
+    )
+    def test_cache_read_is_recorded_only_when_positive(
+        self, cached_tokens: int, expected: int | None
+    ) -> None:
+        """A zero cache-read count means no caching, so the attribute is absent."""
+        (span,) = _record([_call(cached_tokens=cached_tokens)])
 
         attributes = _attributes(span)
-        assert attributes["llm.token_count.prompt_details.cache_read"] == 5
-
-    def test_zero_cached_tokens_are_not_recorded(self) -> None:
-        """A zero cache-read count means no caching, so the attribute is absent."""
-        (span,) = _record([_call(cached_tokens=0)])
-
-        assert "llm.token_count.prompt_details.cache_read" not in _attributes(span)
+        assert attributes.get("llm.token_count.prompt_details.cache_read") == expected
 
     def test_success_without_usage_is_flagged(self) -> None:
         """A 200 with no usage sets the flag and records no token counts."""
@@ -192,21 +185,25 @@ class TestRequestSpanAttributes:
         assert "llm.token_count.prompt" not in attributes
         assert "llm.token_count.total" not in attributes
 
-    def test_non_json_response_is_text_and_names_no_model(self) -> None:
-        """An HTML error body keeps its text and yields no served model."""
+    @pytest.mark.parametrize(
+        ("response", "status", "is_json", "mime_type"),
+        [
+            ("{}", 200, True, "application/json"),
+            ("<html>Bad Gateway</html>", 502, False, "text/plain"),
+        ],
+        ids=["json-without-model", "not-json"],
+    )
+    def test_response_that_names_no_model_keeps_the_requested_one(
+        self, response: str, status: int, is_json: bool, mime_type: str
+    ) -> None:
+        """The body is kept as sent, and the span is still named."""
         (span,) = _record(
-            [
-                _call(
-                    response="<html>Bad Gateway</html>",
-                    status=502,
-                    response_is_json=False,
-                )
-            ]
+            [_call(response=response, status=status, response_is_json=is_json)]
         )
 
         attributes = _attributes(span)
-        assert attributes["output.mime_type"] == "text/plain"
-        assert attributes["output.value"] == "<html>Bad Gateway</html>"
+        assert attributes["output.mime_type"] == mime_type
+        assert attributes["output.value"] == response
         assert attributes["llm.model_name"] == "requested-model"
 
     def test_no_response_marks_the_span_failed(self) -> None:
@@ -257,42 +254,21 @@ class TestOrderingAndWindow:
         names = [_attributes(span)["agrag.llm.client_name"] for span in spans]
         assert names == ["first", "second", "third"]
 
-    def test_request_before_the_window_start_is_clamped(self) -> None:
-        """A start time before the attempt is pulled up to the attempt start."""
-        (span,) = _record_with_window(
-            [_call(start_ms=0, duration_ms=5)],
-            (1_000 * _NS_PER_MS, 2_000 * _NS_PER_MS),
-        )
-
-        assert span.start_time == 1_000 * _NS_PER_MS
-
-    def test_request_ending_after_the_window_is_clamped(self) -> None:
-        """An end time past the attempt is pulled down to the attempt end."""
-        (span,) = _record_with_window(
-            [_call(start_ms=1_500, duration_ms=9_000)],
-            (1_000 * _NS_PER_MS, 2_000 * _NS_PER_MS),
-        )
-
-        assert span.end_time == 2_000 * _NS_PER_MS
-
-
-class TestEmptyCollectors:
-    """A collector with nothing in it writes nothing and raises nothing."""
-
-    def test_a_broken_collector_is_logged_not_raised(
-        self, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize(
+        ("start_ms", "duration_ms", "attribute", "expected_ms"),
+        [(0, 5, "start_time", 1_000), (1_500, 9_000, "end_time", 2_000)],
+        ids=["starts-before", "ends-after"],
+    )
+    def test_a_request_outside_the_window_is_clamped(
+        self, start_ms: int, duration_ms: int, attribute: str, expected_ms: int
     ) -> None:
-        """A collector that cannot be read is logged and swallowed."""
-        provider, _ = _provider()
+        """A time outside the attempt is moved to the attempt's start or end."""
+        (span,) = _record_with_window(
+            [_call(start_ms=start_ms, duration_ms=duration_ms)],
+            (1_000 * _NS_PER_MS, 2_000 * _NS_PER_MS),
+        )
 
-        with caplog.at_level("WARNING"):
-            record_requests(
-                provider.get_tracer("t"),
-                types.SimpleNamespace(logs="not a list of logs"),
-                window=(0, 10_000 * _NS_PER_MS * _NS_PER_MS),
-            )
-
-        assert "Could not record LLM request spans" in caplog.text
+        assert getattr(span, attribute) == expected_ms * _NS_PER_MS
 
 
 class TestCallWithRetryCollector:

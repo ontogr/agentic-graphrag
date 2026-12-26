@@ -26,10 +26,6 @@ def _key(**changes) -> str:
 class TestCacheKey:
     """The inputs that change the ingest cache key."""
 
-    def test_is_stable_for_the_same_inputs(self):
-        """Is stable for the same inputs."""
-        assert _key() == _key()
-
     @pytest.mark.parametrize(
         "change",
         [

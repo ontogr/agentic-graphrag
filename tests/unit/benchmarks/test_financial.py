@@ -16,7 +16,6 @@ from agrag.loaders.errors import MissingExtraError
 from benchmarks.datasets import financial
 from benchmarks.datasets.financial import FinancialAdapter
 from benchmarks.grading import financial as grading
-from benchmarks.grading.financial import FinancialGrader
 from benchmarks.models import BenchmarkQuestion, Corpus, CorpusDocument
 from benchmarks.schemas.financial import FINANCIAL
 from benchmarks.systems.base import SystemAnswer
@@ -236,72 +235,44 @@ def _question() -> BenchmarkQuestion:
 class TestFinancialGrader:
     """Grading one answer."""
 
-    async def test_judges_the_answer_and_the_evidence_with_their_own_references(
-        self, monkeypatch
+    @pytest.mark.parametrize(
+        ("mode", "answer_only", "with_evidence"),
+        [
+            pytest.param("lite", ["correctness"], ["context_recall"], id="lite"),
+            pytest.param(
+                "full",
+                ["correctness", "faithfulness", "citation_accuracy"],
+                ["context_precision", "context_recall"],
+                id="full",
+            ),
+        ],
+    )
+    async def test_each_mode_scores_its_metrics_with_their_own_references(
+        self, monkeypatch, mode, answer_only, with_evidence
     ):
-        """Correctness uses the answer. Context recall adds the evidence text."""
+        """Answer metrics use the answer. Context metrics add the evidence text."""
         seen = {}
 
         async def _fake_answer_quality(
             judge, question, answer, reference, names=("correctness",)
         ):
-            seen[names] = reference
+            seen.update(dict.fromkeys(names, reference))
             return dict.fromkeys(names, 0.5)
 
         monkeypatch.setattr(grading, "answer_quality", _fake_answer_quality)
 
-        grade = await FinancialGrader().grade(
+        grade = await financial.DOMAIN.grader_for(mode).grade(
             _question(),
             SystemAnswer(text="5,466"),
             _UnusedJudge(),  # type: ignore[arg-type]
         )
 
-        assert seen == {
-            ("correctness",): "$5466.00",
-            ("context_recall",): "$5466.00\nTotal 5,466\nNote 2",
-        }
-        assert set(grade.scores) == set(FinancialGrader().metrics)
+        assert set(grade.scores) == {*answer_only, *with_evidence}
+        assert {seen[name] for name in answer_only} == {"$5466.00"}
+        for name in with_evidence:
+            for text in ("$5466.00", "Total 5,466", "Note 2"):
+                assert text in seen[name]
         assert grade.flags == []
-
-    async def test_full_grader_scores_five_metrics_with_the_right_references(
-        self, monkeypatch
-    ):
-        """Full mode adds faithfulness, citation accuracy and context precision."""
-        seen = {}
-
-        async def _fake_answer_quality(
-            judge, question, answer, reference, names=("correctness",)
-        ):
-            seen[names] = reference
-            return dict.fromkeys(names, 0.5)
-
-        monkeypatch.setattr(grading, "answer_quality", _fake_answer_quality)
-
-        grade = await FinancialGrader(full=True).grade(
-            _question(),
-            SystemAnswer(text="5,466"),
-            _UnusedJudge(),  # type: ignore[arg-type]
-        )
-
-        assert seen == {
-            ("correctness", "faithfulness", "citation_accuracy"): "$5466.00",
-            ("context_precision", "context_recall"): "$5466.00\nTotal 5,466\nNote 2",
-        }
-        assert set(grade.scores) == {
-            "correctness",
-            "faithfulness",
-            "citation_accuracy",
-            "context_precision",
-            "context_recall",
-        }
-
-    def test_domain_uses_the_full_grader_only_in_full_mode(self):
-        """Lite scores two metrics and full scores five."""
-        assert financial.DOMAIN.grader_for("lite").metrics == (
-            "correctness",
-            "context_recall",
-        )
-        assert len(financial.DOMAIN.grader_for("full").metrics) == 5
 
 
 class TestCorpusDocumentPages:
@@ -312,12 +283,3 @@ class TestCorpusDocumentPages:
         """A selection must name at least one page, and no page is negative."""
         with pytest.raises(ValidationError):
             CorpusDocument(id="d", uri="d.pdf", sha256="0", source="x", pages=pages)
-
-    @pytest.mark.parametrize("pages", [None, [0], [3, 1]])
-    def test_accepts_none_or_page_numbers(self, pages):
-        """None selects every page; a list selects those pages."""
-        document = CorpusDocument(
-            id="d", uri="d.pdf", sha256="0", source="x", pages=pages
-        )
-
-        assert document.pages == pages

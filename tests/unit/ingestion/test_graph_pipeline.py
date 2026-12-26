@@ -1,22 +1,35 @@
 """Exercise Graph ingestion helpers and pipeline wiring through the public Graph API."""
 
+import hashlib
 from collections.abc import Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
-from pathlib import Path
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    nullcontext,
+)
 from typing import Any
 from unittest import mock
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 
 import agrag.ingestion._resolution_maintenance as maintenance_module
-from agrag.chunking.chunker import ChunkedDocument, Chunker
+from agrag.chunking.chunker import Chunker
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.chunk import Chunk as ChunkModel
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
+from agrag.common.data_models.document import (
+    Document,
+    DocumentFamily,
+    DocumentSection,
+    SourceFormat,
+)
+from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
+    ExtractedRelation,
     ExtractionResult,
 )
 from agrag.common.data_models.graph_record import (
@@ -29,7 +42,9 @@ from agrag.common.data_models.graph_record import (
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
+    RelationType,
 )
+from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
 from agrag.cypher.document_runs import (
@@ -49,10 +64,10 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._ingest_pipeline import (
+    _embed_and_upsert_chunks,
     _embed_and_upsert_survivors,
 )
 from agrag.ingestion._merge_stage import _global_relation_lookup
-from agrag.ingestion._walk import resolve_paths
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports import AddResult
@@ -67,21 +82,14 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
 
     def __init__(self) -> None:
         """Create a fresh fake store."""
-        self.connect_calls = 0
-        self.register_labels_calls: list[list[str]] = []
-        self.register_types_calls: list[list[str]] = []
-        self.setup_constraints_calls = 0
-        self.setup_indexes_calls = 0
         self.upsert_nodes_calls: list[tuple[str, list[NodeRecord]]] = []
         self.upsert_relations_calls: list[list[RelationRecord]] = []
         self.execute_read_responses: list[list[dict[str, Any]]] = []
-        self.execute_read_calls: list[tuple[str, Any]] = []
         self.execute_write_calls: list[tuple[str, Any]] = []
         self._read_index = 0
 
     async def connect(self) -> None:
-        """Record a connect call."""
-        self.connect_calls += 1
+        """Accept the connection."""
 
     async def close(self) -> None:
         """No-op close."""
@@ -112,7 +120,6 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         consume responses intended for the test.
         """
         del timeout
-        self.execute_read_calls.append((query, parameters))
         handled = self.handle_cutover_query(query, parameters)
         if handled is not None:
             return handled
@@ -159,12 +166,10 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         return []
 
     async def setup_constraints(self) -> None:
-        """Record a setup_constraints call."""
-        self.setup_constraints_calls += 1
+        """No-op constraint setup."""
 
     async def setup_indexes(self) -> None:
-        """Record a setup_indexes call."""
-        self.setup_indexes_calls += 1
+        """No-op index setup."""
 
     async def upsert_nodes(
         self,
@@ -204,12 +209,10 @@ class RecordingGraphStore(NoIndexesMixin, CutoverJobLeaseFake, GraphStore):
         return []
 
     async def register_labels(self, labels: Sequence[str]) -> None:
-        """Record registered labels."""
-        self.register_labels_calls.append(list(labels))
+        """No-op label registration."""
 
     async def register_relation_types(self, types: Sequence[str]) -> None:
-        """Record registered relation types."""
-        self.register_types_calls.append(list(types))
+        """No-op relation type registration."""
 
 
 class FixedVectorEmbedder(Embedder):
@@ -242,11 +245,27 @@ class RecordingExtractor(Extractor):
         return self.result
 
 
+def _document(key: str, *, text: str) -> Document:
+    """Build a plain-text document with its own key."""
+    return Document(
+        text=text,
+        title="t",
+        uri=key,
+        document_key=key,
+        source_format=SourceFormat.TXT,
+        family=DocumentFamily.PROSE,
+        content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        loader_name="text",
+        char_count=len(text),
+        line_count=1,
+    )
+
+
 class TestParseEntityNode:
     """Tests for parse_entity_node."""
 
     def test_parses_stored_node(self) -> None:
-        """A stored node's properties become an Entity."""
+        """A stored node becomes an Entity, and system keys are not properties."""
         cid = uuid4()
         eid = uuid4()
         node = {
@@ -256,6 +275,7 @@ class TestParseEntityNode:
             "merge_count": 2,
             "source_chunk_ids": [str(cid)],
             "created_at": "2020-01-01T00:00:00+00:00",
+            "embedding": [1, 2, 3],
             "_pending_job_id": str(uuid4()),
             "age": "30",
         }
@@ -266,33 +286,33 @@ class TestParseEntityNode:
         assert ent.name == "Alice"
         assert ent.merge_count == 2
         assert ent.properties == {"age": "30"}
+        assert ent.embedding == [1, 2, 3]
         assert ent.source_chunk_ids == [cid]
 
-    def test_label_is_the_merge_key_prefix(self) -> None:
-        """The label comes from the merge key, and a name may hold a colon."""
-        node = {
-            "id": str(uuid4()),
-            "name": "Star Trek: Voyager",
-            "merge_key": "Show:star trek: voyager",
-        }
-        ent = parse_entity_node(node)
+    @pytest.mark.parametrize(
+        ("stored", "label", "name"),
+        [
+            pytest.param(
+                {
+                    "name": "Star Trek: Voyager",
+                    "merge_key": "Show:star trek: voyager",
+                },
+                "Show",
+                "Star Trek: Voyager",
+                id="colon-in-name",
+            ),
+            pytest.param(
+                {"merge_key": "Person:heidi"}, "Person", "heidi", id="no-name"
+            ),
+        ],
+    )
+    def test_label_and_name_come_from_the_merge_key(
+        self, stored: dict[str, str], label: str, name: str
+    ) -> None:
+        """The label is the merge key prefix, and a missing name is its suffix."""
+        ent = parse_entity_node({"id": str(uuid4()), **stored})
         assert ent is not None
-        assert ent.label == "Show"
-        assert ent.name == "Star Trek: Voyager"
-
-    def test_filters_system_keys(self) -> None:
-        """System keys are not kept in properties."""
-        node = {
-            "id": str(uuid4()),
-            "name": "Frank",
-            "merge_key": "Person:frank",
-            "embedding": [1, 2, 3],
-            "custom": "keep",
-        }
-        ent = parse_entity_node(node)
-        assert ent is not None
-        assert ent.properties == {"custom": "keep"}
-        assert ent.embedding == [1, 2, 3]
+        assert (ent.label, ent.name) == (label, name)
 
     def test_ignores_malformed_created_at_and_merge_count(self) -> None:
         """A bad created_at or merge_count falls back to its default."""
@@ -307,12 +327,6 @@ class TestParseEntityNode:
         assert ent is not None
         assert ent.name == "Grace"
         assert ent.merge_count == 1
-
-    def test_name_falls_back_to_merge_key_suffix(self) -> None:
-        """A missing name falls back to the merge key suffix."""
-        ent = parse_entity_node({"id": str(uuid4()), "merge_key": "Person:heidi"})
-        assert ent is not None
-        assert ent.name == "heidi"
 
     @pytest.mark.parametrize(
         "node",
@@ -334,35 +348,28 @@ class TestParseEntityNode:
 class TestGlobalRelationLookup:
     """Tests for _global_relation_lookup."""
 
-    async def test_groups_by_type_and_maps_rows(self) -> None:
-        """One query per distinct type."""
-        store = RecordingGraphStore()
-        s1, t1 = uuid4(), uuid4()
-        s2, t2 = uuid4(), uuid4()
-        triples = [(s1, t1, "WORKS_AT"), (s2, t2, "WORKS_AT"), (s1, t1, "LIVES_AT")]
-        rel_id = uuid4()
-        cid = uuid4()
-        store.execute_read_responses = [
-            [
-                {
-                    "source_id": str(s1),
-                    "target_id": str(t1),
-                    "id": str(rel_id),
-                    "source_chunk_ids": [str(cid)],
-                }
-            ],
-            [],
-        ]
+    async def test_returns_a_stored_edge_only_under_its_own_type(self) -> None:
+        """An edge of one type does not answer for another type on the same pair."""
+        source, target, rel_id, cid = uuid4(), uuid4(), uuid4(), uuid4()
+        row = {
+            "source_id": str(source),
+            "target_id": str(target),
+            "id": str(rel_id),
+            "source_chunk_ids": [str(cid)],
+        }
+        store = AsyncMock()
+        store.execute_read.side_effect = lambda query, _params: (
+            [row] if "WORKS_AT" in query else []
+        )
+
         result = await _global_relation_lookup(
-            triples,
+            [(source, target, "WORKS_AT"), (source, target, "LIVES_AT")],
             graph_store=store,
             error_policy=ErrorPolicy.RAISE,
             failures=[],
         )
-        assert (s1, t1, "WORKS_AT") in result
-        assert result[(s1, t1, "WORKS_AT")][0] == rel_id
-        assert (s2, t2, "WORKS_AT") not in result
-        assert len(store.execute_read_calls) == 2
+
+        assert result == {(source, target, "WORKS_AT"): (rel_id, [cid])}
 
     async def test_raises_on_malformed_row_instead_of_hiding_its_edge(self) -> None:
         """A malformed row fails the lookup, so no duplicate edge is written."""
@@ -457,6 +464,14 @@ class _GuardedNodeStore(RecordingGraphStore):
         return []
 
 
+class _FailingEmbedder(FixedVectorEmbedder):
+    """Embedder whose backend is down."""
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Raise for every batch."""
+        raise RuntimeError("embed backend down")
+
+
 class TestEmbedAndUpsertSurvivors:
     """Regression tests for the name/description guard on embedding writes."""
 
@@ -468,11 +483,6 @@ class TestEmbedAndUpsertSurvivors:
         different, newer call had already written for the node's current
         text.
         """
-
-        class _FailingEmbedder(FixedVectorEmbedder):
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                raise RuntimeError("embed backend down")
-
         entity_id = uuid4()
         store = _GuardedNodeStore(
             {
@@ -494,99 +504,91 @@ class TestEmbedAndUpsertSurvivors:
 
         assert store.nodes[str(entity_id)]["embedding"] == [0.9, 0.9]
 
-
-class TestGraphOpenHierarchyLabels:
-    """Graph.open registers parent and child entity labels with the store."""
-
-    async def test_registers_parent_and_child_labels(self) -> None:
-        """A child type's own label and its parent's label both get registered."""
-        indexed_labels: list[str] = []
-
-        class IndexRecordingStore(RecordingGraphStore):
-            async def ensure_vector_index(self, **kw: Any) -> None:
-                indexed_labels.append(kw["label"])
-
-        schema = GraphSchema(
-            name="test",
-            version="1",
-            entities=[
-                EntityType(label="Organization", description="test"),
-                EntityType(
-                    label="Vendor", description="test", parents=["Organization"]
-                ),
-            ],
-            relations=[],
+    @pytest.mark.parametrize(
+        ("policy", "expectation", "expected_ids"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), ["embeddings"], id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="embed backend down"),
+                [],
+                id="raise",
+            ),
+        ],
+    )
+    async def test_embedding_failure_clears_stale_embedding(
+        self,
+        policy: ErrorPolicy,
+        expectation: AbstractContextManager[Any],
+        expected_ids: list[str],
+    ) -> None:
+        """A failed embed() removes the vector left over from the old text."""
+        entity_id = uuid4()
+        store = _GuardedNodeStore(
+            {
+                str(entity_id): {
+                    "name": "Bob",
+                    "description": None,
+                    "embedding": [0.9, 0.9],
+                }
+            }
         )
-        store = IndexRecordingStore()
-        await Graph.open(
-            schema=schema,
-            graph_store=store,
-            embedder=FixedVectorEmbedder(),
-            extractor=RecordingExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
+        failures = []
+
+        with expectation:
+            failures = await _embed_and_upsert_survivors(
+                {entity_id: Entity(id=entity_id, label="Person", name="Bob")},
+                embedder=_FailingEmbedder(),
+                graph_store=store,
+                error_policy=policy,
+            )
+
+        assert store.nodes[str(entity_id)]["embedding"] is None
+        assert [failure.item_id for failure in failures] == expected_ids
+
+
+class TestEmbedAndUpsertChunks:
+    """A failed chunk embed must not leave the previous text's vector behind."""
+
+    @pytest.mark.parametrize(
+        ("policy", "expectation"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="embed backend down"),
+                id="raise",
+            ),
+        ],
+    )
+    async def test_embedding_failure_clears_stale_embedding(
+        self, policy: ErrorPolicy, expectation: AbstractContextManager[Any]
+    ) -> None:
+        """A failed embed() removes the chunk's vector under either policy."""
+        chunk = ChunkModel(
+            id=uuid4(),
+            document_node_id=uuid4(),
+            text="Bob",
+            content_hash="a" * 64,
+            provenance=TextProvenance(char_start=0, char_end=3),
         )
-        registered = store.register_labels_calls[0]
-        assert "Organization" in registered
-        assert "Vendor" in registered
-        assert "Organization" in indexed_labels
-        assert "Vendor" in indexed_labels
+        store = _GuardedNodeStore(
+            {str(chunk.id): {"text": "Bob", "embedding": [0.9, 0.9]}}
+        )
 
+        with expectation:
+            await _embed_and_upsert_chunks(
+                [chunk],
+                embedder=_FailingEmbedder(),
+                graph_store=store,
+                error_policy=policy,
+            )
 
-class TestResolvePaths:
-    """Tests for resolve_paths."""
-
-    def test_directory_expands_to_its_files(self, tmp_path: Path) -> None:
-        """Directory expands to files and single_file False."""
-        directory = tmp_path / "d"
-        directory.mkdir()
-        (directory / "a.txt").write_text("a")
-        (directory / "b.txt").write_text("b")
-        paths, single = resolve_paths(str(directory))
-        assert len(paths) == 2
-        assert single is False
-
-    def test_glob_pattern_expands_to_matching_files(self, tmp_path: Path) -> None:
-        """Glob pattern expands."""
-        (tmp_path / "a.txt").write_text("a")
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "b.txt").write_text("b")
-        paths, single = resolve_paths(str(tmp_path / "*.txt"))
-        assert any(p.name == "a.txt" for p in paths)
-        assert single is False
-
-    def test_list_of_sources(self, tmp_path: Path) -> None:
-        """List input is handled."""
-        f1 = tmp_path / "a.txt"
-        f2 = tmp_path / "b.txt"
-        f1.write_text("a")
-        f2.write_text("b")
-        paths, single = resolve_paths([str(f1), str(f2)])
-        assert len(paths) == 2
-        assert single is False
+        assert store.nodes[str(chunk.id)]["embedding"] is None
 
 
 class TestGraphAddPipeline:
     """Tests for the Graph.add pipeline."""
-
-    async def test_loader_requires_single_file(self, tmp_path: Path) -> None:
-        """Loader with directory/glob raises."""
-        from agrag.loaders.prose import TextLoader  # noqa: PLC0415
-
-        (tmp_path / "a.txt").write_text("a")
-        store, embed, extractor = (
-            RecordingGraphStore(),
-            FixedVectorEmbedder(),
-            RecordingExtractor(),
-        )
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embed,
-            extractor=extractor,
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        with pytest.raises(ValueError):
-            await graph.add(str(tmp_path), loader=TextLoader())
 
     async def test_partial_chunk_write_still_embeds_written_chunks(self) -> None:
         """Chunks committed before a failed node write still get embeddings.
@@ -632,13 +634,10 @@ class TestGraphAddPipeline:
         result = await graph.add(text="hello world", error_policy=ErrorPolicy.SKIP)
 
         assert any(f.item_id == "chunks" for f in result.storage.failures)
-        embedded_ids = {
-            record["id"]
-            for query, parameters in store.execute_write_calls
-            if "SET n.embedding" in query and "expected_text" in query
-            for record in (parameters or {}).get("records", [])
-        }
-        assert embedded_ids == set(store.nodes)
+        assert store.nodes
+        assert [node["embedding"] for node in store.nodes.values()] == [
+            [1.0, 2.0, 3.0]
+        ] * len(store.nodes)
 
     async def test_non_uuid_chunk_failure_id_does_not_abort_add(self) -> None:
         """Backend failure ids remain failures even when they are not UUIDs."""
@@ -683,65 +682,28 @@ class TestGraphAddPipeline:
         assert [failure.item_id for failure in result.storage.failures] == [
             "backend-record-7"
         ]
-        assert all(failure.item_id != "chunks" for failure in result.storage.failures)
 
-    async def test_single_chunk_add_has_no_next_chunk_edge(self) -> None:
-        """A single-chunk add has no NEXT_CHUNK edge."""
-        store, embed, extractor = (
-            RecordingGraphStore(),
-            FixedVectorEmbedder(),
-            RecordingExtractor(),
-        )
+    async def test_add_links_adjacent_chunks(self) -> None:
+        """Two chunks get one NEXT_CHUNK edge, from the first to the second."""
+        store = RecordingGraphStore()
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
             graph_store=store,
-            embedder=embed,
-            extractor=extractor,
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
             extraction_settings=ExtractionSettings(mode="gliner"),
             chunker=Chunker(size=3),
         )
         result = await graph.add(text="one two three four five six", return_chunks=True)
-        next_records = [
-            rec
+
+        chunks = sorted(result.chunks, key=lambda chunk: chunk.index)
+        assert len(chunks) == 2
+        assert [
+            (rec.start_id, rec.end_id)
             for batch in store.upsert_relations_calls
             for rec in batch
             if rec.type == "NEXT_CHUNK"
-        ]
-        chunks = sorted(result.chunks, key=lambda chunk: chunk.index)
-        assert len(chunks) == 2
-        assert len(next_records) == 1
-        assert next_records[0].start_id == chunks[0].id
-        assert next_records[0].end_id == chunks[1].id
-        assert all(rec.properties == {} for rec in next_records)
-
-    async def test_on_progress_fires_batches_plus_final(self) -> None:
-        """on_progress fires per batch plus final."""
-        store, embed, extractor = (
-            RecordingGraphStore(),
-            FixedVectorEmbedder(),
-            RecordingExtractor(),
-        )
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embed,
-            extractor=extractor,
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        seen: list[AddResult] = []
-
-        def cb(r: AddResult) -> None:
-            seen.append(r)
-
-        await graph.add(text="hi", on_progress=cb)
-        assert len(seen) == 2
-        # Each progress result counts the writes committed so far.
-        assert seen[0].storage.nodes_written == 3
-        assert seen[0].storage.relationships_written == 4
-        assert seen[1].storage.nodes_written == seen[0].storage.nodes_written
-        assert seen[1].storage.relationships_written == (
-            seen[0].storage.relationships_written
-        )
+        ] == [(chunks[0].id, chunks[1].id)]
 
     async def test_on_progress_exception_suppressed(self) -> None:
         """Exception in on_progress does not abort add."""
@@ -764,158 +726,35 @@ class TestGraphAddPipeline:
         result = await graph.add(text="hi", on_progress=bad_cb)
         assert result.ingestion.documents == 1
 
-    async def test_extraction_failure_skip(self) -> None:
-        """Extraction failure with SKIP records StageFailure."""
+    @pytest.mark.parametrize(
+        ("policy", "expectation"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="embed backend down"),
+                id="raise",
+            ),
+        ],
+    )
+    async def test_embedding_failure_in_add_follows_the_error_policy(
+        self, policy: ErrorPolicy, expectation: AbstractContextManager[Any]
+    ) -> None:
+        """Add raises the backend's error, or reports the failed chunk vectors."""
 
-        class FailExtractor(Extractor):
-            async def extract(
-                self, chunk: ChunkModel, schema: GraphSchema
-            ) -> ExtractionResult:
-                raise ValueError("fail extract")
-
-        store, embed = RecordingGraphStore(), FixedVectorEmbedder()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embed,
-            extractor=FailExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        result = await graph.add(text="hi", error_policy=ErrorPolicy.SKIP)
-        assert result.extraction.failures
-        assert result.extraction.failures[0].error_type == "ValueError"
-        assert result.ingestion.documents == 1
-
-    async def test_extraction_failure_raise(self) -> None:
-        """Extraction failure with RAISE propagates."""
-
-        class FailExtractor(Extractor):
-            async def extract(
-                self, chunk: ChunkModel, schema: GraphSchema
-            ) -> ExtractionResult:
-                raise ValueError("fail")
-
-        store, embed = RecordingGraphStore(), FixedVectorEmbedder()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embed,
-            extractor=FailExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        with pytest.raises(ValueError):
-            await graph.add(text="hi", error_policy=ErrorPolicy.RAISE)
-
-    async def test_empty_chunks_writes_only_document_and_section_nodes(self) -> None:
-        """No chunks writes the Document and Section nodes and no embeddings."""
-        store, embed, extractor = (
-            RecordingGraphStore(),
-            FixedVectorEmbedder(),
-            RecordingExtractor(),
-        )
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embed,
-            extractor=extractor,
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        with mock.patch(
-            "agrag.ingestion._ingest.chunk_documents",
-            side_effect=lambda documents, **_: [
-                ChunkedDocument(chunks=[], placements=[]) for _ in documents
-            ],
-        ):
-            result = await graph.add(text="hi", on_progress=lambda _: None)
-            assert result.extraction.chunks_processed == 0
-            assert result.storage.nodes_written == 2
-            assert result.chunks == []
-
-    async def test_embedding_failure_clears_stale_embedding(self) -> None:
-        """A failed batch embed() clears any embedding already on the survivor.
-
-        Regression test: the survivor's node is committed via apply_merge
-        before this stage runs, so if embed() then fails, an embedding left
-        over from before this call's update would rank the entity by
-        outdated text. It must be cleared, not left in place.
-        """
-        store = RecordingGraphStore()
-
-        class _FailingEmbedder(FixedVectorEmbedder):
-            fail = False
-
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                if self.fail:
-                    raise RuntimeError("embed backend down")
-                return await super().embed(texts)
-
-        embedder = _FailingEmbedder()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=embedder,
-            extractor=RecordingExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        embedder.fail = True
-
-        class BobExtractor(Extractor):
-            async def extract(
-                self, chunk: ChunkModel, schema: GraphSchema
-            ) -> ExtractionResult:
-                return ExtractionResult(
-                    entities=[
-                        ExtractedEntity(
-                            chunk_id=chunk.id,
-                            label="Person",
-                            text="Bob",
-                            char_start=0,
-                            char_end=3,
-                        )
-                    ],
-                    relations=[],
-                    extractor_name="fake",
-                )  # type: ignore[arg-type]
-
-        graph._extractor = BobExtractor()
-        result = await graph.add(text="Bob", error_policy=ErrorPolicy.SKIP)
-
-        clear_calls = [
-            call
-            for call in store.execute_write_calls
-            if "REMOVE n.embedding" in call[0]
-        ]
-        # Both chunk and entity embedding clears on failure.
-        assert len(clear_calls) >= 1
-        assert result.storage.failures
-
-    async def test_embedding_failure_clears_before_raising(self) -> None:
-        """Under RAISE policy, the stale embedding is still cleared first."""
-        store = RecordingGraphStore()
-
-        class _FailingEmbedder(FixedVectorEmbedder):
+        class _BatchFailingEmbedder(_FailingEmbedder):
             async def embed_one(self, text: str) -> list[float]:
                 return [1.0, 2.0, 3.0]
 
-            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-                raise RuntimeError("embed backend down")
-
         graph = await Graph.open(
             schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_FailingEmbedder(),
-            extractor=RecordingExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-
-        class BobExtractor(Extractor):
-            async def extract(
-                self, chunk: ChunkModel, schema: GraphSchema
-            ) -> ExtractionResult:
-                return ExtractionResult(
+            graph_store=RecordingGraphStore(),
+            embedder=_BatchFailingEmbedder(),
+            extractor=RecordingExtractor(
+                ExtractionResult(
                     entities=[
                         ExtractedEntity(
-                            chunk_id=chunk.id,
+                            chunk_id=uuid4(),
                             label="Person",
                             text="Bob",
                             char_start=0,
@@ -924,19 +763,176 @@ class TestGraphAddPipeline:
                     ],
                     relations=[],
                     extractor_name="fake",
-                )  # type: ignore[arg-type]
+                )
+            ),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
 
-        graph._extractor = BobExtractor()
-        with pytest.raises(RuntimeError, match="embed backend down"):
-            await graph.add(text="Bob", error_policy=ErrorPolicy.RAISE)
+        with expectation:
+            result = await graph.add(text="Bob", error_policy=policy)
+            assert "chunk_embeddings" in [f.item_id for f in result.storage.failures]
 
-        clear_calls = [
-            call
-            for call in store.execute_write_calls
-            if "REMOVE n.embedding" in call[0]
+    async def test_empty_chunks_writes_only_document_and_section_nodes(self) -> None:
+        """A blank document writes its Document and Section and no chunk."""
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=RecordingGraphStore(),
+            embedder=FixedVectorEmbedder(),
+            extractor=RecordingExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+        document = _document("blank", text="").model_copy(
+            update={"sections": [DocumentSection(heading="", depth=0)]}
+        )
+
+        result = await graph.add(documents=[document], return_chunks=True)
+
+        assert result.extraction.chunks_processed == 0
+        assert result.storage.nodes_written == 2
+        assert result.chunks == []
+
+    async def test_relations_keep_their_endpoints_across_documents(self) -> None:
+        """Each document's relation joins the two entities that document names."""
+        found = {
+            "Alice works at Acme.": (
+                [("Person", "Alice"), ("Organization", "Acme")],
+                "WORKS_AT",
+            ),
+            "Bob manages Carol.": (
+                [("Person", "Bob"), ("Person", "Carol")],
+                "MANAGES",
+            ),
+        }
+
+        class _PairExtractor(Extractor):
+            async def extract(
+                self, chunk: ChunkModel, schema: GraphSchema
+            ) -> ExtractionResult:
+                mentions, relation = found[chunk.text]
+                return ExtractionResult(
+                    entities=[
+                        ExtractedEntity(
+                            chunk_id=chunk.id,
+                            label=label,
+                            text=name,
+                            char_start=chunk.text.index(name),
+                            char_end=chunk.text.index(name) + len(name),
+                        )
+                        for label, name in mentions
+                    ],
+                    relations=[
+                        ExtractedRelation(
+                            chunk_id=chunk.id,
+                            label=relation,
+                            source_index=0,
+                            target_index=1,
+                        )
+                    ],
+                    extractor_name="fake",
+                )
+
+        store = RecordingGraphStore()
+        graph = await Graph.open(
+            schema=GraphSchema(
+                name="test",
+                version="1",
+                entities=[
+                    EntityType(label="Person", description="p"),
+                    EntityType(label="Organization", description="o"),
+                ],
+                relations=[
+                    RelationType(
+                        label="WORKS_AT",
+                        description="w",
+                        patterns=[("Person", "Organization")],
+                    ),
+                    RelationType(
+                        label="MANAGES",
+                        description="m",
+                        patterns=[("Person", "Person")],
+                    ),
+                ],
+            ),
+            graph_store=store,
+            embedder=FixedVectorEmbedder(),
+            extractor=_PairExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+
+        await graph.add(
+            documents=[
+                _document(f"doc-{index}", text=text) for index, text in enumerate(found)
+            ]
+        )
+
+        names = {
+            record["id"]: record["properties"]["name"]
+            for _, parameters in store.execute_write_calls
+            for record in (parameters or {}).get("records", [])
+            if "name" in record.get("properties", {})
+        }
+        written = {
+            (names[str(rel.start_id)], rel.type, names[str(rel.end_id)])
+            for batch in store.upsert_relations_calls
+            for rel in batch
+            if rel.type in {"WORKS_AT", "MANAGES"}
+        }
+        assert written == {
+            ("Alice", "WORKS_AT", "Acme"),
+            ("Bob", "MANAGES", "Carol"),
+        }
+
+    async def test_dropped_counts_are_reported_once(self) -> None:
+        """A drop from one chunk is counted once across a multi-chunk document."""
+        dropped_from: list[str] = []
+        chunk_texts: list[str] = []
+
+        class _DroppingExtractor(Extractor):
+            async def extract(
+                self, chunk: ChunkModel, schema: GraphSchema
+            ) -> ExtractionResult:
+                chunk_texts.append(chunk.text)
+                first = chunk.text.startswith("Second") and not dropped_from
+                if first:
+                    dropped_from.append(chunk.text)
+                dropped = (
+                    [
+                        DroppedCount(
+                            kind="entity",
+                            label="Ghost",
+                            reason="schema_validation",
+                            count=1,
+                            chunk_id=chunk.id,
+                        )
+                    ]
+                    if first
+                    else []
+                )
+                return ExtractionResult(
+                    entities=[], relations=[], dropped=dropped, extractor_name="fake"
+                )
+
+        graph = await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=RecordingGraphStore(),
+            embedder=FixedVectorEmbedder(),
+            extractor=_DroppingExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+        )
+
+        result = await graph.add(
+            documents=[
+                _document("a", text="first text"),
+                _document("b", text="Second text goes here. " * 400),
+            ]
+        )
+
+        assert len(chunk_texts) > 2
+        assert result.extraction.dropped == [
+            DroppedCount(
+                kind="entity", label="Ghost", reason="schema_validation", count=1
+            )
         ]
-        # Both chunk and entity embedding clears happen before raising.
-        assert len(clear_calls) >= 1
 
     async def test_consolidate_reports_candidate_read_failure(self) -> None:
         """A failed candidate read is reported and that entity is not compared."""

@@ -328,63 +328,62 @@ class TestNavigate:
         assert item.evidence_id == install
         assert result.multi_section is False
 
-    async def test_children_are_the_other_passages_of_the_same_section(
-        self, nav_env: NavEnv
+    @pytest.mark.parametrize(
+        ("start", "relation", "expected", "path"),
+        [
+            (
+                "setupone",
+                NavigationRelation.CHILDREN,
+                "setuptwo",
+                ["Setup"],
+            ),
+            (
+                "installone",
+                NavigationRelation.SIBLINGS,
+                "configureone",
+                ["Setup", "Configure"],
+            ),
+            ("usageone", NavigationRelation.SIBLINGS, "setupone", ["Setup"]),
+        ],
+        ids=["children", "nested_siblings", "top_level_siblings"],
+    )
+    async def test_section_relations_return_the_related_passages(
+        self,
+        nav_env: NavEnv,
+        start: str,
+        relation: NavigationRelation,
+        expected: str,
+        path: list[str],
     ) -> None:
-        """Children return the other chunks under the section of the passage."""
-        first = await _id_of(nav_env, "setupone", nav_env.guide)
+        """Children share the section, and siblings share the parent section."""
+        evidence_id = await _id_of(nav_env, start, nav_env.guide)
 
         result = await navigate_document_tree(
             nav_env.store,
-            first,
-            NavigationRelation.CHILDREN,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert _markers(result.items) == ["setuptwo"]
-
-    async def test_siblings_are_the_other_sections_under_the_same_parent(
-        self, nav_env: NavEnv
-    ) -> None:
-        """Siblings return the sibling sections with their first passage."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            install,
-            NavigationRelation.SIBLINGS,
+            evidence_id,
+            relation,
             scope=frozenset({nav_env.guide}),
             limit=5,
             max_chars=10_000,
         )
 
         assert result.status is NavigationStatus.OK
-        assert _markers(result.items) == ["configureone"]
-        assert result.items[0].heading_path == ["Setup", "Configure"]
+        assert _markers(result.items) == [expected]
+        assert result.items[0].heading_path == path
 
-    async def test_top_level_siblings_include_the_other_top_level_section(
-        self, nav_env: NavEnv
+    @pytest.mark.parametrize(
+        ("limit", "max_chars", "reason"),
+        [(1, 10_000, TruncationReason.LIMIT), (5, 30, TruncationReason.CHARS)],
+        ids=["limit", "chars"],
+    )
+    async def test_a_small_bound_keeps_the_first_item_whole_and_says_why(
+        self,
+        nav_env: NavEnv,
+        limit: int,
+        max_chars: int,
+        reason: TruncationReason,
     ) -> None:
-        """A top-level section has the other top-level section as its sibling."""
-        usage = await _id_of(nav_env, "usageone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            usage,
-            NavigationRelation.SIBLINGS,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert _markers(result.items) == ["setupone"]
-
-    async def test_a_small_limit_reports_truncation_by_limit(
-        self, nav_env: NavEnv
-    ) -> None:
-        """A limit below the neighbor count returns the first items and says so."""
+        """Later items are dropped, and the first stays whole even over budget."""
         usage = await _id_of(nav_env, "usageone", nav_env.guide)
 
         result = await navigate_document_tree(
@@ -392,38 +391,13 @@ class TestNavigate:
             usage,
             NavigationRelation.CHILDREN,
             scope=frozenset({nav_env.guide}),
-            limit=1,
-            max_chars=10_000,
+            limit=limit,
+            max_chars=max_chars,
         )
 
-        assert _markers(result.items) == ["usagetwo"]
+        assert [item.text for item in result.items] == [_paragraph("usagetwo")]
         assert result.truncated is True
-        assert result.truncated_by == [TruncationReason.LIMIT]
-
-    async def test_a_small_char_budget_drops_later_items_and_keeps_the_first_whole(
-        self, nav_env: NavEnv
-    ) -> None:
-        """A budget below the later items drops them; the first item stays whole.
-
-        The first item is longer than the 30-character budget and is still returned
-        in full. The second child does not fit, so it is dropped and the result
-        reports the chars reason.
-        """
-        usage = await _id_of(nav_env, "usageone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            usage,
-            NavigationRelation.CHILDREN,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=30,
-        )
-
-        assert _markers(result.items) == ["usagetwo"]
-        assert result.items[0].text == _paragraph("usagetwo")
-        assert result.truncated is True
-        assert result.truncated_by == [TruncationReason.CHARS]
+        assert result.truncated_by == [reason]
 
     async def test_out_of_scope_and_missing_ids_give_the_same_answer(
         self, nav_env: NavEnv

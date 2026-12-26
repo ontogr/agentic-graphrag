@@ -10,7 +10,7 @@ from io import BytesIO
 
 import pytest
 
-from agrag.common.data_models.document import DocumentFamily, SourceFormat
+from agrag.common.data_models.document import DocumentFamily, SourceFormat, UnitKind
 from agrag.loaders.chat import ChatLoader
 from agrag.loaders.errors import MalformedRecordError
 from agrag.loaders.types import ReadOptions, SourceRef
@@ -32,17 +32,21 @@ class TestChatLoader:
     """Messages become blocks and sections."""
 
     def test_builds_one_document_with_a_section_per_message(self) -> None:
-        """Each section holds exactly its ``[role] content`` block."""
+        """Each section holds the paragraphs of its ``[role] content`` block."""
         (doc,) = _load(
             _jsonl(
                 {"role": "user", "content": "Hi there", "id": 7},
-                {"role": "assistant", "content": "Hello!\nHow can I help?"},
+                {"role": "assistant", "content": "Hello.\n\nHow can I help?"},
             )
         )
 
-        blocks = [s.units[0].text for s in doc.sections]
-        assert blocks == ["[user] Hi there", "[assistant] Hello!\nHow can I help?"]
-        assert doc.text == "\n\n".join(blocks)
+        assert [[u.text for u in s.units] for s in doc.sections] == [
+            ["[user] Hi there"],
+            ["[assistant] Hello.", "How can I help?"],
+        ]
+        assert all(u.kind == UnitKind.PARAGRAPH for s in doc.sections for u in s.units)
+        assert [s.parent for s in doc.sections] == [None, None]
+        assert doc.text == "[user] Hi there\n\n[assistant] Hello.\n\nHow can I help?"
         assert [s.heading for s in doc.sections] == ["user", "assistant"]
         assert [s.source_id for s in doc.sections] == ["7", None]
         assert {s.depth for s in doc.sections} == {1}
@@ -70,12 +74,6 @@ class TestChatLoader:
         assert _load("") == []
         assert _load("\n\n") == []
         assert _load("[]", extension=".json") == []
-
-    def test_normalizes_unicode_before_parsing(self) -> None:
-        """NFKC applies to the content like it does for other text loaders."""
-        (doc,) = _load(_jsonl({"role": "user", "content": "ﬁx"}))
-
-        assert doc.text == "[user] fix"
 
     def test_normalizes_escaped_message_fields_after_parsing(self) -> None:
         """Message fields use the configured BOM, newline and Unicode normalization."""
@@ -110,19 +108,23 @@ class TestChatLoader:
         assert doc.sections == []
 
     @pytest.mark.parametrize(
-        "raw",
+        ("raw", "extension"),
         [
-            "not json\n",
-            _jsonl({"role": "user"}),
-            _jsonl({"role": "user", "content": 5}),
-            _jsonl({"content": "a"}),
-            _jsonl({"role": "", "content": "a"}),
-            _jsonl(["role", "content"]),
-            _jsonl(
-                {"role": "user", "content": "a", "id": 1},
-                {"role": "user", "content": "b", "id": 1},
-            ),
-        ],
+            (raw, ".jsonl")
+            for raw in [
+                "not json\n",
+                _jsonl({"role": "user"}),
+                _jsonl({"role": "user", "content": 5}),
+                _jsonl({"content": "a"}),
+                _jsonl({"role": "", "content": "a"}),
+                _jsonl(["role", "content"]),
+                _jsonl(
+                    {"role": "user", "content": "a", "id": 1},
+                    {"role": "user", "content": "b", "id": 1},
+                ),
+            ]
+        ]
+        + [('{"role": "user", "content": "a"}', ".json")],
         ids=[
             "not-json",
             "no-content",
@@ -131,14 +133,10 @@ class TestChatLoader:
             "empty-role",
             "not-an-object",
             "duplicate-id",
+            "json-not-an-array",
         ],
     )
-    def test_rejects_malformed_messages(self, raw: str) -> None:
-        """A bad line raises the record error the other readers raise."""
+    def test_rejects_malformed_messages(self, raw: str, extension: str) -> None:
+        """A bad message raises the record error the other readers raise."""
         with pytest.raises(MalformedRecordError):
-            _load(raw)
-
-    def test_rejects_a_json_object_that_is_not_an_array(self) -> None:
-        """A .json file must hold an array of messages."""
-        with pytest.raises(MalformedRecordError):
-            _load('{"role": "user", "content": "a"}', extension=".json")
+            _load(raw, extension=extension)

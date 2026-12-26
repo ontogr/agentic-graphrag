@@ -4,6 +4,7 @@ Covers canonical-name selection, per-property resolution strategies and
 rules, description joining, property merging, and full merge-plan computation.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
@@ -93,25 +94,6 @@ def _schema(
 class TestSelectCanonical:
     """select_canonical tiebreaks."""
 
-    def test_picks_fewest_missing_fields(self) -> None:
-        """Most schema-complete entity wins."""
-        schema_type = EntityType(
-            label="Person",
-            description="x",
-            properties={
-                "a": PropertySpec(type="string"),
-                "b": PropertySpec(type="string"),
-                "c": PropertySpec(type="string"),
-            },
-        )
-        # e1 missing 2, e2 missing 1, e3 missing 0
-        e1 = _entity(name="e1", properties={"a": "1"})
-        e2 = _entity(name="e2", properties={"a": "1", "b": "2"})
-        e3 = _entity(name="e3", properties={"a": "1", "b": "2", "c": "3"})
-        survivor, rest = select_canonical([e1, e2, e3], schema_type)
-        assert survivor.id == e3.id
-        assert {r.id for r in rest} == {e1.id, e2.id}
-
     def test_tiebreak_by_created_at(self) -> None:
         """Earlier created_at wins when completeness ties."""
         t1 = datetime(2020, 1, 1, tzinfo=UTC)
@@ -144,36 +126,40 @@ class TestResolveDescription:
             (["A | A | B"], "A | B", False),
             (["a" * 1995, "b" * 10], "a" * 1995, True),
             (["x" * 2500, "y"], "x" * 2000, True),
+            ([], None, False),
         ],
         ids=[
             "repeat-across-merges",
             "repeat-within-one-candidate",
             "later-part-over-the-cap",
             "first-part-over-the-cap",
+            "no-candidates",
         ],
     )
     async def test_joins_parts_without_repeats_within_the_cap(
-        self, candidates: list[str], expected: str, conflicted: bool
+        self, candidates: list[str], expected: str | None, conflicted: bool
     ) -> None:
         """Repeats collapse in order and later parts that do not fit are left out."""
         value, was_conflicted = await resolve_description(candidates)
         assert value == expected
         assert was_conflicted is conflicted
 
-    async def test_empty_candidates_return_none(self) -> None:
-        """No candidates resolves to None without a conflict."""
-        assert await resolve_description([]) == (None, False)
-
 
 class TestMergeProperties:
     """merge_properties with description and non-description fields."""
 
     async def test_resolves_each_field_and_reports_only_conflicts(self) -> None:
-        """Keep the first distinct value by default and pass unique values to rules."""
+        """Keep first values, pass unique ones to rules and join descriptions."""
         props, conflicts = await merge_properties(
             [
-                {"tags": ["a"], "role": "editor", "title": "Dr", "empty": None},
-                {"tags": ["b"], "role": "author", "title": "Dr"},
+                {
+                    "tags": ["a"],
+                    "role": "editor",
+                    "title": "Dr",
+                    "empty": None,
+                    "description": "d1",
+                },
+                {"tags": ["b"], "role": "author", "title": "Dr", "description": "d2"},
                 {"tags": ["a"], "role": "editor"},
             ],
             PropertyRules(
@@ -187,18 +173,13 @@ class TestMergeProperties:
             "role": "editor|author",
             "title": "Dr",
             "empty": None,
+            "description": "d1 | d2",
         }
-        assert {conflict.field for conflict in conflicts} == {"tags", "role"}
-
-    async def test_description_field_joins_its_parts(self) -> None:
-        """Description field is resolved by joining its parts."""
-        props, conflicts = await merge_properties(
-            [{"description": "d1 | d2"}, {"description": "d1"}],
-            PropertyRules(),
-        )
-        assert props["description"] == "d1 | d2"
-        assert len(conflicts) == 1
-        assert conflicts[0].field == "description"
+        assert {conflict.field for conflict in conflicts} == {
+            "tags",
+            "role",
+            "description",
+        }
 
     async def test_non_description_conflict_recorded(self) -> None:
         """Non-description conflicts are recorded."""
@@ -258,41 +239,20 @@ class TestComputeMerge:
         )
         assert plan_a.survivor.id == plan_b.survivor.id == expected
 
-    async def test_different_job_ids_mint_different_ids(self) -> None:
-        """Different job ids mint different new-entity ids."""
-        plan_a = await compute_merge(
-            existing_entities=[],
-            mentions=[_mention(text="Ada")],
-            schema=_schema(),
-            job_id=uuid4(),
-        )
-        plan_b = await compute_merge(
-            existing_entities=[],
-            mentions=[_mention(text="Ada")],
-            schema=_schema(),
-            job_id=uuid4(),
-        )
-        assert plan_a.survivor.id != plan_b.survivor.id
-
-    async def test_job_id_keeps_existing_id(self) -> None:
-        """A job id never overrides an existing entity's id."""
-        existing = _entity(name="Ada")
-        plan = await compute_merge(
-            existing_entities=[existing],
-            mentions=[_mention(text="Ada")],
-            schema=_schema(),
-            job_id=uuid4(),
-        )
-        assert plan.survivor.id == existing.id
-
-    async def test_keeps_id_when_one_existing(self) -> None:
-        """One existing keeps its id."""
+    @pytest.mark.parametrize(
+        "job_id",
+        [None, UUID("00000000-0000-0000-0000-00000000000a")],
+        ids=["no-job", "job"],
+    )
+    async def test_keeps_id_when_one_existing(self, job_id: UUID | None) -> None:
+        """One existing keeps its id, with or without a job id."""
         existing = _entity(name="Ada")
         mention = _mention(text="Ada")
         plan = await compute_merge(
             existing_entities=[existing],
             mentions=[mention],
             schema=_schema(),
+            job_id=job_id,
         )
         assert plan.survivor.id == existing.id
         # created_at preserved
@@ -325,22 +285,20 @@ class TestComputeMerge:
 
         assert plan.survivor.name == "Ada"
 
-    async def test_mismatched_labels_raise(self) -> None:
+    @pytest.mark.parametrize(
+        ("existing_labels", "mention_labels"),
+        [(["Person"], ["Organization"]), (["Person", "Organization"], [])],
+        ids=["entity-and-mention", "two-entities"],
+    )
+    async def test_mismatched_labels_raise(
+        self, existing_labels: list[str], mention_labels: list[str]
+    ) -> None:
         """Mismatched labels raise ValueError."""
-        entity = _entity(label="Person", name="Ada")
-        mention = _mention(label="Organization", text="Ada")
+        existing = [_entity(label=label) for label in existing_labels]
+        mentions = [_mention(label=label) for label in mention_labels]
         with pytest.raises(ValueError, match="share one label"):
             await compute_merge(
-                existing_entities=[entity], mentions=[mention], schema=_schema()
-            )
-
-    async def test_existing_mismatched_labels_raise(self) -> None:
-        """Two existing with different labels raise."""
-        e1 = _entity(label="Person", name="Ada")
-        e2 = _entity(label="Organization", name="Ada")
-        with pytest.raises(ValueError, match="share one label"):
-            await compute_merge(
-                existing_entities=[e1, e2], mentions=[], schema=_schema()
+                existing_entities=existing, mentions=mentions, schema=_schema()
             )
 
     async def test_both_empty_raise(self) -> None:
@@ -348,24 +306,17 @@ class TestComputeMerge:
         with pytest.raises(ValueError, match="at least one"):
             await compute_merge(existing_entities=[], mentions=[], schema=_schema())
 
-    async def test_merge_all_default_keeps_canonical_name(self) -> None:
-        """MERGE_ALL as default still resolves the name to the canonical name."""
-        e1 = _entity(name="Ada")
-        e2 = _entity(name="Bob")
-        e1.created_at = datetime(2020, 1, 1, tzinfo=UTC)
-        e2.created_at = datetime(2020, 1, 2, tzinfo=UTC)
-        plan = await compute_merge(
-            existing_entities=[e2, e1],
-            mentions=[],
-            schema=_schema(),
-            rules=PropertyRules(default=PropertyStrategy.MERGE_ALL),
-        )
-        assert plan.survivor.name == "Ada"
-
-    async def test_merge_all_default_keeps_empty_canonical_name(self) -> None:
-        """MERGE_ALL preserves an explicitly empty canonical name."""
-        canonical = _entity(name="")
-        other = _entity(name="Ada")
+    @pytest.mark.parametrize(
+        ("canonical_name", "other_name"),
+        [("Ada", "Bob"), ("", "Ada")],
+        ids=["named", "empty-name"],
+    )
+    async def test_merge_all_default_keeps_canonical_name(
+        self, canonical_name: str, other_name: str
+    ) -> None:
+        """MERGE_ALL lists conflicting values but keeps the canonical name."""
+        canonical = _entity(name=canonical_name, properties={"role": "a"})
+        other = _entity(name=other_name, properties={"role": "b"})
         canonical.created_at = datetime(2020, 1, 1, tzinfo=UTC)
         other.created_at = datetime(2020, 1, 2, tzinfo=UTC)
 
@@ -376,7 +327,8 @@ class TestComputeMerge:
             rules=PropertyRules(default=PropertyStrategy.MERGE_ALL),
         )
 
-        assert plan.survivor.name == ""
+        assert plan.survivor.name == canonical_name
+        assert plan.survivor.properties["role"] == ["b", "a"]
 
     async def test_merge_count_at_least_one(self) -> None:
         """merge_count is at least 1 even with zero."""
@@ -385,28 +337,6 @@ class TestComputeMerge:
             existing_entities=[entity], mentions=[], schema=_schema()
         )
         assert plan.survivor.merge_count == 1
-
-    async def test_source_chunk_ids_accumulation(self) -> None:
-        """source_chunk_ids merges the existing entity's ids and mentions."""
-        c1, c3 = uuid4(), uuid4()
-        e1 = _entity(name="Ada", source_chunk_ids=[c1], merge_count=1)
-        mention = _mention(text="Ada", chunk_id=c3)
-        plan = await compute_merge(
-            existing_entities=[e1], mentions=[mention], schema=_schema()
-        )
-        assert plan.survivor.source_chunk_ids == [c1, c3]
-
-    async def test_merge_all_property(self) -> None:
-        """MERGE_ALL returns list for conflicting property."""
-        e1 = _entity(name="Ada", properties={"role": "a"})
-        e2 = _entity(name="Ada", properties={"role": "b"})
-        plan = await compute_merge(
-            existing_entities=[e1, e2],
-            mentions=[],
-            schema=_schema(),
-            rules=PropertyRules(default=PropertyStrategy.MERGE_ALL),
-        )
-        assert plan.survivor.properties["role"] == ["a", "b"]
 
     async def test_schema_completeness_affects_survivor(self) -> None:
         """Schema completeness influences survivor choice."""
@@ -448,7 +378,7 @@ class TestComputeMerge:
         assert plan.new_source_chunk_ids == [new_cid]
         assert existing_cid not in plan.new_source_chunk_ids
         # The survivor's own field still reports the full union, for reporting.
-        assert existing_cid in plan.survivor.source_chunk_ids
+        assert plan.survivor.source_chunk_ids == [existing_cid, new_cid]
 
     async def test_merge_count_delta_is_the_new_contribution_only(self) -> None:
         """merge_count_delta is what this call adds, not the resulting total."""
@@ -463,6 +393,32 @@ class TestComputeMerge:
         assert plan.survivor.merge_count == 7
 
 
+class TestPersistedIds:
+    """Ids written to the graph, so a new release must compute the same ones."""
+
+    @pytest.mark.parametrize(
+        ("derive", "expected"),
+        [
+            (
+                lambda a, b: relation_id(a, b, "KNOWS"),
+                "9e4d1507-a96f-5c85-b31a-f1d7f44047e1",
+            ),
+            (mentioned_in_id, "6d81ae2d-64dd-555f-b6d6-cf353d27f643"),
+            (next_chunk_id, "66dc37a5-e06f-52c1-9b3c-1345c9254795"),
+            (
+                lambda a, b: part_edge_id(a, b, "v1"),
+                "f2995368-a754-5e8c-97f2-5221db9a92df",
+            ),
+        ],
+        ids=["relation", "mentioned-in", "next-chunk", "part-edge"],
+    )
+    def test_id_of_a_known_input(
+        self, derive: Callable[[UUID, UUID], UUID], expected: str
+    ) -> None:
+        """The same input gives the id that stored graphs already hold."""
+        assert derive(UUID(int=1), UUID(int=2)) == UUID(expected)
+
+
 class TestRelationId:
     """relation_id deterministic ids.
 
@@ -473,55 +429,28 @@ class TestRelationId:
     which only enforces uniqueness of id within a type, not of the triple).
     """
 
-    def test_same_triple_returns_same_id(self) -> None:
-        """Same triple returns same id, matching what a concurrent miss needs."""
-        s, t = uuid4(), uuid4()
-        assert relation_id(s, t, "KNOWS") == relation_id(s, t, "KNOWS")
-
-    def test_different_types_differ(self) -> None:
-        """Same endpoints, different type, differs."""
+    def test_different_triples_differ(self) -> None:
+        """Another type or a swapped direction gives another id."""
         s, t = uuid4(), uuid4()
         assert relation_id(s, t, "KNOWS") != relation_id(s, t, "WORKS_AT")
-
-    def test_direction_matters(self) -> None:
-        """Swapped source/target differs, since the relation is directed."""
-        s, t = uuid4(), uuid4()
         assert relation_id(s, t, "KNOWS") != relation_id(t, s, "KNOWS")
 
 
 class TestMentionedInId:
     """mentioned_in_id deterministic ids."""
 
-    def test_same_pair_returns_same_id(self) -> None:
-        """Same pair returns same id."""
-        c, e = uuid4(), uuid4()
-        assert mentioned_in_id(c, e) == mentioned_in_id(c, e)
-
-    def test_different_pairs(self) -> None:
-        """Different pairs produce different ids."""
+    def test_id_identifies_the_ordered_pair(self) -> None:
+        """The same pair gives the same id and any other pair another."""
         c1, c2 = uuid4(), uuid4()
         e1, e2 = uuid4(), uuid4()
+        assert mentioned_in_id(c1, e1) == mentioned_in_id(c1, e1)
         assert mentioned_in_id(c1, e1) != mentioned_in_id(c1, e2)
         assert mentioned_in_id(c1, e1) != mentioned_in_id(c2, e1)
         assert mentioned_in_id(c1, e1) != mentioned_in_id(e2, c1)
 
 
-class TestNextChunkId:
-    """next_chunk_id deterministic ids."""
-
-    def test_same_ordered_pair_returns_same_id(self) -> None:
-        """Same ordered pair always returns the same id."""
-        a, b = uuid4(), uuid4()
-        assert next_chunk_id(a, b) == next_chunk_id(a, b)
-
-
 class TestPartEdgeId:
     """part_edge_id versioned deterministic ids."""
-
-    def test_deterministic_for_same_version(self) -> None:
-        """Same triple always returns the same id."""
-        d, c = uuid4(), uuid4()
-        assert part_edge_id(d, c, "v1") == part_edge_id(d, c, "v1")
 
     def test_distinct_versions_differ(self) -> None:
         """Each document version gets a separate relationship id."""

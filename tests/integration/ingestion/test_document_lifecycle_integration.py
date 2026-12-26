@@ -219,18 +219,41 @@ class TestDocumentLifecycle:
             await store.close()
 
     async def test_update_same_text_twice_is_a_no_op(self) -> None:
-        """A repeated update with unchanged text writes nothing new."""
+        """The first update adds sections as a new version and the second is a no-op.
+
+        add() stores the text without sections, so the first update with the same
+        text is a structure-only change. It leaves the old chunks unmodified.
+        """
         store = build_test_store()
         await store.connect()
         graph = await _open_graph(store)
         key = f"lifecycle://{uuid4().hex}"
-        text = "lifecycle repeated no-op check. " * 60
+        text = (
+            "Structure check sentence one. The second sentence follows it. "
+            "A third sentence ends the passage. "
+        ) * 12
         try:
-            await graph.add(documents=[_document(key, text)])
-            # The first update builds the sections of the text, so it writes a
-            # version with a structure the add() call did not have.
+            added = await graph.add(
+                documents=[_document(key, text)], return_chunks=True
+            )
+            old_ids = [str(chunk.id) for chunk in added.chunks]
+            before = await _chunk_properties(store, old_ids)
+            assert len(before) == len(old_ids) >= 1
+
             first = await graph.update(key, text=text)
+
             assert first.no_op is False
+            assert first.parts_closed == len(old_ids)
+            rows = await store.execute_read(
+                "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
+                "WHERE r.invalid_at IS NULL "
+                "RETURN collect(c.id) AS open_ids",
+                {"key": key},
+            )
+            new_ids = list(rows[0]["open_ids"])
+            assert len(new_ids) >= 1
+            assert set(new_ids).isdisjoint(set(old_ids))
+            assert await _chunk_properties(store, old_ids) == before
 
             updated = await graph.update(key, text=text)
 
@@ -245,47 +268,6 @@ class TestDocumentLifecycle:
                 {"key": key},
             )
             assert rows[0]["open_edges"] * 2 == rows[0]["total"]
-        finally:
-            await store.execute_write(
-                "MATCH (d:Document {document_key: $key}) "
-                "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) "
-                "DETACH DELETE d, c",
-                {"key": key},
-            )
-            await store.close()
-
-    async def test_structure_only_change_writes_a_new_version(self) -> None:
-        """Same text with sections added is a new version, not a rewrite in place."""
-        store = build_test_store()
-        await store.connect()
-        graph = await _open_graph(store)
-        key = f"lifecycle://{uuid4().hex}"
-        text = (
-            "Structure check sentence one. The second sentence follows it. "
-            "A third sentence ends the passage. "
-        ) * 12
-        try:
-            first = await graph.add(
-                documents=[_document(key, text)], return_chunks=True
-            )
-            old_ids = [str(chunk.id) for chunk in first.chunks]
-            before = await _chunk_properties(store, old_ids)
-            assert len(before) == len(old_ids) >= 1
-
-            updated = await graph.update(key, text=text)
-
-            assert updated.no_op is False
-            assert updated.parts_closed == len(old_ids)
-            rows = await store.execute_read(
-                "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
-                "WHERE r.invalid_at IS NULL "
-                "RETURN collect(c.id) AS open_ids",
-                {"key": key},
-            )
-            new_ids = list(rows[0]["open_ids"])
-            assert len(new_ids) >= 1
-            assert set(new_ids).isdisjoint(set(old_ids))
-            assert await _chunk_properties(store, old_ids) == before
         finally:
             await store.execute_write(
                 "MATCH (d:Document {document_key: $key}) "
@@ -378,44 +360,6 @@ class TestDocumentLifecycle:
                     "DETACH DELETE a",
                     {"merge_keys": merge_keys},
                 )
-            await store.close()
-
-    async def test_repeat_add_converges_has_part_edges(self) -> None:
-        """Adding identical content twice leaves one open edge per chunk.
-
-        The second add finds the stored version and writes nothing.
-        """
-        store = build_test_store()
-        await store.connect()
-        graph = await _open_graph(store)
-        key = f"lifecycle://{uuid4().hex}"
-        text = "repeat ingestion converges on one edge set. " * 60
-        try:
-            first = await graph.add(
-                documents=[_document(key, text)], return_chunks=True
-            )
-            assert len(first.chunks) >= 1
-            second = await graph.add(
-                documents=[_document(key, text)], return_chunks=True
-            )
-            assert second.chunks == []
-            assert second.storage.nodes_written == 0
-
-            rows = await store.execute_read(
-                "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
-                "RETURN count(r) AS total, "
-                "count(CASE WHEN r.invalid_at IS NULL THEN 1 END) AS open_edges",
-                {"key": key},
-            )
-            assert rows[0]["total"] == len(first.chunks)
-            assert rows[0]["open_edges"] == len(first.chunks)
-        finally:
-            await store.execute_write(
-                "MATCH (d:Document {document_key: $key}) "
-                "OPTIONAL MATCH (d)-[:HAS_PART]->(c:Chunk) "
-                "DETACH DELETE d, c",
-                {"key": key},
-            )
             await store.close()
 
     async def test_update_closes_version_missed_by_stale_lookup(

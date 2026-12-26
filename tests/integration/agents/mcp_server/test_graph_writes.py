@@ -13,8 +13,6 @@ import pytest
 from mcp import Client
 
 from agrag.graphdb.base import GraphStore
-from agrag.mcp_server.server import build_server
-from agrag.mcp_server.settings import McpServerSettings
 from agrag.schema.loader import load_schema
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
@@ -24,7 +22,6 @@ from tests.integration.agents.mcp_server._graph_client import (
     text_of,
 )
 from tests.integration.retrieval.evidence._corpus import (
-    BagOfWordsEmbedder,
     NoEntityExtractor,
 )
 
@@ -56,36 +53,6 @@ async def empty_store() -> AsyncIterator[GraphStore]:
 
 class TestMcpGraphWrites:
     """Graph writes need a schema, a writable server and an in-scope key."""
-
-    async def test_default_mode_queues_short_text_for_client(
-        self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The default mode queues every chunk without a local extractor."""
-        monkeypatch.delenv("EXTRACTION_MODE", raising=False)
-        monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
-        monkeypatch.setenv("LLM_MODEL_NAME", "unused-model")
-        server = build_server(
-            empty_store,
-            BagOfWordsEmbedder(),
-            McpServerSettings(read_only=False, scope_document_keys="*"),
-        )
-        async with Client(server) as client:
-            schema = await run_job(
-                client, "agrag_apply_schema_additions", {"schema": "default"}
-            )
-            assert schema["state"] == "done"
-            added = await run_job(
-                client,
-                "agrag_add_document",
-                {"document_key": "notes/short.txt", "text": "Ada met Bob in Paris."},
-            )
-            assert added["state"] == "done"
-            result = await client.call_tool(
-                "agrag_list_pending_work", {"kind": "extraction"}
-            )
-            assert result.is_error is False
-            [item] = result.structured_content["items"]
-            assert "Ada met Bob in Paris." in item["input"]["text"]
 
     async def test_add_reply_counts_run_chunks_and_results_make_source_current(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -130,6 +97,7 @@ class TestMcpGraphWrites:
             )
 
         [run] = added["runs"]
+        assert "Ada met Bob in Paris." in item["input"]["text"]
         assert added["state"] == "done"
         assert added["embedding"] == "ready"
         assert run["document_key"] == key

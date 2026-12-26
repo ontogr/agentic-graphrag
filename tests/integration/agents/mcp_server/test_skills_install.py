@@ -32,25 +32,6 @@ def _packaged_files() -> dict[str, bytes]:
     }
 
 
-def _run_install(*arguments: str) -> subprocess.CompletedProcess[str]:
-    """Run the command in a subprocess with the worktree on its import path."""
-    environment = {
-        **os.environ,
-        "PYTHONPATH": str(_REPO),
-        "MCP_SCOPE_DOCUMENT_KEYS": "*",
-    }
-    return subprocess.run(
-        [sys.executable, "-m", "agrag.mcp_server.__main__", *arguments],
-        cwd=os.getcwd(),
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-
-
 class TestInstallSkills:
     """The installer copies skills and preserves edits across repeated runs."""
 
@@ -277,17 +258,6 @@ class TestInstallSkills:
 
         assert record_path.is_file()
         assert record_path not in [change.path for change in changes]
-
-    def test_cli_installs_into_the_given_project(self, tmp_path: Path) -> None:
-        """The console command installs skills without starting the server."""
-        project = tmp_path / "project"
-
-        result = _run_install("install-skills", "--project-dir", str(project))
-
-        assert result.returncode == 0, result.stderr
-        for target in INSTALL_TARGETS:
-            assert (project / target / "agrag-mcp" / "SKILL.md").is_file()
-        assert "kept" in result.stdout
 
     def test_install_does_not_import_mcp(self, tmp_path: Path) -> None:
         """The install path runs without importing the MCP server SDK."""

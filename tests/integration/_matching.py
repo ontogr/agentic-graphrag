@@ -67,6 +67,7 @@ class FakeServerModel:
         """Answer every re-evaluation with its first candidate."""
         if self.fail:
             raise RuntimeError("model unavailable")
+        self.asked.extend(str(item["question_id"]) for item in inputs)
         return [
             _SameReply(question_id=str(item["question_id"]), same=[1])
             for item in inputs

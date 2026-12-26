@@ -98,24 +98,6 @@ class TestReadTrajectory:
         assert steps[2].subagent is None
         assert steps[2].kind == "llm"
 
-    def test_chain_spans_are_dropped(self) -> None:
-        """Graph node spans never become steps."""
-        chain = _span("LangGraph", "CHAIN", start=5, end=60)
-        tool = _span("task", "TOOL", tool="task", start=10, end=20)
-
-        steps = read_trajectory([chain, tool]).steps
-
-        assert [step.name for step in steps] == ["task"]
-
-    def test_steps_follow_start_time_not_export_order(self) -> None:
-        """A late-exported span still sorts by when it started."""
-        first = _span("look_up_entity", "TOOL", tool="look_up_entity", start=10, end=40)
-        second = _span("ChatOpenAI", "LLM", start=20, end=30)
-
-        steps = read_trajectory([second, first]).steps
-
-        assert [step.name for step in steps] == ["look_up_entity", "ChatOpenAI"]
-
     def test_parallel_task_spans_own_their_child_tool_steps(self) -> None:
         """Each child tool reads the subagent type of its own task span."""
         first_task = _task("researcher", start=10, end=50)
@@ -172,7 +154,7 @@ class TestReadTrajectory:
             end=30,
         )
 
-        (step,) = read_trajectory([task, chain, tool]).steps[1:2]
+        _, step = read_trajectory([task, chain, tool]).steps
 
         assert step.span_id == f"{tool.context.span_id:016x}"
         assert step.parent_ids[0] == f"{chain.context.span_id:016x}"

@@ -161,66 +161,46 @@ class TestVectorPlacement:
             await _clear_placement(graph_store)
 
     @pytest.mark.parametrize(
-        ("new_store", "new_embedder"),
+        ("first_prefix", "new_prefix", "new_embedder", "match"),
         [
-            (FakeVectorStore(collection_prefix="other"), _FixedEmbedder()),
-            (FakeVectorStore(collection_prefix="placement"), _FixedEmbedder(5)),
-            (None, _FixedEmbedder()),
+            ("placement", "other", _FixedEmbedder(), None),
+            ("placement", "placement", _FixedEmbedder(5), None),
+            ("placement", None, _FixedEmbedder(), None),
+            (None, "later", _FixedEmbedder(), None),
+            (None, None, _DifferentModelEmbedder(), "embedding_model"),
+            (None, None, _DifferentProbeEmbedder(), "probe"),
+        ],
+        ids=[
+            "other-prefix",
+            "other-dimensions",
+            "external-to-graph-native",
+            "graph-native-to-external",
+            "other-model",
+            "other-weights",
         ],
     )
     async def test_reopen_rejects_a_different_vector_placement(
-        self, new_store: FakeVectorStore | None, new_embedder: Embedder
+        self,
+        first_prefix: str | None,
+        new_prefix: str | None,
+        new_embedder: Embedder,
+        match: str | None,
     ) -> None:
-        """A different prefix, dimension, or graph-native mode cannot reopen it."""
+        """The store, shape, model and probe of the first open are fixed."""
         graph_store = build_test_store()
         await _clear_placement(graph_store)
-        original_store = FakeVectorStore(collection_prefix="placement")
+        first_store, new_store = (
+            None if prefix is None else FakeVectorStore(collection_prefix=prefix)
+            for prefix in (first_prefix, new_prefix)
+        )
         try:
-            await _open_graph(graph_store, _FixedEmbedder(), original_store)
-            with pytest.raises(VectorPlacementError):
+            await _open_graph(graph_store, _FixedEmbedder(), first_store)
+            with pytest.raises(VectorPlacementError, match=match):
                 await _open_graph(graph_store, new_embedder, new_store)
         finally:
-            await original_store.close()
-            if new_store is not None:
-                await new_store.close()
-            await graph_store.close()
-            await _clear_placement(graph_store)
-
-    async def test_graph_native_placement_rejects_later_external_store(self) -> None:
-        """A graph first opened without a vector store rejects a later one."""
-        graph_store = build_test_store()
-        await _clear_placement(graph_store)
-        vector_store = FakeVectorStore(collection_prefix="later")
-        try:
-            await _open_graph(graph_store, _FixedEmbedder(), None)
-            with pytest.raises(VectorPlacementError):
-                await _open_graph(graph_store, _FixedEmbedder(), vector_store)
-        finally:
-            await vector_store.close()
-            await graph_store.close()
-            await _clear_placement(graph_store)
-
-    async def test_reopen_rejects_a_different_embedding_model(self) -> None:
-        """The stored model name prevents a reopen with another embedder."""
-        graph_store = build_test_store()
-        await _clear_placement(graph_store)
-        try:
-            await _open_graph(graph_store, _FixedEmbedder(), None)
-            with pytest.raises(VectorPlacementError, match="embedding_model"):
-                await _open_graph(graph_store, _DifferentModelEmbedder(), None)
-        finally:
-            await graph_store.close()
-            await _clear_placement(graph_store)
-
-    async def test_reopen_rejects_a_probe_from_different_weights(self) -> None:
-        """The stored probe prevents a reopen with another embedder's weights."""
-        graph_store = build_test_store()
-        await _clear_placement(graph_store)
-        try:
-            await _open_graph(graph_store, _FixedEmbedder(), None)
-            with pytest.raises(VectorPlacementError, match="probe"):
-                await _open_graph(graph_store, _DifferentProbeEmbedder(), None)
-        finally:
+            for vector_store in (first_store, new_store):
+                if vector_store is not None:
+                    await vector_store.close()
             await graph_store.close()
             await _clear_placement(graph_store)
 

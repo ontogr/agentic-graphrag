@@ -103,18 +103,6 @@ class TestBuildStructure:
         assert set(children.values()) == {1}
         assert {r.type for r in records.relations} == {"HAS_CHILD"}
 
-    def test_sections_hang_under_their_parent_or_the_document(self) -> None:
-        """A top-level section sits under the document node."""
-        document = _document()
-        records = build_structure(document, [], {})
-        parents = _parents(records.relations)
-        document_node = Document.node_id_for(document_key=document.document_key)
-        ids = [s.id for s in records.sections]
-
-        assert parents[ids[0]] == document_node
-        assert parents[ids[1]] == document_node
-        assert parents[ids[2]] == ids[1]
-
     def test_a_table_chunk_hangs_under_its_table_and_text_under_its_section(
         self,
     ) -> None:
@@ -204,6 +192,8 @@ class TestBuildStructure:
 
         first_ids = {r.id for r in first.relations}
         second_ids = {r.id for r in second.relations}
+        assert first_ids
+        assert second_ids
         assert first_ids.isdisjoint(second_ids)
 
     def test_an_identical_reingest_rebuilds_the_same_edges(self) -> None:

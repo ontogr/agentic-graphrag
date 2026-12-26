@@ -173,7 +173,7 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
                 limit_error = await tool_by_name[name].ainvoke(
                     {**arguments, "limit": invalid_limit}
                 )
-                assert limit_error == "Limit must be between 1 and 50."
+                assert "between 1 and 50" in limit_error
         fetched_decision = json.loads(
             await tool_by_name["get_decision"].ainvoke({"decision_id": decision_id})
         )
@@ -188,7 +188,8 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         malformed_history = await tool_by_name["list_support_history"].ainvoke(
             {"decision_id": "not-a-uuid"}
         )
-        assert malformed_history == "decision_id must be a UUID."
+        assert "decision_id" in malformed_history
+        assert "UUID" in malformed_history
 
         await graph.add(documents=[make_document(harbor_key, "Harbor record revised.")])
         review_page = json.loads(

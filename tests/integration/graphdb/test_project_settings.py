@@ -19,6 +19,7 @@ from agrag.embedding.settings import EmbeddingSettings
 from agrag.graphdb import build_graph_store
 from agrag.ingestion import Graph
 from agrag.ingestion.settings import ExtractionSettings
+from agrag.vectordb.errors import VectorPlacementError
 from tests.integration.agents.mcp_server._graph_client import graph_server, text_of
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
@@ -80,35 +81,25 @@ class TestProjectSettingsFile:
 
         assert resolved.mode == "llm"
 
-    def test_session_value_that_disagrees_with_the_file_raises(
+    async def test_graph_open_rejects_a_disagreeing_session_before_connecting(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """An environment value that differs from the file names both values."""
-        project = load_project_settings(_write_config(tmp_path / "graph"))
+        """Graph.open reads the graph folder's file and names both values."""
+        graph_dir = _write_config(tmp_path / "graph")
+        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
         monkeypatch.setenv("EXTRACTION_MODE", "llm")
 
         with pytest.raises(ProjectSettingsConflictError) as error:
-            resolve_extraction_settings(project)
+            await Graph.open(schema="default", embedder=FastEmbedEmbedder())
 
         message = str(error.value)
         assert "llm" in message
         assert "gliner" in message
 
-    async def test_graph_open_rejects_a_disagreeing_session_before_connecting(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """Graph.open reads the file in the graph folder and refuses the conflict."""
-        graph_dir = _write_config(tmp_path / "graph")
-        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
-        monkeypatch.setenv("EXTRACTION_MODE", "llm")
-
-        with pytest.raises(ProjectSettingsConflictError, match="gliner"):
-            await Graph.open(schema="default", embedder=FastEmbedEmbedder())
-
     async def test_graph_open_uses_project_model_for_vector_placement(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A graph created without an embedder can reopen with the pinned model."""
+        """A graph created without an embedder records the project's model."""
         graph_dir = _write_config(tmp_path / "graph")
         (graph_dir / "config.toml").write_text(
             '[embedding]\nmodel = "test/project-model"\n', encoding="utf-8"
@@ -132,6 +123,16 @@ class TestProjectSettingsFile:
             extraction_settings=ExtractionSettings(mode="gliner"),
         )
         await reopened.close()
+
+        with pytest.raises(VectorPlacementError, match="test/project-model"):
+            await Graph.open(
+                schema="default",
+                embedder=FastEmbedEmbedder(
+                    settings=EmbeddingSettings(model_name="test/other-model")
+                ),
+                extractor=NoEntityExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
+            )
 
     async def test_mcp_search_reranks_with_the_project_cross_encoder(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -181,7 +182,7 @@ class _ProjectModelTextEmbedding:
     embedding_size = 4
 
     def __init__(self, model_name: str, cache_dir: str | None) -> None:
-        if model_name != "test/project-model":
+        if model_name not in ("test/project-model", "test/other-model"):
             raise ValueError(f"Unknown test embedding model {model_name}")
 
     def embed(self, texts: Sequence[str], *, batch_size: int) -> list[list[float]]:

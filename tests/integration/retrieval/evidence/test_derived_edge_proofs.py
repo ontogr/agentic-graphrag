@@ -164,6 +164,7 @@ class TestDerivedEdgeProofs:
 
             [edge] = result.edges
             assert edge.derived
+            assert edge.premises
             assert {passage.document_key for passage in edge.evidence} == {
                 keys[premise.relation_type] for premise in edge.premises
             }

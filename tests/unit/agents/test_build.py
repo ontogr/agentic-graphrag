@@ -1,5 +1,6 @@
 """Checks that the agent builder rejects a missing optional runtime."""
 
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,9 +17,7 @@ class TestBuildAgent:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """No fallback agent is returned when DeepAgents is unavailable."""
-        monkeypatch.setattr(
-            "agrag.agents.build.importlib.util.find_spec", lambda _: None
-        )
+        monkeypatch.setitem(sys.modules, "deepagents", None)
 
         with pytest.raises(AgentMissingExtraError, match="agents"):
             build_agent(

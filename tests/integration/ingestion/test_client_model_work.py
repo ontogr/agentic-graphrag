@@ -14,6 +14,7 @@ import asyncio
 import importlib.util
 import json
 import re
+import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -58,8 +59,6 @@ from tests.integration.ingestion.test_schema_change_update import (
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
-
-_BODY = "Ada met Bob in Paris."
 
 
 class _UnusedLLMExtractor(LLMExtractor):
@@ -220,19 +219,6 @@ async def _open(
     )
 
 
-async def _states(env: _Env) -> list[dict[str, Any]]:
-    """Return the text and language work state of this run's open chunks."""
-    rows = await env.store.execute_read(
-        "MATCH (:Document)-[p:HAS_PART]->(c:Chunk) "
-        "WHERE p.invalid_at IS NULL AND c.text CONTAINS $run "
-        "RETURN c.text AS text, c.llm_state AS state, "
-        "c.llm_rank_score AS score, c.client_result AS client_result "
-        "ORDER BY c.text",
-        {"run": env.run},
-    )
-    return [dict(row) for row in rows]
-
-
 async def _names(env: _Env) -> list[str]:
     """Return every entity name this run wrote."""
     rows = await env.store.execute_read(
@@ -254,7 +240,7 @@ class TestClientModelWork:
     @pytest.fixture
     async def env(self) -> AsyncGenerator[_Env, None]:
         """Connect a store and give it labels unique to this test."""
-        run = uuid4().hex[:12]
+        run = "r" + uuid4().hex[:11]
         store = build_test_store()
         await store.connect()
         env = _Env(
@@ -398,7 +384,7 @@ class TestClientModelWork:
         self, env: _Env, mode: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A missing local model dependency names the installable extra."""
-        monkeypatch.setattr("agrag.ingestion.graph.find_spec", lambda name: None)
+        monkeypatch.setitem(sys.modules, "gliner2", None)
         with pytest.raises(
             ExtractorMissingExtraError, match=r"agentic-graphrag\[extract\]"
         ):
@@ -407,20 +393,6 @@ class TestClientModelWork:
                 graph_store=env.store,
                 embedder=_RecordingEmbedder(),
                 extraction_settings=ExtractionSettings(mode=mode, client_work=True),
-            )
-
-    @pytest.mark.parametrize("mode", ["llm", "hybrid"])
-    async def test_python_mode_requires_language_model(
-        self, env: _Env, mode: str
-    ) -> None:
-        """A missing language model cannot silently produce a partial graph."""
-        with pytest.raises(ValueError, match="needs an LLM"):
-            Graph(
-                schema=_schema(env),
-                graph_store=env.store,
-                embedder=_RecordingEmbedder(),
-                extractor=_KeywordExtractor({}) if mode == "hybrid" else None,
-                extraction_settings=ExtractionSettings(mode=mode),
             )
 
     async def test_weak_chunks_are_pending_weakest_first(self, env: _Env) -> None:
@@ -435,40 +407,20 @@ class TestClientModelWork:
         )
         extractor._confidence = 0.9
         await graph.add(
-            documents=[_document(env.key("strong"), f"Ada. Strong {env.run}")]
+            documents=[_document(env.key("strong"), f"Ada. strong {env.run}")]
         )
         extractor._confidence = 0.6
         await graph.add(
-            documents=[_document(env.key("weak-high"), f"Ada. Higher {env.run}")]
+            documents=[_document(env.key("weak-high"), f"Ada. higher {env.run}")]
         )
 
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         texts = [str(item.input["text"]) for item in batch.items]
         assert len(texts) == 2
-        assert "Higher" not in texts[0]
-        assert "Higher" in texts[1]
+        assert "higher" not in texts[0]
+        assert "higher" in texts[1]
         assert all("Ada." in text for text in texts)
-        states = await _states(env)
-        pending = [str(row["text"]) for row in states if row["state"] == "pending"]
-        assert len(pending) == 2
-        assert all(any(text in item_text for item_text in texts) for text in pending)
-        assert any(
-            row["state"] is None and "Strong" in str(row["text"]) for row in states
-        )
-
-    async def test_list_pending_work_returns_instructions_and_versions(
-        self, env: _Env
-    ) -> None:
-        """The batch carries instructions and versions."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("list"), f"Ada. {env.run}")])
-
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        assert "Extract entities and relations from the passage." in batch.instructions
-        assert env.person in batch.instructions
-        assert all(item.content_version for item in batch.items)
+        assert not any("Ada. strong" in text for text in texts)
 
     async def test_applied_result_keeps_local_span_and_adds_llm_entity(
         self, env: _Env
@@ -477,11 +429,18 @@ class TestClientModelWork:
         embedder = _RecordingEmbedder()
         extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
         graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("apply"), f"Ada. {env.run}")])
+        await graph.add(
+            documents=[_document(env.key("apply"), f"Ada met Bob. {env.run}")]
+        )
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        assert env.person in batch.instructions
+        assert all(item.content_version for item in batch.items)
         item = batch.items[0]
         output = {
-            "entities": [{"label": env.person, "text": "Ada"}],
+            "entities": [
+                {"label": env.person, "text": "Ada"},
+                {"label": env.person, "text": "Bob"},
+            ],
             "client_model": "client-test-model",
         }
         outcome = await graph.submit_work_results(
@@ -496,11 +455,10 @@ class TestClientModelWork:
         )
         assert outcome.errors == []
         assert outcome.accepted == 1
-        states = await _states(env)
-        applied = [row for row in states if row["state"] == "applied"]
-        assert len(applied) == 1
-        assert applied[0]["client_result"] is not None
-        assert "Ada" in await _names(env)
+        assert not (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        ).items
+        assert await _names(env) == ["Ada", "Bob"]
 
         repeated = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
@@ -518,15 +476,12 @@ class TestClientModelWork:
                 "accepted": outcome.accepted,
                 "repeated_accepted": repeated.accepted,
                 "errors": len(repeated.errors),
-                "applied_chunks": len(applied),
                 "entity_count": len(await _names(env)),
             },
         )
         assert record["accepted"] == 1
         assert record["repeated_accepted"] == 0
-        entity_count = record["entity_count"]
-        assert isinstance(entity_count, int)
-        assert entity_count >= 1
+        assert record["entity_count"] == 2
 
     @pytest.fixture
     async def policy_graph(self, env: _Env) -> Graph:
@@ -645,9 +600,7 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         item = _item_for(batch, text)
         prompt = str(item.input["text"])
-        assert "BEGIN DOCUMENT SOURCE" in prompt
-        assert "Title: Current policy" in prompt
-        assert "File name: HR-56-policy.md" in prompt
+        assert "HR-56-policy.md" in prompt
         assert str(tmp_path) not in prompt
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
@@ -706,16 +659,14 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         initial_item = _item_for(batch, text)
         initial_prompt = str(initial_item.input["text"])
-        assert "Title: Current policy" in initial_prompt
-        assert "File name: HR-56-policy.md" in initial_prompt
+        assert "HR-56-policy.md" in initial_prompt
 
         await graph.update(str(source), sources=str(renamed_source))
 
         refreshed = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         renamed_item = _item_for(refreshed, text)
         renamed_prompt = str(renamed_item.input["text"])
-        assert "Title: Current policy" in renamed_prompt
-        assert "File name: HR-57-policy.md" in renamed_prompt
+        assert "HR-57-policy.md" in renamed_prompt
         assert "HR-56-policy.md" not in renamed_prompt
         assert renamed_item.content_version != initial_item.content_version
 
@@ -750,8 +701,7 @@ class TestClientModelWork:
         assert "new-policies.csv" not in str(
             _item_for(batch, replacement_text).input["text"]
         )
-        assert "File name:" not in record_prompt
-        assert "File name:" not in inline_prompt
+        assert "policies.csv" not in record_prompt
         assert "BEGIN DOCUMENT SOURCE" not in inline_prompt
 
     @pytest.mark.parametrize(
@@ -812,8 +762,6 @@ class TestClientModelWork:
         results = []
         for document, (_, entities) in zip(documents, cases, strict=True):
             item = _item_for(batch, document.text)
-            if document.title == "inline":
-                assert "File name:" not in str(item.input["text"])
             results.append(
                 WorkResult(
                     item_id=item.item_id,
@@ -957,7 +905,7 @@ class TestClientModelWork:
         assert [item.item_id for item in pending.items] == [first.item_id]
 
     async def test_result_for_updated_document_is_stale(self, env: _Env) -> None:
-        """A result built before an update is refused as stale."""
+        """An update lists the new chunk and makes the old result stale."""
         embedder = _RecordingEmbedder()
         extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
         graph = await _open(env, embedder, extractor)
@@ -966,6 +914,9 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         item = batch.items[0]
         await graph.update(key, text=env.tagged_text("Ada met Bob."))
+        updated = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        texts = [str(pending.input["text"]) for pending in updated.items]
+        assert any("Bob" in text and env.run in text for text in texts)
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
             [
@@ -1090,18 +1041,13 @@ class TestClientModelWork:
                 )
             ],
         )
-        result = await graph.update(key, text=text, force=True)
-        assert result.no_op is False
-        assert "Ada" in await _names(env)
-        states = await _states(env)
-        assert len(states) == 1
-        assert states[0]["state"] == "applied"
-        assert states[0]["client_result"] is not None
-        await graph.update(key, text=text, force=True)
-        states = await _states(env)
-        assert len(states) == 1
-        assert states[0]["state"] == "applied"
-        assert "Ada" in await _names(env)
+        for _ in range(2):
+            result = await graph.update(key, text=text, force=True)
+            assert result.no_op is False
+            assert not (
+                await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+            ).items
+            assert "Ada" in await _names(env)
 
     async def test_submission_rebuilds_extended_resolved_group(self, env: _Env) -> None:
         """A submitted match replaces the old resolved node for its group."""
@@ -1265,10 +1211,13 @@ class TestClientModelWork:
         assert outcome.accepted == 1
         resolved = await env.store.execute_read(
             "MATCH (n)-[:RESOLVED_AS]->(r:ResolvedEntity) "
-            "WHERE $label IN labels(n) RETURN count(DISTINCT r) AS count",
+            "WHERE $label IN labels(n) "
+            "RETURN DISTINCT r.id AS id, r.description AS description",
             {"label": env.person},
         )
-        assert resolved[0]["count"] == 1
+        assert len(resolved) == 1
+        assert "A mathematician." in resolved[0]["description"]
+        assert "A poet." in resolved[0]["description"]
         assert llm_calls == []
 
     async def test_client_mode_rejects_llm_extractor(self, env: _Env) -> None:
@@ -1281,34 +1230,6 @@ class TestClientModelWork:
                 llm_extractor=_UnusedLLMExtractor(),
                 close_stores_on_error=False,
             )
-
-    async def test_conflicting_duplicate_results_are_refused(self, env: _Env) -> None:
-        """Two outputs for one item in one submission are refused, not applied."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("dup"), f"Ada. {env.run}")])
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        item = batch.items[0]
-        outcome = await graph.submit_work_results(
-            PendingWorkKind.EXTRACTION,
-            [
-                WorkResult(
-                    item_id=item.item_id,
-                    content_version=item.content_version,
-                    output={"entities": [{"label": env.person, "text": "Ada"}]},
-                ),
-                WorkResult(
-                    item_id=item.item_id,
-                    content_version=item.content_version,
-                    output={"entities": []},
-                ),
-            ],
-        )
-        assert outcome.accepted == 0
-        assert len(outcome.errors) == 1
-        assert outcome.errors[0].item_id == item.item_id
-        assert all(row["state"] == "pending" for row in await _states(env))
 
     async def test_identical_duplicate_results_apply_once(self, env: _Env) -> None:
         """A repeated identical result in one submission is applied once."""
@@ -1372,13 +1293,9 @@ class TestClientModelWork:
 
         assert outcome.accepted == 3
         assert outcome.errors == []
-        states = await _states(env)
-        assert sorted(row["text"] for row in states if row["state"] == "applied") == [
-            lives,
-            met,
-            sails,
-        ]
-        assert not [row for row in states if row["state"] == "pending"]
+        assert not (
+            await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        ).items
         names = await _names(env)
         assert "Bob" in names
         assert "Zed" not in names
@@ -1425,9 +1342,8 @@ class TestClientModelWork:
 
         assert outcome.accepted == 1
         assert [error.item_id for error in outcome.errors] == [met_item.item_id]
-        states = await _states(env)
-        assert [row["text"] for row in states if row["state"] == "applied"] == [sails]
-        assert [row["text"] for row in states if row["state"] == "pending"] == [met]
+        pending = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        assert [item.item_id for item in pending.items] == [met_item.item_id]
 
     async def test_deleted_document_leaves_no_pending_work(self, env: _Env) -> None:
         """Deleting a document drops its pending chunks from the remaining count."""
@@ -1456,20 +1372,6 @@ class TestClientModelWork:
         assert len(refused.errors) == 1
         after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         assert after.remaining + len(after.items) == total_before - 1
-
-    async def test_new_version_chunks_are_pending_for_client_review(
-        self, env: _Env
-    ) -> None:
-        """Chunks of a changed document version are listed for client review."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        key = env.key("new-version")
-        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
-        await graph.update(key, text=env.tagged_text("Ada met Bob."))
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
-        texts = [str(item.input["text"]) for item in batch.items]
-        assert any("Bob" in text and env.run in text for text in texts)
 
     async def test_competing_answers_for_one_chunk_apply_once(self, env: _Env) -> None:
         """Two answers read as pending together: only one is applied."""

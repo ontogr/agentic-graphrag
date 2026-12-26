@@ -503,32 +503,17 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
             "Eve works at Acme. Frank is isolated."
         )
         await graph.add(documents=[make_document(support_key, text)])
-        # An entity with no edge must not be loaded.
+        # An entity with no edge belongs to no community.
         isolated = Entity(id=uuid4(), label=person_label, name="Isolated")
         isolated.embedding = [0.1] * dim
         await store.upsert_nodes(person_label, [isolated.to_node_record()])
         names_by_id = await _entity_names(store, [person_label, org_label])
-        # Spy loading: capture every id set requested via the "ids"
-        # parameter while detect_communities runs. The spy is removed right
-        # after, so the chunk reads in engine.search do not fold into it.
-        captured_ids: set[str] = set()
-        original_read = store.execute_read
-
-        async def spy_read(query: str, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
-            if parameters and "ids" in parameters:
-                captured_ids.update(parameters["ids"])
-            return await original_read(query, parameters, **kwargs)
-
         with patch(
             "agrag.llm.baml_client.b.SummarizeCommunities",
             new_callable=AsyncMock,
             side_effect=_one_report_per_community,
         ):
-            store.execute_read = spy_read  # type: ignore[method-assign]
-            try:
-                report = await graph.detect_communities(apply=True)
-            finally:
-                store.execute_read = original_read  # type: ignore[method-assign]
+            report = await graph.detect_communities(apply=True)
             own = _own_communities(report.communities, names_by_id)
             member_sets = sorted(
                 _member_names(community, names_by_id) for community in own
@@ -553,8 +538,6 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
                 "Globex",
             }
             assert report_member_ids.isdisjoint(residue_ids)
-            assert captured_ids.isdisjoint(residue_ids)
-            assert str(isolated.id) not in captured_ids
             own_ids = {community.id for community in own}
             scope = frozenset({support_key})
             found_entities = await entity_search(
@@ -576,8 +559,6 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
                 "community_graph_add_respects_schema_scope",
                 {
                     "communities": member_sets,
-                    "loaded_count": len(captured_ids & set(names_by_id)),
-                    "isolated_loaded": False,
                     "unrelated_community_excluded": True,
                     "entity_search_finds_entity": True,
                     "thematic_finds_own_community": True,

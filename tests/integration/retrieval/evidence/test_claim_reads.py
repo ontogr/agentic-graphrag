@@ -1,10 +1,9 @@
-"""Integration tests for reading claims with their participants and source text."""
+"""Integration tests for claim reads that keep to a document scope."""
 
 from collections.abc import AsyncGenerator
 
 import pytest
 
-from agrag.evidence import fetch_evidence
 from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.claims import (
     read_claim_sentences,
@@ -14,7 +13,6 @@ from agrag.evidence.claims import (
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
 from tests.integration.retrieval.evidence._scripted import (
-    CRACKED,
     FULL_SCOPE,
     OPEN_SCOPE,
     open_mill,
@@ -30,22 +28,7 @@ async def store() -> AsyncGenerator[GraphStore, None]:
 
 
 class TestClaimReads:
-    """A claim is read with who it is about, who says it and where it stands."""
-
-    async def test_a_claim_cites_its_words_and_names_a_speaker_apart(
-        self, store: GraphStore
-    ) -> None:
-        """The source gives the exact sentence, and the speaker is not a subject."""
-        scope = await resolve_document_scope(store, OPEN_SCOPE)
-        [(claim, _)] = await read_visible_claims(store, scope)
-        roles = {item.name: item.roles for item in claim.participants}
-        [source] = claim.sources
-        fetched = await fetch_evidence(store, [source.evidence_id], scope=OPEN_SCOPE)
-
-        assert roles == {"Ada Brook": ["holder"], "mill wheel": ["about"]}
-        assert claim.holder_id not in claim.entity_ids
-        assert source.exact
-        assert [item.text for item in fetched.outcomes] == [CRACKED]
+    """A claim read gives nothing from a passage outside the scope."""
 
     async def test_a_claim_outside_the_scope_is_not_shown_or_counted(
         self, store: GraphStore

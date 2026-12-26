@@ -12,13 +12,12 @@ from agrag.evidence import (
     EvidenceView,
     ViewChangedError,
     find_relations,
+    inspect_entity,
     list_connections,
     open_records,
     open_view,
     search_evidence,
 )
-from agrag.evidence._shared import resolve_document_scope
-from agrag.evidence.claims import read_visible_claims
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from tests.integration._backend import isolated_test_store
@@ -56,8 +55,13 @@ async def stored(store: GraphStore, view: EvidenceView) -> dict[str, str]:
     found = await find_relations(
         store, scope=OPEN_SCOPE, relation_types=["NEIGHBOUR_OF"]
     )
-    resolved = await resolve_document_scope(store, OPEN_SCOPE)
-    [(claim, _)] = await read_visible_claims(store, resolved)
+    trusts = await find_relations(store, scope=OPEN_SCOPE, relation_types=["TRUSTS"])
+    [ada] = [
+        r.source.entity_id for r in trusts.relations if r.source.name == "Ada Brook"
+    ]
+    speaker = await inspect_entity(store, ada, scope=OPEN_SCOPE)
+    assert speaker.claims_held
+    [claim] = speaker.claims_held.records
     return {
         "relation": view.handle(
             HandleKind.RELATIONSHIP, found.relations[0].relation_id

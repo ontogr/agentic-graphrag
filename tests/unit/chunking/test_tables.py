@@ -1,11 +1,27 @@
 """Tests for table chunks: a whole table, or row groups that repeat the header."""
 
-from agrag.chunking._tables import table_texts
-from agrag.common.data_models.document import Unit, UnitKind
+from functools import cache
+
+import pytest
+
+from agrag.chunking import Chunker
+from agrag.common.data_models.document import DocumentSection, Unit, UnitKind
+from tests.unit.chunking._section_support import sectioned_document
 
 
-def _count(text: str) -> int:
-    return len(text.split())
+_count = Chunker().count_tokens
+
+
+@cache
+def _chunker(size: int) -> Chunker:
+    """Return one shared chunker per size, so its tokenizer loads once."""
+    return Chunker(size=size, min_size=0)
+
+
+def _chunk_texts(unit: Unit, size: int = 100) -> list[str]:
+    """Chunk a document that holds only this table and return the chunk texts."""
+    section = DocumentSection(heading="", depth=0, units=[unit])
+    return [c.text for c in _chunker(size).chunk(sectioned_document([section])).chunks]
 
 
 def _table(rows: list[list[str]], **fields: object) -> Unit:
@@ -20,7 +36,7 @@ class TestTableTexts:
         """A table that fits is one chunk."""
         unit = _table([["name", "qty"], ["a", "1"], ["b", "2"]])
 
-        texts = table_texts(unit, 100, _count)
+        texts = _chunk_texts(unit, 100)
 
         assert texts == ["| name | qty |\n| --- | --- |\n| a | 1 |\n| b | 2 |"]
 
@@ -31,7 +47,7 @@ class TestTableTexts:
         rows = [["name", "qty"], *[[f"item{i}", str(i)] for i in range(12)]]
         unit = _table(rows, caption="Stock")
 
-        texts = table_texts(unit, 20, _count)
+        texts = _chunk_texts(unit, 20)
 
         assert len(texts) > 1
         assert texts[0].startswith("Stock\n| name | qty |")
@@ -43,7 +59,7 @@ class TestTableTexts:
         """No row is lost or repeated across groups."""
         rows = [["k", "v"], *[[f"row{i}", "x"] for i in range(30)]]
 
-        texts = table_texts(_table(rows), 25, _count)
+        texts = _chunk_texts(_table(rows), 25)
 
         found = [line for text in texts for line in text.split("\n") if "row" in line]
         assert found == [f"| row{i} | x |" for i in range(30)]
@@ -53,7 +69,7 @@ class TestTableTexts:
         big = " ".join(["word"] * 40)
         unit = _table([["a", "b"], ["small", "1"], [big, "2"], ["small2", "3"]])
 
-        texts = table_texts(unit, 15, _count)
+        texts = _chunk_texts(unit, 15)
 
         assert any(big in text for text in texts)
         assert sum(big in text for text in texts) == 1
@@ -68,20 +84,21 @@ class TestTableTexts:
             header_rows=2,
         )
 
-        assert table_texts(unit, 100, _count)[0].startswith("| Total a | Total b |")
+        assert _chunk_texts(unit, 100)[0].startswith("| Total a | Total b |")
 
-    def test_a_pipe_in_a_cell_is_escaped(self) -> None:
-        """A pipe in a cell is escaped."""
-        unit = _table([["h"], ["a|b"]])
+    @pytest.mark.parametrize(
+        ("cell", "expected"),
+        [("a|b", "a\\|b"), ("a\\|b", "a\\\\\\|b")],
+        ids=["pipe", "backslash-before-pipe"],
+    )
+    def test_pipes_and_backslashes_in_a_cell_are_escaped(
+        self, cell: str, expected: str
+    ) -> None:
+        """A pipe is escaped, after any literal backslash before it."""
+        unit = _table([["h"], [cell]])
 
-        assert "a\\|b" in table_texts(unit, 100, _count)[0]
-
-    def test_a_backslash_before_a_pipe_is_escaped_first(self) -> None:
-        """A literal backslash is escaped before the pipe is."""
-        unit = _table([["h"], ["a\\|b"]])
-
-        assert "a\\\\\\|b" in table_texts(unit, 100, _count)[0]
+        assert expected in _chunk_texts(unit, 100)[0]
 
     def test_a_table_with_no_rows_gives_no_chunks(self) -> None:
         """A table with no rows gives no chunks."""
-        assert table_texts(_table([]), 100, _count) == []
+        assert _chunk_texts(_table([]), 100) == []

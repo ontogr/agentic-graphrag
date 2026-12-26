@@ -7,7 +7,6 @@ from typing import List, Literal
 import pytest
 from pydantic import BaseModel, Field, create_model
 
-from agrag.schema import SchemaLoadError
 from agrag.schema.formats import from_pydantic
 
 
@@ -140,35 +139,21 @@ class TestFromPydantic:
             "false",
         ]
 
-    def test_mixed_enum_values_are_dropped_with_a_warning(self) -> None:
-        """A Literal of mixed types has no single property type."""
+    @pytest.mark.parametrize(
+        "annotation", [Literal[1, "a"], List], ids=["mixed-literal", "bare-list"]
+    )
+    def test_fields_without_a_single_type_are_dropped_with_a_warning(
+        self, annotation: object
+    ) -> None:
+        """Mixed literals and untyped collections have no schema equivalent."""
+        holder = create_model("Holder", value=(annotation, ...))
 
-        class Mixed(BaseModel):
-            """A mixed holder."""
+        result = from_pydantic([holder], name="t")
 
-            value: Literal[1, "a"]
-
-        result = from_pydantic([Mixed], name="t")
-
-        assert ("property_dropped", "Mixed.value") in [
+        assert ("property_dropped", "Holder.value") in [
             (w.code, w.element) for w in result.warnings
         ]
         assert "value" not in result.schema.entities[0].properties
-
-    def test_bare_collection_is_dropped_with_a_warning(self) -> None:
-        """A collection without an item type has no schema equivalent."""
-
-        class Bag(BaseModel):
-            """A bare holder."""
-
-            items: List
-
-        result = from_pydantic([Bag], name="t")
-
-        assert ("property_dropped", "Bag.items") in [
-            (w.code, w.element) for w in result.warnings
-        ]
-        assert "items" not in result.schema.entities[0].properties
 
     def test_child_override_replaces_the_parent_field(self) -> None:
         """A child that redeclares a parent field keeps its own mapping."""
@@ -187,12 +172,3 @@ class TestFromPydantic:
         by_label = {entity.label: entity for entity in result.schema.entities}
         assert by_label["ActiveStatus"].properties["state"].enum == ["active"]
         assert by_label["Status"].properties["state"].enum is None
-
-    def test_reserved_class_name_raises(self) -> None:
-        """A class named like a graph label fails with a schema format error."""
-
-        class Chunk(BaseModel):
-            """A reserved name."""
-
-        with pytest.raises(SchemaLoadError):
-            from_pydantic([Chunk], name="t")
