@@ -506,7 +506,6 @@ class TestClientEnrichmentWork:
                     transaction,
                     [pair],
                     block_source=BlockSource.MODEL,
-                    pending_job_id=None,
                 )
 
             await store.run_in_transaction(block)

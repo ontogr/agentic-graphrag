@@ -14,7 +14,6 @@ Non-destructive match persistence and resolved-entity computation.
 - [**MatchDecision**](MatchDecision.md) – A confirmed non-exact entity match ready to persist.
 - [**PruningResult**](PruningResult.md) – Ids removed by deletion-triggered pruning, and the groups left to rebuild.
 - [**RebuildResult**](RebuildResult.md) – Derived entities created and match decisions that were refused.
-- [**ResolvedEntityWriteError**](ResolvedEntityWriteError.md) – A job wrote its match edges but not the resolved entity built from them.
 
 **Functions:**
 
