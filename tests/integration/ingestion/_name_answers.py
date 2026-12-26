@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from agrag.common.data_models.client_work import (
     PendingWorkItem,
@@ -10,6 +10,8 @@ from agrag.common.data_models.client_work import (
     SubmitOutcome,
     WorkResult,
 )
+from agrag.common.data_models.graph_record import NodeRecord
+from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
@@ -103,3 +105,53 @@ async def raw_ids(store: GraphStore, label: str, name: str) -> list[UUID]:
         {"name": name},
     )
     return [UUID(str(row["id"])) for row in rows]
+
+
+REBUILD_MESSAGE = (
+    "this graph was built by an older version and cannot be opened; build a new "
+    "graph from its documents and keep this one unchanged"
+)
+
+
+async def seed_raw_mention(store: GraphStore, label: str) -> None:
+    """Store an entity with a merge key and no extraction id, mentioned by a chunk.
+
+    Graphs written before extraction ids existed hold entities in this shape.
+    """
+    entity_id, chunk_id = uuid4(), uuid4()
+    await store.upsert_nodes(
+        label,
+        [
+            NodeRecord(
+                id=entity_id,
+                labels=[NODE_IDENTITY_LABEL, label],
+                properties={
+                    "name": "Mara Voss",
+                    "label": label,
+                    "merge_key": f"{label}:mara voss@{chunk_id}",
+                },
+            )
+        ],
+    )
+    await store.upsert_nodes(
+        "Chunk",
+        [
+            NodeRecord(
+                id=chunk_id,
+                labels=[NODE_IDENTITY_LABEL, "Chunk"],
+                properties={},
+            )
+        ],
+    )
+    await store.execute_write(
+        "MATCH (chunk:Chunk {id: $chunk_id}), (entity {id: $entity_id}) "
+        "CREATE (chunk)-[:MENTIONED_IN]->(entity)",
+        {"chunk_id": str(chunk_id), "entity_id": str(entity_id)},
+    )
+
+
+async def graph_counts(store: GraphStore) -> tuple[int, int]:
+    """Return the number of nodes and relationships in the store."""
+    nodes = await store.execute_read("MATCH (n) RETURN count(n) AS count", {})
+    edges = await store.execute_read("MATCH ()-[r]->() RETURN count(r) AS count", {})
+    return int(str(nodes[0]["count"])), int(str(edges[0]["count"]))

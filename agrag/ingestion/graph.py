@@ -947,6 +947,28 @@ class Graph:
                         after_cleanup=rebuild_derived_facts,
                     )
                 await graph.resume_document_runs()
+                if not graph._llm_enabled:
+                    try:
+                        failures = await advance_matching(
+                            [],
+                            schema=graph._schema,
+                            graph_store=graph_store,
+                            embedder=graph._embedder,
+                            tracer=graph._tracer,
+                            llm_concurrency=graph._llm_concurrency,
+                            vector_store=graph._vector_store,
+                            vector_sync=graph._vector_sync,
+                            llm_enabled=graph._llm_enabled,
+                        )
+                    except Exception:
+                        logger.exception("matching could not advance on open")
+                        failures = []
+                    for failure in failures:
+                        logger.warning(
+                            "matching could not advance on open: %s: %s",
+                            failure.error_type,
+                            failure.error_message,
+                        )
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
                     with contextlib.suppress(Exception):

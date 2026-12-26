@@ -149,7 +149,7 @@ A source with a missing loader extra follows your error policy. With `SKIP`, Age
 
 ## The graph must be built again
 
-A graph that an older version built holds entities without an extraction id. `Graph.open` refuses it, and over MCP the same text comes back from every tool that adds or changes documents, changes the schema, or submits work results:
+A graph that an older version built holds entities without an extraction id. `Graph.open` refuses it, and over MCP the same text comes back from every tool that adds, changes or deletes documents, changes the schema, or submits work results:
 
 ```text
 this graph was built by an older version and cannot be opened; build a new graph from its documents and keep this one unchanged

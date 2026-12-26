@@ -62,6 +62,7 @@ class GraphSlot:
         self._before_write = before_write
         self._graph: Graph | None = None
         self._fingerprint: str | None = None
+        self._checked_current = False
         self._lock = asyncio.Lock()
 
     async def has_schema(self) -> bool:
@@ -71,13 +72,18 @@ class GraphSlot:
     async def require_current(self) -> None:
         """Refuse a write to a graph that an older version built.
 
+        A graph that passed the check stays current, so later calls skip it.
+
         Raises:
             ToolError: The graph must be built again. The message says so.
         """
+        if self._checked_current:
+            return
         try:
             await check_graph_is_current(self._store)
         except GraphNeedsRebuildError as error:
             raise ToolError(str(error)) from None
+        self._checked_current = True
 
     async def require_writable(self) -> None:
         """Refuse a write to a graph that must be built again or has no schema.
@@ -226,9 +232,9 @@ class GraphSlot:
         """Open the graph, which provisions and publishes the schema.
 
         The read tools share the stores the slot was given, so a failed open
-        leaves them connected.
+        leaves them connected. A successful open has passed the currency check.
         """
-        return await Graph.open(
+        graph = await Graph.open(
             schema=schema,
             graph_store=self._store,
             embedder=self._embedder,
@@ -240,3 +246,5 @@ class GraphSlot:
             require_no_stored_schema=require_no_stored_schema,
             close_stores_on_error=False,
         )
+        self._checked_current = True
+        return graph
