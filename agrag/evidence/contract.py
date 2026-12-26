@@ -10,8 +10,6 @@ from typing import Annotated
 from pydantic import Field, ValidationError
 from pydantic.v1.error_wrappers import ValidationError as V1ValidationError
 
-from agrag.common.data_models.evidence import EvidenceSearchMode
-
 
 DEFAULT_SEARCH_LIMIT = 10
 MAX_SEARCH_LIMIT = 50
@@ -46,7 +44,6 @@ ExploreBound = Annotated[int, Field(ge=1, le=MAX_EXPLORE_BOUND)]
 EvidenceId = Annotated[str, Field(min_length=1, max_length=500)]
 EvidenceIds = Annotated[list[str], Field(min_length=1, max_length=MAX_EVIDENCE_IDS)]
 NavMaxChars = Annotated[int, Field(ge=1, le=MAX_NAV_MAX_CHARS)]
-SearchMode = EvidenceSearchMode
 
 
 SEARCH_EVIDENCE = (

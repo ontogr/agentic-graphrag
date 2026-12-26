@@ -17,7 +17,6 @@ halves can be combined without changing either handler.
 - [**count_enrichment_items**](count_enrichment_items.md) – Count every pending item of one enrichment kind.
 - [**enrichment_kind**](enrichment_kind.md) – Parse one kind, naming the valid kinds when the value is unknown.
 - [**list_enrichment_items**](list_enrichment_items.md) – List pending items for one enrichment kind.
-- [**source_document_keys**](source_document_keys.md) – Return the document keys an item derives from.
 - [**validate_enrichment_output**](validate_enrichment_output.md) – Return why a client output is invalid for its item, or None when valid.
 
 **Attributes:**

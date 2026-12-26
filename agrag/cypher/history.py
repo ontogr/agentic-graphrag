@@ -11,7 +11,6 @@ from agrag.common.data_models.decision import (
     DEPENDS_ON,
     HAS_SUPPORT,
     MADE,
-    SUPERSEDES,
     SUPPORT_LABEL,
 )
 from agrag.common.data_models.task import (
@@ -41,7 +40,6 @@ _SUPPORT = validate_identifier(SUPPORT_LABEL)
 _MADE = validate_identifier(MADE)
 _HAS_SUPPORT = validate_identifier(HAS_SUPPORT)
 _DEPENDS_ON = validate_identifier(DEPENDS_ON)
-_SUPERSEDES = validate_identifier(SUPERSEDES)
 
 
 def history_unique_constraints() -> list[tuple[str, tuple[str, ...]]]:

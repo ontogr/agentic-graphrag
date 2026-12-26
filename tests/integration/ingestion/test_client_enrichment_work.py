@@ -15,10 +15,11 @@ from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
+from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.graphdb.base import GraphStore
+from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion import name_groups as name_groups_module
 from agrag.ingestion.client_work.communities import (
@@ -27,7 +28,7 @@ from agrag.ingestion.client_work.communities import (
 )
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.graph import Graph
-from agrag.ingestion.match_blocks import write_model_blocks
+from agrag.ingestion.match_blocks import write_keep_apart_blocks
 from agrag.ingestion.name_groups import apply_group_answer, list_group_items
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
@@ -498,9 +499,17 @@ class TestClientEnrichmentWork:
                 f"MATCH (n:{label}) RETURN n.id AS id ORDER BY n.name"
             )
             item = (await _group_items(store, label))[0]
-            await write_model_blocks(
-                store, [(UUID(str(ids[0]["id"])), UUID(str(ids[1]["id"])))]
-            )
+            pair = (UUID(str(ids[0]["id"])), UUID(str(ids[1]["id"])))
+
+            async def block(transaction: GraphStoreTransaction) -> None:
+                await write_keep_apart_blocks(
+                    transaction,
+                    [pair],
+                    block_source=BlockSource.MODEL,
+                    pending_job_id=None,
+                )
+
+            await store.run_in_transaction(block)
 
             outcome = await apply_group_answer(
                 store,

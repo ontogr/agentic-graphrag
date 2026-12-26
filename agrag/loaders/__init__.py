@@ -18,7 +18,7 @@ from agrag.loaders.errors import (
 from agrag.loaders.loader_registry import LoaderRegistry
 from agrag.loaders.prose import TextLoader, XmlLoader
 from agrag.loaders.records import CsvLoader, JsonlLoader, JsonLoader
-from agrag.loaders.types import ErrorPolicy, IngestResult, LoadStats, ReadOptions
+from agrag.loaders.types import ErrorPolicy, LoadStats, ReadOptions
 
 
 registry = default_registry()
@@ -32,7 +32,6 @@ __all__ = [
     "DocumentConversionError",
     "DocumentTooLargeError",
     "ErrorPolicy",
-    "IngestResult",
     "IngestionError",
     "JsonLoader",
     "JsonlLoader",

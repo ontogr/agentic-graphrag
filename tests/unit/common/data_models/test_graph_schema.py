@@ -352,22 +352,6 @@ class TestPromptSerialization:
         assert "symmetric" in text[text.index("Two conditions co-occur.") :]
         assert "clinical" in text
 
-    def test_compact_summary_shows_hierarchy_and_symmetry(self) -> None:
-        """The compact form preserves parent context and symmetric semantics."""
-        lines = _CLINICAL_SCHEMA.to_compact_summary().splitlines()
-
-        def line_with(label: str) -> str:
-            return next(line for line in lines if label in line)
-
-        entities = line_with("Biologic")
-        biologic = entities[entities.index("Biologic") : entities.index("Condition")]
-        assert "Drug" in biologic
-        # Once as Drug's parent and once as its own label.
-        assert entities.count("Medicine") == 2
-        assert "symmetric" in line_with("COOCCURS_WITH")
-        assert "symmetric" not in line_with("TREATS")
-        assert "descendants" in "\n".join(lines)
-
     def test_extra_fields_are_rejected(self) -> None:
         """Misspelled or removed schema fields cannot be silently ignored."""
         with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
@@ -400,9 +384,10 @@ class TestPromptSerialization:
             relations=[RelationType(label="LINKS", description="Links", patterns=[])],
         )
 
-        for text in [schema.to_prompt_description(), schema.to_compact_summary()]:
-            assert "LINKS" in text
-            assert "(none)" in text
+        text = schema.to_prompt_description()
+
+        assert "LINKS" in text
+        assert "(none)" in text
 
     def test_empty_relations_are_explicit(self) -> None:
         """Schemas without relations state that the relation list is empty."""
@@ -414,7 +399,6 @@ class TestPromptSerialization:
         )
 
         assert "(none)" in schema.to_prompt_description()
-        assert "(none)" in schema.to_compact_summary()
 
 
 class TestPropertySpec:
