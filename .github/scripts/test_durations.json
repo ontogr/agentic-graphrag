@@ -445,11 +445,11 @@
           "seconds": 0.01,
           "tests": 10
         },
-        "tests.integration.cypher.test_builder_equivalence_entities_history.TestEntitiesHistoryBuilderEquivalence": {
+        "tests.integration.cypher.test_entities_history_builders.TestEntitiesHistoryBuilderEquivalence": {
           "seconds": 0.006,
           "tests": 6
         },
-        "tests.integration.cypher.test_builder_equivalence_relations_evidence.TestRelationsEvidenceEquivalence": {
+        "tests.integration.cypher.test_relations_evidence_builders.TestRelationsEvidenceEquivalence": {
           "seconds": 0.03,
           "tests": 31
         },
@@ -1175,11 +1175,11 @@
           "seconds": 362.29,
           "tests": 10
         },
-        "tests.integration.cypher.test_builder_equivalence_entities_history.TestEntitiesHistoryBuilderEquivalence": {
+        "tests.integration.cypher.test_entities_history_builders.TestEntitiesHistoryBuilderEquivalence": {
           "seconds": 242.953,
           "tests": 6
         },
-        "tests.integration.cypher.test_builder_equivalence_relations_evidence.TestRelationsEvidenceEquivalence": {
+        "tests.integration.cypher.test_relations_evidence_builders.TestRelationsEvidenceEquivalence": {
           "seconds": 1114.077,
           "tests": 31
         },

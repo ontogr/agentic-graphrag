@@ -442,31 +442,6 @@ class TestHeadedChunkSpans:
 class TestHeadingPaths:
     """Fetched passages carry the heading path above them."""
 
-    async def test_chunk_fetch_returns_its_heading_path(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A headed chunk fetched by id reports the heading above its text."""
-        key = evidence_env.key("headed")
-        await evidence_env.graph.add(documents=[make_headed_document(key)])
-
-        result = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            "lighthouse keeper fog",
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=5,
-            scope=frozenset({key}),
-        )
-        assert result.status is not None
-        assert result.hits
-
-        outcome = await _fetch_one(
-            evidence_env, result.hits[0].evidence_id, scope_keys=frozenset({key})
-        )
-
-        assert outcome.status is FetchStatus.OK
-        assert outcome.heading_path == [HEADED_HEADING]
-
     async def test_span_fetch_returns_the_heading_path_of_its_first_chunk(
         self, evidence_env: EvidenceEnv
     ) -> None:

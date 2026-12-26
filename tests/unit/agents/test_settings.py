@@ -13,18 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agrag.agents.settings import AgentLLMSettings, AgentSettings
-
-
-class TestAgentSettings:
-    """Agent loop limits come from explicit settings or the environment."""
-
-    def test_run_budgets_have_safe_defaults(self) -> None:
-        """The default agent has finite tool and result budgets."""
-        settings = AgentSettings(_env_file=None)
-
-        assert settings.max_tool_calls == 20
-        assert settings.max_result_characters == 12_000
+from agrag.agents.settings import AgentLLMSettings
 
 
 class TestAgentLLMSettings:

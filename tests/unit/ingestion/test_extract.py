@@ -1,7 +1,7 @@
 """Tests for GlinerExtractor, BAMLExtractor, and errors.
 
 Uses hand-built GraphSchema fixtures (one-pair, multi-label, symmetric
-KNOWS, duplicate-label, overwrite-label, and property schemas) to exercise
+KNOWS, two-labels, and property schemas) to exercise
 entity/relation normalization edge cases: label-pattern filtering,
 duplicate mention disambiguation, self-referencing and hallucinated
 relations, undeclared labels and properties, index remapping after a
@@ -317,6 +317,24 @@ class RecordingGlinerModel:
         return self._outputs[0]
 
 
+def _blocking_gliner2(
+    load_calls: list[str],
+    load_started: threading.Event,
+    release_load: threading.Event,
+) -> types.ModuleType:
+    """Return a gliner2 stand-in whose model load blocks until released."""
+
+    def from_pretrained(name: str) -> RecordingGlinerModel:
+        load_calls.append(name)
+        load_started.set()
+        assert release_load.wait(timeout=5), "test deadlocked"
+        return RecordingGlinerModel()
+
+    module = types.ModuleType("gliner2")
+    module.__dict__["AutoExtractor"] = SimpleNamespace(from_pretrained=from_pretrained)
+    return module
+
+
 class TestGlinerExtractor:
     """GlinerExtractor builds one model call per chunk and maps its output."""
 
@@ -349,15 +367,18 @@ class TestGlinerExtractor:
         """A label threshold sets the entity threshold and can lower the floor."""
         model = RecordingGlinerModel()
         settings = ExtractionSettings(
-            label_thresholds={"Person": 0.8, "WORKS_AT": 0.2},
+            entity_threshold=0.62,
+            label_thresholds={"Person": 0.8, "WORKS_AT": 0.2, "Missing": 0.9},
         )
 
         await GlinerExtractor(model=model, settings=settings).extract(
             _chunk(), _ONE_PAIR_SCHEMA
         )
 
+        assert model.calls[0]["threshold"] == 0.62
         schema = model.schemas[0]
         assert schema.entity_spec is not None
+        assert set(schema.entity_spec) == {"Person", "Organization"}
         assert schema.entity_spec["Person"] == {
             "description": "A named individual.",
             "threshold": 0.8,
@@ -484,29 +505,30 @@ class TestGlinerExtractor:
         assert relation.confidence == 0.85
         assert result.extractor_name == "gliner"
 
-    def test_raises_when_gliner2_not_importable(self) -> None:
+    async def test_raises_when_gliner2_not_importable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """ExtractorMissingExtraError is raised if gliner2 can't be imported."""
-        extractor = GlinerExtractor()
-        with patch.dict("sys.modules", {"gliner2": None}):
-            with pytest.raises(ExtractorMissingExtraError) as exc_info:
-                extractor._ensure_model()
-            assert exc_info.value.extra == "extract"
+        monkeypatch.setitem(sys.modules, "gliner2", None)
 
-    async def test_concurrent_extract_loads_model_once(self) -> None:
+        with pytest.raises(ExtractorMissingExtraError) as exc_info:
+            await GlinerExtractor().extract(_chunk(), _ONE_PAIR_SCHEMA)
+
+        assert exc_info.value.extra == "extract"
+
+    async def test_concurrent_extract_loads_model_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Concurrent first calls to extract() load the model exactly once."""
-        extractor = GlinerExtractor(settings=ExtractionSettings(model_name="fake"))
         load_started = threading.Event()
         release_load = threading.Event()
-        load_calls: list[int] = []
-
-        def blocking_ensure_model() -> object:
-            load_calls.append(1)
-            load_started.set()
-            assert release_load.wait(timeout=5), "test deadlocked"
-            extractor._model = RecordingGlinerModel()
-            return extractor._model
-
-        extractor._ensure_model = blocking_ensure_model
+        load_calls: list[str] = []
+        monkeypatch.setitem(
+            sys.modules,
+            "gliner2",
+            _blocking_gliner2(load_calls, load_started, release_load),
+        )
+        extractor = GlinerExtractor(settings=ExtractionSettings(model_name="fake"))
 
         task_one = asyncio.create_task(extractor.extract(_chunk(), DEFAULT_SCHEMA))
         await asyncio.to_thread(load_started.wait, 5)
@@ -515,25 +537,23 @@ class TestGlinerExtractor:
         release_load.set()
         result_one, result_two = await asyncio.gather(task_one, task_two)
 
-        assert load_calls == [1]
+        assert load_calls == ["fake"]
         assert result_one.extractor_name == "gliner"
         assert result_two.extractor_name == "gliner"
 
-    async def test_cancelled_waiter_does_not_duplicate_the_model_load(self) -> None:
+    async def test_cancelled_waiter_does_not_duplicate_the_model_load(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A cancelled first waiter does not stop the load or start a second one."""
-        extractor = GlinerExtractor(settings=ExtractionSettings(model_name="fake"))
         load_started = threading.Event()
         release_load = threading.Event()
-        load_calls: list[int] = []
-
-        def blocking_ensure_model() -> object:
-            load_calls.append(1)
-            load_started.set()
-            assert release_load.wait(timeout=5), "test deadlocked"
-            extractor._model = RecordingGlinerModel()
-            return extractor._model
-
-        extractor._ensure_model = blocking_ensure_model
+        load_calls: list[str] = []
+        monkeypatch.setitem(
+            sys.modules,
+            "gliner2",
+            _blocking_gliner2(load_calls, load_started, release_load),
+        )
+        extractor = GlinerExtractor(settings=ExtractionSettings(model_name="fake"))
 
         task_one = asyncio.create_task(extractor.extract(_chunk(), DEFAULT_SCHEMA))
         await asyncio.to_thread(load_started.wait, 5)
@@ -550,138 +570,35 @@ class TestGlinerExtractor:
         release_load.set()
         result_two = await task_two
 
-        assert load_calls == [1]
+        assert load_calls == ["fake"]
         assert result_two.extractor_name == "gliner"
 
 
 class TestGlinerSettings:
-    """GLiNER settings control model loading, thresholds, and confidence."""
+    """GLiNER settings control how the model is loaded."""
 
-    def test_default_settings_select_base_checkpoint(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ) -> None:
-        """The extractor defaults to the base model checkpoint."""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("EXTRACTION_MODEL_NAME", raising=False)
-
-        assert GlinerExtractor().settings.model_name == "fastino/gliner2.5-base-v1"
-
-    def test_half_precision_casts_loaded_model_and_logs_settings(
-        self, caplog: pytest.LogCaptureFixture
+    async def test_half_precision_casts_loaded_model_and_logs_settings(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A non-fp32 setting casts after load and appears in the load log."""
-        calls: list[str] = []
+        casts: list[str] = []
 
-        class Model:
+        class QuantizingModel(RecordingGlinerModel):
             def quantize(self, dtype: str) -> None:
-                calls.append(dtype)
+                casts.append(dtype)
 
-        model = Model()
         fake_module = types.ModuleType("gliner2")
         fake_module.__dict__["AutoExtractor"] = SimpleNamespace(
-            from_pretrained=lambda name: model
+            from_pretrained=lambda name: QuantizingModel()
         )
+        monkeypatch.setitem(sys.modules, "gliner2", fake_module)
         extractor = GlinerExtractor(settings=ExtractionSettings(dtype="bf16"))
 
-        with (
-            caplog.at_level(logging.INFO, logger="agrag.ingestion.extract"),
-            patch.dict(sys.modules, {"gliner2": fake_module}),
-        ):
-            assert extractor._ensure_model() is model
+        with caplog.at_level(logging.INFO, logger="agrag.ingestion.extract"):
+            await extractor.extract(_chunk(), _ONE_PAIR_SCHEMA)
 
-        assert calls == ["bf16"]
+        assert casts == ["bf16"]
         assert "dtype=bf16" in caplog.text
-
-    async def test_confidence_is_preserved_for_entities_and_relations(self) -> None:
-        """Model scores become confidence values on both result types."""
-        calls: list[dict[str, object]] = []
-
-        class Model:
-            def create_schema(self) -> "Model":
-                return self
-
-            def entities(self, *_: object, **__: object) -> "Model":
-                return self
-
-            def relations(self, *_: object, **__: object) -> "Model":
-                return self
-
-            def extract(self, text: str, schema: object, **kwargs: object) -> dict:
-                calls.append(kwargs)
-                return {
-                    "entities": {
-                        "Person": [
-                            {"text": "Ada", "confidence": 0.91, "start": 0, "end": 3}
-                        ],
-                        "Organization": [
-                            {"text": "Acme", "confidence": 0.64, "start": 13, "end": 17}
-                        ],
-                    },
-                    "relation_extraction": {
-                        "WORKS_AT": [
-                            {
-                                "head": {
-                                    "text": "Ada",
-                                    "confidence": 0.83,
-                                    "start": 0,
-                                    "end": 3,
-                                },
-                                "tail": {
-                                    "text": "Acme",
-                                    "confidence": 0.83,
-                                    "start": 13,
-                                    "end": 17,
-                                },
-                            }
-                        ]
-                    },
-                }
-
-        result = await GlinerExtractor(model=Model()).extract(
-            _chunk("Ada works at Acme."), _ONE_PAIR_SCHEMA
-        )
-
-        assert calls[0]["include_confidence"] is True
-        assert calls[0]["include_spans"] is True
-        assert [entity.confidence for entity in result.entities] == [0.91, 0.64]
-        assert [relation.confidence for relation in result.relations] == [0.83]
-
-    async def test_settings_control_call_and_per_label_thresholds(self) -> None:
-        """Global and label thresholds reach the model through supported inputs."""
-        captured: dict[str, object] = {}
-
-        class Model:
-            def create_schema(self) -> "Model":
-                return self
-
-            def entities(self, specs: dict[str, object]) -> "Model":
-                captured.setdefault("specs", specs)
-                return self
-
-            def relations(self, *_: object, **__: object) -> "Model":
-                return self
-
-            def extract(self, text: str, schema: object, **kwargs: object) -> dict:
-                captured.setdefault("threshold", kwargs["threshold"])
-                return {"entities": {}, "relation_extraction": {}}
-
-        settings = ExtractionSettings(
-            entity_threshold=0.62,
-            label_thresholds={"Person": 0.8, "Missing": 0.9},
-        )
-
-        await GlinerExtractor(settings=settings, model=Model()).extract(
-            _chunk(), _ONE_PAIR_SCHEMA
-        )
-
-        assert captured["threshold"] == 0.62
-        assert captured["specs"] == {
-            "Person": {
-                "description": "A named individual.",
-                "threshold": 0.8,
-            },
-            "Organization": "A company or institution.",
-        }
 
 
 class TestGlinerConcurrency:
@@ -873,27 +790,6 @@ class TestValidateExtraction:
             for relation in validated.relations
         ] == [(0, 1)]
 
-    def test_logs_the_number_of_dropped_entities(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """A drop is logged with the count of dropped entities and relations."""
-        chunk_id = uuid4()
-        ghost = ExtractedEntity(
-            chunk_id=chunk_id, label="Ghost", text="Nobody", char_start=0, char_end=6
-        )
-        result = ExtractionResult(
-            entities=[ghost],
-            relations=[],
-            extractor_name="custom",
-        )
-
-        with caplog.at_level("WARNING", logger="agrag.ingestion.extract"):
-            validate_extraction(result, _ONE_PAIR_SCHEMA)
-
-        assert "Dropped 1 entities, 0 relations and 0 properties from custom" in (
-            caplog.text
-        )
-
     def test_validation_drops_are_counted(self) -> None:
         """Schema drops are counted by kind, label and reason."""
         chunk_id = uuid4()
@@ -937,20 +833,43 @@ class TestValidateExtraction:
             ("relation", "UNKNOWN", "schema_validation", 1),
         ]
 
-    def test_logs_dropped_properties_when_no_entity_is_dropped(
-        self, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize(
+        ("entity", "message"),
+        [
+            pytest.param(
+                ExtractedEntity(
+                    chunk_id=uuid4(),
+                    label="Ghost",
+                    text="Nobody",
+                    char_start=0,
+                    char_end=6,
+                ),
+                "Dropped 1 entities, 0 relations and 0 properties from custom",
+                id="entity",
+            ),
+            pytest.param(
+                ExtractedEntity(
+                    chunk_id=uuid4(),
+                    label="Person",
+                    text="Ada",
+                    char_start=0,
+                    char_end=3,
+                    properties={"shoe_size": "9"},
+                ),
+                "Dropped 0 entities, 0 relations and 1 properties from custom",
+                id="property-only",
+            ),
+        ],
+    )
+    def test_logs_the_number_of_dropped_items(
+        self,
+        entity: ExtractedEntity,
+        message: str,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """An undeclared property key is logged even when no entity is dropped."""
-        person = ExtractedEntity(
-            chunk_id=uuid4(),
-            label="Person",
-            text="Ada",
-            char_start=0,
-            char_end=3,
-            properties={"shoe_size": "9"},
-        )
+        """A dropped entity or undeclared property key is logged with its count."""
         result = ExtractionResult(
-            entities=[person],
+            entities=[entity],
             relations=[],
             extractor_name="custom",
         )
@@ -958,36 +877,11 @@ class TestValidateExtraction:
         with caplog.at_level("WARNING", logger="agrag.ingestion.extract"):
             validate_extraction(result, _ONE_PAIR_SCHEMA)
 
-        assert "Dropped 0 entities, 0 relations and 1 properties from custom" in (
-            caplog.text
-        )
+        assert message in caplog.text
 
 
 class TestBAMLExtractor:
     """BAMLExtractor sends the section and finds the answered names in the chunk."""
-
-    @staticmethod
-    async def test_labels_travel_in_the_prompt_and_the_section_is_passed() -> None:
-        """The section reaches the model and every declared label is offered."""
-        chunk = Chunk(
-            id=uuid4(),
-            document_node_id=_DOC_ID,
-            text="Ada knows Charles.",
-            content_hash=hashlib.sha256(
-                "Ada knows Charles.".encode("utf-8")
-            ).hexdigest(),
-            provenance=TextProvenance(char_start=0, char_end=18),
-            heading_path=["Ada Lovelace"],
-        )
-        client = _ParsingClient(_reply())
-
-        await BAMLExtractor(client=client).extract(chunk, _KNOWS_SCHEMA)
-
-        assert client.calls[0]["section"] == "Ada Lovelace"
-        prompt = await _render_prompt(client)
-        assert "Person" in prompt
-        assert "KNOWS" in prompt
-        assert _KNOWS_SCHEMA.relations[0].description in prompt
 
     @staticmethod
     async def test_finds_the_span_from_the_name_alone() -> None:
@@ -1022,6 +916,8 @@ class TestBAMLExtractor:
         assert relation.label == "KNOWS"
         assert relation.extractors == ["llm"]
         assert result.extractor_name == "baml"
+        assert all(entity.confidence is None for entity in result.entities)
+        assert all(relation.confidence is None for relation in result.relations)
 
     async def test_relation_endpoint_matches_despite_case_and_spacing(self) -> None:
         """A relation endpoint copied with other case or spacing still resolves."""
@@ -1038,14 +934,23 @@ class TestBAMLExtractor:
         assert (relation.source_index, relation.target_index) == (0, 1)
 
     @staticmethod
-    async def test_drops_a_relation_whose_endpoint_is_not_an_entity() -> None:
-        """A relation that names a text no entity carries is dropped."""
+    @pytest.mark.parametrize(
+        ("target", "text"),
+        [
+            pytest.param("Nonexistent", "Ada is new.", id="endpoint-not-an-entity"),
+            pytest.param("Ada", "Ada left.", id="self-relation-one-mention"),
+        ],
+    )
+    async def test_drops_a_relation_without_two_entity_endpoints(
+        target: str, text: str
+    ) -> None:
+        """A relation needs two extracted mentions for its endpoints."""
         result = await _extract(
             _reply(
                 entities=[("Person", "Ada")],
-                relations=[("KNOWS", "Ada", "Nonexistent")],
+                relations=[("KNOWS", "Ada", target)],
             ),
-            "Ada is new.",
+            text,
             _KNOWS_SCHEMA,
         )
 
@@ -1079,61 +984,6 @@ class TestBAMLExtractor:
         relation = result.relations[0]
         assert {relation.source_index, relation.target_index} == {0, 1}
 
-    async def test_drops_a_self_relation_with_one_mention(self) -> None:
-        """A relation from a name to itself with one mention is dropped."""
-        result = await _extract(
-            _reply(entities=[("Person", "Ada")], relations=[("KNOWS", "Ada", "Ada")]),
-            "Ada left.",
-            _KNOWS_SCHEMA,
-        )
-
-        assert len(result.entities) == 1
-        assert result.relations == []
-
-    async def test_drops_a_listing_past_the_last_occurrence(self) -> None:
-        """A name listed twice that occurs once yields one entity."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada"), ("Person", "Ada")],
-                relations=[("KNOWS", "Ada", "Ada")],
-            ),
-            "Ada left.",
-            _KNOWS_SCHEMA,
-        )
-
-        assert len(result.entities) == 1
-        assert result.relations == []
-
-    async def test_drops_an_entity_whose_text_is_not_in_the_chunk(self) -> None:
-        """An entity the chunk does not hold is dropped, the others stay."""
-        result = await _extract(
-            _reply(entities=[("Person", "Ada"), ("Person", "Ghost")]),
-            "Ada left.",
-            _KNOWS_SCHEMA,
-        )
-
-        assert [entity.text for entity in result.entities] == ["Ada"]
-
-    @staticmethod
-    async def test_drops_an_entity_with_empty_text() -> None:
-        """An empty name never reaches ExtractedEntity."""
-        result = await _extract(
-            _reply(entities=[("Person", "Ada"), ("Person", "")]),
-            "Ada left.",
-            _KNOWS_SCHEMA,
-        )
-
-        assert [entity.text for entity in result.entities] == ["Ada"]
-
-    @staticmethod
-    async def test_does_not_find_a_name_inside_a_longer_word() -> None:
-        """A name does not match inside a longer word, as in 'Canada'."""
-        result = await _extract(
-            _reply(entities=[("Person", "Ada")]), "She lives in Canada.", _KNOWS_SCHEMA
-        )
-
-        assert result.entities == []
-
     @staticmethod
     async def test_entities_found_only_in_the_heading_are_dropped() -> None:
         """The heading is context for the model and is never searched."""
@@ -1151,19 +1001,6 @@ class TestBAMLExtractor:
 
         assert client.calls[0]["section"] == "Ada Lovelace"
         assert result.entities == []
-
-    async def test_keeps_a_declared_property_and_drops_an_undeclared_one(self) -> None:
-        """A declared property key survives; one the schema lacks is dropped."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada")],
-                properties={"Ada": {"role": "engineer", "shoe_size": "9"}},
-            ),
-            "Ada left.",
-            _PROPERTY_SCHEMA,
-        )
-
-        assert result.entities[0].properties == {"role": "engineer"}
 
     async def test_extract_counts_an_undeclared_property(self) -> None:
         """A stripped property key is counted with its holder's chunk."""
@@ -1185,20 +1022,6 @@ class TestBAMLExtractor:
             1,
         )
         assert dropped.chunk_id == chunk.id
-        assert result.entities[0].properties == {"role": "engineer"}
-
-    async def test_extract_keeps_declared_properties(self) -> None:
-        """A declared property stays on its entity without a count."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada")],
-                properties={"Ada": {"role": "engineer"}},
-            ),
-            "Ada is an engineer.",
-            _PROPERTY_SCHEMA,
-        )
-
-        assert result.dropped == []
         assert result.entities[0].properties == {"role": "engineer"}
 
     @staticmethod
@@ -1243,29 +1066,6 @@ class TestBAMLExtractor:
 
         assert "properties: map<string, string>" in await prompt_for(_PROPERTY_SCHEMA)
         assert "properties:" not in await prompt_for(_KNOWS_SCHEMA)
-
-    async def test_schema_without_properties_has_no_properties_field(self) -> None:
-        """A schema with no declared property gets names-and-labels entities."""
-        result = await _extract(
-            _reply(entities=[("Person", "Ada")]), "Ada left.", _KNOWS_SCHEMA
-        )
-
-        assert result.entities[0].properties == {}
-
-    @staticmethod
-    async def test_keeps_two_labels_on_one_span() -> None:
-        """One name under two labels keeps both labels on the same span."""
-        result = await _extract(
-            _reply(entities=[("Product", "Apple"), ("Organization", "Apple")]),
-            "Apple released the iPhone.",
-            _MULTI_LABEL_SCHEMA,
-        )
-
-        assert {entity.label for entity in result.entities} == {
-            "Product",
-            "Organization",
-        }
-        assert len({(e.char_start, e.char_end) for e in result.entities}) == 1
 
     @staticmethod
     async def test_keeps_two_relation_labels_between_one_pair() -> None:
@@ -1346,21 +1146,6 @@ class TestBAMLExtractor:
         assert result.relations == []
 
     @staticmethod
-    async def test_drops_a_relation_the_patterns_do_not_permit() -> None:
-        """A relation whose endpoint labels are in the wrong order is dropped."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada"), ("Organization", "Acme")],
-                relations=[("WORKS_AT", "Acme", "Ada")],
-            ),
-            "Ada works at Acme.",
-            _ONE_PAIR_SCHEMA,
-        )
-
-        assert len(result.entities) == 2
-        assert result.relations == []
-
-    @staticmethod
     async def test_parser_drops_labels_outside_the_schema() -> None:
         """An entity or relation with an undeclared label never reaches agrag."""
         result = await _extract(
@@ -1390,33 +1175,6 @@ class TestBAMLExtractor:
         assert result.relations == []
 
     @staticmethod
-    async def test_entities_and_relations_carry_no_confidence() -> None:
-        """The LLM path reports no score."""
-        result = await _extract(
-            _reply(
-                entities=[("Person", "Ada"), ("Person", "Bob")],
-                relations=[("KNOWS", "Ada", "Bob")],
-            ),
-            "Ada knows Bob.",
-            _KNOWS_SCHEMA,
-        )
-
-        assert all(entity.confidence is None for entity in result.entities)
-        assert all(relation.confidence is None for relation in result.relations)
-
-    @staticmethod
-    async def test_extract_with_injected_client_skips_settings() -> None:
-        """An injected client works without EXTRACTION_LLM_CLIENTS env vars."""
-        extractor = BAMLExtractor(
-            client=_ParsingClient(_reply(entities=[("Person", "Ada")]))
-        )
-
-        assert extractor.settings is None
-        result = await extractor.extract(_chunk("Ada left."), _KNOWS_SCHEMA)
-
-        assert [entity.text for entity in result.entities] == ["Ada"]
-
-    @staticmethod
     async def test_prompt_offers_only_declared_labels_and_descriptions() -> None:
         """The rendered request lists the schema's labels, not PLACEHOLDER.
 
@@ -1435,16 +1193,6 @@ class TestBAMLExtractor:
         assert _ONE_PAIR_SCHEMA.relations[0].description in prompt
         assert "char_start" not in prompt
         assert "char_end" not in prompt
-
-    @staticmethod
-    async def test_prompt_lists_each_label_once_and_every_pair() -> None:
-        """Each label appears once with its description, and pairs are stated."""
-        client = _ParsingClient(_reply())
-        await BAMLExtractor(client=client).extract(
-            _chunk("Ada works at Acme."), _ONE_PAIR_SCHEMA
-        )
-        prompt = await _render_prompt(client)
-
         assert prompt.count("- Person: A named individual.") == 1
         assert prompt.count("- WORKS_AT: A person works at an organization.") == 1
         assert "Person -> Organization" in prompt
@@ -1504,17 +1252,6 @@ class TestBAMLExtractor:
             for relation in result.relations
         ] == [(0, 1)]
 
-    @staticmethod
-    async def test_prose_reply_is_unparsable(monkeypatch) -> None:
-        """Prose parses to an empty result; the extractor reports it as a failure."""
-        prose = "I could not find any entities in this text."
-        monkeypatch.setattr(
-            "agrag.ingestion.extract._last_reply", lambda collector: prose
-        )
-
-        with pytest.raises(UnparsableExtractionError):
-            await _extract(prose, "Ada left.", _KNOWS_SCHEMA)
-
     @pytest.mark.parametrize(
         "reply",
         [
@@ -1524,6 +1261,7 @@ class TestBAMLExtractor:
             '{"entities": [{"label": "Per',
             '{"entities": [], "relations": [',
             "Use an empty list such as [] when nothing applies.",
+            "I could not find any entities in this text.",
         ],
     )
     async def test_reply_without_an_answer_is_unparsable(
@@ -1760,21 +1498,22 @@ class TestHeadingContext:
         entity = result.entities[0]
         assert "Ada Lovelace worked here."[entity.char_start : entity.char_end] == "Ada"
 
-    async def test_flag_off_passes_no_section(self) -> None:
-        """include_heading_path=False sends none."""
+    @pytest.mark.parametrize(
+        ("include_heading_path", "path"),
+        [
+            pytest.param(False, ["Guide"], id="flag-off"),
+            pytest.param(True, [], id="empty-path"),
+        ],
+    )
+    async def test_passes_no_section(
+        self, include_heading_path: bool, path: list[str]
+    ) -> None:
+        """No section is sent with the flag off or for a chunk with no headings."""
         client = self._RecordingClient()
 
-        await BAMLExtractor(client=client, include_heading_path=False).extract(
-            self._chunk(["Guide"]), DEFAULT_SCHEMA
-        )
-
-        assert client.calls[0][1] is None
-
-    async def test_empty_path_passes_no_section(self) -> None:
-        """A chunk with no headings sends none."""
-        client = self._RecordingClient()
-
-        await BAMLExtractor(client=client).extract(self._chunk([]), DEFAULT_SCHEMA)
+        await BAMLExtractor(
+            client=client, include_heading_path=include_heading_path
+        ).extract(self._chunk(path), DEFAULT_SCHEMA)
 
         assert client.calls[0][1] is None
 

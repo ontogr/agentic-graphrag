@@ -49,25 +49,24 @@ def _chunker(size: int = 50, min_size: int = 10) -> Chunker:
 class TestSettings:
     """The settings are checked once and recorded."""
 
-    def test_rejects_a_min_size_that_is_not_below_the_size(self) -> None:
-        """Rejects a min size that is not below the size."""
-        with pytest.raises(ValueError, match="min_size must be smaller"):
-            Chunker(size=100, min_size=100)
-
-    def test_rejects_a_size_that_is_not_positive(self) -> None:
-        """Rejects a size that is not positive."""
-        with pytest.raises(ValueError, match="positive"):
-            Chunker(size=0)
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"size": 100, "min_size": 100}, "min_size must be smaller"),
+            ({"size": 0}, "positive"),
+            ({"size": 100, "min_size": -1}, "must not be negative"),
+        ],
+        ids=["min-size-not-below-size", "zero-size", "negative-min-size"],
+    )
+    def test_rejects_invalid_sizes(self, kwargs: dict[str, int], match: str) -> None:
+        """A size or min size outside its range is rejected."""
+        with pytest.raises(ValueError, match=match):
+            Chunker(**kwargs)
 
     def test_default_min_size_is_a_quarter_of_the_size(self) -> None:
         """The default min size is a quarter of the size."""
         assert Chunker(size=100).effective_min_size == 25
         assert Chunker(size=100).settings()["min_size"] == 25
-
-    def test_rejects_a_negative_min_size(self) -> None:
-        """A negative min size would flush at every section."""
-        with pytest.raises(ValueError, match="must not be negative"):
-            Chunker(size=100, min_size=-1)
 
     def test_an_explicit_zero_min_size_is_kept(self) -> None:
         """An explicit zero min size is kept."""
@@ -82,20 +81,17 @@ class TestSettings:
 class TestFingerprintCoversTheSplitter:
     """A new splitter or table rendering gives new chunk fingerprints."""
 
-    def test_a_new_splitter_version_changes_the_fingerprint(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("attribute", "value"),
+        [("SPLITTER_VERSION", "chonkie-99"), ("TABLE_RENDERING_VERSION", 99)],
+        ids=["splitter", "table-rendering"],
+    )
+    def test_a_new_splitter_or_rendering_version_changes_the_fingerprint(
+        self, monkeypatch: pytest.MonkeyPatch, attribute: str, value: object
     ) -> None:
-        """A chonkie upgrade makes the old chunks stale."""
+        """A chonkie upgrade or a new table rendering makes old chunks stale."""
         before = Chunker().fingerprint
-        monkeypatch.setattr(chunker_module, "SPLITTER_VERSION", "chonkie-99")
-        assert Chunker().fingerprint != before
-
-    def test_a_new_table_rendering_version_changes_the_fingerprint(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A change to how tables render makes the old chunks stale."""
-        before = Chunker().fingerprint
-        monkeypatch.setattr(chunker_module, "TABLE_RENDERING_VERSION", 99)
+        monkeypatch.setattr(chunker_module, attribute, value)
         assert Chunker().fingerprint != before
 
 
@@ -111,16 +107,6 @@ class _SplitterThatReturns:
 
 class TestSplit:
     """Each piece is the slice of the text that it names."""
-
-    def test_each_piece_is_the_slice_of_the_text_at_its_offsets(self) -> None:
-        """Each piece equals the slice of the text between its offsets."""
-        text = _words(300, "alpha")
-
-        pieces = _chunker(size=40).split(text)
-
-        assert len(pieces) > 1
-        for piece in pieces:
-            assert piece.text == text[piece.start_index : piece.end_index]
 
     def test_raises_when_a_piece_does_not_match_its_offsets(
         self, monkeypatch: pytest.MonkeyPatch
@@ -380,25 +366,6 @@ class TestMerging:
         assert len(chunks) == 2
         assert [len(c.section_ids) for c in chunks] == [1, 1]
 
-    def test_headings_of_sections_in_one_chunk_come_from_the_lowest_container(
-        self,
-    ) -> None:
-        """Headings of sections in one chunk come from the lowest container."""
-        sections = [
-            DocumentSection(heading="Top", depth=1),
-            DocumentSection(
-                heading="One", depth=2, parent=0, units=[page_unit("a b", 1)]
-            ),
-            DocumentSection(
-                heading="Two", depth=2, parent=0, units=[page_unit("c d", 2)]
-            ),
-        ]
-
-        chunks = _chunker().chunk(sectioned_document(sections)).chunks
-
-        assert len(chunks) == 1
-        assert chunks[0].heading_path == ["Top"]
-
     def test_empty_sibling_heading_does_not_enter_next_section(self) -> None:
         """Only the current section and its ancestors contribute headings."""
         sections = [
@@ -413,19 +380,6 @@ class TestMerging:
 
         assert [chunk.text for chunk in chunks] == ["Parent\n\nCurrent\n\nbody"]
         assert chunks[0].heading_path == ["Parent", "Current"]
-
-    def test_a_chunk_inside_one_section_has_that_section_path(self) -> None:
-        """A chunk inside one section has that section path."""
-        sections = [
-            DocumentSection(heading="Top", depth=1),
-            DocumentSection(
-                heading="One", depth=2, parent=0, units=[page_unit(_words(40), 1)]
-            ),
-        ]
-
-        chunks = _chunker().chunk(sectioned_document(sections)).chunks
-
-        assert chunks[0].heading_path == ["Top", "One"]
 
     def test_a_chunk_carries_the_node_of_the_lowest_section_that_holds_it(
         self,
@@ -447,6 +401,7 @@ class TestMerging:
         top = node_id(section_keys(document)[0], version_id(document))
         assert len(result.chunks) == 1
         assert result.placements[0].parent_node_id == top
+        assert result.chunks[0].heading_path == ["Top"]
 
     def test_a_chunk_over_top_level_sections_has_no_parent_section(self) -> None:
         """Top-level sections share no section, so the chunk has no parent section."""

@@ -49,18 +49,17 @@ class TestNumberedDepths:
         assert sorted(depths.values()) == [1, 1, 2]
         assert len(depths) == 3
 
-    def test_no_depths_when_a_bookmark_already_gave_a_level(self) -> None:
-        """A level above 1 means Docling matched a bookmark."""
-        doc = _document([("1 A", 1), ("1.1 B", 2), ("2 C", 1)])
-
-        assert numbered_depths(read_body(doc)) == {}
-
-    def test_no_depths_when_less_than_half_are_numbered(self) -> None:
-        """Mostly unnumbered documents stay flat."""
-        doc = _document([("Intro", 1), ("Body", 1), ("1 Notes", 1), ("Summary", 1)])
-
-        assert numbered_depths(read_body(doc)) == {}
-
-    def test_no_depths_for_fewer_than_three_headings(self) -> None:
-        """Too few headings to trust."""
-        assert numbered_depths(read_body(_document([("1 A", 1), ("2 B", 1)]))) == {}
+    @pytest.mark.parametrize(
+        "headings",
+        [
+            [("1 A", 1), ("1.1 B", 2), ("2 C", 1)],
+            [("Intro", 1), ("Body", 1), ("1 Notes", 1), ("Summary", 1)],
+            [("1 A", 1), ("2 B", 1)],
+        ],
+        ids=["has-bookmark", "mostly-unnumbered", "too-few"],
+    )
+    def test_no_depths_when_numbering_cannot_be_trusted(
+        self, headings: list[tuple[str, int]]
+    ) -> None:
+        """A bookmark level, few numbers or few headings turn numbering off."""
+        assert numbered_depths(read_body(_document(headings))) == {}

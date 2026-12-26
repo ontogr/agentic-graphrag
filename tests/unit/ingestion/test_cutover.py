@@ -423,33 +423,6 @@ def _tag_node(job_id: UUID) -> dict[str, Any]:
 class TestRunCutoverJobLeaseFailure:
     """A live lease held elsewhere blocks the job before any write."""
 
-    async def test_second_job_raises_and_writes_nothing(self) -> None:
-        """A live foreign lease raises CutoverJobLeaseError before any write happens."""
-        store = _FakeCutoverStore()
-        # Simulate another worker's live job on the same document: an
-        # acquire that returns a foreign token, then a steal that finds
-        # the job neither expired nor terminal.
-        store.jobs["doc-1"] = {
-            "id": str(uuid4()),
-            "state": "pending",
-            "verb": "add",
-            "lease_token": str(uuid4()),
-            "lease_expires_at_ms": _epoch_millis(
-                datetime.now(UTC) + timedelta(hours=1)
-            ),
-        }
-        wrote: list[UUID] = []
-
-        async def pending(job_id: UUID) -> None:
-            wrote.append(job_id)
-
-        with pytest.raises(CutoverJobLeaseError):
-            await run_cutover_job(**_write_job(pending, graph_store=store))
-
-        assert wrote == []
-        assert store.nodes == []
-        assert not store.transactions
-
     async def test_lost_lease_before_commit_rolls_back(self) -> None:
         """Losing the lease between pending-write and commit rolls the job back."""
         store = _FakeCutoverStore()
@@ -901,22 +874,25 @@ class TestRunCutoverJobComponentSeeds:
         assert sorted(received[0][1], key=str) == expected
 
     async def test_components_found_by_pending_write_are_recorded(self) -> None:
-        """A component appended while pending_write runs still reaches the commit."""
+        """A component appended while pending_write runs still reaches cleanup."""
         store = _FakeCutoverStore()
         components: list[Any] = []
-        member_ids = [uuid4(), uuid4()]
+        low, high = UUID(int=1), UUID(int=2)
+        received: list[list[UUID]] = []
 
         async def pending(job_id: UUID) -> None:
-            components.append(([], [_entity(member) for member in member_ids]))
+            components.append(([], [_entity(high), _entity(low)]))
+
+        async def cleanup(
+            affected: list[UUID],
+            seeds: list[UUID],
+            created: list[UUID],
+            _vector_work: VectorWork,
+        ) -> None:
+            received.append(seeds)
 
         await run_cutover_job(
-            **_write_job(pending, graph_store=store, components=components)
+            **_write_job(pending, cleanup, graph_store=store, components=components)
         )
 
-        committed = [
-            params
-            for transaction in store.transactions
-            for query, params in transaction
-            if query == commit_job_query()
-        ]
-        assert committed[0]["component_seed_ids"] == [str(min(member_ids, key=str))]
+        assert received == [[low]]

@@ -70,7 +70,6 @@ _KEYWORD_TEXT = {
     "headache": "Headache",
     "fever": "Fever",
 }
-_KEYWORD_LABEL = {"aspirin": "drug", "ibuprofen": "drug"}
 
 
 class _KeywordEmbedder(Embedder):

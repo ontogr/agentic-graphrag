@@ -31,23 +31,22 @@ class TestConstraintNamesDoNotCollide:
     relationship type unconstrained.
     """
 
-    def test_node_and_relation_with_the_collision_shape_do_not_collide(self) -> None:
-        """The exact reported shape: node label "X_rel", relationship type "X"."""
-        node_query = node_id_constraint_query("X_rel")
-        rel_query = relation_id_constraint_query("X")
-        node_name = node_query.split()[2]
-        rel_name = rel_query.split()[2]
-        assert node_name != rel_name
-
-    @pytest.mark.parametrize("name", ["Chunk", "X_rel", "rel_1_X"])
-    def test_same_text_as_node_and_relation_type_does_not_collide(
-        self, name: str
+    @pytest.mark.parametrize(
+        ("label", "rel_type"),
+        [
+            ("X_rel", "X"),
+            ("Chunk", "Chunk"),
+            ("X_rel", "X_rel"),
+            ("rel_1_X", "rel_1_X"),
+        ],
+        ids=["suffix_shape", "plain_name", "rel_suffix_name", "length_prefix_shape"],
+    )
+    def test_node_and_relation_with_the_collision_shape_do_not_collide(
+        self, label: str, rel_type: str
     ) -> None:
-        """The same identifier used as both a label and a type stays disjoint."""
-        node_query = node_id_constraint_query(name)
-        rel_query = relation_id_constraint_query(name)
-        node_name = node_query.split()[2]
-        rel_name = rel_query.split()[2]
+        """A label and a relationship type never share a constraint name."""
+        node_name = node_id_constraint_query(label).split()[2]
+        rel_name = relation_id_constraint_query(rel_type).split()[2]
         assert node_name != rel_name
 
 

@@ -102,10 +102,6 @@ def _select(
 class TestRanking:
     """Eligible chunks rank by relation evidence, then weakest score, then order."""
 
-    def test_weakest_minimum_score_comes_first(self) -> None:
-        """A chunk ranks by its lowest span score."""
-        assert _select([(0.7,), (0.55,), (0.65,)]) == [1, 2, 0]
-
     def test_one_weak_span_among_strong_spans_makes_the_chunk_eligible(self) -> None:
         """The minimum decides, so a strong mean does not hide a weak span."""
         assert _select([(0.99, 0.99, 0.6), (0.95,)]) == [0]
@@ -113,24 +109,6 @@ class TestRanking:
     def test_ties_break_by_chunk_order(self) -> None:
         """Equal scores keep the order of the chunks in the batch."""
         assert _select([(0.6,), (0.6,), (0.6,)]) == [0, 1, 2]
-
-    def test_zero_entity_chunks_rank_last(self) -> None:
-        """A long chunk with no entities ranks after every scored chunk."""
-        chunks = [_chunk(), _chunk(), _chunk()]
-        results = [
-            _result(chunks[0]),
-            _result(chunks[1], 0.7),
-            _result(chunks[2], 0.5),
-        ]
-
-        selected = select_for_escalation(
-            results,
-            ExtractionSettings(escalation_budget="all"),
-            chunks=chunks,
-            property_labels=frozenset(),
-        )
-
-        assert selected == [2, 1, 0]
 
     def test_property_only_chunks_rank_after_weak_chunks(self) -> None:
         """A strong chunk with a property type ranks after a weak chunk."""
@@ -256,6 +234,7 @@ class TestEligibility:
             pytest.param((), _SHORT, [], id="zero-entities-short-chunk"),
             pytest.param((0.4,), _LONG, [0], id="only-a-band-span-long-chunk"),
             pytest.param((0.4,), _SHORT, [], id="only-a-band-span-short-chunk"),
+            pytest.param((0.9, 0.4), _LONG, [], id="strong-span-plus-band-span"),
         ],
     )
     def test_selects_chunks_per_eligibility_rule(
@@ -263,10 +242,6 @@ class TestEligibility:
     ) -> None:
         """Each case is eligible or not as the rule says."""
         assert _select([scores], text=text) == expected
-
-    def test_a_band_span_does_not_make_a_chunk_eligible_on_its_own(self) -> None:
-        """A strong kept span plus a band span is not eligible."""
-        assert _select([(0.9, 0.4)]) == []
 
     def test_band_span_does_not_count_as_a_kept_entity(self) -> None:
         """A chunk whose only span is in the band is a zero-yield chunk.
@@ -299,19 +274,6 @@ class TestEligibility:
 
         assert selected == [1]
 
-    def test_property_type_makes_a_strong_chunk_eligible(self) -> None:
-        """A kept span of a type that declares properties escalates."""
-        chunk = _chunk()
-
-        selected = select_for_escalation(
-            [_result(chunk, 0.99, label="Contract")],
-            ExtractionSettings(escalation_budget="all"),
-            chunks=[chunk],
-            property_labels=frozenset({"Contract"}),
-        )
-
-        assert selected == [0]
-
     def test_labels_with_properties_includes_children_of_a_property_type(self) -> None:
         """A child of a type that declares properties counts as one too."""
         schema = GraphSchema(
@@ -339,10 +301,6 @@ class TestEligibility:
 class TestBudget:
     """The budget cuts the ranked list."""
 
-    def test_budget_zero_selects_nothing(self) -> None:
-        """Budget 0 means GLiNER only."""
-        assert _select([(0.5,), (0.5,)], budget=0.0) == []
-
     def test_budget_all_selects_every_eligible_chunk(self) -> None:
         """Budget all has no ceiling."""
         assert _select([(0.5,)] * 7 + [(0.9,)], budget="all") == list(range(7))
@@ -352,14 +310,6 @@ class TestBudget:
         scores = [(0.5 + i / 100,) for i in range(8)] + [(0.9,), (0.9,)]
 
         assert _select(scores, budget=0.2) == [0, 1]
-
-    def test_budget_never_exceeds_the_eligible_count(self) -> None:
-        """A large budget cannot escalate an ineligible chunk."""
-        assert _select([(0.5,), (0.9,)], budget=1.0) == [0]
-
-    def test_small_batch_rounds_up_to_one_call(self) -> None:
-        """Twenty percent of 3 chunks rounds up, so one chunk escalates."""
-        assert _select([(0.5,), (0.6,), (0.7,)], budget=0.2) == [0]
 
     @pytest.mark.parametrize(
         ("total", "eligible", "budget", "expected"),

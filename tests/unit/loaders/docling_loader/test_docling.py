@@ -47,23 +47,17 @@ def _source(uri: str = "doc.md", size: int | None = len(_RAW)) -> SourceRef:
 class TestSourceLimits:
     """The loader refuses a source over the byte limit before it converts."""
 
-    def test_oversized_source_raises_before_conversion(self) -> None:
-        """A source over the limit never reaches the converter."""
-        with patch("agrag.loaders.docling.loader.slim_converter") as converter:
-            read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
-            with pytest.raises(DocumentTooLargeError):
-                list(DoclingLoader().load(_source(), BytesIO(_RAW), read_options))
-
-        converter.assert_not_called()
-
-    def test_unknown_byte_size_is_still_capped_at_the_limit(self) -> None:
-        """A source with no reported size cannot be read past the limit."""
+    @pytest.mark.parametrize(
+        "size", [len(_RAW), None], ids=["reported-size", "unknown-size"]
+    )
+    def test_oversized_source_raises_before_conversion(self, size: int | None) -> None:
+        """A source over the limit never reaches the converter, sized or not."""
         with patch("agrag.loaders.docling.loader.slim_converter") as converter:
             read_options = ReadOptions(max_document_bytes=len(_RAW) - 1)
             with pytest.raises(DocumentTooLargeError):
                 list(
                     DoclingLoader().load(
-                        _source(size=None), BytesIO(_RAW), read_options
+                        _source(size=size), BytesIO(_RAW), read_options
                     )
                 )
 

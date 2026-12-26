@@ -101,13 +101,6 @@ class TestFastEmbedEmbedderOutput:
         assert vector == pytest.approx([0.6, 0.8])
         assert all(type(x) is float for x in vector)
 
-    async def test_raw_vectors_are_unchanged_when_normalize_is_off(self) -> None:
-        """With normalize off, the model's raw vector comes back as it is."""
-        embedder = FastEmbedEmbedder(
-            model=RecordingFastEmbedModel(), settings=EmbeddingSettings(normalize=False)
-        )
-        assert await embedder.embed(["a"]) == [[3.0, 4.0]]
-
     async def test_zero_vector_is_not_divided_by_zero(self) -> None:
         """A zero vector stays zero instead of becoming NaN."""
         embedder = FastEmbedEmbedder(
@@ -183,20 +176,13 @@ class TestLazyModelLoad:
 class TestEmbedCaching:
     """Embed reads the cache and writes new vectors in one batched call."""
 
-    async def test_miss_then_hit_uses_cache(self) -> None:
-        """A second identical embed hits the cache and encodes nothing."""
+    async def test_only_missing_texts_are_encoded(self) -> None:
+        """A hit encodes nothing, and a partial miss encodes only the misses."""
         model = RecordingFastEmbedModel()
         embedder = FastEmbedEmbedder(model=model, cache=_RecordingCache())
         first = await embedder.embed(["a", "b"])
-        assert model.embed_calls == [["a", "b"]]
         assert await embedder.embed(["a", "b"]) == first
         assert model.embed_calls == [["a", "b"]]
-
-    async def test_partial_miss_batches_only_misses(self) -> None:
-        """A partial miss encodes only the missing texts in one call."""
-        model = RecordingFastEmbedModel()
-        embedder = FastEmbedEmbedder(model=model, cache=_RecordingCache())
-        await embedder.embed(["a", "b"])
         await embedder.embed(["a", "c"])
         assert model.embed_calls == [["a", "b"], ["c"]]
 

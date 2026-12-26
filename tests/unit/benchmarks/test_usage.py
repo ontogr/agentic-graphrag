@@ -86,18 +86,17 @@ class TestSummarize:
         assert summary.by_corpus["c"].usage.llm_calls == 2
         assert summary.by_question["q"].llm_calls == 1
 
-    def test_a_span_without_prompt_tokens_makes_usage_incomplete(self, tmp_path):
-        """A span without prompt tokens makes usage incomplete."""
+    @pytest.mark.parametrize(
+        "missing",
+        [{"prompt": None}, {"completion": None}],
+        ids=["prompt", "completion"],
+    )
+    def test_a_span_missing_a_token_count_makes_usage_incomplete(
+        self, tmp_path, missing
+    ):
+        """A span without one of the token counts makes usage incomplete."""
         tracing = start_tracing(tmp_path / "t.jsonl.gz")
-        llm_span(tracing.tracer, prompt=None)
-        tracing.close()
-
-        assert summarize(_spans(tracing)).usage_complete is False
-
-    def test_a_span_without_completion_tokens_makes_usage_incomplete(self, tmp_path):
-        """A span without completion tokens makes usage incomplete."""
-        tracing = start_tracing(tmp_path / "t.jsonl.gz")
-        llm_span(tracing.tracer, completion=None)
+        llm_span(tracing.tracer, **missing)
         tracing.close()
 
         assert summarize(_spans(tracing)).usage_complete is False

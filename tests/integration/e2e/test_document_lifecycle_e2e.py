@@ -366,14 +366,6 @@ class TestDocumentLifecycleE2E:
             finally:
                 await store.close()
 
-    async def test_add_and_search_document(self, env: _Env) -> None:
-        """A saved document is readable and searchable by its contents."""
-        await env.graph.add(
-            documents=[_document(env.key("a"), env.text("Aspirin relieves headache."))]
-        )
-        assert await env.supported_entities("a") == ["Aspirin", "Headache"]
-        assert (await env.chunk_hits("aspirin"))[0] == "aspirin+headache"
-
     async def test_add_with_default_graph_store_reopens_from_disk(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

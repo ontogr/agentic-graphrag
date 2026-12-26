@@ -60,32 +60,24 @@ class TestBuildClientRegistry:
 
         assert mock.added[0][2]["api_key"] == secret
 
-    def test_fallback_registers_a_composite_over_all_names(self, monkeypatch) -> None:
-        """Fallback adds one composite client and makes it primary."""
-        mock = RecordingClientRegistry()
-        monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
-        build_client_registry(
-            [_client("a"), _client("b")],
-            strategy="fallback",
-            request_timeout_ms=300_000,
-        )
-        names = [name for name, _, _ in mock.added]
-        assert names == ["a", "b", "_agrag_composite"]
-        assert mock.primary == "_agrag_composite"
-
-    def test_round_robin_registers_a_composite_over_all_names(
-        self, monkeypatch
+    @pytest.mark.parametrize(
+        ("strategy", "provider"),
+        [("fallback", "fallback"), ("round_robin", "round-robin")],
+    )
+    def test_a_strategy_registers_a_composite_over_all_names(
+        self, monkeypatch, strategy: str, provider: str
     ) -> None:
-        """Round-robin adds one composite client and makes it primary."""
+        """The strategy adds one composite client and makes it primary."""
         mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         build_client_registry(
             [_client("a"), _client("b")],
-            strategy="round_robin",
+            strategy=strategy,
             request_timeout_ms=300_000,
         )
         names = [name for name, _, _ in mock.added]
         assert names == ["a", "b", "_agrag_composite"]
+        assert mock.added[-1][1] == provider
         assert mock.primary == "_agrag_composite"
 
     def test_empty_clients_raises_value_error(self, monkeypatch) -> None:

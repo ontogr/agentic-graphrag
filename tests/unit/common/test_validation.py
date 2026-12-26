@@ -117,12 +117,8 @@ class TestRequirePositiveBatchSize:
         """A positive batch size passes without error."""
         require_positive_batch_size(batch_size)
 
-    def test_rejects_zero(self) -> None:
-        """Zero would raise from range() itself; reject it with a clear error."""
+    @pytest.mark.parametrize("batch_size", [0, -1], ids=["zero", "negative"])
+    def test_rejects_non_positive_values(self, batch_size: int) -> None:
+        """Zero breaks range() and a negative value would skip every record."""
         with pytest.raises(ValueError):
-            require_positive_batch_size(0)
-
-    def test_rejects_negative(self) -> None:
-        """A negative value would silently skip every record via range()."""
-        with pytest.raises(ValueError):
-            require_positive_batch_size(-1)
+            require_positive_batch_size(batch_size)

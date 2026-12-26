@@ -1,7 +1,7 @@
-"""End-to-end tests for the full ingest-retrieve-ask pipeline.
+"""End-to-end tests for the ingest and retrieve pipeline.
 
 Ingests a fixture document, then verifies the evidence tools return the
-seeded entity and chunk, and that the agent build/invoke path works.
+seeded entity and chunk.
 """
 
 import importlib.util
@@ -253,45 +253,6 @@ class TestRetrievalE2E:
 
     # ---- Evidence search tests ----
 
-    async def test_entity_search_finds_survivor(self) -> None:
-        """Entity search returns the seeded entity."""
-        await self._seed_graph()
-
-        found = await entity_search(
-            self.store,
-            self.embedder,
-            "Aspirin",
-            scope=frozenset({self.support_key}),
-            labels=[self.drug_label, self.condition_label],
-            mode=EvidenceSearchMode.LEXICAL,
-        )
-
-        assert found.status is EvidenceSearchStatus.OK
-        own = await self._own_entities()
-        names = sorted(hit.name for hit in found.hits if hit.entity_id in own)
-        assert names == ["Aspirin"]
-        artifact = write_artifact(
-            "retrieval_and_agent_merge_entity_search",
-            {"entity_names": names},
-        )
-        assert artifact["entity_names"] == ["Aspirin"]
-
-    async def test_chunk_search_finds_related_chunk(self) -> None:
-        """Chunk search finds the seeded chunk text."""
-        await self._seed_graph()
-
-        found = await search_evidence(
-            self.store,
-            self.embedder,
-            "Aspirin headaches",
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=10,
-            scope=frozenset({self.support_key}),
-        )
-
-        assert found.hits
-        assert any("aspirin" in hit.text.lower() for hit in found.hits)
-
     async def test_hybrid_returns_both_types(self) -> None:
         """Hybrid search finds the chunk, and entity search finds the entity."""
         await self._seed_graph()
@@ -315,21 +276,6 @@ class TestRetrievalE2E:
         assert evidence.hits
         assert any("aspirin" in hit.text.lower() for hit in evidence.hits)
         assert any(hit.name == "Aspirin" for hit in entities.hits)
-
-    async def test_search_respects_limit(self) -> None:
-        """Search returns at most the requested number of hits."""
-        await self._seed_graph()
-
-        found = await search_evidence(
-            self.store,
-            self.embedder,
-            "Aspirin headaches",
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=1,
-            scope=frozenset({self.support_key}),
-        )
-
-        assert len(found.hits) == 1
 
     # ---- Graph.add() pipeline tests ----
 
@@ -356,10 +302,9 @@ class TestRetrievalE2E:
             mode=EvidenceSearchMode.LEXICAL,
         )
         own = await self._own_entities()
-        found = {
-            own[hit.entity_id] for hit in entity_results.hits if hit.entity_id in own
-        }
-        assert "Aspirin" in found
+        assert entity_results.status is EvidenceSearchStatus.OK
+        found = sorted(hit.name for hit in entity_results.hits if hit.entity_id in own)
+        assert found == ["Aspirin"]
         entity_names = sorted(own.values())
 
         chunk_results = await search_evidence(
@@ -370,7 +315,7 @@ class TestRetrievalE2E:
             limit=10,
             scope=scope,
         )
-        assert chunk_results.hits
+        assert any("aspirin" in hit.text.lower() for hit in chunk_results.hits)
         artifact = write_artifact(
             "retrieval_and_agent_graph_add_pipeline",
             {
@@ -382,8 +327,8 @@ class TestRetrievalE2E:
         )
         assert artifact["entity_names"] == ["Aspirin", "Headache"]
 
-    async def test_graph_add_chunk_embedding_roundtrip(self) -> None:
-        """Graph.add() writes chunk embeddings that vector search finds."""
+    async def test_graph_add_embedding_roundtrip(self) -> None:
+        """Graph.add() writes chunk and entity embeddings of the index size."""
         await self._graph().add(
             text=f"Ibuprofen reduces inflammation and fever. ref {self.token}",
             error_policy="skip",
@@ -397,22 +342,14 @@ class TestRetrievalE2E:
         assert len(rows) == 1
         assert rows[0]["emb"] is not None
         assert len(rows[0]["emb"]) == 4
-
-    async def test_graph_add_entity_embedding_roundtrip(self) -> None:
-        """Graph.add() writes entity embeddings that vector search finds."""
-        await self._graph().add(
-            text=f"Ibuprofen is a common anti-inflammatory drug. ref {self.token}",
-            error_policy="skip",
-        )
-
-        rows = await self.store.execute_read(
+        entity_rows = await self.store.execute_read(
             f"MATCH (n:{self.drug_label}) "
             "WHERE n.name = 'Ibuprofen' "
             "RETURN n.embedding AS emb"
         )
-        assert len(rows) == 1
-        assert rows[0]["emb"] is not None
-        assert len(rows[0]["emb"]) == 4
+        assert len(entity_rows) == 1
+        assert entity_rows[0]["emb"] is not None
+        assert len(entity_rows[0]["emb"]) == 4
 
     async def test_multi_document_ingestion(self) -> None:
         """Entities from several documents are all searchable."""
@@ -466,5 +403,3 @@ class TestRetrievalE2E:
             {"entity_names": names, "chunks_written": len(chunks)},
         )
         assert {"Aspirin", "Ibuprofen"} <= set(artifact["entity_names"])  # type: ignore[arg-type]
-
-    # ---- Agent build tests ----

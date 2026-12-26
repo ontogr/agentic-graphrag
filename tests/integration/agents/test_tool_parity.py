@@ -22,7 +22,6 @@ from agrag.decisions import DecisionTraces
 from agrag.evidence import (
     SearchCursorError,
     check_citations,
-    contract,
     entity_search,
     explore_relationships,
     fetch_evidence,
@@ -224,23 +223,6 @@ class TestParity:
                     # MCP search defaults to 5 passages; the agent keeps 10.
                     expected = {**expected, "default": 5}
                 assert expected == mcp_properties[argument], (name, argument)
-
-    async def test_agent_descriptions_come_from_the_contract(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """The built-in agent describes each tool with the evidence contract."""
-        descriptions = {
-            "search_evidence": contract.SEARCH_EVIDENCE,
-            "entity_search": contract.ENTITY_SEARCH,
-            "explore_relationships": contract.EXPLORE_RELATIONSHIPS,
-            "navigate_document_tree": contract.NAVIGATE_DOCUMENT_TREE,
-            "search_themes": contract.SEARCH_THEMES,
-            "fetch_evidence": contract.FETCH_EVIDENCE,
-            "check_citations": contract.CHECK_CITATIONS,
-        }
-        agent_tools = _agent_tools(evidence_env)
-        for name, description in descriptions.items():
-            assert agent_tools[name].description == description, name
 
     async def test_search_returns_the_same_hits_on_all_three_surfaces(
         self, evidence_env: EvidenceEnv

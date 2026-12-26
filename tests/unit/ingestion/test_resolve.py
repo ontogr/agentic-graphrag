@@ -9,6 +9,8 @@ groups exact identity without evidence.
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
+import pytest
+
 from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.ingestion.resolve import (
     ComparisonVerdict,
@@ -48,19 +50,16 @@ def _entity(
 class TestExactMatch:
     """ExactMatch returns MATCH on identical normalized text."""
 
-    async def test_match_case_insensitive(self) -> None:
-        """Case differences are ignored."""
+    @pytest.mark.parametrize(
+        ("left", "right"),
+        [("ada lovelace", "Ada Lovelace"), ("  Ada  ", "Ada")],
+        ids=["case", "padding"],
+    )
+    async def test_match_ignores_case_and_padding(self, left: str, right: str) -> None:
+        """Case differences and surrounding whitespace are ignored."""
         matcher = ExactMatch()
-        a = _entity("ada lovelace")
-        b = _entity("Ada Lovelace")
-        assert await matcher.compare(a, b) is ComparisonVerdict.MATCH
-
-    async def test_match_with_whitespace(self) -> None:
-        """Leading/trailing whitespace is stripped."""
-        matcher = ExactMatch()
-        a = _entity("  Ada  ")
-        b = _entity("Ada")
-        assert await matcher.compare(a, b) is ComparisonVerdict.MATCH
+        verdict = await matcher.compare(_entity(left), _entity(right))
+        assert verdict is ComparisonVerdict.MATCH
 
     async def test_uncertain_on_different_text(self) -> None:
         """Different text returns UNCERTAIN, never NO_MATCH."""
@@ -113,10 +112,17 @@ class TestFuzzyMatch:
 class TestResolver:
     """Resolver groups exact-match entities together."""
 
-    async def test_groups_exact_match(self) -> None:
+    @pytest.mark.parametrize(
+        "comparators",
+        [[ExactMatch()], [ExactMatch(), FuzzyMatch()]],
+        ids=["exact", "exact-and-fuzzy"],
+    )
+    async def test_groups_exact_match(
+        self, comparators: list[ExactMatch | FuzzyMatch]
+    ) -> None:
         """Two entities with the same text are grouped."""
         resolver = Resolver(
-            comparators=[ExactMatch()],
+            comparators=comparators,
             candidate_source=_candidate_source(),
         )
         entities = [

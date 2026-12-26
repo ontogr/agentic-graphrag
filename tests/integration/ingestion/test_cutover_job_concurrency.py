@@ -879,64 +879,31 @@ class TestRollbackJobRowsAgainstRealNeo4j:
     job tagged no relationships.
     """
 
+    @pytest.mark.parametrize(
+        "tagged_node", [True, False], ids=["tagged-node", "no-pending-data"]
+    )
     async def test_rollback_with_no_relationships_still_deletes_the_job_node(
-        self,
+        self, tagged_node: bool
     ) -> None:
         """Rollback deletes the job node even when no relationship is tagged."""
         store = build_test_store()
         await store.connect()
         job_id = str(uuid4())
         token = str(uuid4())
-        try:
-            await store.execute_write(
-                f"CREATE (job:{CUTOVER_JOB_LABEL} {{id: $job_id, document_key: $key, "
-                "state: 'pending', lease_token: $token}) "
-                "CREATE (a:TestCutoverPending {name: 'a', _pending_job_id: $job_id})",
-                {
-                    "job_id": job_id,
-                    "key": f"rollback-test-{job_id}",
-                    "token": token,
-                },
-            )
-            begun = await store.execute_write(
-                begin_rollback_query(), {"job_id": job_id, "lease_token": token}
-            )
-            rolled_back = await rollback_job_rows(
-                store, job_id=UUID(job_id), token=UUID(token)
-            )
-            assert begun == [{"id": job_id}]
-            assert rolled_back is True
-            job_left = await store.execute_read(
-                f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) RETURN job",
-                {"job_id": job_id},
-            )
-            assert job_left == []
-        finally:
-            await store.execute_write(
-                "MATCH (n:TestCutoverPending) DETACH DELETE n", {}
-            )
-            await store.execute_write(
-                f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) DETACH DELETE job",
-                {"job_id": job_id},
-            )
-            await store.close()
-
-    async def test_claimed_rollback_with_no_pending_data_still_deletes_the_job_node(
-        self,
-    ) -> None:
-        """A claimed rollback releases a lease before a pending write starts."""
-        store = build_test_store()
-        await store.connect()
-        job_id = str(uuid4())
-        token = str(uuid4())
+        create_node = (
+            " CREATE (:TestCutoverPending {name: 'a', _pending_job_id: $job_id})"
+            if tagged_node
+            else ""
+        )
         try:
             await store.execute_write(
                 f"CREATE (job:{CUTOVER_JOB_LABEL} {{"
                 "id: $job_id, document_key: $key, state: 'pending', "
-                "lease_token: $token, lease_expires_at_ms: $lease_expires_at})",
+                "lease_token: $token, lease_expires_at_ms: $lease_expires_at})"
+                + create_node,
                 {
                     "job_id": job_id,
-                    "key": f"rollback-empty-test-{job_id}",
+                    "key": f"rollback-test-{job_id}",
                     "token": token,
                     "lease_expires_at": _epoch_millis(
                         datetime.now(UTC) + timedelta(seconds=60)
@@ -957,6 +924,9 @@ class TestRollbackJobRowsAgainstRealNeo4j:
             )
             assert job_left == []
         finally:
+            await store.execute_write(
+                "MATCH (n:TestCutoverPending) DETACH DELETE n", {}
+            )
             await store.execute_write(
                 f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) DETACH DELETE job",
                 {"job_id": job_id},

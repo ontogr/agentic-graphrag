@@ -312,12 +312,3 @@ class TestCorpusDocumentPages:
         """A selection must name at least one page, and no page is negative."""
         with pytest.raises(ValidationError):
             CorpusDocument(id="d", uri="d.pdf", sha256="0", source="x", pages=pages)
-
-    @pytest.mark.parametrize("pages", [None, [0], [3, 1]])
-    def test_accepts_none_or_page_numbers(self, pages):
-        """None selects every page; a list selects those pages."""
-        document = CorpusDocument(
-            id="d", uri="d.pdf", sha256="0", source="x", pages=pages
-        )
-
-        assert document.pages == pages

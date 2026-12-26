@@ -1,7 +1,6 @@
 """Integration tests for the shared vector_search helper.
 
-Tests that vector_search runs the GraphStore-native search and applies
-filters.
+Tests that vector_search runs the GraphStore-native search.
 """
 
 import importlib.util
@@ -12,10 +11,9 @@ import pytest
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import NodeRecord
-from agrag.common.data_models.vector_record import Distance, VectorHit
+from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.retrieval.filters import SearchFilters
 from agrag.retrieval.methods.vector import vector_search
 from agrag.retrieval.settings import RetrievalSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
@@ -100,38 +98,6 @@ class TestVectorSearchGraphStorePath:
         )
         return entities
 
-    async def test_returns_vector_hits(self) -> None:
-        """vector_search returns VectorHit objects."""
-        await self._seed_entities(["Alice", "Bob"])
-
-        hits = await vector_search(
-            "Alice",
-            embedder=self.embedder,
-            graph_store=self.store,
-            labels=[self.label],
-            limit=5,
-            filters=None,
-        )
-
-        assert len(hits) >= 1
-        assert all(isinstance(h, VectorHit) for h in hits)
-
-    async def test_results_ranked_by_score(self) -> None:
-        """Results are ordered by score, highest first."""
-        await self._seed_entities(["Alice", "Bob", "Charlie"])
-
-        hits = await vector_search(
-            "Alice",
-            embedder=self.embedder,
-            graph_store=self.store,
-            labels=[self.label],
-            limit=5,
-            filters=None,
-        )
-
-        scores = [h.score for h in hits]
-        assert scores == sorted(scores, reverse=True)
-
     async def test_limit_caps_result_count(self) -> None:
         """The limit parameter caps the number of results."""
         await self._seed_entities(
@@ -159,23 +125,6 @@ class TestVectorSearchGraphStorePath:
         )
 
         assert len(hits) <= 3
-
-    async def test_with_label_filter(self) -> None:
-        """A label filter restricts results to matching nodes."""
-        await self._seed_entities(["Alice"])
-
-        filters = SearchFilters(labels=["NonExistent"])
-        hits = await vector_search(
-            "Alice",
-            embedder=self.embedder,
-            graph_store=self.store,
-            labels=[self.label],
-            limit=5,
-            filters=filters,
-        )
-
-        # With a non-matching filter, results may be empty.
-        assert isinstance(hits, list)
 
     async def test_hit_carries_id_and_payload(self) -> None:
         """Each VectorHit carries an id and payload dict."""

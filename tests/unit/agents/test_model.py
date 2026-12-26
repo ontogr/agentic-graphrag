@@ -3,12 +3,15 @@
 Covers unsupported providers (aws-bedrock, vertex-ai, openai-responses,
 azure-openai) raising UnsupportedAgentProviderError, parametrized over
 provider names. Also covers build_model_middleware's strategy handling:
-"single" and a single client never produce middleware, "fallback" composes
-the clients after the first, and "round_robin" wraps all clients in
-RoundRobinModelMiddleware.
+"single" and a single client never produce middleware, "fallback" tries the
+next client when a call fails, and "round_robin" rotates over every client.
 """
 
+from typing import Any, Literal, cast
+
 import pytest
+from langchain.agents.middleware import ModelRequest, ModelResponse
+from langchain_openai import ChatOpenAI
 
 from agrag.agents.model import (
     UnsupportedAgentProviderError,
@@ -66,40 +69,67 @@ class TestBuildModelMiddleware:
             for i in range(count)
         ]
 
-    def test_single_strategy_returns_no_middleware(self) -> None:
-        """Strategy single never composes middleware, even with clients."""
-        assert build_model_middleware(self._clients(2), strategy="single") == []
-
-    def test_one_client_returns_no_middleware(self) -> None:
-        """One client never composes middleware, even for multi strategies."""
-        assert build_model_middleware(self._clients(1), strategy="fallback") == []
-        assert build_model_middleware(self._clients(1), strategy="round_robin") == []
-
-    def test_fallback_composes_remaining_clients(self) -> None:
-        """Strategy fallback returns middleware over clients after the first."""
-        clients = self._clients(3)
-        try:
-            middleware = build_model_middleware(clients, strategy="fallback")
-        except ImportError:
-            pytest.skip("langchain not installed")
-
-        assert len(middleware) == 1
-        assert [model.model_name for model in middleware[0].models] == [
-            "model-1",
-            "model-2",
-        ]
-
-    def test_round_robin_composes_all_clients(self) -> None:
-        """Strategy round_robin returns middleware rotating over all clients."""
-        from agrag.agents.middleware import (  # noqa: PLC0415
-            RoundRobinModelMiddleware,
+    @staticmethod
+    def _request(model: Any) -> ModelRequest:
+        """Build a minimal model request."""
+        return ModelRequest(
+            model=model,
+            messages=[],
+            system_message=None,
+            tool_choice=None,
+            tools=[],
+            response_format=None,
+            state={"messages": []},
+            runtime=None,
+            model_settings={},
         )
 
-        clients = self._clients(2)
-        try:
-            middleware = build_model_middleware(clients, strategy="round_robin")
-        except ImportError:
-            pytest.skip("langchain not installed")
+    @pytest.mark.parametrize(
+        ("count", "strategy"),
+        [
+            pytest.param(2, "single", id="single-strategy"),
+            pytest.param(1, "fallback", id="one-client-fallback"),
+            pytest.param(1, "round_robin", id="one-client-round-robin"),
+        ],
+    )
+    def test_nothing_to_compose_returns_no_middleware(
+        self, count: int, strategy: Literal["single", "fallback", "round_robin"]
+    ) -> None:
+        """Strategy single, or one client, composes no middleware."""
+        assert build_model_middleware(self._clients(count), strategy=strategy) == []
 
-        assert len(middleware) == 1
-        assert isinstance(middleware[0], RoundRobinModelMiddleware)
+    async def test_fallback_tries_the_next_client_after_a_failure(self) -> None:
+        """A failing primary model falls back to the other clients in order."""
+        clients = self._clients(3)
+        middleware = build_model_middleware(clients, strategy="fallback")
+        seen: list[str] = []
+        response = ModelResponse(result=[])
+
+        async def handler(request: ModelRequest) -> ModelResponse:
+            seen.append(cast(ChatOpenAI, request.model).model_name)
+            if cast(ChatOpenAI, request.model).model_name != "model-2":
+                raise RuntimeError("model call failed")
+            return response
+
+        result = await middleware[0].awrap_model_call(
+            self._request(build_chat_model(clients[0])), handler
+        )
+
+        assert seen == ["model-0", "model-1", "model-2"]
+        assert result is response
+
+    async def test_round_robin_rotates_over_every_client(self) -> None:
+        """Successive async model calls take each configured client in turn."""
+        clients = self._clients(2)
+        middleware = build_model_middleware(clients, strategy="round_robin")
+        request = self._request(build_chat_model(clients[0]))
+        seen: list[str] = []
+
+        async def handler(request: ModelRequest) -> ModelResponse:
+            seen.append(cast(ChatOpenAI, request.model).model_name)
+            return ModelResponse(result=[])
+
+        for _ in range(3):
+            await middleware[0].awrap_model_call(request, handler)
+
+        assert seen == ["model-0", "model-1", "model-0"]

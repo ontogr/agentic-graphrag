@@ -7,7 +7,7 @@ ones the SDK records. No store or network is involved.
 
 import hashlib
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -24,7 +24,6 @@ from agrag.retrieval.filters import SearchFilters
 from agrag.retrieval.tracing import (
     MAX_DOCUMENT_ATTRIBUTES,
     record_results,
-    result_text,
     retrieval_span,
 )
 
@@ -74,14 +73,12 @@ def _chunk_result(score: float = 0.5) -> SearchResult:
 def _relation_result() -> SearchResult:
     """Return one relation result."""
     return SearchResult(
-        item=Relation(id=uuid4(), type="TREATS", source_id=uuid4(), target_id=uuid4()),
+        item=Relation(
+            id=uuid4(), type="TREATS", source_id=UUID(int=1), target_id=UUID(int=2)
+        ),
         score=1.0,
         method="bfs",
     )
-
-
-class TestResultText:
-    """result_text renders every item type."""
 
 
 class TestRecordResults:
@@ -118,27 +115,27 @@ class TestRecordResults:
         attributes = _single_span(exporter).attributes
         assert attributes is not None
         assert attributes["agrag.result_count"] == 3
-        assert len(attributes["agrag.result_ids"]) == 3
-        assert len(attributes["agrag.result_scores"]) == 3
-        assert len(attributes["agrag.result_kinds"]) == 3
-        assert len(attributes["agrag.result_texts"]) == 3
-        assert list(attributes["agrag.result_ids"]) == [str(r.item.id) for r in results]
-        assert list(attributes["agrag.result_scores"]) == [r.score for r in results]
-        assert list(attributes["agrag.result_kinds"]) == [
-            type(r.item).__name__ for r in results
+        texts = [
+            "Alice",
+            "a passage of source text",
+            "TREATS(00000000-0000-0000-0000-000000000001, "
+            "00000000-0000-0000-0000-000000000002)",
         ]
+        kinds = ["Entity", "Chunk", "Relation"]
+        methods = ["entity", "chunk", "bfs"]
+        scores = [1.0, 0.9, 1.0]
+        ids = [str(result.item.id) for result in results]
+        assert list(attributes["agrag.result_ids"]) == ids
+        assert list(attributes["agrag.result_scores"]) == scores
+        assert list(attributes["agrag.result_kinds"]) == kinds
+        assert list(attributes["agrag.result_texts"]) == texts
         for index in range(3):
             prefix = f"retrieval.documents.{index}."
-            assert attributes[f"{prefix}document.id"] == str(results[index].item.id)
-            assert attributes[f"{prefix}document.content"] == result_text(
-                results[index]
-            )
-            assert attributes[f"{prefix}document.score"] == results[index].score
+            assert attributes[f"{prefix}document.id"] == ids[index]
+            assert attributes[f"{prefix}document.content"] == texts[index]
+            assert attributes[f"{prefix}document.score"] == scores[index]
             metadata = json.loads(attributes[f"{prefix}document.metadata"])
-            assert metadata == {
-                "kind": type(results[index].item).__name__,
-                "method": results[index].method,
-            }
+            assert metadata == {"kind": kinds[index], "method": methods[index]}
 
     async def test_twenty_five_results_flatten_only_the_first_twenty(self) -> None:
         """25 results fill the arrays; flattened documents stop at 19."""

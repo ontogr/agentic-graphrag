@@ -408,6 +408,7 @@ class TestHeadedChunks:
         assert fetched.outcomes[0].status is FetchStatus.OK
         assert fetched.outcomes[0].text is not None
         assert fetched.outcomes[0].text.startswith(HEADED_HEADING)
+        assert fetched.outcomes[0].heading_path == [HEADED_HEADING]
         assert hit.text == fetched.outcomes[0].text
         assert hit.version_id
         assert fetched.outcomes[0].version_id == hit.version_id

@@ -57,25 +57,9 @@ class TestParsePattern:
         """A bar on either side expands to the product of endpoints."""
         assert parse_pattern("A|B->C") == [["A", "C"], ["B", "C"]]
 
-    def test_returns_none_without_arrow(self):
-        """Text without an arrow is not a pattern."""
-        assert parse_pattern("A") is None
-
 
 class TestReadEntities:
     """Entity shorthand reads every accepted form into canonical drafts."""
-
-    def test_label_list_gives_label_only_types_with_empty_parents(self):
-        """A plain list gives label-only types with empty parents."""
-        issues = Issues()
-
-        drafts = read_entities(["Person", "Vendor"], "entities", issues)
-
-        assert not issues
-        assert [d.body["label"] for d in drafts] == ["Person", "Vendor"]
-        assert drafts[0].body["description"] == ""
-        assert drafts[0].body["parents"] == []
-        assert drafts[1].path == "entities[1]"
 
     def test_label_to_description_map(self):
         """A label-to-description map keeps the key as the label."""
@@ -217,19 +201,6 @@ class TestReadRelations:
         assert not issues
         assert drafts[0].body["patterns"] == [["Person", "Software"]]
 
-    def test_accepts_source_target_pairs_as_written(self):
-        """A list of [source, target] pairs is accepted as written."""
-        issues = Issues()
-
-        drafts = read_relations(
-            [{"label": "OWNS", "patterns": [["Person", "Software"]]}],
-            "relations",
-            issues,
-        )
-
-        assert not issues
-        assert drafts[0].body["patterns"] == [["Person", "Software"]]
-
     def test_bad_relation_string(self):
         """Text with no arrow reports the expected relation shape."""
         issues = Issues()
@@ -262,18 +233,6 @@ class TestReadRelations:
 
 class TestSplitList:
     """Native lists split into entity labels and relations."""
-
-    def test_splits_labels_and_relations(self):
-        """Labels and arrow strings or triples go to separate keys."""
-        issues = Issues()
-
-        split_result = split_list(["A", "B", "A-R->B", ("B", "S", "A")], issues)
-
-        assert not issues
-        assert split_result == {
-            "entities": ["A", "B"],
-            "relations": ["A-R->B", ("B", "S", "A")],
-        }
 
     def test_rejects_other_items(self):
         """An item that is neither a label nor a relation is reported."""

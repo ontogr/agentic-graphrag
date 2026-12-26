@@ -1,7 +1,6 @@
 """Tests for converting a typed extraction reply into a schema-checked result."""
 
 import hashlib
-from collections import Counter
 from uuid import uuid4
 
 import pytest
@@ -53,8 +52,8 @@ def _chunk(text: str) -> Chunk:
 class TestConvertReply:
     """Check that every reply item is either kept or counted once."""
 
-    def test_unknown_entity_label_is_counted(self) -> None:
-        """An entity whose type the schema does not declare is dropped and counted."""
+    def test_undeclared_type_and_absent_name_are_counted(self) -> None:
+        """An undeclared type and an absent name are each dropped and counted."""
         chunk = _chunk("Alice works at Acme. Acme sells Widget.")
 
         result = convert_reply(
@@ -62,6 +61,7 @@ class TestConvertReply:
                 entities=[
                     ReplyEntity(label="Person", text="Alice"),
                     ReplyEntity(label="Product", text="Widget"),
+                    ReplyEntity(label="Person", text="Missing"),
                 ]
             ),
             chunk,
@@ -71,7 +71,10 @@ class TestConvertReply:
         assert [entity.label for entity in result.entities] == ["Person"]
         assert [
             (item.kind, item.label, item.reason, item.count) for item in result.dropped
-        ] == [("entity", "Product", "unknown_label", 1)]
+        ] == [
+            ("entity", "Person", "not_in_text", 1),
+            ("entity", "Product", "unknown_label", 1),
+        ]
 
     def test_rejected_pair_is_counted(self) -> None:
         """A declared relation with a reversed endpoint pair is counted."""
@@ -169,26 +172,6 @@ class TestConvertReply:
             ("off_pattern", 1)
         ]
 
-    def test_unknown_and_unlocated_entities_are_counted(self) -> None:
-        """An undeclared label and an absent name each produce one count."""
-        chunk = _chunk("Alice works at Acme.")
-
-        result = convert_reply(
-            ExtractionReply(
-                entities=[
-                    ReplyEntity(label="Document", text="Alice"),
-                    ReplyEntity(label="Person", text="Missing"),
-                ]
-            ),
-            chunk,
-            _SCHEMA,
-        )
-
-        counts: Counter[str] = Counter()
-        for item in result.dropped:
-            counts[item.reason] += item.count
-        assert counts == {"unknown_label": 1, "not_in_text": 1}
-
     def test_missing_entity_fields_are_counted(self) -> None:
         """An entity with a blank name or label is counted, and the rest are kept."""
         chunk = _chunk("Alice works at Acme.")
@@ -245,22 +228,6 @@ class TestConvertReply:
             ("relation", "", "unknown_label", 1),
             ("relation", "WORKS_AT", "missing_field", 1),
         ]
-
-    def test_reply_without_optional_lists_converts(self) -> None:
-        """A reply with only the entity and relation lists converts."""
-        chunk = _chunk("Alice works at Acme.")
-
-        reply = ExtractionReply.model_validate(
-            {
-                "entities": [{"label": "Person", "text": "Alice"}],
-                "relations": [],
-            }
-        )
-
-        result = convert_reply(reply, chunk, _SCHEMA)
-
-        assert [entity.label for entity in result.entities] == ["Person"]
-        assert result.dropped == []
 
     def test_keeps_grounded_source_policy_without_a_chunk_span(self) -> None:
         """A marked title policy may anchor a relation without invented offsets."""

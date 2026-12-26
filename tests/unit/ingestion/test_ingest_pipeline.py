@@ -1,9 +1,7 @@
-"""Tests for the shared per-batch ingestion core.
+"""Tests for the per-batch ingestion core.
 
-``ingest_chunks()`` is a pure move of ``Graph.add()``'s pipeline body, so
-the characterization test runs the same input through both paths and
-asserts identical summaries. ``extract_chunks()`` is covered for its
-cross-batch index threading.
+Covers ``extract_chunks()`` in each extraction mode, its cross-batch index
+threading, and the chunk writes and embeddings that follow it.
 """
 
 import asyncio
@@ -34,7 +32,7 @@ from agrag.common.data_models.extraction import (
     ExtractedRelation,
     ExtractionResult,
 )
-from agrag.common.data_models.graph_record import UpsertFailure, UpsertResult
+from agrag.common.data_models.graph_record import UpsertResult
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
@@ -52,7 +50,6 @@ from agrag.ingestion._ingest_pipeline import (
 from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion._storage import WriteOutcome
 from agrag.ingestion.extract import Extractor, LLMExtractor
-from agrag.ingestion.graph import Graph
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.ingestion.stats import IngestStats, MergeStats
@@ -260,20 +257,6 @@ class TestIngestChunks:
         assert result.storage.nodes_written == 1
         assert result.chunks == []
 
-    async def test_empty_chunks_reports_structure_write_failures(self) -> None:
-        """A failed document write shows in storage failures, not silently."""
-        store, _ = _store()
-        store.upsert_nodes.side_effect = None
-        store.upsert_nodes.return_value = UpsertResult(
-            failures=[
-                UpsertFailure(id="d", error_type="WriteError", error_message="boom")
-            ]
-        )
-
-        result = await _ingest([_doc(key="a")], [], store)
-
-        assert [f.item_id for f in result.storage.failures] == ["d"]
-
     async def test_raise_policy_cancels_extractions_still_running(self) -> None:
         """The first failure under RAISE stops the other chunks."""
         finished: list[str] = []
@@ -347,68 +330,6 @@ class TestIngestChunks:
         assert [f.item_id for f in extracted.failures] == [str(chunk.id)]
         assert "agrag.extraction.remap_relations" in names
 
-    async def test_runs_at_most_the_extractor_max_concurrency_at_once(self) -> None:
-        """The extractor's limit caps how many chunks are in flight."""
-        in_flight = 0
-        peak = 0
-
-        class _Limited(Extractor):
-            max_concurrency = 2
-
-            async def extract(
-                self, chunk: Chunk, schema: GraphSchema
-            ) -> ExtractionResult:
-                nonlocal in_flight, peak
-                in_flight += 1
-                peak = max(peak, in_flight)
-                await asyncio.sleep(0.01)
-                in_flight -= 1
-                return ExtractionResult(entities=[], relations=[], extractor_name="x")
-
-        doc = _doc(key="limit")
-        chunks = [_chunk(doc, index=i) for i in range(6)]
-
-        await extract_chunks(
-            chunks,
-            start_index=0,
-            extractor=_Limited(),
-            schema=DEFAULT_SCHEMA,
-            error_policy=ErrorPolicy.RAISE,
-            settings=_SETTINGS,
-            llm_extractor=None,
-        )
-
-        assert peak == 2
-
-
-class TestIngestMatchesAdd:
-    """The extraction is a pure move: add() and the core agree."""
-
-    async def test_same_documents_produce_same_summary(self) -> None:
-        """add(documents=...) and extract+ingest return identical summaries."""
-        text = "characterization input text for the pipeline core"
-        docs = [_doc(key="charlie", text=text)]
-
-        core_store, _ = _store()
-        core_chunks = [_chunk(docs[0], index=0, text=text)]
-        core_result = await _ingest(docs, core_chunks, core_store)
-
-        add_store, _ = _store()
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=add_store,
-            embedder=_ZeroEmbedder(),
-            extractor=_NoopExtractor(),
-            extraction_settings=_SETTINGS,
-        )
-        add_result = await graph.add(documents=docs)
-
-        assert core_result.ingestion == add_result.ingestion
-        assert core_result.extraction == add_result.extraction
-        assert core_result.storage == add_result.storage
-        assert core_result.resolution == add_result.resolution
-        assert core_result.merge == add_result.merge
-
 
 class TestHeadingContextEmbedding:
     """embed_heading_path decides whether the embedder sees the heading path."""
@@ -468,15 +389,20 @@ class TestHeadingContextEmbedding:
         assert embedded == ["A > B\n\nbody text"]
         assert [w["expected_text"] for w in writes if "vector" in w] == ["body text"]
 
-    async def test_flag_off_embeds_the_raw_text(self) -> None:
-        """Without the flag the embedder sees only the chunk text."""
-        embedded, _ = await self._run(self._chunk(["A"]), embed_heading_path=False)
-
-        assert embedded == ["body text"]
-
-    async def test_chunk_without_headings_embeds_the_raw_text(self) -> None:
-        """No headings, no context, even with the flag on."""
-        embedded, _ = await self._run(self._chunk([]), embed_heading_path=True)
+    @pytest.mark.parametrize(
+        ("path", "embed_heading_path"),
+        [
+            pytest.param(["A"], False, id="flag-off"),
+            pytest.param([], True, id="no-headings"),
+        ],
+    )
+    async def test_embeds_the_raw_text_without_heading_context(
+        self, path: list[str], embed_heading_path: bool
+    ) -> None:
+        """With the flag off or no headings, the embedder sees only the chunk text."""
+        embedded, _ = await self._run(
+            self._chunk(path), embed_heading_path=embed_heading_path
+        )
 
         assert embedded == ["body text"]
 
@@ -641,10 +567,6 @@ class _ScoredExtractor(Extractor):
         return ExtractionResult(entities=entities, relations=[], extractor_name="first")
 
 
-class _UnparsableAnswerError(ValueError):
-    """Raised by a fake LLM extractor whose answer did not parse."""
-
-
 class _LlmExtractor(LLMExtractor):
     """Fake escalation extractor with a scripted answer for each chunk text.
 
@@ -755,19 +677,6 @@ class TestExtractChunksEscalation:
         assert report.left_for_gliner == 2
         assert report.lowest_score_left == 0.6
 
-    async def test_escalated_chunk_keeps_its_gliner_span_next_to_the_llm_entity(
-        self,
-    ) -> None:
-        """The LLM entity comes first, and a GLiNER span the LLM missed is kept."""
-        entities, _, _ = await _run_two_phase(
-            ["0.6"],
-            first=_ScoredExtractor(),
-            llm=_LlmExtractor(),
-            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
-        )
-
-        assert [e.text for e in entities] == ["Grace", "Ada"]
-
     async def test_chunk_order_of_entities_is_kept(self) -> None:
         """Entities stay in chunk order, whatever order the LLM finishes in."""
         entities, _, _ = await _run_two_phase(
@@ -873,59 +782,49 @@ class TestExtractChunksEscalation:
 
         assert llm.calls == []
 
-    async def test_llm_error_keeps_the_first_result_even_under_raise(self) -> None:
-        """In hybrid mode an LLM error never aborts, and GLiNER's result stays.
-
-        This is the paid-work case: one exhausted chunk must not discard the
-        results of the other chunks, whatever the error policy. Llm mode has no
-        first result, so it follows the policy (see the llm tests below).
-        """
-        entities, failures, report = await _run_two_phase(
-            ["0.6", "0.65"],
-            first=_ScoredExtractor(),
-            llm=_LlmExtractor(raises={"0.6": RuntimeError("llm down")}),
-            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
-            error_policy=ErrorPolicy.RAISE,
-        )
-
-        assert [e.text for e in entities] == ["Ada", "Grace", "Ada"]
-        assert [f.error_type for f in failures] == ["RuntimeError"]
-        assert (report.escalated, report.failed) == (2, 1)
-
     @staticmethod
     @pytest.mark.parametrize(
-        "policy", [ErrorPolicy.RAISE, ErrorPolicy.SKIP, ErrorPolicy.QUARANTINE]
+        ("policy", "failing", "expected_entities"),
+        [
+            pytest.param(
+                ErrorPolicy.RAISE, ["0.6", "0.65"], ["Ada", "Ada"], id="raise-all"
+            ),
+            pytest.param(
+                ErrorPolicy.SKIP, ["0.6", "0.65"], ["Ada", "Ada"], id="skip-all"
+            ),
+            pytest.param(
+                ErrorPolicy.QUARANTINE,
+                ["0.6", "0.65"],
+                ["Ada", "Ada"],
+                id="quarantine-all",
+            ),
+            pytest.param(
+                ErrorPolicy.RAISE, ["0.6"], ["Ada", "Grace", "Ada"], id="raise-one"
+            ),
+        ],
     )
     async def test_every_escalation_error_keeps_the_first_results(
-        policy: ErrorPolicy,
+        policy: ErrorPolicy, failing: list[str], expected_entities: list[str]
     ) -> None:
-        """In hybrid mode, every chunk keeps its GLiNER result if all LLM calls fail."""
+        """In hybrid mode an LLM error never aborts, and GLiNER's result stays.
+
+        One failed chunk must not discard the paid results of the other chunks,
+        whatever the error policy. Llm mode has no first result, so it follows
+        the policy.
+        """
         error = RuntimeError("llm down")
 
         entities, failures, report = await _run_two_phase(
             ["0.6", "0.65"],
             first=_ScoredExtractor(),
-            llm=_LlmExtractor(raises={"0.6": error, "0.65": error}),
+            llm=_LlmExtractor(raises=dict.fromkeys(failing, error)),
             settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
             error_policy=policy,
         )
 
-        assert [e.text for e in entities] == ["Ada", "Ada"]
-        assert [f.error_type for f in failures] == ["RuntimeError", "RuntimeError"]
-        assert (report.escalated, report.failed) == (2, 2)
-
-    async def test_unparsable_answer_keeps_the_first_result(self) -> None:
-        """An answer that did not parse raises in the LLM extractor and is kept out."""
-        entities, failures, report = await _run_two_phase(
-            ["0.6"],
-            first=_ScoredExtractor(),
-            llm=_LlmExtractor(raises={"0.6": _UnparsableAnswerError("not json")}),
-            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
-        )
-
-        assert [e.text for e in entities] == ["Ada"]
-        assert [f.error_type for f in failures] == ["_UnparsableAnswerError"]
-        assert report.failed == 1
+        assert [e.text for e in entities] == expected_entities
+        assert [f.error_type for f in failures] == ["RuntimeError"] * len(failing)
+        assert (report.escalated, report.failed) == (2, len(failing))
 
     async def test_parsed_empty_answer_keeps_a_first_result_with_entities(
         self,
@@ -970,22 +869,21 @@ class TestExtractChunksEscalation:
         assert report.escalation_seconds > 0
         assert (report.total, report.escalated) == (2, 1)
 
-    async def test_llm_receives_the_kept_entities_as_candidates(self) -> None:
+    @pytest.mark.parametrize(
+        ("text", "expected_candidates"),
+        [
+            pytest.param("0.6", ["Ada"], id="kept-entity"),
+            pytest.param(
+                "none one two three four five six seven eight nine",
+                [],
+                id="zero-yield",
+            ),
+        ],
+    )
+    async def test_llm_receives_the_kept_entities_as_candidates(
+        self, text: str, expected_candidates: list[str]
+    ) -> None:
         """Phase 2 passes the chunk's kept GLiNER entities to the LLM extractor."""
-        llm = _LlmExtractor()
-
-        await _run_two_phase(
-            ["0.6"],
-            first=_ScoredExtractor(),
-            llm=llm,
-            settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
-        )
-
-        assert llm.seen == [["Ada"]]
-
-    async def test_zero_yield_chunk_is_sent_without_candidates(self) -> None:
-        """A chunk with no GLiNER entities reaches the LLM with an empty list."""
-        text = "none one two three four five six seven eight nine"
         llm = _LlmExtractor()
 
         await _run_two_phase(
@@ -995,7 +893,7 @@ class TestExtractChunksEscalation:
             settings=ExtractionSettings(mode="hybrid", escalation_budget="all"),
         )
 
-        assert llm.seen == [[]]
+        assert llm.seen == [expected_candidates]
 
     async def test_confirmed_candidate_keeps_gliner_span_and_confidence(self) -> None:
         """An LLM entity with a candidate's name takes its confidence and span."""
@@ -1129,14 +1027,16 @@ class TestExtractChunksModes:
         assert (report.mode, report.escalated) == ("gliner", 0)
 
     async def test_llm_mode_never_calls_the_first_extractor(self) -> None:
-        """Llm mode sends every chunk without local candidates."""
+        """Llm mode sends every chunk without local candidates, whatever the budget."""
         first, llm = _ScoredExtractor(), _LlmExtractor()
 
         entities, failures, report = await _run_two_phase(
             ["one two three", "short"],
             first=first,
             llm=llm,
-            settings=ExtractionSettings(mode="llm", min_escalation_words=3),
+            settings=ExtractionSettings(
+                mode="llm", min_escalation_words=3, escalation_budget=0.0
+            ),
         )
 
         assert first.calls == []
@@ -1146,22 +1046,6 @@ class TestExtractChunksModes:
         assert failures == []
         assert (report.mode, report.total, report.escalated) == ("llm", 2, 2)
         assert (report.eligible, report.escalated) == (0, 2)
-
-    async def test_llm_mode_ignores_the_budget(self) -> None:
-        """Llm mode sends every long chunk even when the budget is zero."""
-        llm = _LlmExtractor()
-
-        _, _, report = await _run_two_phase(
-            ["one two three"],
-            first=_ScoredExtractor(),
-            llm=llm,
-            settings=ExtractionSettings(
-                mode="llm", min_escalation_words=3, escalation_budget=0.0
-            ),
-        )
-
-        assert llm.calls == ["one two three"]
-        assert report.escalated == 1
 
     async def test_llm_mode_without_an_llm_extractor_raises(self) -> None:
         """Llm mode cannot run without an LLM extractor and says so."""

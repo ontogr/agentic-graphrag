@@ -90,11 +90,8 @@ class TestConverterCache:
         yield
         clear_converters()
 
-    def test_the_same_converter_comes_back_for_the_same_choice(self) -> None:
-        """Models load once per process."""
+    def test_each_choice_gets_one_reused_converter(self) -> None:
+        """Models load once per process, and each OCR setting has its own."""
         assert slim_converter() is slim_converter()
         assert pdf_converter("off") is pdf_converter("off")
-
-    def test_each_ocr_choice_has_its_own_converter(self) -> None:
-        """The OCR setting is part of the pipeline options."""
         assert pdf_converter("off") is not pdf_converter("full")

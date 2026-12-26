@@ -14,7 +14,6 @@ from agrag.common.data_models.vector_record import Distance, VectorKind, VectorR
 from agrag.vectordb.base import VectorStore
 from agrag.vectordb.errors import CollectionMismatchError, VectorStoreError
 from agrag.vectordb.qdrant import QdrantSettings, QdrantVectorStore
-from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration._vector_backend import build_vector_store, selected_vector_stores
 
 
@@ -358,25 +357,6 @@ class TestVectorStoreContract:
         await vector_store.delete(VectorKind.CHUNK, [uuid4()])
         with pytest.raises(VectorStoreError):
             await vector_store.upsert(VectorKind.CHUNK, [_record([1.0])])
-
-    async def test_fault_hooks_fail_once_without_hiding_later_operations(
-        self,
-    ) -> None:
-        """Injected write and delete failures are one-shot and leave usable state."""
-        vector_store = FakeVectorStore()
-        await vector_store.ensure_collection(
-            VectorKind.CHUNK, dimensions=2, distance=Distance.COSINE
-        )
-        record = _record([1.0, 0.0])
-        vector_store.fail_next_upsert = True
-        with pytest.raises(VectorStoreError, match="injected upsert"):
-            await vector_store.upsert(VectorKind.CHUNK, [record])
-        await vector_store.upsert(VectorKind.CHUNK, [record])
-        vector_store.fail_next_delete = True
-        with pytest.raises(VectorStoreError, match="injected delete"):
-            await vector_store.delete(VectorKind.CHUNK, [record.id])
-        await vector_store.delete(VectorKind.CHUNK, [record.id])
-        assert await vector_store.list_ids(VectorKind.CHUNK) == []
 
 
 class _MisroutedProxy(BaseHTTPRequestHandler):

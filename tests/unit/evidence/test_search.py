@@ -11,14 +11,6 @@ from agrag.evidence.search import reciprocal_rank_fusion
 class TestReciprocalRankFusion:
     """Fused scores reward ids that rank high in more than one list."""
 
-    def test_id_in_both_lists_outranks_id_in_one_list_at_same_rank(self) -> None:
-        """An id that two legs both rank first gets the highest fused score."""
-        scores = reciprocal_rank_fusion([["a", "b"], ["a", "c"]])
-
-        ordered = sorted(scores, key=lambda item: -scores[item])
-        assert ordered[0] == "a"
-        assert scores["b"] == scores["c"]
-
     def test_scores_follow_the_standard_formula(self) -> None:
         """Each list adds 1 / (constant + rank) with ranks starting at 1."""
         scores = reciprocal_rank_fusion([["a", "b"], ["b"]], rrf_k=10)

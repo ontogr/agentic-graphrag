@@ -99,43 +99,35 @@ class TestDocumentId:
 class TestReadWithinLimit:
     """The shared read helper enforces a usable, positive byte limit."""
 
-    def test_rejects_a_negative_limit_instead_of_reading_unbounded(self) -> None:
-        """A negative limit must not fall through to an unbounded stream read."""
-        read_options = ReadOptions(max_document_bytes=-2)
-        stream = BytesIO(b"x" * 10)
+    @pytest.mark.parametrize(
+        ("limit", "data"), [(-2, b"x" * 10), (0, b"x")], ids=["negative", "zero"]
+    )
+    def test_rejects_a_non_positive_limit_instead_of_reading_unbounded(
+        self, limit: int, data: bytes
+    ) -> None:
+        """A limit below one must not fall through to an unbounded stream read."""
+        read_options = ReadOptions(max_document_bytes=limit)
         with pytest.raises(ValueError, match="max_document_bytes"):
-            read_within_limit(stream, _ref(".txt"), read_options)
-
-    def test_rejects_a_zero_limit(self) -> None:
-        """A limit of zero is degenerate and must not silently pass through."""
-        read_options = ReadOptions(max_document_bytes=0)
-        stream = BytesIO(b"x")
-        with pytest.raises(ValueError, match="max_document_bytes"):
-            read_within_limit(stream, _ref(".txt"), read_options)
+            read_within_limit(BytesIO(data), _ref(".txt"), read_options)
 
 
 class TestResolveTextColumn:
     """The text column resolves by name or by a known default."""
 
-    def test_uses_named_column(self) -> None:
-        """Uses named column."""
-        assert resolve_text_column(["a", "b"], "b") == "b"
-
-    def test_missing_named_column_raises(self) -> None:
-        """Missing named column raises."""
-        try:
-            resolve_text_column(["a", "b"], "z")
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
-
-    def test_default_prefers_known_text_column(self) -> None:
-        """Default prefers known text column."""
-        assert resolve_text_column(["id", "body", "extra"], None) == "body"
-
-    def test_falls_back_to_last_column(self) -> None:
-        """Falls back to last column."""
-        assert resolve_text_column(["id", "col"], None) == "col"
+    @pytest.mark.parametrize(
+        ("headers", "requested", "expected"),
+        [
+            (["a", "b"], "b", "b"),
+            (["id", "body", "extra"], None, "body"),
+            (["id", "col"], None, "col"),
+        ],
+        ids=["named", "known-default", "last-column"],
+    )
+    def test_resolves_the_text_column(
+        self, headers: list[str], requested: str | None, expected: str
+    ) -> None:
+        """The named column wins, then a known text column, then the last one."""
+        assert resolve_text_column(headers, requested) == expected
 
     def test_empty_headers_raises(self) -> None:
         """An empty header list raises instead of an IndexError."""
@@ -181,10 +173,17 @@ class TestBuildHelpers:
         )
         assert doc.title == "0"
 
-    def test_build_record_document_rejects_missing_id_column_value(self) -> None:
-        """A configured id column that is absent from the record raises."""
+    @pytest.mark.parametrize(
+        "record",
+        [{"body": "text"}, {"id": None, "body": "text"}],
+        ids=["absent", "null"],
+    )
+    def test_build_record_document_rejects_missing_id_column_value(
+        self, record: dict[str, str | None]
+    ) -> None:
+        """An absent or null id column value raises, instead of colliding ids."""
         read_options = ReadOptions(id_column="id")
-        try:
+        with pytest.raises(MalformedRecordError):
             build_record_document(
                 source=_ref(".csv"),
                 decoded=_decoded("row"),
@@ -192,32 +191,10 @@ class TestBuildHelpers:
                 loader_name="csv",
                 read_options=read_options,
                 record_index=0,
-                record={"body": "text"},
+                record=record,
                 source_hash="s",
                 title="0",
             )
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
-
-    def test_build_record_document_rejects_null_id_column_value(self) -> None:
-        """A configured id column with a null value raises, instead of colliding IDs."""
-        read_options = ReadOptions(id_column="id")
-        try:
-            build_record_document(
-                source=_ref(".csv"),
-                decoded=_decoded("row"),
-                source_format=SourceFormat.CSV,
-                loader_name="csv",
-                read_options=read_options,
-                record_index=0,
-                record={"id": None, "body": "text"},
-                source_hash="s",
-                title="0",
-            )
-        except MalformedRecordError:
-            return
-        raise AssertionError("expected MalformedRecordError")
 
 
 class TestParagraphUnits:

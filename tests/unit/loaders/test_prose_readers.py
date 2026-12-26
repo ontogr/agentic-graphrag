@@ -1,8 +1,7 @@
 """Tests for TextLoader, MarkdownLoader, and AsciiDocLoader.
 
 Reads fixtures from the local ``fixtures/`` directory. Covers plain-text and
-log-format documents, the ``store_text=False`` text-stripping option,
-oversized-source rejection,
+log-format documents, oversized-source rejection,
 Markdown heading-outline extraction with title detection, and AsciiDoc's
 regex-based heading scan used as the fallback when docling is not
 installed.
@@ -67,13 +66,6 @@ class TestTextLoader:
         """Log file uses log format."""
         docs = _documents(TextLoader(), "sample.log", ".log")
         assert docs[0].source_format == SourceFormat.LOG
-
-    def test_store_text_false_hides_text(self) -> None:
-        """Store text false hides text."""
-        docs = _documents(
-            TextLoader(), "sample.txt", ".txt", ReadOptions(store_text=False)
-        )
-        assert docs[0].text == ""
 
     def test_oversized_source_raises(self) -> None:
         """Oversized source raises."""

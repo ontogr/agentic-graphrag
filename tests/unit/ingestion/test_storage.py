@@ -89,30 +89,28 @@ async def _write(store: AsyncMock, error_policy: ErrorPolicy) -> Any:
 class TestWriteNodes:
     """Each node write reports its own failure under its own name."""
 
-    async def test_a_failed_chunk_write_is_named_chunks(self) -> None:
-        """Only the chunk write fails, and the document write still lands."""
-        store = _store_failing_on("Chunk")
+    @pytest.mark.parametrize(
+        ("failed_label", "item_id", "chunks_written", "documents_written"),
+        [
+            pytest.param("Chunk", "chunks", 0, 1, id="chunk-write"),
+            pytest.param(DOCUMENT_LABEL, "documents", 1, 0, id="document-write"),
+        ],
+    )
+    async def test_a_failed_write_is_named_and_the_other_lands(
+        self,
+        failed_label: str,
+        item_id: str,
+        chunks_written: int,
+        documents_written: int,
+    ) -> None:
+        """Only the failed write is recorded, and the other write still lands."""
+        store = _store_failing_on(failed_label)
 
         writes = await _write(store, ErrorPolicy.SKIP)
 
-        assert [failure.item_id for failure in writes.failures] == ["chunks"]
-        assert writes.documents.written == 1
-
-    async def test_a_failed_document_write_is_named_documents(self) -> None:
-        """A failed document write is recorded under documents."""
-        store = _store_failing_on(DOCUMENT_LABEL)
-
-        writes = await _write(store, ErrorPolicy.SKIP)
-
-        assert [failure.item_id for failure in writes.failures] == ["documents"]
-        assert writes.chunks.written == 1
-
-    async def test_a_failed_write_raises_under_raise_policy(self) -> None:
-        """RAISE re-raises the failure instead of recording it."""
-        store = _store_failing_on(DOCUMENT_LABEL)
-
-        with pytest.raises(RuntimeError, match="Document write failed"):
-            await _write(store, ErrorPolicy.RAISE)
+        assert [failure.item_id for failure in writes.failures] == [item_id]
+        assert writes.chunks.written == chunks_written
+        assert writes.documents.written == documents_written
 
     async def test_every_write_finishes_before_the_first_failure_raises(
         self,
@@ -328,13 +326,16 @@ class TestEmptyChunkWrites:
         with pytest.raises(RuntimeError, match="Document write failed"):
             await self._ingest_empty(store, ErrorPolicy.RAISE)
 
-    async def test_a_reported_document_failure_is_kept_as_a_failure(self) -> None:
+    @pytest.mark.parametrize("policy", [ErrorPolicy.RAISE, ErrorPolicy.SKIP])
+    async def test_a_reported_document_failure_is_kept_as_a_failure(
+        self, policy: ErrorPolicy
+    ) -> None:
         """A failure the store reports for one document shows as a storage failure."""
         store = AsyncMock()
         store.upsert_nodes.return_value = UpsertResult(
             failures=[UpsertFailure(id="d", error_type="WriteError", error_message="x")]
         )
 
-        result = await self._ingest_empty(store, ErrorPolicy.SKIP)
+        result = await self._ingest_empty(store, policy)
 
         assert [failure.item_id for failure in result.storage.failures] == ["d"]

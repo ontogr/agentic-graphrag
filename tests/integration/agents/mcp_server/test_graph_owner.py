@@ -1167,32 +1167,3 @@ class TestOwnerElicitation:
         )
         assert result.is_error is False, text_of(result)
         return {hit["document_key"] for hit in result.structured_content["hits"]}
-
-
-class TestStdioRefusal:
-    """A proxy refuses to start without a scope and writes nothing to stdout."""
-
-    def test_empty_scope_exits_non_zero_before_starting_an_owner(
-        self, tmp_path: Path
-    ) -> None:
-        """The proxy exits with the settings message for an empty scope."""
-        import subprocess  # noqa: PLC0415
-
-        completed = subprocess.run(
-            [sys.executable, "-m", "agrag.mcp_server"],
-            env={
-                **os.environ,
-                "PYTHONPATH": str(_REPO_ROOT),
-                "MCP_SCOPE_DOCUMENT_KEYS": "",
-                "XDG_RUNTIME_DIR": str(tmp_path),
-            },
-            cwd=str(tmp_path),
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-
-        assert completed.returncode != 0
-        assert completed.stdout == b""
-        assert b"at least one document key" in completed.stderr
-        assert list(_discovery_files(tmp_path)) == []

@@ -95,6 +95,8 @@ class TestGuideTool:
                 assert not result.is_error, result.content
                 expected = (_SKILLS / topic / "SKILL.md").read_text(encoding="utf-8")
                 assert _text(result) == expected
+                # The default response cap.
+                assert len(_text(result).encode("utf-8")) < 60000
 
     async def test_guide_reference_returns_its_file_and_refuses_other_paths(
         self, evidence_env: EvidenceEnv
@@ -135,20 +137,6 @@ class TestGuideTool:
             result = await client.call_tool("agrag_guide", {"topic": "not-a-guide"})
 
         assert result.is_error
-
-    async def test_topic_files_fit_the_default_response_limit(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Each shipped guide fits under the default response cap."""
-        server = build_server(
-            evidence_env.store, BagOfWordsEmbedder(), McpServerSettings(_env_file=None)
-        )
-        async with Client(server) as client:
-            for topic in _topics():
-                result = await client.call_tool("agrag_guide", {"topic": topic})
-
-                assert not result.is_error, result.content
-                assert len(_text(result).encode("utf-8")) < 60000
 
     async def test_guide_reports_a_too_large_topic_with_a_smaller_route(
         self, evidence_env: EvidenceEnv

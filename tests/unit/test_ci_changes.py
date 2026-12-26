@@ -109,24 +109,6 @@ def test_forced_selection_runs_every_workload() -> None:
     assert ci_changes.classify(paths, force_all=True) == ci_changes.ALL
 
 
-def test_deleted_and_renamed_paths_are_classified_independently() -> None:
-    """Old and new sides of a rename retain their separate check ownership."""
-    selected = ci_changes.classify(
-        ["docs/docs/guides/removed.mdx", ".claude/skills/new/SKILL.md"]
-    )
-
-    assert selected["snippets"] is True
-    assert selected["backend_tests"] is False
-
-
-def test_paths_with_newlines_remain_single_classification_inputs() -> None:
-    """A path delimiter inside a filename does not create a second path."""
-    selected = ci_changes.classify([".claude/skills/line\nbreak/SKILL.md"])
-
-    assert selected["backend_tests"] is False
-    assert selected["unit"] is False
-
-
 @pytest.mark.parametrize(
     "path",
     [

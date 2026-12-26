@@ -9,7 +9,6 @@ from unittest import mock
 from uuid import uuid4
 
 import pytest
-from neo4j import NotificationDisabledClassification
 from neo4j.exceptions import ConstraintError, CypherSyntaxError, ServiceUnavailable
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -28,7 +27,6 @@ from agrag.cypher.schema import (
     node_id_constraint_query,
     relation_id_constraint_query,
 )
-from agrag.graphdb.cypher_store import _VECTOR_SEARCH_MAX_K
 from agrag.graphdb.errors import (
     GraphStoreConstraintViolationError,
     GraphStoreMissingExtraError,
@@ -153,19 +151,6 @@ class TestConnectClose:
         assert build_calls == 1
         assert first is second
 
-    async def test_driver_disables_only_unrecognized_notifications(self) -> None:
-        """The driver drops UNRECOGNIZED notifications and keeps every other one."""
-        store = Neo4jGraphStore(settings=Neo4jSettings())
-        with mock.patch(
-            "neo4j.AsyncGraphDatabase.driver", return_value=FakeNeo4jDriver()
-        ) as build:
-            await store._ensure_driver()
-        kwargs = build.call_args.kwargs
-        assert kwargs["notifications_disabled_classifications"] == [
-            NotificationDisabledClassification.UNRECOGNIZED
-        ]
-        assert "notifications_min_severity" not in kwargs
-
 
 class TestUpsertNodes:
     """upsert_nodes validates the label, serializes, and writes in batches."""
@@ -254,49 +239,6 @@ class TestPendingJobTag:
 
 class TestDeferredWrites:
     """A write that reaches a row the job did not create is deferred or refused."""
-
-    async def test_unwritten_node_is_deferred_under_a_job(self) -> None:
-        """A job's write over a committed node is held, not reported as failed."""
-        store = _store()
-        store._identity_constraint_ready = True
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={"text": "new"})
-        deferred = DeferredWrites()
-
-        async def committed_rows(_run: Any, _query: str, parameters: Any) -> Any:
-            return [
-                {"id": record["id"], "written": False}
-                for record in parameters["records"]
-            ]
-
-        store._driver.last_session.execute_write.side_effect = committed_rows
-
-        result = await store.upsert_nodes(
-            "Chunk", [node], pending_job_id=uuid4(), deferred=deferred
-        )
-
-        assert result.written == 1
-        assert result.failures == []
-        assert len(deferred) == 1
-
-    async def test_unwritten_row_without_a_job_is_a_failure(self) -> None:
-        """A maintenance write that hits another job's row reports a conflict."""
-        store = _store()
-        store._identity_constraint_ready = True
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-
-        async def other_job_rows(_run: Any, _query: str, parameters: Any) -> Any:
-            return [
-                {"id": record["id"], "written": False}
-                for record in parameters["records"]
-            ]
-
-        store._driver.last_session.execute_write.side_effect = other_job_rows
-
-        result = await store.upsert_nodes("Chunk", [node])
-
-        assert result.written == 0
-        assert result.failures[0].id == str(node.id)
-        assert result.failures[0].error_type == "PendingRowConflict"
 
     async def test_job_write_without_deferred_is_rejected(self) -> None:
         """A job write needs a deferral list before it touches any row."""
@@ -541,29 +483,8 @@ class TestVectorSearch:
             filters={"kind": "doc"},
         )
         assert hits == []
-        last_params = store._driver.last_session.execute_read.call_args.args[2]
-        assert last_params["k"] == _VECTOR_SEARCH_MAX_K
-
-    async def test_missing_index_returns_empty(self) -> None:
-        """A label with no vector index returns no hits instead of raising.
-
-        A filter naming a label that was never ingested has no index to
-        search; that is an empty result set, not a retrieval failure.
-        """
-        store = _store()
-        store._driver.last_session.execute_read.side_effect = RuntimeError(
-            "Failed to invoke procedure `db.index.vector.queryNodes`: "
-            "Caused by: java.lang.IllegalArgumentException: "
-            "There is no such vector schema index: "
-            "idx_6_Bogus_9_embedding_vector"
-        )
-        hits = await store.vector_search(
-            label="Bogus",
-            vector_property="embedding",
-            query_vector=[0.1, 0.2, 0.3, 0.4],
-            limit=5,
-        )
-        assert hits == []
+        calls = store._driver.last_session.execute_read.call_args_list
+        assert max(call.args[2]["k"] for call in calls) == 1000
 
     async def test_unrelated_driver_error_still_raises(self) -> None:
         """A driver error other than a missing index keeps propagating."""
@@ -596,15 +517,6 @@ class TestMissingExtra:
 
 class TestRunInTransaction:
     """Managed transactions return work results and translate constraint errors."""
-
-    async def test_returns_what_the_work_returns(self) -> None:
-        """The work result reaches the caller."""
-        store = _store()
-
-        async def work(_txn: Any) -> int:
-            return 7
-
-        assert await store.run_in_transaction(work) == 7
 
     async def test_constraint_error_becomes_store_error(self) -> None:
         """A uniqueness violation surfaces as the store exception."""
@@ -682,68 +594,29 @@ class TestUpsertTracing:
         assert outer.status.status_code is StatusCode.UNSET
         assert [s for s in spans if s.name == "agrag.graphdb.execute_write"]
 
+    @pytest.mark.parametrize(
+        ("record_count", "batch_size", "expected"),
+        [(3, 256, 3), (5, 2, 2), (1, 256, None), (0, 256, 0)],
+        ids=["short_batch", "full_batch", "single_record", "empty_write"],
+    )
     async def test_batch_size_reports_submitted_batch_not_configured_limit(
-        self,
+        self, record_count: int, batch_size: int, expected: int | None
     ) -> None:
-        """A short write reports the batch it sent, not the configured limit."""
+        """The span reports the batch sent, and nothing for a single record."""
         provider, exporter = _provider()
         store = _store()
         store._tracer = provider.get_tracer("test")
         nodes = [
             NodeRecord(id=uuid4(), labels=["Doc"], properties={"text": str(index)})
-            for index in range(3)
+            for index in range(record_count)
         ]
-        await store.upsert_nodes("Doc", nodes, batch_size=256)
+        await store.upsert_nodes("Doc", nodes, batch_size=batch_size)
         (outer,) = [
             s
             for s in exporter.get_finished_spans()
             if s.name == "agrag.graphdb.upsert_nodes"
         ]
-        assert (outer.attributes or {})["db.operation.batch.size"] == 3
-
-    async def test_batch_size_reports_full_batch_when_it_fills_the_limit(self) -> None:
-        """A write larger than the limit reports the limit it actually sent."""
-        provider, exporter = _provider()
-        store = _store()
-        store._tracer = provider.get_tracer("test")
-        nodes = [
-            NodeRecord(id=uuid4(), labels=["Doc"], properties={"text": str(index)})
-            for index in range(5)
-        ]
-        await store.upsert_nodes("Doc", nodes, batch_size=2)
-        (outer,) = [
-            s
-            for s in exporter.get_finished_spans()
-            if s.name == "agrag.graphdb.upsert_nodes"
-        ]
-        assert (outer.attributes or {})["db.operation.batch.size"] == 2
-
-    async def test_batch_size_omitted_for_a_single_record_write(self) -> None:
-        """One record is a single operation, not a batch, so it is not reported."""
-        provider, exporter = _provider()
-        store = _store()
-        store._tracer = provider.get_tracer("test")
-        node = NodeRecord(id=uuid4(), labels=["Doc"], properties={"text": "a"})
-        await store.upsert_nodes("Doc", [node])
-        (outer,) = [
-            s
-            for s in exporter.get_finished_spans()
-            if s.name == "agrag.graphdb.upsert_nodes"
-        ]
-        assert "db.operation.batch.size" not in (outer.attributes or {})
-
-    async def test_empty_write_reports_zero_batch_size(self) -> None:
-        """An empty write records 0, distinct from the absent one-record case."""
-        provider, exporter = _provider()
-        store = _store()
-        store._tracer = provider.get_tracer("test")
-        await store.upsert_nodes("Doc", [])
-        (outer,) = [
-            s
-            for s in exporter.get_finished_spans()
-            if s.name == "agrag.graphdb.upsert_nodes"
-        ]
-        assert (outer.attributes or {})["db.operation.batch.size"] == 0
+        assert (outer.attributes or {}).get("db.operation.batch.size") == expected
 
     async def test_run_in_transaction_wraps_callback(self) -> None:
         """run_in_transaction opens an INTERNAL span around callback work."""

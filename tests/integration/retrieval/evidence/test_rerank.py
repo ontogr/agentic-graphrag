@@ -9,6 +9,8 @@ import asyncio
 import re
 from collections.abc import Sequence
 
+import pytest
+
 from agrag.common.data_models.evidence import (
     EvidenceSearchLeg,
     EvidenceSearchMode,
@@ -98,26 +100,6 @@ class TestRerankInHybrid:
             EvidenceSearchLeg.SEMANTIC,
         ]
 
-    async def test_reranked_scores_come_from_the_reranker(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Each hit's score is the reranker score of its own text."""
-        reranker = _WordOverlapReranker(GOLD_SENTENCE)
-        result = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            mode=EvidenceSearchMode.HYBRID,
-            limit=5,
-            scope=_full_scope(evidence_env),
-            reranker=reranker,
-        )
-
-        assert result.reranked is True
-        scores = [hit.score for hit in result.hits]
-        assert scores == sorted(scores, reverse=True)
-        assert result.hits[0].score > 0
-
     async def test_reranker_scores_passages_with_their_heading_path(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -148,15 +130,22 @@ class TestRerankInHybrid:
         assert result.hits[0].document_key == table_key
         assert result.hits[0].score == 2
 
-    async def test_lexical_mode_ignores_the_reranker(
-        self, evidence_env: EvidenceEnv
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            pytest.param(EvidenceSearchMode.LEXICAL, id="lexical"),
+            pytest.param(EvidenceSearchMode.SEMANTIC, id="semantic"),
+        ],
+    )
+    async def test_single_leg_mode_ignores_the_reranker(
+        self, evidence_env: EvidenceEnv, mode: EvidenceSearchMode
     ) -> None:
-        """Lexical search returns the same order with and without a reranker."""
+        """A one-leg search returns the same order with and without a reranker."""
         without = await search_evidence(
             evidence_env.store,
             BagOfWordsEmbedder(),
             _QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
+            mode=mode,
             limit=5,
             scope=_full_scope(evidence_env),
         )
@@ -164,32 +153,7 @@ class TestRerankInHybrid:
             evidence_env.store,
             BagOfWordsEmbedder(),
             _QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=5,
-            scope=_full_scope(evidence_env),
-            reranker=_WordOverlapReranker(GOLD_SENTENCE),
-        )
-
-        assert with_reranker.reranked is False
-        assert _evidence_ids(with_reranker.hits) == _evidence_ids(without.hits)
-
-    async def test_semantic_mode_ignores_the_reranker(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Semantic search returns the same order with and without a reranker."""
-        without = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            mode=EvidenceSearchMode.SEMANTIC,
-            limit=5,
-            scope=_full_scope(evidence_env),
-        )
-        with_reranker = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            mode=EvidenceSearchMode.SEMANTIC,
+            mode=mode,
             limit=5,
             scope=_full_scope(evidence_env),
             reranker=_WordOverlapReranker(GOLD_SENTENCE),

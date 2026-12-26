@@ -10,12 +10,10 @@ import contextlib
 from collections.abc import Sequence
 
 from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import search_evidence
-from tests.integration.retrieval.evidence._corpus import (
-    BagOfWordsEmbedder,
-)
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
@@ -137,9 +135,15 @@ class TestCachedEmbedder:
 
     async def test_distance_delegates_to_the_wrapped_embedder(self) -> None:
         """The distance of the wrapper is the distance of the inner embedder."""
-        embedder = CachedEmbedder(BagOfWordsEmbedder())
 
-        assert embedder.distance == BagOfWordsEmbedder().distance
+        class _EuclidEmbedder(_CountingEmbedder):
+            @property
+            def distance(self) -> Distance:
+                return Distance.EUCLID
+
+        embedder = CachedEmbedder(_EuclidEmbedder())
+
+        assert embedder.distance == Distance.EUCLID
 
 
 class TestCachedEmbedderInSearch:

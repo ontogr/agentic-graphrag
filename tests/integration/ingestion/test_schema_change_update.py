@@ -781,8 +781,20 @@ class TestSchemaChangeUpdate:
         written = write_artifact("schema_change_structure", artifact)
         assert written == artifact
 
-    async def test_description_change_re_extracts_in_place(self, env: _Env) -> None:
-        """A changed description keeps the chunks and re-runs extraction only."""
+    @pytest.mark.parametrize("trigger", ["description", "extraction_settings"])
+    async def test_extraction_change_re_extracts_in_place(
+        self, env: _Env, trigger: str
+    ) -> None:
+        """A changed description or setting keeps the chunks and re-extracts."""
+        first_settings = second_settings = None
+        second_schema = _schema(env, with_relations=True)
+        if trigger == "description":
+            second_schema = _schema(
+                env, person_description="A human being.", with_relations=True
+            )
+        else:
+            first_settings = ExtractionSettings(mode="gliner", entity_threshold=0.5)
+            second_settings = ExtractionSettings(mode="gliner", entity_threshold=0.9)
         key = env.key("doc")
         text = env.tagged_text(_BODY)
         first = await _open_run_graph(
@@ -790,6 +802,7 @@ class TestSchemaChangeUpdate:
             _schema(env, with_relations=True),
             _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
             _RecordingEmbedder(),
+            extraction_settings=first_settings,
         )
         await first.add(documents=[_document(key, text)])
         before_rows = await _open_chunks(env.store, key)
@@ -798,9 +811,10 @@ class TestSchemaChangeUpdate:
         second_embedder = _RecordingEmbedder()
         second = await _open_run_graph(
             env,
-            _schema(env, person_description="A human being.", with_relations=True),
+            second_schema,
             _KeywordExtractor(_people(env), [_knows(env)]),
             second_embedder,
+            extraction_settings=second_settings,
         )
         result = await second.update(key, text=text)
 
@@ -836,73 +850,7 @@ class TestSchemaChangeUpdate:
             "extraction_fingerprint_changed": True,
             "repeat_no_op": again.no_op,
         }
-        written = write_artifact("schema_change_description", artifact)
-        assert written == artifact
-
-    async def test_extraction_settings_change_re_extracts_in_place(
-        self, env: _Env
-    ) -> None:
-        """A changed extraction setting keeps the chunks, like a description."""
-        key = env.key("doc")
-        text = env.tagged_text(_BODY)
-        schema = _schema(env, with_relations=True)
-        first = await _open_run_graph(
-            env,
-            schema,
-            _KeywordExtractor(_with_place(env), [_knows(env), _mentors(env)]),
-            _RecordingEmbedder(),
-            extraction_settings=ExtractionSettings(mode="gliner", entity_threshold=0.5),
-        )
-        await first.add(documents=[_document(key, text)])
-        before_rows = await _open_chunks(env.store, key)
-        before = await _document_row(env.store, key)
-
-        second_embedder = _RecordingEmbedder()
-        without_paris = {
-            keyword: mention
-            for keyword, mention in _with_place(env).items()
-            if keyword != "paris"
-        }
-        second = await _open_run_graph(
-            env,
-            schema,
-            _KeywordExtractor(without_paris, [_knows(env)]),
-            second_embedder,
-            extraction_settings=ExtractionSettings(mode="gliner", entity_threshold=0.9),
-        )
-        result = await second.update(key, text=text)
-
-        assert result.no_op is False
-        after_rows = await _open_chunks(env.store, key)
-        after = await _document_row(env.store, key)
-        chunks_embedded = any(_BODY in recorded for recorded in second_embedder.texts)
-        assert _chunk_ids(after_rows) == _chunk_ids(before_rows)
-        assert not chunks_embedded
-        assert await _entity_names(env.store, env.place) == []
-        assert await _entity_names(env.store, env.person) == ["Ada", "Bob"]
-        assert after["schema_fingerprint"] == before["schema_fingerprint"]
-        assert after["extraction_fingerprint"] != before["extraction_fingerprint"]
-        stamped = {row["extraction_fingerprint"] for row in after_rows}
-        assert stamped == {after["extraction_fingerprint"]}
-        knows = await _relations(env.store, env.knows)
-        assert knows == [
-            {"source": "Ada", "target": "Bob", "chunk_ids": _chunk_ids(after_rows)}
-        ]
-        assert await _relations(env.store, env.mentors) == []
-
-        again = await second.update(key, text=text)
-
-        assert again.no_op is True
-        artifact = {
-            "no_op": result.no_op,
-            "relations": knows,
-            "chunk_ids_kept": _chunk_ids(after_rows) == _chunk_ids(before_rows),
-            "chunks_embedded": chunks_embedded,
-            "schema_fingerprint_kept": True,
-            "extraction_fingerprint_changed": True,
-            "repeat_no_op": again.no_op,
-        }
-        written = write_artifact("schema_change_extraction_settings", artifact)
+        written = write_artifact(f"schema_change_{trigger}", artifact)
         assert written == artifact
 
     async def test_settings_change_reapplies_applied_result(self, env: _Env) -> None:

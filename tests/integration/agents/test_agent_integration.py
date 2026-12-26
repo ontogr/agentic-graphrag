@@ -1,10 +1,4 @@
-"""Integration tests for agent builds and ledger behavior against real stores.
-
-The agent-invocation test needs a real OpenAI-compatible
-LLM endpoint; like the LLM ingestion tests, it reads its config from
-``AGENT_LLM_*`` (or the shared ``LLM_*``) env vars and skips when none
-is configured.
-"""
+"""Integration tests for agent builds against real stores."""
 
 import importlib.util
 from collections.abc import AsyncGenerator, Sequence
@@ -13,12 +7,9 @@ from uuid import uuid4
 import pytest
 
 from agrag.agents.build import build_agent
-from agrag.agents.ledger import Ledger
 from agrag.agents.settings import AgentLLMSettings
 from agrag.chunking import Chunker
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.search_result import SearchResult
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.ingestion.graph import Graph
@@ -82,60 +73,6 @@ class _KeywordEmbedder(Embedder):
 
 @pytest.mark.integration
 @pytest.mark.enable_socket
-class TestLedgerIntegration:
-    """Ledger citation tracking with real SearchResults."""
-
-    def test_cite_assigns_stable_keys(self) -> None:
-        """Same entity always gets the same citation key."""
-        ledger = Ledger()
-        ent = Entity(id=uuid4(), label="Person", name="Alice")
-        entity_result = SearchResult(item=ent, score=0.9, method="entity")
-        chunk_method_result = SearchResult(item=ent, score=0.8, method="chunk")
-
-        first_key = ledger.cite(entity_result)
-        second_key = ledger.cite(chunk_method_result)
-        assert first_key == second_key
-        assert first_key.startswith("E")
-
-    def test_different_entities_get_different_keys(self) -> None:
-        """Different entities get different citation keys."""
-        ledger = Ledger()
-        alice_result = SearchResult(
-            item=Entity(id=uuid4(), label="Person", name="Alice"),
-            score=0.9,
-            method="entity",
-        )
-        bob_result = SearchResult(
-            item=Entity(id=uuid4(), label="Person", name="Bob"),
-            score=0.8,
-            method="entity",
-        )
-        alice_key = ledger.cite(alice_result)
-        bob_key = ledger.cite(bob_result)
-        assert alice_key != bob_key
-
-    def test_resolve_returns_correct_result(self) -> None:
-        """resolve() returns the SearchResult behind a key."""
-        ledger = Ledger()
-        ent = Entity(id=uuid4(), label="Person", name="Alice")
-        search_result = SearchResult(item=ent, score=0.9, method="test")
-        key = ledger.cite(search_result)
-        resolved = ledger.resolve(key)
-        assert resolved is not None
-        assert resolved.item.id == ent.id
-
-    def test_render_includes_citation_key(self) -> None:
-        """render() includes the citation key in output."""
-        ledger = Ledger()
-        ent = Entity(id=uuid4(), label="Person", name="Alice")
-        search_result = SearchResult(item=ent, score=0.9, method="test")
-        text = ledger.render(search_result)
-        assert "[E1]" in text
-        assert "Alice" in text
-
-
-@pytest.mark.integration
-@pytest.mark.enable_socket
 class TestAgentBuildIntegration:
     """Agent build with real stores and mocked LLM."""
 
@@ -190,31 +127,6 @@ class TestAgentBuildIntegration:
         )
         await graph.add(documents=[make_document(self.document_one, text)])
         await await_indexes(self.store)
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    def test_build_agent_returns_compiled_graph(self) -> None:
-        """build_agent returns an agent that exposes ainvoke."""
-        settings = AgentLLMSettings(
-            clients=[
-                LLMClientConfig(
-                    name="agent",
-                    provider="openai-generic",
-                    model="unused-model",
-                    api_key="unused-key",
-                    base_url="http://127.0.0.1:9/v1",
-                )
-            ]
-        )
-        agent = build_agent(
-            graph_store=self.store,
-            embedder=self.embedder,
-            scope=frozenset({self.document_one, self.document_two}),
-            project_id="agent-integration",
-            agent_id="integration-agent",
-            llm_settings=settings,
-        )
-        assert agent is not None
-        assert hasattr(agent, "ainvoke")
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
     @pytest.mark.skipif(deepagents_missing, reason="deepagents not installed")

@@ -161,7 +161,10 @@ class TestGenerateCommunityReports:
 
     @pytest.mark.parametrize("policy", [ErrorPolicy.SKIP, ErrorPolicy.RAISE])
     async def test_no_endpoint_respects_policy(
-        self, policy: ErrorPolicy, monkeypatch: pytest.MonkeyPatch
+        self,
+        policy: ErrorPolicy,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """An unconfigured report either uses its template or refuses."""
         for key in (
@@ -171,14 +174,17 @@ class TestGenerateCommunityReports:
             "LLM_MODEL_NAME",
         ):
             monkeypatch.delenv(key, raising=False)
-        entity = Entity(id=uuid4(), label="Person", name="Ada")
+        entities = [
+            Entity(id=uuid4(), label="Person", name=f"N{index}") for index in range(2)
+        ]
+        entities_by_id = {entity.id: entity for entity in entities}
         community = Community(
             id=uuid4(),
             title="",
             summary="",
             rating=0,
             rating_explanation="",
-            member_ids=[entity.id],
+            member_ids=[entity.id for entity in entities],
             internal_weight=10.0,
         )
 
@@ -187,12 +193,14 @@ class TestGenerateCommunityReports:
                 RuntimeError, match="Community reports need LLM settings"
             ):
                 await generate_community_reports(
-                    [community], {entity.id: entity}, error_policy=policy
+                    [community], entities_by_id, error_policy=policy
                 )
             assert community.title == ""
         else:
-            failures = await generate_community_reports(
-                [community], {entity.id: entity}, error_policy=policy
-            )
+            with caplog.at_level("WARNING"):
+                failures = await generate_community_reports(
+                    [community], entities_by_id, error_policy=policy
+                )
             assert failures == []
-            assert community.title == "Ada"
+            assert community.title == "N0, N1"
+            assert any("template reports" in r.message for r in caplog.records)

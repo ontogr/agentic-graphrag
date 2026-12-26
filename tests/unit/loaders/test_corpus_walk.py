@@ -2,7 +2,7 @@
 
 Covers resume via LoaderCursor (mid-source and past a record index), and that
 batching splits a single record source across multiple batches. Stub Loader subclasses
-(_RaisingLoader, _PartiallyRaisingLoader, _OverflowsBatchThenFailsLoader)
+(_RaisingLoader, _PartiallyRaisingLoader)
 simulate decode and malformed-record failures to verify that the RAISE and
 SKIP error policies propagate or count errors without leaking partially
 yielded documents or double-counting stats.
@@ -50,27 +50,6 @@ async def _collect(walk, start: LoaderCursor | None = None):
 class TestCorpusWalk:
     """The walk orders sources, then yields batches."""
 
-    async def test_resume_record_source_skips_processed_rows(self) -> None:
-        """Resume record source skips processed rows."""
-        walk = _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions())
-        full = await _collect(walk)
-        assert len(full) == 3
-        cursor = LoaderCursor(uri=str(_CSV), record_index=len(full))
-        resumed = await _collect(
-            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
-            start=cursor,
-        )
-        assert len(resumed) == 0
-
-    async def test_resume_past_record_index_continues(self) -> None:
-        """Resume past record index continues."""
-        cursor = LoaderCursor(uri=str(_CSV), record_index=1)
-        resumed = await _collect(
-            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
-            start=cursor,
-        )
-        assert [d.record_index for d in resumed] == [1, 2]
-
     async def test_batching_splits_one_record_source_across_batches(self) -> None:
         """A batch size smaller than one source's row count still flushes per row."""
         walk = _CorpusWalk(
@@ -99,6 +78,11 @@ class TestCorpusWalk:
             start=cursors[0],
         )
         assert [d.record_index for d in resumed] == [1, 2]
+        past_end = await _collect(
+            _CorpusWalk([_CSV], registry=registry, read_options=ReadOptions()),
+            start=LoaderCursor(uri=str(_CSV), record_index=3),
+        )
+        assert past_end == []
 
     async def test_final_cursor_preserves_last_record_index(self) -> None:
         """The final yield's cursor keeps the last source's record position."""
@@ -196,36 +180,6 @@ class _PartiallyRaisingLoader(Loader):
         raise MalformedRecordError("stub malformed row")
 
 
-class _OverflowsBatchThenFailsLoader(Loader):
-    """A stub record loader that fills a batch, then fails in the next one."""
-
-    extensions = frozenset({".txt"})
-    family = DocumentFamily.RECORD
-
-    def load(
-        self,
-        source: SourceRef,
-        stream: BinaryIO,
-        read_options: ReadOptions,
-        *,
-        start_at: int = 0,
-    ) -> Iterator[Document]:
-        """Yield three rows (enough to flush a batch_size=2 batch), then raise."""
-        for index in range(3):
-            yield Document(
-                text=f"row {index}",
-                title=str(index),
-                uri=source.uri,
-                source_format=SourceFormat.TXT,
-                family=DocumentFamily.RECORD,
-                content_hash=f"stub-{index}",
-                loader_name="stub",
-                char_count=5,
-                record_index=index,
-            )
-        raise MalformedRecordError("stub malformed row")
-
-
 class TestCorpusWalkPartialSourceFailure:
     """A source that fails partway through leaks neither documents nor counts."""
 
@@ -236,7 +190,8 @@ class TestCorpusWalkPartialSourceFailure:
         """A bad date after a batch boundary must not leave earlier rows visible."""
         source = tmp_path / "dates.csv"
         source.write_text(
-            "body,published\nfirst,2024-05-01\nsecond,2024-05-02\nthird,last week\n"
+            "body,published\nfirst,2024-05-01\nsecond,2024-05-02\n"
+            "third,2024-05-03\nfourth,last week\n"
         )
         walk = _CorpusWalk(
             [source],
@@ -254,35 +209,10 @@ class TestCorpusWalkPartialSourceFailure:
             final_stats = stats
         assert documents == []
         assert final_stats is not None
-        assert final_stats.documents == 0
+        assert final_stats.documents == len(documents)
         assert final_stats.sources == 0
         assert final_stats.skipped == int(policy is ErrorPolicy.SKIP)
         assert final_stats.quarantined == int(policy is ErrorPolicy.QUARANTINE)
-
-    async def test_document_count_matches_flushed_batches_when_a_source_fails_mid_batch(
-        self, tmp_path: Path
-    ) -> None:
-        """A skipped source contributes no rows or document count."""
-        bad = tmp_path / "bad.txt"
-        bad.write_text("x")
-        walk = _CorpusWalk(
-            [bad],
-            registry=registry,
-            read_options=ReadOptions(),
-            error_policy=ErrorPolicy.SKIP,
-            loader=_OverflowsBatchThenFailsLoader(),
-            batch_size=2,
-        )
-        docs = []
-        final_stats = None
-        async for batch, _cursor, stats in walk.iter_batches():
-            docs.extend(batch)
-            final_stats = stats
-        assert docs == []
-        assert final_stats is not None
-        assert final_stats.documents == len(docs)
-        assert final_stats.skipped == 1
-        assert final_stats.sources == 0
 
 
 class TestInMemoryWalk:

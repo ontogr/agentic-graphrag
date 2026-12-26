@@ -226,20 +226,24 @@ class TestStdioSession:
 class TestStdioRefusal:
     """The server refuses to start without a scope and writes nothing to stdout."""
 
-    def test_empty_scope_exits_non_zero_with_message_and_no_stdout(self) -> None:
-        """Exit non-zero with a stderr message and empty stdout for an empty scope."""
+    def test_empty_scope_exits_non_zero_with_message_and_no_stdout(
+        self, tmp_path: Path
+    ) -> None:
+        """Exit with the settings error, empty stdout and no owner started."""
         completed = subprocess.run(
             [sys.executable, "-m", "agrag.mcp_server"],
-            env=_server_environment("", {}),
+            env=_server_environment("", {"XDG_RUNTIME_DIR": str(tmp_path)}),
             cwd=os.getcwd(),
             capture_output=True,
             timeout=120,
             check=False,
         )
 
-        assert completed.returncode != 0
+        assert completed.returncode == 2
         assert completed.stdout == b""
+        assert b"agrag-mcp: invalid settings:" in completed.stderr
         assert b"at least one document key" in completed.stderr
+        assert list(tmp_path.glob("agrag-*/*/discovery.json")) == []
 
 
 class TestIngestRealPathRule:

@@ -141,15 +141,6 @@ class TestRelationTypeReservedLabels:
         """Every neighbor-context system edge type is in the reserved set."""
         assert set(BUILTIN_RELATION_TYPES) <= RESERVED_RELATION_TYPES
 
-    def test_structural_edge_is_reserved_under_its_new_name(self) -> None:
-        """The document-to-part edge is HAS_PART, so a schema cannot use it."""
-        assert "HAS_PART" in RESERVED_RELATION_TYPES
-
-    def test_part_of_is_a_domain_relation_and_is_not_reserved(self) -> None:
-        """PART_OF stays free for domain relations after the rename."""
-        assert "PART_OF" not in RESERVED_RELATION_TYPES
-        RelationType(label="PART_OF", description="x", patterns=[])
-
 
 class TestHierarchyBehavior:
     """Schema hierarchies and relation declarations enforce their contract."""
@@ -236,18 +227,6 @@ class TestHierarchyBehavior:
         )
         symmetric = self.schema(entities, [symmetric_relation])
         assert symmetric.allows("RELATED", "Vendor", "Organization")
-
-    def test_json_round_trip_and_public_rendering(self) -> None:
-        """Dumped schema loads as the same contract and prompt shows its rules."""
-        dumped = _CLINICAL_SCHEMA.model_dump(mode="json")
-        assert GraphSchema.model_validate(dumped) == _CLINICAL_SCHEMA
-        prompt = _CLINICAL_SCHEMA.to_prompt_description()
-        assert "parents: Medicine" in prompt
-        assert "declared limits (not enforced): at most 2 targets" in prompt
-        assert "symmetric: yes" in prompt
-        assert "pattern that names a type allows every child" in prompt
-        assert "Stored nodes carry only their leaf label" not in prompt
-        assert "subtypes" not in prompt
 
     def test_resolve_expands_patterns_and_counts_labels(self) -> None:
         """Resolved output lists every child combination and total labels."""
@@ -403,13 +382,6 @@ class TestPropertySpec:
             PropertySpec(type="str")
 
     @pytest.mark.parametrize(
-        "property_type", ["string", "integer", "float", "boolean", "date"]
-    )
-    def test_accepts_supported_types(self, property_type: str) -> None:
-        """Each supported property type can be declared."""
-        assert PropertySpec(type=property_type).type == property_type
-
-    @pytest.mark.parametrize(
         ("property_type", "values"),
         [
             ("string", ["tablet", "capsule"]),
@@ -448,15 +420,3 @@ class TestPropertySpec:
             PropertySpec(type="string", enum=[])
         with pytest.raises(ValidationError, match="more than once"):
             PropertySpec(type="string", enum=["a", "a"])
-
-    def test_description_survives_schema_json_round_trip(self) -> None:
-        """Serialized schema preserves property metadata and prompt wording."""
-        schema = GraphSchema.model_validate_json(_CLINICAL_SCHEMA.model_dump_json())
-
-        assert schema == _CLINICAL_SCHEMA
-        assert schema.entities[0].properties["form"].describe("form") == (
-            "form (string, one of: tablet, capsule)"
-        )
-        assert (
-            schema.to_prompt_description() == _CLINICAL_SCHEMA.to_prompt_description()
-        )

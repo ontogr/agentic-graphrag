@@ -1,6 +1,5 @@
 """Tests for the sections that the docling loader builds from real small files."""
 
-import hashlib
 import io
 from pathlib import Path
 
@@ -68,12 +67,6 @@ class TestMarkdown:
 
         assert document.sections
         assert document.source_format.value == "markdown"
-
-    def test_source_hash_comes_from_the_raw_bytes(self) -> None:
-        """The source hash covers the file bytes, not the parsed output."""
-        raw = (FIXTURES / "structured.md").read_bytes()
-
-        assert _load("structured.md").source_hash == hashlib.sha256(raw).hexdigest()
 
 
 class TestOtherFormats:

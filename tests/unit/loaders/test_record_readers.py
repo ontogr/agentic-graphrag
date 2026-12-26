@@ -48,19 +48,6 @@ class TestCsvLoader:
         assert [d.record_id for d in docs] == ["1", "2", "3"]
         assert docs[0].id is not None
 
-    def test_resume_skips_rows_before_start_at(self) -> None:
-        """Resume skips rows before start at."""
-        ref = _ref("sample.csv", ".csv")
-        docs = list(
-            CsvLoader().load(
-                ref,
-                BytesIO((_FIXTURES / "sample.csv").read_bytes()),
-                ReadOptions(),
-                start_at=1,
-            )
-        )
-        assert [d.record_index for d in docs] == [1, 2]
-
     def test_table_mode_yields_one_prose_document(self) -> None:
         """Table mode yields one prose document."""
         docs = _docs(
@@ -125,30 +112,21 @@ class TestCsvLoader:
 
     @pytest.mark.parametrize(
         "source",
-        [b"body,published\ntext,\n", b"body,published\ntext,   \n"],
+        [
+            b"body,published\ntext,\n",
+            b"body,published\ntext,   \n",
+            b"body\ntext\n",
+        ],
+        ids=["blank", "spaces", "no-column"],
     )
-    def test_blank_date_values_give_none(self, source: bytes) -> None:
-        """Blank date cells produce no date."""
+    def test_blank_or_absent_date_gives_none(self, source: bytes) -> None:
+        """A blank date cell or an absent date column produces no date."""
         ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
 
         [document] = list(
             CsvLoader().load(
                 ref,
                 BytesIO(source),
-                ReadOptions(published_at_column="published"),
-            )
-        )
-
-        assert document.published_at is None
-
-    def test_missing_date_column_gives_none(self) -> None:
-        """An absent optional date column produces no date."""
-        ref = SourceRef(uri="x.csv", extension=".csv", byte_size=None)
-
-        [document] = list(
-            CsvLoader().load(
-                ref,
-                BytesIO(b"body\ntext\n"),
                 ReadOptions(published_at_column="published"),
             )
         )
@@ -201,17 +179,12 @@ class TestJsonlLoader:
         assert docs[0].family == DocumentFamily.RECORD
         assert docs[1].family == DocumentFamily.PROSE
 
-    def test_blank_lines_do_not_shift_record_index(self) -> None:
-        """Record index counts emitted records, skipping blank physical lines."""
-        ref = SourceRef(uri="x.jsonl", extension=".jsonl", byte_size=None)
-        source = b'{"body": "one"}\n\n{"body": "two"}\n\n{"body": "three"}\n'
-        docs = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions()))
-        assert [d.record_index for d in docs] == [0, 1, 2]
-
     def test_resume_after_blank_line_uses_record_count_not_line_number(self) -> None:
         """Resuming with start_at counts logical records, not physical lines."""
         ref = SourceRef(uri="x.jsonl", extension=".jsonl", byte_size=None)
         source = b'{"body": "one"}\n\n{"body": "two"}\n\n{"body": "three"}\n'
+        full = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions()))
+        assert [d.record_index for d in full] == [0, 1, 2]
         docs = list(JsonlLoader().load(ref, BytesIO(source), ReadOptions(), start_at=1))
         assert [d.record_index for d in docs] == [1, 2]
         assert docs[0].text == "two"

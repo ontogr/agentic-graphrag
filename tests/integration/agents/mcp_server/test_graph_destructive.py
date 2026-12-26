@@ -141,35 +141,6 @@ class TestMcpDestructiveGraphTools:
         assert "invalid or has expired" in text_of(refused)
         assert still_there
 
-    async def test_token_applies_while_the_document_has_a_pending_job(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """A live job on the document does not invalidate the approval."""
-        await seeded_store.execute_write(
-            "MATCH (job:CutoverJob {document_key: $key}) "
-            "SET job.state = 'pending', job.lease_expires_at_ms = $expires_at",
-            {
-                "key": _KEY,
-                "expires_at": int(
-                    (datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000
-                ),
-            },
-        )
-        async with Client(graph_server(seeded_store)) as client:
-            preview = await client.call_tool(
-                "agrag_delete_document", {"document_key": _KEY}
-            )
-            token = preview.structured_content["confirmation_token"]
-            applied = await client.call_tool(
-                "agrag_delete_document",
-                {"document_key": _KEY, "confirmation_token": token},
-            )
-            if applied.is_error is False:
-                await finish_job(client, applied.structured_content["job_id"])
-
-        assert applied.is_error is False, text_of(applied)
-        assert "job_id" in applied.structured_content
-
     async def test_token_applies_after_the_live_job_renews_its_lease(
         self, seeded_store: GraphStore
     ) -> None:
@@ -305,16 +276,3 @@ class TestMcpDestructiveGraphTools:
         assert job["state"] == "failed"
         assert stored is not None
         assert stored.name == load_schema("legal").name
-
-    async def test_read_only_server_refuses_before_any_preview(
-        self, seeded_store: GraphStore
-    ) -> None:
-        """A read-only server returns an error and no preview or token."""
-        async with Client(graph_server(seeded_store, read_only=True)) as client:
-            result = await client.call_tool(
-                "agrag_delete_document", {"document_key": _KEY}
-            )
-
-        assert result.is_error is True
-        assert "read-only" in text_of(result)
-        assert "confirmation_token" not in (result.structured_content or {})

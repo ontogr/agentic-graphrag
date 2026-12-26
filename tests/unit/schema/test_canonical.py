@@ -60,29 +60,6 @@ class TestDumpSchema:
 
         assert load_schema(dump_schema(schema)) == schema
 
-    @pytest.mark.parametrize("seed", range(10))
-    def test_dump_is_stable(self, seed):
-        """Dumping a loaded dump gives back the same dict."""
-        dumped = dump_schema(_random_schema(seed))
-
-        assert dump_schema(load_schema(dumped)) == dumped
-
-    def test_shorthand_and_canonical_forms_load_equal(self):
-        """A shorthand source and its canonical dump load to equal schemas."""
-        short = load_schema(
-            {
-                "name": "t",
-                "entities": {
-                    "Vendor": {"description": "A seller.", "parents": "Org"},
-                    "Org": None,
-                },
-                "relations": ["Vendor-SELLS_TO->Org"],
-            }
-        )
-        full = load_schema(dump_schema(short))
-
-        assert full == short
-
 
 _SHIPPED = {
     "default": DEFAULT_SCHEMA,

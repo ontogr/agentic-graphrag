@@ -19,31 +19,20 @@ from agrag.loaders.types import ReadOptions
 class TestDecodeText:
     """Verify BOM handling, encoding detection, and normalization."""
 
-    def test_strips_utf8_bom_under_forced_encoding(self) -> None:
-        """A UTF-8 BOM is removed and reported when the encoding is forced."""
-        decoded = decode_text(b"\xef\xbb\xbfhello", ReadOptions(encoding="utf-8"))
+    @pytest.mark.parametrize("encoding", [None, "utf-8"], ids=["detected", "forced"])
+    def test_strips_utf8_bom_and_reports_it(self, encoding: str | None) -> None:
+        """A UTF-8 BOM is removed and reported, with or without a forced encoding."""
+        decoded = decode_text(b"\xef\xbb\xbfhello", ReadOptions(encoding=encoding))
         assert decoded.text == "hello"
         assert decoded.had_bom is True
-        assert decoded.encoding == "utf-8"
-
-    def test_detects_utf8_with_bom(self) -> None:
-        """Detection keeps the BOM flag and strips the mark without a forced encoding."""  # noqa: E501, W505
-        decoded = decode_text(b"\xef\xbb\xbfhello", ReadOptions())
-        assert decoded.text == "hello"
-        assert decoded.had_bom is True
+        if encoding is not None:
+            assert decoded.encoding == "utf-8"
 
     def test_strips_utf16_bom(self) -> None:
         """A UTF-16 BOM is decoded and stripped when the encoding is forced."""
         raw = "héllo".encode("utf-16")
         decoded = decode_text(raw, ReadOptions(encoding="utf-16"))
         assert decoded.text == "héllo"
-        assert decoded.had_bom is True
-
-    def test_forced_utf16_without_decoding_bom(self) -> None:
-        """Forcing utf-16 decodes a UTF-16 stream with a BOM."""
-        raw = "row".encode("utf-16")
-        decoded = decode_text(raw, ReadOptions(encoding="utf-16"))
-        assert decoded.text == "row"
         assert decoded.had_bom is True
 
     def test_normalizes_crlf_to_lf(self) -> None:

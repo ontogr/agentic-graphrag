@@ -18,6 +18,7 @@ class TestMcpServerSettingsScope:
     ) -> None:
         """Use Relate with every document in scope and writes available."""
         monkeypatch.delenv("MCP_GRAPH_STORE", raising=False)
+        monkeypatch.delenv("MCP_SCOPE_DOCUMENT_KEYS", raising=False)
         settings = McpServerSettings(_env_file=None)
 
         assert settings.graph_store == "relate"
@@ -55,21 +56,6 @@ class TestMcpServerSettingsScope:
         """Refuse a scope with no document key, so the server cannot start open."""
         with pytest.raises(ValidationError, match="at least one document key"):
             McpServerSettings(scope_document_keys=raw, _env_file=None)
-
-    def test_missing_scope_variable_uses_all_documents(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Use the all-documents default when no scope variable is set."""
-        monkeypatch.delenv("MCP_SCOPE_DOCUMENT_KEYS", raising=False)
-
-        assert McpServerSettings(_env_file=None).scope == frozenset({"*"})
-
-    def test_read_only_still_accepts_default_identities(self) -> None:
-        """Default identities let a read-only server register history tools."""
-        settings = McpServerSettings(read_only=True, _env_file=None)
-
-        assert settings.read_only is True
-        assert settings.project_id == "default"
 
     @pytest.mark.parametrize(
         ("field", "raw"),

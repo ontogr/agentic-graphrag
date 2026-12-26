@@ -105,7 +105,16 @@ class TestTaskView:
         assert [s.name for s in view.steps[StepState.COMPLETED]] == ["fetch vendors"]
         assert view.steps[StepState.COMPLETED][0].result_event_sequence == 1
         assert [s.name for s in view.steps[StepState.UNKNOWN]] == ["confirm address"]
+        assert {
+            step.name
+            for state, group in view.steps.items()
+            if state != StepState.COMPLETED
+            for step in group
+        } == {"match names", "check tax ids", "confirm address", "send letters"}
         assert view.steps_truncated is False
+        page = await fresh.list_events("audit", after_sequence=0, limit=1)
+        assert page.events[0].kind == EventKind.TOOL_RESULT
+        assert page.events[0].payload == "vendor rows"
 
     async def test_caps_sixty_steps_and_repeats_the_same_view(
         self, store: GraphStore, project: str

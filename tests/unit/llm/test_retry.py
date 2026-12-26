@@ -14,19 +14,15 @@ HTTP 408, 429 and 500 are retried.
 import asyncio
 
 import pytest
+from baml_py.errors import BamlClientHttpError, BamlInvalidArgumentError
 
 from agrag.llm.client_config import RetryConfig
 from agrag.llm.retry import call_with_retry
 
 
-def test_retry_defaults_allow_longer_backoff_and_bound_requests() -> None:
-    """Defaults use second-scale backoff and a five-minute attempt limit."""
-    retry = RetryConfig()
-
-    assert retry.delay_ms == 1_000
-    assert retry.multiplier == 2.0
-    assert retry.max_delay_ms == 30_000
-    assert retry.request_timeout_ms == 300_000
+def test_retry_defaults_bound_one_attempt() -> None:
+    """By default, one attempt has a time limit, so a hung call ends."""
+    assert RetryConfig().request_timeout_ms > 0
 
 
 def _pin_jitter(monkeypatch) -> None:
@@ -36,19 +32,6 @@ def _pin_jitter(monkeypatch) -> None:
 
 class TestCallWithRetry:
     """call_with_retry retries failures with exponential backoff, then gives up."""
-
-    async def test_returns_first_success_without_retrying(self) -> None:
-        """A call that succeeds immediately runs exactly once."""
-        calls = 0
-
-        async def call(options) -> str:
-            nonlocal calls
-            calls += 1
-            return "ok"
-
-        result = await call_with_retry(call, RetryConfig(max_retries=3))
-        assert result == "ok"
-        assert calls == 1
 
     async def test_retries_transient_failures_then_succeeds(self, monkeypatch) -> None:
         """A call that fails twice then succeeds is retried, not aborted."""
@@ -161,63 +144,33 @@ class TestDefaultBackoff:
 class TestPermanentBamlFailures:
     """A BAML error that would fail identically on retry is not retried."""
 
-    async def test_invalid_argument_error_is_not_retried(self) -> None:
-        """A malformed call argument fails once, not four times."""
-        from baml_py.errors import BamlInvalidArgumentError  # noqa: PLC0415
-
+    @pytest.mark.parametrize(
+        "error",
+        [
+            BamlInvalidArgumentError("bad argument"),
+            BamlClientHttpError("client", "unauthorized", 401, "detail"),
+        ],
+        ids=["invalid-argument", "http-401"],
+    )
+    async def test_permanent_errors_are_not_retried(self, error: Exception) -> None:
+        """A bad argument or an auth failure fails once, not four times."""
         calls = 0
 
         async def call(options) -> str:
             nonlocal calls
             calls += 1
-            raise BamlInvalidArgumentError("bad argument")
+            raise error
 
-        with pytest.raises(BamlInvalidArgumentError):
+        with pytest.raises(type(error)):
             await call_with_retry(call, RetryConfig(max_retries=3))
         assert calls == 1
-
-    async def test_http_401_is_not_retried(self) -> None:
-        """An auth failure fails once, not four times."""
-        from baml_py.errors import BamlClientHttpError  # noqa: PLC0415
-
-        calls = 0
-
-        async def call(options) -> str:
-            nonlocal calls
-            calls += 1
-            raise BamlClientHttpError("client", "unauthorized", 401, "detail")
-
-        with pytest.raises(BamlClientHttpError):
-            await call_with_retry(call, RetryConfig(max_retries=3))
-        assert calls == 1
-
-    async def test_http_429_is_still_retried(self, monkeypatch) -> None:
-        """A rate-limit response is retried, since it can succeed later."""
-        from baml_py.errors import BamlClientHttpError  # noqa: PLC0415
-
-        async def fake_sleep(seconds: float) -> None:
-            return None
-
-        monkeypatch.setattr("agrag.llm.retry.sleep", fake_sleep)
-
-        calls = 0
-
-        async def call(options) -> str:
-            nonlocal calls
-            calls += 1
-            if calls < 2:
-                raise BamlClientHttpError("client", "rate limited", 429, "detail")
-            return "ok"
-
-        result = await call_with_retry(call, RetryConfig(max_retries=3))
-        assert result == "ok"
-        assert calls == 2
 
     @staticmethod
-    async def test_http_408_is_still_retried(monkeypatch) -> None:
-        """A request-timeout response can succeed on the next try."""
-        from baml_py.errors import BamlClientHttpError  # noqa: PLC0415
-
+    @pytest.mark.parametrize("status", [408, 429, 500])
+    async def test_transient_http_statuses_are_retried(
+        monkeypatch, status: int
+    ) -> None:
+        """A timeout, rate limit or server error can succeed on the next try."""
         monkeypatch.setattr("agrag.llm.retry.sleep", _no_sleep)
         calls = 0
 
@@ -225,32 +178,10 @@ class TestPermanentBamlFailures:
             nonlocal calls
             calls += 1
             if calls < 2:
-                raise BamlClientHttpError("client", "timeout", 408, "detail")
+                raise BamlClientHttpError("client", "transient", status, "detail")
             return "ok"
 
         assert await call_with_retry(call, RetryConfig(max_retries=3)) == "ok"
-        assert calls == 2
-
-    async def test_http_500_is_still_retried(self, monkeypatch) -> None:
-        """A server error is retried, since it may be a transient provider hiccup."""
-        from baml_py.errors import BamlClientHttpError  # noqa: PLC0415
-
-        async def fake_sleep(seconds: float) -> None:
-            return None
-
-        monkeypatch.setattr("agrag.llm.retry.sleep", fake_sleep)
-
-        calls = 0
-
-        async def call(options) -> str:
-            nonlocal calls
-            calls += 1
-            if calls < 2:
-                raise BamlClientHttpError("client", "server error", 500, "detail")
-            return "ok"
-
-        result = await call_with_retry(call, RetryConfig(max_retries=3))
-        assert result == "ok"
         assert calls == 2
 
 

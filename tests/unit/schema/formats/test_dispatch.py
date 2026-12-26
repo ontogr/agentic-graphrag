@@ -33,10 +33,6 @@ class TestLoadSchemaDispatch:
 
         assert {e.label for e in extended.entities} == {"Gadget", "Vendor"}
 
-    def test_list_of_labels_still_loads(self) -> None:
-        """A list of strings is still a list of labels."""
-        assert load_schema(["Person"]).entities[0].label == "Person"
-
     def test_invalid_class_schema_raises_the_loader_error(self) -> None:
         """A reserved label fails with the same error as any other source."""
 

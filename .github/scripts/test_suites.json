@@ -289,7 +289,7 @@
       "id": "pr-neo4j-graph",
       "name": "pr-neo4j-graph",
       "backend": "neo4j",
-      "paths": "tests/integration/graphdb/test_store_contract.py tests/integration/agents/mcp_server/test_writes.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints or list_does_not_create_indexes\"",
+      "paths": "tests/integration/graphdb/test_store_contract.py tests/integration/agents/mcp_server/test_writes.py -k \"reads_back_what_it_wrote or upserting_the_same_id_twice or upserts_relations_and_reports_missing_endpoints or list_does_not_create_indexes or defers_a_write_over_a_row_another_job_owns\"",
       "workers": 2,
       "dist": "loadscope",
       "services": "",

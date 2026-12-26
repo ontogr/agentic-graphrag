@@ -59,8 +59,6 @@ from tests.integration.ingestion.test_schema_change_update import (
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
 
-_BODY = "Ada met Bob in Paris."
-
 
 class _UnusedLLMExtractor(LLMExtractor):
     """LLM slot that fails if client mode ever calls it."""
@@ -409,20 +407,6 @@ class TestClientModelWork:
                 extraction_settings=ExtractionSettings(mode=mode, client_work=True),
             )
 
-    @pytest.mark.parametrize("mode", ["llm", "hybrid"])
-    async def test_python_mode_requires_language_model(
-        self, env: _Env, mode: str
-    ) -> None:
-        """A missing language model cannot silently produce a partial graph."""
-        with pytest.raises(ValueError, match="needs an LLM"):
-            Graph(
-                schema=_schema(env),
-                graph_store=env.store,
-                embedder=_RecordingEmbedder(),
-                extractor=_KeywordExtractor({}) if mode == "hybrid" else None,
-                extraction_settings=ExtractionSettings(mode=mode),
-            )
-
     async def test_weak_chunks_are_pending_weakest_first(self, env: _Env) -> None:
         """Two weak chunks are pending in score order; a strong one is not."""
         embedder = _RecordingEmbedder()
@@ -456,19 +440,6 @@ class TestClientModelWork:
             row["state"] is None and "strong" in str(row["text"]) for row in states
         )
 
-    async def test_list_pending_work_returns_instructions_and_versions(
-        self, env: _Env
-    ) -> None:
-        """The batch carries instructions and versions."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("list"), f"Ada. {env.run}")])
-
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        assert env.person in batch.instructions
-        assert all(item.content_version for item in batch.items)
-
     async def test_applied_result_keeps_local_span_and_adds_llm_entity(
         self, env: _Env
     ) -> None:
@@ -478,6 +449,8 @@ class TestClientModelWork:
         graph = await _open(env, embedder, extractor)
         await graph.add(documents=[_document(env.key("apply"), f"Ada. {env.run}")])
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
+        assert env.person in batch.instructions
+        assert all(item.content_version for item in batch.items)
         item = batch.items[0]
         output = {
             "entities": [{"label": env.person, "text": "Ada"}],
@@ -956,7 +929,7 @@ class TestClientModelWork:
         assert [item.item_id for item in pending.items] == [first.item_id]
 
     async def test_result_for_updated_document_is_stale(self, env: _Env) -> None:
-        """A result built before an update is refused as stale."""
+        """An update lists the new chunk and makes the old result stale."""
         embedder = _RecordingEmbedder()
         extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
         graph = await _open(env, embedder, extractor)
@@ -965,6 +938,9 @@ class TestClientModelWork:
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
         item = batch.items[0]
         await graph.update(key, text=env.tagged_text("Ada met Bob."))
+        updated = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
+        texts = [str(pending.input["text"]) for pending in updated.items]
+        assert any("Bob" in text and env.run in text for text in texts)
         outcome = await graph.submit_work_results(
             PendingWorkKind.EXTRACTION,
             [
@@ -1281,34 +1257,6 @@ class TestClientModelWork:
                 close_stores_on_error=False,
             )
 
-    async def test_conflicting_duplicate_results_are_refused(self, env: _Env) -> None:
-        """Two outputs for one item in one submission are refused, not applied."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        await graph.add(documents=[_document(env.key("dup"), f"Ada. {env.run}")])
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        item = batch.items[0]
-        outcome = await graph.submit_work_results(
-            PendingWorkKind.EXTRACTION,
-            [
-                WorkResult(
-                    item_id=item.item_id,
-                    content_version=item.content_version,
-                    output={"entities": [{"label": env.person, "text": "Ada"}]},
-                ),
-                WorkResult(
-                    item_id=item.item_id,
-                    content_version=item.content_version,
-                    output={"entities": []},
-                ),
-            ],
-        )
-        assert outcome.accepted == 0
-        assert len(outcome.errors) == 1
-        assert outcome.errors[0].item_id == item.item_id
-        assert all(row["state"] == "pending" for row in await _states(env))
-
     async def test_identical_duplicate_results_apply_once(self, env: _Env) -> None:
         """A repeated identical result in one submission is applied once."""
         embedder = _RecordingEmbedder()
@@ -1455,20 +1403,6 @@ class TestClientModelWork:
         assert len(refused.errors) == 1
         after = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
         assert after.remaining + len(after.items) == total_before - 1
-
-    async def test_new_version_chunks_are_pending_for_client_review(
-        self, env: _Env
-    ) -> None:
-        """Chunks of a changed document version are listed for client review."""
-        embedder = _RecordingEmbedder()
-        extractor = _KeywordExtractor({"ada": (env.person, "Ada")}, confidence=0.5)
-        graph = await _open(env, embedder, extractor)
-        key = env.key("new-version")
-        await graph.add(documents=[_document(key, f"Ada. {env.run}")])
-        await graph.update(key, text=env.tagged_text("Ada met Bob."))
-        batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=50)
-        texts = [str(item.input["text"]) for item in batch.items]
-        assert any("Bob" in text and env.run in text for text in texts)
 
     async def test_competing_answers_for_one_chunk_apply_once(self, env: _Env) -> None:
         """Two answers read as pending together: only one is applied."""

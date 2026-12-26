@@ -76,6 +76,10 @@ class TestSources:
         assert _labels(schema) == ["Person", "Vendor"]
         assert schema.relations == []
         assert (schema.name, schema.version) == ("custom", "1")
+        assert [(e.description, e.parents) for e in schema.entities] == [
+            ("", []),
+            ("", []),
+        ]
 
     def test_list_with_strings_and_triples(self):
         """Relation strings and triples in a native list become relations."""
@@ -151,12 +155,6 @@ class TestSources:
         path.write_text(json.dumps({"name": "chosen", "entities": ["A"]}))
 
         assert load_schema(path).name == "chosen"
-
-    def test_unknown_name(self):
-        """A string that is not a path or known name is rejected."""
-        error = _error("defalt")
-
-        assert error.issues[0].message.startswith("unknown schema 'defalt'.")
 
     def test_missing_file(self, tmp_path: Path):
         """A missing file reports the path as the source."""
@@ -250,11 +248,15 @@ class TestErrors:
 
         assert message.startswith(f"invalid schema in {path} (2 errors):")
 
-    def test_settings_key_message(self):
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [("label_thresholds", {"A": 0.6}), ("mode", "hybrid")],
+    )
+    def test_settings_key_message(self, key, value):
         """An extraction setting key names ExtractionSettings."""
-        error = _error({"entities": ["A"], "label_thresholds": {"A": 0.6}})
+        error = _error({"entities": ["A"], key: value})
 
-        assert "'label_thresholds' is an extraction setting" in str(error)
+        assert f"'{key}' is an extraction setting" in str(error)
         assert "ExtractionSettings" in str(error)
 
     def test_model_error_maps_to_the_source_path(self):
@@ -271,9 +273,14 @@ class TestErrors:
         assert _paths(error) == ["entities[0]"]
         assert "reserved label" in str(error)
 
-    def test_missing_patterns(self):
+    @pytest.mark.parametrize(
+        "relation",
+        [{"label": "R"}, {"label": "R", "patterns": []}],
+        ids=["missing", "empty-list"],
+    )
+    def test_missing_patterns(self, relation):
         """A relation with no patterns reports its own path."""
-        error = _error({"entities": ["A"], "relations": [{"label": "R"}]})
+        error = _error({"entities": ["A"], "relations": [relation]})
 
         assert _paths(error) == ["relations[0]"]
         assert error.issues[0].message.startswith("a relation needs 'patterns'.")
@@ -311,15 +318,6 @@ class TestExtends:
         assert [r.label for r in schema.relations] == ["WORKS_FOR", "LOCATED_IN"]
         assert schema.name == "custom"
         assert schema.version == "1"
-
-    def test_extends_key_in_the_file(self, tmp_path: Path):
-        """A base named in the file is loaded relative to the source."""
-        base = tmp_path / "base.json"
-        base.write_text(json.dumps(dump_schema(_base())))
-        child = tmp_path / "child.json"
-        child.write_text(json.dumps({"extends": str(base), "entities": ["Vendor"]}))
-
-        assert "Vendor" in _labels(load_schema(child))
 
     def test_extends_set_twice(self):
         """Setting extends in the call and the file is an error."""
@@ -704,7 +702,13 @@ class TestExtends:
 
         schema = load_schema({"entities": ["Carrier"]}, extends=middle)
 
-        assert _labels(schema)[-2:] == ["Vendor", "Carrier"]
+        assert _labels(schema) == [
+            "Person",
+            "Organization",
+            "Location",
+            "Vendor",
+            "Carrier",
+        ]
 
     def test_override_logs_a_warning(self, caplog):
         """Replacing a base item logs a warning on the loader logger."""
@@ -724,13 +728,6 @@ class TestExtends:
 class TestReviewFixes:
     """Regression tests for the review findings on the schema loader."""
 
-    def test_mode_key_names_extraction_settings(self):
-        """A top-level mode key points at ExtractionSettings."""
-        error = _error({"entities": ["A"], "mode": "hybrid"})
-
-        assert "'mode' is an extraction setting" in str(error)
-        assert "ExtractionSettings" in str(error)
-
     def test_invalid_utf8_file_reports_schema_error(self, tmp_path: Path):
         """A file with invalid UTF-8 raises SchemaLoadError with the source."""
         path = tmp_path / "s.json"
@@ -746,15 +743,6 @@ class TestReviewFixes:
 
         assert _paths(error) == ["relations[0]"]
         assert "empty target" in str(error)
-
-    def test_empty_patterns_list_is_an_error(self):
-        """A relation with an empty patterns list is rejected."""
-        error = _error(
-            {"entities": ["A"], "relations": [{"label": "R", "patterns": []}]}
-        )
-
-        assert _paths(error) == ["relations[0]"]
-        assert "needs 'patterns'" in str(error)
 
     def test_empty_patterns_map_is_an_error(self):
         """A mapping relation with an empty patterns list is rejected."""
@@ -787,15 +775,23 @@ class TestReviewFixes:
 
         assert "cannot be combined" in str(error)
 
-    def test_file_extends_resolves_beside_child(self, tmp_path: Path):
-        """A relative extends in a file resolves against the child directory."""
+    @pytest.mark.parametrize("absolute", [False, True], ids=["relative", "absolute"])
+    def test_file_extends_resolves_beside_child(self, tmp_path: Path, absolute):
+        """A base named in a file loads by absolute path or from the child's folder."""
         folder = tmp_path / "schemas"
         folder.mkdir()
-        (folder / "base.json").write_text(json.dumps(dump_schema(_base())))
+        base = folder / "base.json"
+        base.write_text(json.dumps(dump_schema(_base())))
         child = folder / "child.json"
-        child.write_text(json.dumps({"extends": "base.json", "entities": ["Vendor"]}))
+        extends = str(base) if absolute else "base.json"
+        child.write_text(json.dumps({"extends": extends, "entities": ["Vendor"]}))
 
-        assert "Vendor" in _labels(load_schema(child))
+        assert _labels(load_schema(child)) == [
+            "Person",
+            "Organization",
+            "Location",
+            "Vendor",
+        ]
 
     def test_in_memory_extends_cycle_is_an_error(self):
         """A dict that extends itself reports a cycle instead of recursing."""

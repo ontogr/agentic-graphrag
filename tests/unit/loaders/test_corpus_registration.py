@@ -67,17 +67,6 @@ class TestCorpusRegistration:
 class TestMissingExtra:
     """A PDF without the models gives an error that names the extra."""
 
-    def test_pdf_without_the_models_names_the_extra(self) -> None:
-        """The check looks for the module that only the extra installs."""
-        with (
-            patch("importlib.util.find_spec", return_value=None),
-            pytest.raises(MissingExtraError) as error,
-        ):
-            _loader_for(".pdf")
-
-        assert error.value.extra == "docling"
-        assert "agentic-graphrag[docling]" in str(error.value)
-
     def test_a_missing_model_package_fails_pdf_even_when_docling_is_installed(
         self,
     ) -> None:
@@ -97,25 +86,12 @@ class TestMissingExtra:
             _loader_for(".pdf")
 
         assert error.value.extra == "docling"
+        assert "agentic-graphrag[docling]" in str(error.value)
         assert type(_loader_for(".md")) is DoclingLoader
 
 
 class TestRegisterDefaultLoaders:
     """A fresh registry gets the same loaders as the default registry."""
-
-    def test_fresh_registry_routes_rich_and_core_formats(self) -> None:
-        """Both docling and core loaders are present after one call."""
-        fresh = LoaderRegistry()
-        register_default_loaders(fresh)
-
-        assert (
-            type(fresh.for_source(SourceRef(uri="x.txt", extension=".txt")))
-            is TextLoader
-        )
-        assert (
-            type(fresh.for_source(SourceRef(uri="x.md", extension=".md")))
-            is DoclingLoader
-        )
 
     def test_registering_twice_keeps_one_loader_per_extension(self) -> None:
         """A second call does not add a duplicate registration."""

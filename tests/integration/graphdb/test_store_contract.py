@@ -148,6 +148,12 @@ class TestStoreContract:
         assert [failure.id for failure in result.failures] == [str(dangling.id)]
         assert result.failures[0].error_type == "MissingEndpoint"
         assert [row["since"] for row in rows] == [2020]
+        directed = await store.execute_read(
+            f"MATCH (:{label} {{id: $left}})-[r:{rel_type}]->"
+            f"(:{label} {{id: $right}}) RETURN r.since AS since",
+            {"left": str(left.id), "right": str(right.id)},
+        )
+        assert [row["since"] for row in directed] == [2020]
 
     async def test_isolates_a_record_that_cannot_be_stored(
         self, store: GraphStore
@@ -169,7 +175,7 @@ class TestStoreContract:
     async def test_defers_a_write_over_a_row_another_job_owns(
         self, store: GraphStore
     ) -> None:
-        """A job write to a row the job did not create is held, not applied."""
+        """A write over another job's row is held for a job and refused without one."""
         label = _label("Owned")
         node = _node(label, name="original")
         owner = await create_live_job(store, f"{label}-owner")
@@ -180,13 +186,20 @@ class TestStoreContract:
         deferred = DeferredWrites()
 
         changed = node.model_copy(update={"properties": {"name": "changed"}})
-        await store.upsert_nodes(
+        held = await store.upsert_nodes(
             label, [changed], pending_job_id=job, deferred=deferred
         )
+        refused = await store.upsert_nodes(label, [changed])
         rows = await store.execute_read(f"MATCH (n:{label}) RETURN n.name AS name")
 
-        assert rows[0]["name"] == "original"
+        assert held.written == 1
+        assert held.failures == []
         assert len(deferred.entries) == 1
+        assert refused.written == 0
+        assert [(failure.id, failure.error_type) for failure in refused.failures] == [
+            (str(node.id), "PendingRowConflict")
+        ]
+        assert rows[0]["name"] == "original"
 
     async def test_rejects_a_duplicate_id_after_setup(self, store: GraphStore) -> None:
         """The identity constraint stops a second node with the same id."""
@@ -276,13 +289,15 @@ class TestStoreContract:
             distance=Distance.COSINE,
         )
 
-        with pytest.raises(EmbeddingDimensionMismatchError):
+        with pytest.raises(EmbeddingDimensionMismatchError) as exc_info:
             await store.ensure_vector_index(
                 label=label,
                 vector_property="embedding",
                 dimensions=5,
                 distance=Distance.COSINE,
             )
+
+        assert (exc_info.value.expected, exc_info.value.actual) == (3, 5)
 
     async def test_a_wrong_length_embedding_is_reported_not_stored(
         self, store: GraphStore

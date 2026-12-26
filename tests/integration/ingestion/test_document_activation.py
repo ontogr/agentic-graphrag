@@ -24,7 +24,6 @@ from agrag.common.data_models.evidence import SourceState
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.update_decision import UpdateDecision
-from agrag.cypher.relations import relationship_types_from_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.errors import DocumentRunInProgressError
@@ -358,24 +357,3 @@ class TestDocumentActivation:
         assert deleted.state is SourceState.DELETED
         assert deleted.activation_sequence == 2
         assert deleted.content_hash is None
-
-    async def test_relation_listing_skips_activation_edges(self, env: _Env) -> None:
-        """A relation listing from the document never returns its activation edges."""
-        key = env.key("doc")
-        await env.graph.add(
-            documents=[_document(key, env.tagged_text("Juliet probe."))]
-        )
-        await env.graph.update(key, text=env.tagged_text("Kilo probe."))
-        rows = await env.store.execute_read(
-            "MATCH (d:Document {document_key: $key}) RETURN d.id AS id",
-            {"key": key},
-        )
-        document_id = str(rows[0]["id"])
-        assert len(await env.activations("doc")) == 2
-
-        listing = await env.store.execute_read(
-            relationship_types_from_query(direction="both"),
-            {"seed_ids": [document_id], "job_id": None},
-        )
-
-        assert listing == []

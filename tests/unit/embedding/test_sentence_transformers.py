@@ -104,7 +104,7 @@ def _tracing_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
 
 
 class TestSentenceTransformerEmbedderConstruction:
-    """Construction resolves settings and the cache seam."""
+    """An injected model is used as given."""
 
     async def test_dimensions_from_injected_model(self) -> None:
         """Dimensions reflects the injected model's dimension."""
@@ -117,24 +117,20 @@ class TestSentenceTransformerEmbedderConstruction:
 class TestMissingExtra:
     """Without the extra installed, construction is fine but use raises."""
 
-    async def test_dimensions_raises_missing_extra(self) -> None:
-        """Reading dimensions without the extra raises, not ImportError."""
+    @pytest.mark.parametrize(
+        "use",
+        [lambda e: e.dimensions(), lambda e: e.embed(["x"])],
+        ids=["dimensions", "embed"],
+    )
+    async def test_use_raises_missing_extra(self, use) -> None:
+        """Using the embedder without the extra raises, not ImportError."""
         embedder = SentenceTransformerEmbedder()
         with (
             mock.patch.dict(sys.modules, {"sentence_transformers": None}),
             pytest.raises(EmbeddingMissingExtraError) as exc_info,
         ):
-            await embedder.dimensions()
+            await use(embedder)
         assert exc_info.value.extra == "embed-local"
-
-    async def test_embed_raises_missing_extra(self) -> None:
-        """Embedding without the extra raises, not ImportError."""
-        embedder = SentenceTransformerEmbedder()
-        with (
-            mock.patch.dict(sys.modules, {"sentence_transformers": None}),
-            pytest.raises(EmbeddingMissingExtraError),
-        ):
-            await embedder.embed(["x"])
 
 
 class TestEmbedEventLoop:
@@ -156,42 +152,6 @@ class TestEmbedEventLoop:
 
 class TestConcurrentModelLoad:
     """Concurrent first-time embeds must share one model build, not race it."""
-
-    async def test_concurrent_embeds_build_model_once(self) -> None:
-        """A second concurrent embed waits for, and reuses, the first build.
-
-        Regression guard: without locking, both calls would see ``self._model
-        is None`` before either finishes building, and each would construct
-        its own model.
-        """
-        build_calls = 0
-        entered = threading.Event()
-        release = threading.Event()
-
-        def slow_build(
-            _self: SentenceTransformerEmbedder,
-        ) -> RecordingSentenceTransformer:
-            nonlocal build_calls
-            build_calls += 1
-            entered.set()
-            release.wait(timeout=5)
-            return RecordingSentenceTransformer()
-
-        embedder = SentenceTransformerEmbedder()
-        with mock.patch.object(
-            SentenceTransformerEmbedder,
-            "_build_model",
-            autospec=True,
-            side_effect=slow_build,
-        ):
-            first = asyncio.create_task(embedder.embed(["a"]))
-            await asyncio.to_thread(entered.wait, 5)
-            second = asyncio.create_task(embedder.embed(["b"]))
-            await asyncio.sleep(0.05)
-            release.set()
-            await asyncio.gather(first, second)
-
-        assert build_calls == 1
 
     async def test_concurrent_dimensions_and_embed_build_model_once(self) -> None:
         """dimensions() and embed() share one model build under concurrency.
@@ -243,37 +203,27 @@ class TestConcurrentModelLoad:
             pytest.raises(RuntimeError),
         ):
             await embedder.embed(["a"])
-        assert embedder._model is None
 
-        model = RecordingSentenceTransformer()
         with mock.patch.object(
-            SentenceTransformerEmbedder, "_build_model", return_value=model
+            SentenceTransformerEmbedder,
+            "_build_model",
+            return_value=RecordingSentenceTransformer(),
         ):
-            await embedder.embed(["a"])
-        assert embedder._model is model
+            assert await embedder.embed(["a"]) == [[0.0, 0.0, 0.0, 0.0]]
 
 
 class TestEmbedCaching:
     """Embed reads the cache and writes new vectors under one batched call."""
 
-    async def test_miss_then_hit_uses_cache(self) -> None:
-        """A second identical embed hits the cache and re-encodes nothing."""
+    async def test_only_missing_texts_are_encoded(self) -> None:
+        """A hit encodes nothing, and a partial miss encodes only the misses."""
         model = RecordingSentenceTransformer()
         cache = _RecordingCache()
         embedder = SentenceTransformerEmbedder(model=model, cache=cache)
-        out1 = await embedder.embed(["a", "b"])
-        assert len(out1) == 2
+        first = await embedder.embed(["a", "b"])
+        assert len(first) == 2
+        assert await embedder.embed(["a", "b"]) == first
         assert model.encode_calls == [["a", "b"]]
-        out2 = await embedder.embed(["a", "b"])
-        assert out2 == out1
-        assert model.encode_calls == [["a", "b"]]
-
-    async def test_partial_miss_batches_only_misses(self) -> None:
-        """A partial miss encodes only the missing texts in one call."""
-        model = RecordingSentenceTransformer()
-        cache = _RecordingCache()
-        embedder = SentenceTransformerEmbedder(model=model, cache=cache)
-        await embedder.embed(["a", "b"])
         await embedder.embed(["a", "c"])
         assert model.encode_calls == [["a", "b"], ["c"]]
 

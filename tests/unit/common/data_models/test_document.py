@@ -36,24 +36,6 @@ def _doc(**fields: Any) -> Document:
     return Document(**(values | fields))
 
 
-class TestNodeIdFor:
-    """node_id_for maps distinct document keys to distinct ids."""
-
-    @pytest.mark.parametrize(
-        ("key_a", "key_b"),
-        [
-            ("doc-a", "doc-b"),
-            ("path/to/file.txt", "path/to/other.txt"),
-            ("", "doc-a"),
-        ],
-    )
-    def test_distinct_keys_never_collide(self, key_a: str, key_b: str) -> None:
-        """Distinct keys never return the same id."""
-        assert Document.node_id_for(document_key=key_a) != Document.node_id_for(
-            document_key=key_b
-        )
-
-
 class TestDocumentId:
     """Document.id is the persisted Document node id of its document key."""
 

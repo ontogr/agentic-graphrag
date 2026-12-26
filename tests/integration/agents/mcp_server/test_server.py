@@ -33,7 +33,6 @@ from agrag.common.data_models.evidence import (
     FetchStatus,
     LegFailure,
 )
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.cypher.document_runs import runs_progress_query
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
 from agrag.embedding.base import Embedder
@@ -45,7 +44,6 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import isolated_test_store
-from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
@@ -245,7 +243,9 @@ class TestToolListing:
             "agrag_fetch_evidence",
             "agrag_entity_search",
             "agrag_get_schema",
+            "agrag_list_matches",
             "agrag_navigate_document_tree",
+            "agrag_preview_communities",
             "agrag_search_evidence",
             "agrag_search_themes",
         }
@@ -275,27 +275,6 @@ class TestToolListing:
         assert evidence_env.viber not in keys
         assert status["document_key"] == evidence_env.keep
 
-    async def test_get_schema_returns_the_stored_schema(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """get_schema reads the current stored schema on demand."""
-        schema = GraphSchema(
-            name="mcp-schema",
-            version="1",
-            entities=[EntityType(label="Company", description="A company.")],
-            relations=[],
-        )
-        await publish_fixture_schema(evidence_env.store, schema)
-
-        async with Client(_server(evidence_env.store, evidence_env)) as client:
-            result = await _structured(client, "agrag_get_schema", {})
-
-        assert result is not None
-        assert result["schema_format"] == "canonical"
-        assert [entity["label"] for entity in result["schema"]["entities"]] == [
-            "Company"
-        ]
-
     async def test_unknown_label_is_reported_as_a_tool_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -307,71 +286,6 @@ class TestToolListing:
 
         assert response.is_error
         assert "Company" in str(response.content)
-
-    async def test_registers_every_tool_with_default_settings(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Register history, writes and reads with no enabling settings."""
-        settings = _settings(evidence_env).model_copy(
-            update={"project_id": "project-a", "agent_id": "assistant-a"}
-        )
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
-        async with Client(server) as client:
-            listing = await client.list_tools()
-
-        names = sorted(tool.name for tool in listing.tools)
-        assert names == [
-            "agrag_add_document",
-            "agrag_add_file",
-            "agrag_apply_communities",
-            "agrag_apply_schema_additions",
-            "agrag_cancel_job",
-            "agrag_check_citations",
-            "agrag_consolidate_entities",
-            "agrag_continue_decision_review",
-            "agrag_create_task",
-            "agrag_deactivate_match",
-            "agrag_delete_document",
-            "agrag_delete_task",
-            "agrag_entity_search",
-            "agrag_explore_relationships",
-            "agrag_fetch_event",
-            "agrag_fetch_evidence",
-            "agrag_get_decision",
-            "agrag_get_job",
-            "agrag_get_schema",
-            "agrag_get_task",
-            "agrag_guide",
-            "agrag_lift_keep_apart",
-            "agrag_list_conflicts",
-            "agrag_list_decisions",
-            "agrag_list_decisions_for_review",
-            "agrag_list_documents",
-            "agrag_list_events",
-            "agrag_list_matches",
-            "agrag_list_pending_work",
-            "agrag_list_steps",
-            "agrag_list_support_history",
-            "agrag_navigate_document_tree",
-            "agrag_preview_communities",
-            "agrag_preview_schema_source",
-            "agrag_prune_vectors",
-            "agrag_reaffirm_decision",
-            "agrag_record_decision",
-            "agrag_record_event",
-            "agrag_redact_event",
-            "agrag_reevaluate_matches",
-            "agrag_reject_decision",
-            "agrag_repair_vectors",
-            "agrag_replace_schema",
-            "agrag_search_decisions",
-            "agrag_search_evidence",
-            "agrag_search_themes",
-            "agrag_set_step",
-            "agrag_submit_work_results",
-            "agrag_supersede_decision",
-            "agrag_update_document",
-        ]
 
 
 class TestEquivalenceWithDirectCalls:

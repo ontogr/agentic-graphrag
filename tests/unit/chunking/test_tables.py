@@ -1,5 +1,7 @@
 """Tests for table chunks: a whole table, or row groups that repeat the header."""
 
+import pytest
+
 from agrag.chunking._tables import table_texts
 from agrag.common.data_models.document import Unit, UnitKind
 
@@ -70,17 +72,18 @@ class TestTableTexts:
 
         assert table_texts(unit, 100, _count)[0].startswith("| Total a | Total b |")
 
-    def test_a_pipe_in_a_cell_is_escaped(self) -> None:
-        """A pipe in a cell is escaped."""
-        unit = _table([["h"], ["a|b"]])
+    @pytest.mark.parametrize(
+        ("cell", "expected"),
+        [("a|b", "a\\|b"), ("a\\|b", "a\\\\\\|b")],
+        ids=["pipe", "backslash-before-pipe"],
+    )
+    def test_pipes_and_backslashes_in_a_cell_are_escaped(
+        self, cell: str, expected: str
+    ) -> None:
+        """A pipe is escaped, after any literal backslash before it."""
+        unit = _table([["h"], [cell]])
 
-        assert "a\\|b" in table_texts(unit, 100, _count)[0]
-
-    def test_a_backslash_before_a_pipe_is_escaped_first(self) -> None:
-        """A literal backslash is escaped before the pipe is."""
-        unit = _table([["h"], ["a\\|b"]])
-
-        assert "a\\\\\\|b" in table_texts(unit, 100, _count)[0]
+        assert expected in table_texts(unit, 100, _count)[0]
 
     def test_a_table_with_no_rows_gives_no_chunks(self) -> None:
         """A table with no rows gives no chunks."""

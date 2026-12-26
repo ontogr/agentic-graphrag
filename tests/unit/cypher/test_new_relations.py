@@ -22,25 +22,25 @@ class TestBfsExpandQuery:
         with pytest.raises(ValueError):
             bfs_expand_query(relation_types=["TREATS]-() MATCH (x) DETACH DELETE x //"])
 
-    def test_depth_clamped_to_safe_range(self) -> None:
-        """Depth above 10 is clamped to 10."""
-        q, _ = bfs_expand_query(depth=999)
-        assert "*1..10" in q
+    @pytest.mark.parametrize(
+        ("depth", "expected"),
+        [(999, "*1..10]"), (0, "*1..1]")],
+        ids=["above_maximum", "below_minimum"],
+    )
+    def test_depth_clamped_to_safe_range(self, depth: int, expected: str) -> None:
+        """Depth is clamped to the range 1 to 10."""
+        q, _ = bfs_expand_query(depth=depth)
+        assert expected in q
 
-    def test_depth_clamped_below_minimum(self) -> None:
-        """Depth below 1 is clamped to 1."""
-        q, _ = bfs_expand_query(depth=0)
-        assert "*1..1" in q
-
-    def test_limit_clamped_to_safe_range(self) -> None:
-        """Limit above 1000 is clamped to 1000."""
-        q, _ = bfs_expand_query(limit=99999)
-        assert "LIMIT 1000" in q
-
-    def test_limit_clamped_below_minimum(self) -> None:
-        """Limit below 1 is clamped to 1."""
-        q, _ = bfs_expand_query(limit=0)
-        assert "LIMIT 1" in q
+    @pytest.mark.parametrize(
+        ("limit", "expected"),
+        [(99999, "LIMIT 1000"), (0, "LIMIT 1")],
+        ids=["above_maximum", "below_minimum"],
+    )
+    def test_limit_clamped_to_safe_range(self, limit: int, expected: str) -> None:
+        """Limit is clamped to the range 1 to 1000."""
+        q, _ = bfs_expand_query(limit=limit)
+        assert q.endswith(expected)
 
     @pytest.mark.parametrize("direction", ["OUTGOING", "outgoing ", "sideways"])
     def test_invalid_direction_raises_value_error(self, direction: str) -> None:

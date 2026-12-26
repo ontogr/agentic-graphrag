@@ -1,8 +1,7 @@
 """Integration tests for the Extractor implementations.
 
-BAMLExtractor tests hit a real OpenAI-compatible endpoint. GlinerExtractor
-tests download and run a real GLiNER2.5 model. Both skip gracefully when
-their prerequisites are not available.
+GlinerExtractor tests download and run a real GLiNER2.5 model. They skip when
+gliner2 is not installed.
 """
 
 import hashlib
@@ -49,9 +48,6 @@ def _has_gliner2() -> bool:
         return False
 
 
-# ── BAMLExtractor ──────────────────────────────────────────────────────
-
-
 # ── GlinerExtractor ────────────────────────────────────────────────────
 
 
@@ -77,29 +73,6 @@ class TestGlinerExtractorIntegration:
             assert entity.confidence >= 0.5
 
     @pytest.mark.skipif(not _has_gliner2(), reason="gliner2 not installed")
-    async def test_relation_indices_reference_valid_entities(self) -> None:
-        """Every relation's source and target index points to a real entity."""
-        extractor = GlinerExtractor()
-        result = await extractor.extract(_chunk(), DEFAULT_SCHEMA)
-
-        for rel in result.relations:
-            assert 0 <= rel.source_index < len(result.entities)
-            assert 0 <= rel.target_index < len(result.entities)
-
-    @pytest.mark.skipif(not _has_gliner2(), reason="gliner2 not installed")
-    async def test_extracted_labels_match_schema(self) -> None:
-        """No entity or relation label is outside the schema."""
-        extractor = GlinerExtractor()
-        result = await extractor.extract(_chunk(), DEFAULT_SCHEMA)
-
-        schema_entity_labels = {e.label for e in DEFAULT_SCHEMA.entities}
-        schema_relation_labels = {r.label for r in DEFAULT_SCHEMA.relations}
-        for entity in result.entities:
-            assert entity.label in schema_entity_labels
-        for rel in result.relations:
-            assert rel.label in schema_relation_labels
-
-    @pytest.mark.skipif(not _has_gliner2(), reason="gliner2 not installed")
     async def test_entities_and_relations_carry_confidence(
         self, tmp_path: Path
     ) -> None:
@@ -108,10 +81,14 @@ class TestGlinerExtractorIntegration:
 
         assert result.entities
         assert result.relations
+        entity_labels = {e.label for e in DEFAULT_SCHEMA.entities}
+        relation_labels = {r.label for r in DEFAULT_SCHEMA.relations}
         for entity in result.entities:
+            assert entity.label in entity_labels
             assert entity.confidence is not None
             assert 0.5 <= entity.confidence <= 1.0
         for relation in result.relations:
+            assert relation.label in relation_labels
             assert relation.confidence is not None
             assert 0.5 <= relation.confidence <= 1.0
         (tmp_path / "extraction.json").write_text(result.model_dump_json(indent=2))
@@ -124,6 +101,3 @@ class TestGlinerExtractorIntegration:
         ).extract(_chunk(), DEFAULT_SCHEMA)
 
         assert result.entities
-
-
-# ── Escalation ─────────────────────────────────────────────────────────

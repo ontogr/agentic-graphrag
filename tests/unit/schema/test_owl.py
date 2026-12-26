@@ -9,7 +9,6 @@ import pytest
 from agrag.schema import SchemaLoadError, dump_schema, load_schema
 from agrag.schema.formats import (
     SchemaFormatError,
-    SchemaFormatMissingExtraError,
     load_owl,
     loads_owl,
 )
@@ -201,6 +200,7 @@ class TestOwlImport:
             "    loads_owl('')\n"
             "except SchemaFormatMissingExtraError as error:\n"
             "    assert error.extra == 'schema-formats'\n"
+            "    assert 'agentic-graphrag[schema-formats]' in str(error)\n"
             "else:\n"
             "    raise AssertionError('missing extra was not reported')\n"
         )
@@ -604,13 +604,6 @@ class TestOwlWarnings:
             load_owl(tmp_path / "missing.ttl")
         with pytest.raises(SchemaFormatError, match="cannot read Turtle file"):
             load_owl(broken)
-
-    def test_missing_extra_error_names_the_extra(self):
-        """The error for a missing optional package gives the install command."""
-        error = SchemaFormatMissingExtraError("OWL Turtle import", "schema-formats")
-
-        assert (error.component, error.extra) == ("OWL Turtle import", "schema-formats")
-        assert "agentic-graphrag[schema-formats]" in str(error)
 
 
 class TestLoadSchemaTurtle:

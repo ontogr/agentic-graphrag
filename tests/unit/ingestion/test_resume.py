@@ -12,6 +12,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+import pytest
+
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
@@ -366,34 +368,6 @@ class TestResumeIncompleteJobs:
         assert handled == [job_id]
         assert calls == [([], [seed])]
 
-    async def test_seed_cleanup_failure_leaves_the_job_cleaning(self) -> None:
-        """A failed rebuild keeps the job in cleaning so a later open retries it."""
-        job_id = str(uuid4())
-        store = _FakeResumeStore(
-            [
-                {
-                    "id": job_id,
-                    "state": "committed",
-                    "affected_entity_ids": [],
-                    "component_seed_ids": [str(uuid4())],
-                    "lease_expired": True,
-                }
-            ]
-        )
-
-        async def _failing(
-            entity_ids: list[Any],
-            seed_ids: list[Any],
-            created_ids: list[Any],
-            _vector_work: VectorWork,
-        ) -> None:
-            raise RuntimeError("rebuild blew up")
-
-        handled = await resume_incomplete_jobs(store, roll_forward=_failing)
-
-        assert handled == []
-        assert store.jobs[job_id]["state"] == "cleaning"
-
     async def test_job_with_seeds_is_not_finished_without_cleanup(self) -> None:
         """Without a cleanup callable, a job that has work left stays cleaning."""
         job_id = str(uuid4())
@@ -443,7 +417,17 @@ class TestResumeIncompleteJobs:
         assert handled == [job_id]
         assert calls == []
 
-    async def test_committed_job_prune_failure_leaves_it_cleaning(self) -> None:
+    @pytest.mark.parametrize(
+        ("affected_entity_ids", "component_seed_ids"),
+        [
+            (["00000000-0000-0000-0000-000000000001"], []),
+            ([], ["00000000-0000-0000-0000-000000000002"]),
+        ],
+        ids=["affected-entities", "component-seeds"],
+    )
+    async def test_committed_job_prune_failure_leaves_it_cleaning(
+        self, affected_entity_ids: list[str], component_seed_ids: list[str]
+    ) -> None:
         """A pruning failure leaves the job claimed but not finished.
 
         A later open must retry the cleanup, so the job cannot reach its
@@ -455,7 +439,8 @@ class TestResumeIncompleteJobs:
                 {
                     "id": job_id,
                     "state": "committed",
-                    "affected_entity_ids": [str(uuid4())],
+                    "affected_entity_ids": affected_entity_ids,
+                    "component_seed_ids": component_seed_ids,
                     "lease_expired": True,
                 }
             ]

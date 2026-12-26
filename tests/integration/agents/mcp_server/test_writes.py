@@ -928,44 +928,10 @@ class TestMcpDestructiveConfirmation:
         )
         return decision.structured_content["decision"]["id"]
 
-    async def test_preview_and_token_perform_the_rejection(
-        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
-    ) -> None:
-        """The first call changes nothing and the tokened call rejects."""
-        project_id, agent_id = history_identity
-        settings = McpServerSettings(
-            project_id=project_id, agent_id=agent_id, read_only=False
-        )
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
-        async with Client(server) as client:
-            decision_id = await self._decision_id(client, "confirm-reject")
-            arguments = {
-                "decision_id": decision_id,
-                "reason": "No longer accepted.",
-                "request_id": "confirm-reject-once",
-            }
-            preview = await client.call_tool("agrag_reject_decision", arguments)
-            assert preview.structured_content["preview"]
-            token = preview.structured_content["confirmation_token"]
-            assert token
-            unchanged = await client.call_tool(
-                "agrag_get_decision", {"decision_id": decision_id}
-            )
-            assert unchanged.structured_content["decision"]["state"] == "active"
-
-            rejected = await client.call_tool(
-                "agrag_reject_decision", {**arguments, "confirmation_token": token}
-            )
-            assert rejected.structured_content["recorded"] is True
-            persisted = await client.call_tool(
-                "agrag_get_decision", {"decision_id": decision_id}
-            )
-            assert persisted.structured_content["decision"]["state"] == "rejected"
-
     async def test_token_is_single_use(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
-        """A consumed token cannot perform the same action a second time."""
+        """The preview changes nothing and its token rejects the decision once."""
         project_id, agent_id = history_identity
         settings = McpServerSettings(
             project_id=project_id, agent_id=agent_id, read_only=False
@@ -979,7 +945,13 @@ class TestMcpDestructiveConfirmation:
                 "request_id": "single-use-once",
             }
             preview = await client.call_tool("agrag_reject_decision", arguments)
+            assert preview.structured_content["preview"]
             token = preview.structured_content["confirmation_token"]
+            assert token
+            unchanged = await client.call_tool(
+                "agrag_get_decision", {"decision_id": decision_id}
+            )
+            assert unchanged.structured_content["decision"]["state"] == "active"
             applied = await client.call_tool(
                 "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )

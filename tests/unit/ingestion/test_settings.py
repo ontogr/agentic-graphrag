@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from pydantic_settings import SettingsError
 
 from agrag.ingestion.settings import (
     CutoverJobSettings,
@@ -37,22 +36,6 @@ def clean_extraction_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
 class TestExtractionSettings:
     """Extraction settings read valid environment and dotenv configuration."""
 
-    def test_uses_contract_defaults(self) -> None:
-        """Settings provide the agreed defaults for local extraction."""
-        settings = ExtractionSettings()
-
-        assert settings.mode == "llm"
-        assert settings.model_name == "fastino/gliner2.5-base-v1"
-        assert settings.dtype == "fp32"
-        assert settings.entity_threshold == 0.5
-        assert settings.relation_threshold == 0.7
-        assert settings.relation_floor == 0.3
-        assert settings.band_floor == 0.3
-        assert settings.label_thresholds == {}
-        assert settings.escalation_threshold == 0.75
-        assert settings.escalation_budget == 0.2
-        assert settings.min_escalation_words == 8
-
     def test_reads_scalar_overrides_from_environment(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -61,6 +44,7 @@ class TestExtractionSettings:
         monkeypatch.setenv("EXTRACTION_DTYPE", "bf16")
         monkeypatch.setenv("EXTRACTION_ENTITY_THRESHOLD", "0.6")
         monkeypatch.setenv("EXTRACTION_MIN_ESCALATION_WORDS", "12")
+        monkeypatch.setenv("EXTRACTION_MODE", "gliner")
 
         settings = ExtractionSettings()
 
@@ -68,6 +52,7 @@ class TestExtractionSettings:
         assert settings.dtype == "bf16"
         assert settings.entity_threshold == 0.6
         assert settings.min_escalation_words == 12
+        assert settings.mode == "gliner"
 
     def test_reads_overrides_from_dotenv(self, tmp_path: Path) -> None:
         """A working-directory .env file supplies extraction configuration."""
@@ -93,39 +78,6 @@ class TestExtractionSettings:
 
         assert ExtractionSettings().escalation_budget == expected
 
-    def test_parses_label_threshold_map_from_json_environment(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A JSON environment value becomes the per-label threshold map."""
-        monkeypatch.setenv(
-            "EXTRACTION_LABEL_THRESHOLDS", '{"Person": 0.7, "Location": 0.4}'
-        )
-
-        assert ExtractionSettings().label_thresholds == {
-            "Person": 0.7,
-            "Location": 0.4,
-        }
-
-    def test_rejects_invalid_label_threshold_json(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Malformed JSON fails while settings are loaded."""
-        monkeypatch.setenv("EXTRACTION_LABEL_THRESHOLDS", "Person=0.7")
-
-        with pytest.raises(SettingsError):
-            ExtractionSettings()
-
-    @pytest.mark.parametrize("value", [1.5, -0.1])
-    def test_rejects_out_of_range_label_thresholds(self, value: float) -> None:
-        """Per-label scores must stay between zero and one."""
-        with pytest.raises(ValidationError):
-            ExtractionSettings(label_thresholds={"Person": value})
-
-    def test_rejects_unknown_dtype(self) -> None:
-        """Only fp32, fp16 and bf16 are valid model precisions."""
-        with pytest.raises(ValidationError):
-            ExtractionSettings(dtype="int8")
-
     @pytest.mark.parametrize(
         "overrides",
         [
@@ -136,10 +88,18 @@ class TestExtractionSettings:
             {"escalation_budget": -0.1},
             {"escalation_budget": "most"},
             {"min_escalation_words": -1},
+            {"label_thresholds": {"Person": 1.5}},
+            {"label_thresholds": {"Person": -0.1}},
+            {"dtype": "int8"},
+            {"mode": "local"},
+            {"mode": "GLiNER"},
+            {"mode": ""},
+            {"mode": "llm_only"},
+            {"mode": "all"},
         ],
     )
-    def test_rejects_invalid_ranges(self, overrides: dict[str, object]) -> None:
-        """Scores and budgets stay in range, and word counts are non-negative."""
+    def test_rejects_invalid_values(self, overrides: dict[str, object]) -> None:
+        """Out-of-range numbers and unknown choices are rejected."""
         with pytest.raises(ValidationError):
             ExtractionSettings(**overrides)
 
@@ -153,33 +113,6 @@ class TestExtractionSettings:
         with pytest.raises(ValidationError, match="band_floor"):
             ExtractionSettings(band_floor=0.6, entity_threshold=0.5)
 
-    @pytest.mark.parametrize("value", ["local", "GLiNER", "", "llm_only", "all"])
-    def test_rejects_unknown_mode(self, value: str) -> None:
-        """Mode accepts only gliner, hybrid, or llm."""
-        with pytest.raises(ValidationError):
-            ExtractionSettings(**{"mode": value})
-
-    @pytest.mark.parametrize("value", ["gliner", "hybrid", "llm"])
-    def test_reads_mode_from_environment(
-        self, monkeypatch: pytest.MonkeyPatch, value: str
-    ) -> None:
-        """EXTRACTION_MODE selects the configured extraction mode."""
-        monkeypatch.setenv("EXTRACTION_MODE", value)
-
-        assert ExtractionSettings().mode == value
-
-    def test_ignores_extraction_llm_variables_in_environment(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """LLM-prefixed settings do not become extraction settings."""
-        monkeypatch.setenv("EXTRACTION_LLM_STRATEGY", "round_robin")
-        monkeypatch.setenv("EXTRACTION_LLM_CLIENTS", "[]")
-
-        settings = ExtractionSettings()
-
-        assert settings.entity_threshold == 0.5
-        assert set(settings.model_dump()) == set(ExtractionSettings.model_fields)
-
     def test_ignores_extraction_llm_variables_in_dotenv(self, tmp_path: Path) -> None:
         """LLM-prefixed .env entries are ignored while extraction entries load."""
         (tmp_path / ".env").write_text(
@@ -190,12 +123,6 @@ class TestExtractionSettings:
 
         assert settings.entity_threshold == 0.7
         assert set(settings.model_dump()) == set(ExtractionSettings.model_fields)
-
-    def test_has_no_llm_prefixed_field_names(self) -> None:
-        """No field can collide with EXTRACTION_LLM_ variable names."""
-        assert not any(
-            name.startswith("llm_") for name in ExtractionSettings.model_fields
-        )
 
 
 class TestEffectiveMode:

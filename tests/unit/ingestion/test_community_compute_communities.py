@@ -71,12 +71,12 @@ class TestComputeCommunities:
                     assert co.internal_weight == 1.0
 
     def test_member_ordering_by_local_weight(self) -> None:
-        """member_ids ordered descending by local weight; stable on tie."""
+        """member_ids follow local weight, not the clustering output order."""
         ids = [str(uuid4()) for _ in range(3)]
         x, y, z = ids
         mock_clusters = [
             HC(node=n, cluster=5, parent_cluster=None, level=0, is_final_cluster=True)
-            for n in ids
+            for n in (z, y, x)
         ]
         edges = [(x, y, 10.0, "KNOWS"), (x, z, 1.0, "KNOWS")]
         with patch.dict(

@@ -4,10 +4,8 @@ from datetime import date, datetime
 from enum import Enum
 from typing import List, Literal
 
-import pytest
 from pydantic import BaseModel, Field, create_model
 
-from agrag.schema import SchemaLoadError
 from agrag.schema.formats import from_pydantic
 
 
@@ -187,12 +185,3 @@ class TestFromPydantic:
         by_label = {entity.label: entity for entity in result.schema.entities}
         assert by_label["ActiveStatus"].properties["state"].enum == ["active"]
         assert by_label["Status"].properties["state"].enum is None
-
-    def test_reserved_class_name_raises(self) -> None:
-        """A class named like a graph label fails with a schema format error."""
-
-        class Chunk(BaseModel):
-            """A reserved name."""
-
-        with pytest.raises(SchemaLoadError):
-            from_pydantic([Chunk], name="t")

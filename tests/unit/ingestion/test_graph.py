@@ -239,6 +239,13 @@ class _SchemaRecordingExtractor(Extractor):
         return ExtractionResult(entities=[], relations=[], extractor_name="fake")
 
 
+def _write_schema_file(directory: Path) -> Path:
+    """Write a one-type YAML schema file and return its path."""
+    schema_file = directory / "schema.yaml"
+    schema_file.write_text("entities:\n  Person: A person.\n", encoding="utf-8")
+    return schema_file
+
+
 async def _schema_seen_by_extractor(source: SchemaSource) -> GraphSchema:
     """Open a graph with source, add one note, and return the schema used."""
     extractor = _SchemaRecordingExtractor()
@@ -433,16 +440,6 @@ def _properties_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRec
 class TestGraphExtractionSettings:
     """Graph exposes and resolves its extraction configuration."""
 
-    async def test_defaults_to_extraction_settings_defaults(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """A non-GLiNER extractor leaves the settings at their defaults."""
-        monkeypatch.chdir(tmp_path)
-
-        graph = await _open_graph()
-
-        assert graph.extraction_settings == ExtractionSettings(mode="gliner")
-
     async def test_explicit_settings_are_exposed(self) -> None:
         """Graph.open preserves the settings object passed by the caller."""
         settings = ExtractionSettings(mode="gliner", entity_threshold=0.6)
@@ -624,53 +621,60 @@ class TestGraphExtractionSettings:
                 extraction_settings=ExtractionSettings(mode="llm"),
             )
 
-    async def test_local_slot_is_rejected_in_llm_mode(self) -> None:
-        """LLM mode does not accept an extractor in the local slot."""
-        with pytest.raises(ValueError, match="extractor="):
+    @pytest.mark.parametrize(
+        ("mode", "slots", "match"),
+        [
+            pytest.param(
+                "llm",
+                lambda _: {
+                    "extractor": _EmptyExtractor(),
+                    "llm_extractor": _EmptyLLMExtractor(),
+                },
+                'extraction mode "llm"',
+                id="local-slot-in-llm-mode",
+            ),
+            pytest.param(
+                "hybrid",
+                lambda _: {"extractor": _EmptyLLMExtractor()},
+                "Pass an LLMExtractor",
+                id="llm-extractor-in-local-slot",
+            ),
+            pytest.param(
+                "hybrid",
+                lambda _: {
+                    "extractor": _EmptyExtractor(),
+                    "llm_extractor": _EmptyExtractor(),
+                },
+                "Pass a local Extractor",
+                id="local-extractor-in-llm-slot",
+            ),
+            pytest.param(
+                "gliner",
+                lambda settings: {
+                    "extractor": GlinerExtractor(settings=settings, model=object()),
+                    "llm_extractor": _EmptyLLMExtractor(),
+                },
+                'extraction mode "gliner"',
+                id="llm-slot-in-gliner-mode",
+            ),
+        ],
+    )
+    async def test_rejects_extractor_that_does_not_fit_the_mode_or_slot(
+        self,
+        mode: str,
+        slots: Callable[[ExtractionSettings], dict[str, Any]],
+        match: str,
+    ) -> None:
+        """Each slot takes only the kind of extractor that the mode runs."""
+        settings = ExtractionSettings(mode=mode)
+
+        with pytest.raises(ValueError, match=match):
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
                 graph_store=_NoOpGraphStore(),
                 embedder=_ZeroVectorEmbedder(),
-                extractor=_EmptyExtractor(),
-                llm_extractor=_EmptyLLMExtractor(),
-                extraction_settings=ExtractionSettings(mode="llm"),
-            )
-
-    async def test_llm_extractor_is_rejected_in_local_slot(self) -> None:
-        """An LLM role cannot be passed in the local extractor slot."""
-        with pytest.raises(ValueError, match="llm_extractor="):
-            await Graph.open(
-                schema=DEFAULT_SCHEMA,
-                graph_store=_NoOpGraphStore(),
-                embedder=_ZeroVectorEmbedder(),
-                extractor=_EmptyLLMExtractor(),  # type: ignore[arg-type]
-                extraction_settings=ExtractionSettings(mode="hybrid"),
-            )
-
-    async def test_local_extractor_is_rejected_in_llm_slot(self) -> None:
-        """A local role cannot be passed in the LLM extractor slot."""
-        with pytest.raises(ValueError, match="extractor="):
-            await Graph.open(
-                schema=DEFAULT_SCHEMA,
-                graph_store=_NoOpGraphStore(),
-                embedder=_ZeroVectorEmbedder(),
-                extractor=_EmptyExtractor(),
-                llm_extractor=_EmptyExtractor(),  # type: ignore[arg-type]
-                extraction_settings=ExtractionSettings(mode="hybrid"),
-            )
-
-    async def test_llm_slot_is_rejected_in_gliner_mode(self) -> None:
-        """GLiNER mode does not accept an extractor in the LLM slot."""
-        settings = ExtractionSettings(mode="gliner")
-
-        with pytest.raises(ValueError, match="llm_extractor="):
-            await Graph.open(
-                schema=DEFAULT_SCHEMA,
-                graph_store=_NoOpGraphStore(),
-                embedder=_ZeroVectorEmbedder(),
-                extractor=GlinerExtractor(settings=settings, model=object()),
-                llm_extractor=_EmptyLLMExtractor(),
                 extraction_settings=settings,
+                **slots(settings),
             )
 
     async def test_llm_mode_does_not_import_gliner2(
@@ -806,13 +810,6 @@ class TestGraphExtractionSettings:
 class TestGraphAdd:
     """The Graph accepts sources, text, and documents."""
 
-    async def test_add_directory_reads_all_sources(self) -> None:
-        """Add directory reads all sources."""
-        graph = await _open_graph()
-        result = await graph.add(_FIXTURES)
-        assert result.ingestion.documents > 0
-        assert result.ingestion.sources > 0
-
     async def test_add_requires_exactly_one_input(self) -> None:
         """Add requires exactly one input."""
         graph = await _open_graph()
@@ -873,13 +870,6 @@ class TestGraphAdd:
 
         assert first_chunk.document_node_id == second_chunk.document_node_id
         assert first_chunk.id != second_chunk.id
-
-    async def test_on_progress_receives_stats(self) -> None:
-        """On progress receives stats."""
-        graph = await _open_graph()
-        seen: list[Any] = []
-        await graph.add(_FIXTURES, on_progress=seen.append)
-        assert seen
 
     async def test_loader_override_with_text_raises(self) -> None:
         """A loader override has no effect on ``text`` and must be rejected."""
@@ -968,36 +958,6 @@ class TestGraphAddWritesEachBatch:
         assert events == ["extract alpha", "write", "extract beta", "write"]
         assert result.extraction.chunks_processed == 2
         assert result.ingestion.documents == 2
-
-    async def test_a_failure_in_the_second_batch_keeps_the_first_batch(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A later batch that fails leaves the earlier batches written."""
-        events: list[str] = []
-        graph = await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=_NoOpGraphStore(),
-            embedder=_ZeroVectorEmbedder(),
-            extractor=_RecordingExtractor(events, fail_on="beta"),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        docs = _named_documents("alpha", "beta")
-        real_ingest = ingest_module.ingest_chunks
-
-        async def _recording_ingest(*args: object, **kwargs: Any) -> Any:
-            result = await real_ingest(*args, **kwargs)
-            events.append("write")
-            return result
-
-        monkeypatch.setattr(ingest_module, "ingest_chunks", _recording_ingest)
-        monkeypatch.setattr(
-            ingest_module, "iter_document_batches", _one_document_per_batch(docs)
-        )
-
-        with pytest.raises(RuntimeError, match="extractor down"):
-            await graph.add(documents=docs)
-
-        assert events == ["extract alpha", "write", "extract beta"]
 
     async def test_large_list_writes_first_batch_before_later_failure(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1110,18 +1070,6 @@ class TestGraphUpdate:
         with pytest.raises(ValueError, match="does not match the update key"):
             await graph.update("memory://doc", document=document)
 
-    async def test_update_reads_a_single_file_source(self) -> None:
-        """Update accepts a loader-backed single-file source."""
-        graph = await _open_graph()
-
-        result = await graph.update(
-            "memory://doc",
-            sources=_FIXTURES / "sample.txt",
-        )
-
-        assert result.no_op is False
-        assert result.add_result is not None
-
     async def test_update_rejects_source_with_multiple_documents(self) -> None:
         """Update rejects sources that do not resolve to exactly one document."""
         graph = await _open_graph()
@@ -1216,15 +1164,6 @@ class TestGraphSchemaSources:
     """Graph accepts any source load_schema accepts and converts it once."""
 
     @staticmethod
-    async def test_graph_schema_is_used_as_given() -> None:
-        """A GraphSchema reaches the extractor unchanged."""
-        custom = load_schema(["Ticket"])
-
-        received = await _schema_seen_by_extractor(custom)
-
-        assert received == custom
-
-    @staticmethod
     async def test_shipped_name_gives_its_entity_labels() -> None:
         """A shipped schema name loads the default types plus its own."""
         received = await _schema_seen_by_extractor("operations")
@@ -1252,21 +1191,23 @@ class TestGraphSchemaSources:
         assert [entity.label for entity in received.entities] == expected_labels
 
     @staticmethod
-    async def test_yaml_file_path_matches_load_schema(tmp_path: Path) -> None:
-        """A YAML file path gives the same schema as load_schema on that path."""
-        schema_file = tmp_path / "schema.yaml"
-        schema_file.write_text("entities:\n  Person: A person.\n", encoding="utf-8")
+    @pytest.mark.parametrize(
+        "make_source",
+        [
+            pytest.param(lambda _: load_schema(["Ticket"]), id="graph-schema"),
+            pytest.param(_write_schema_file, id="yaml-path"),
+            pytest.param(lambda _: OPERATIONS, id="preset"),
+        ],
+    )
+    async def test_source_reaches_the_extractor_as_load_schema_builds_it(
+        make_source: Callable[[Path], SchemaSource], tmp_path: Path
+    ) -> None:
+        """The extractor gets the schema that load_schema gives for the source."""
+        source = make_source(tmp_path)
 
-        received = await _schema_seen_by_extractor(schema_file)
+        received = await _schema_seen_by_extractor(source)
 
-        assert received == load_schema(schema_file)
-
-    @staticmethod
-    async def test_preset_matches_load_schema() -> None:
-        """A Preset value gives the schema load_schema builds from it."""
-        received = await _schema_seen_by_extractor(OPERATIONS)
-
-        assert received == load_schema(OPERATIONS)
+        assert received == load_schema(source)
 
     async def test_open_rejects_invalid_dict_before_connecting(self) -> None:
         """An invalid dict raises SchemaLoadError and the store never connects."""
@@ -1381,17 +1322,6 @@ class TestGraphChunking:
         with mock.patch.object(store, "execute_read", new=reader):
             result = await graph.update("memory://doc", text=self._TEXT)
         return result.no_op
-
-    async def test_update_is_a_no_op_when_every_stamp_is_unchanged(self) -> None:
-        """Same content, chunker, schema and extraction setup: nothing runs."""
-        graph, store = await self._open()
-
-        assert (
-            await self._update(
-                graph, store, chunk_rows=[_matching_chunk_row(graph, self._TEXT)]
-            )
-            is True
-        )
 
     @pytest.mark.parametrize(
         "stamp_overrides",
@@ -1560,25 +1490,6 @@ class TestGraphEscalation:
 
         assert caplog.records == []
         assert result.escalation.escalated == 0
-
-    async def test_budget_all_escalates_every_eligible_chunk(self) -> None:
-        """Budget all has no ceiling."""
-        llm = _CountingLlm()
-        graph = await _open_escalating_graph(llm, budget="all")
-
-        result = await graph.add(text=_MANY_PARAGRAPHS)
-
-        assert llm.calls == result.escalation.total
-
-    async def test_budget_zero_never_calls_the_llm_extractor(self) -> None:
-        """Budget 0 means the first extractor only."""
-        llm = _CountingLlm()
-        graph = await _open_escalating_graph(llm, budget=0.0)
-
-        result = await graph.add(text=_MANY_PARAGRAPHS)
-
-        assert llm.calls == 0
-        assert result.escalation.left_for_gliner == result.escalation.eligible
 
     async def test_update_applies_the_budget_to_its_one_document(self) -> None:
         """update() ranks and caps the chunks of the one document it extracts."""

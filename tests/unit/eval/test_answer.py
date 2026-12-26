@@ -196,14 +196,32 @@ class TestCitationAccuracyMetric:
         assert judge.scoring_calls == 0
         assert metric.score == 0.0
         assert metric.score_breakdown["citation_precision"] == 0.0
+        assert metric.score_breakdown["sentence_rows"] == [
+            {
+                "text": "This is a supported claim.",
+                "keys": ["E9"],
+                "fabricated": True,
+                "supported": False,
+                "reason": "Fabricated citation key.",
+            }
+        ]
 
     async def test_fabricated_key_and_supported_sentence_give_half_precision(
         self,
     ) -> None:
         """One fabricated and one supported cited sentence give precision 0.5."""
+        judge = _ScriptedJudge()
         answer = "This is a supported claim [E1]. This is a supported claim [E9]."
 
-        metric = await _score(answer)
+        metric = await _score(answer, judge)
+
+        assert judge.scoring_calls == 1
+        rows = metric.score_breakdown["sentence_rows"]
+        assert [row["keys"] for row in rows] == [["E1"], ["E9"]]
+        assert [row["fabricated"] for row in rows] == [False, True]
+        assert [row["supported"] for row in rows] == [True, False]
+        assert rows[0]["reason"] != ""
+        assert rows[1]["reason"] != ""
 
         assert metric.score_breakdown["citation_precision"] == 0.5
         assert metric.score_breakdown["citation_recall"] == 0.5
@@ -262,6 +280,7 @@ class TestCitationAccuracyMetric:
         assert metric.score == 0.0
         assert metric.reason == "The answer has no citations."
         assert not metric.success
+        assert metric.score_breakdown["sentence_rows"] == []
 
     async def test_skips_an_abstention(self) -> None:
         """The exact abstention text scores 1 with no judge call."""
@@ -272,6 +291,7 @@ class TestCitationAccuracyMetric:
         assert metric.score == 1.0
         assert metric.reason == "The agent abstained."
         assert judge.scoring_calls == 0
+        assert metric.score_breakdown["sentence_rows"] == []
 
     async def test_judge_failure_raises(self) -> None:
         """A judge error is not scored as support."""
@@ -280,67 +300,13 @@ class TestCitationAccuracyMetric:
         with pytest.raises(RuntimeError, match="judge failed"):
             await _score("This is a supported claim [E1].", judge)
 
-    def test_measure_matches_a_measure(self) -> None:
-        """The synchronous path gives the same score."""
-        metric = CitationAccuracyMetric(_ScriptedJudge())
-        case = answer_case(
-            "q",
-            _result("This is a supported claim [E1]. This is an invented claim [E2]."),
-            "reference",
-        )
-
-        assert metric.measure(case) == 0.5
-
-    async def test_breakdown_holds_one_row_per_cited_sentence(self) -> None:
-        """Each cited sentence lands in the breakdown with keys and reason."""
-        judge = _ScriptedJudge()
-        answer = "This is a supported claim [E1]. This is a supported claim [E9]."
-
-        metric = await _score(answer, judge)
-
-        assert judge.scoring_calls == 1
-        rows = metric.score_breakdown["sentence_rows"]
-        assert [row["keys"] for row in rows] == [["E1"], ["E9"]]
-        assert [row["fabricated"] for row in rows] == [False, True]
-        assert [row["supported"] for row in rows] == [True, False]
-        assert rows[0]["reason"] != ""
-        assert rows[1]["reason"] != ""
-
-    async def test_measure_rows_match_a_measure_rows(self) -> None:
-        """The synchronous path records the same sentence rows as async."""
+    async def test_measure_matches_a_measure(self) -> None:
+        """The synchronous path, called in a running loop, gives the same result."""
         answer = "This is a supported claim [E1]. This is an invented claim [E2]."
-        sync_metric = CitationAccuracyMetric(_ScriptedJudge())
-        sync_metric.measure(answer_case("q", _result(answer), "reference"))
-        async_metric = await _score(answer)
+        metric = CitationAccuracyMetric(_ScriptedJudge())
 
+        assert metric.measure(answer_case("q", _result(answer), "reference")) == 0.5
         assert (
-            sync_metric.score_breakdown["sentence_rows"]
-            == async_metric.score_breakdown["sentence_rows"]
+            metric.score_breakdown["sentence_rows"]
+            == (await _score(answer)).score_breakdown["sentence_rows"]
         )
-
-    async def test_fabricated_only_answer_names_its_key_without_judge_call(
-        self,
-    ) -> None:
-        """A fabricated-only answer records its key and costs no judge call."""
-        judge = _ScriptedJudge()
-
-        metric = await _score("This is a supported claim [E9].", judge)
-
-        assert judge.scoring_calls == 0
-        assert metric.score_breakdown["sentence_rows"] == [
-            {
-                "text": "This is a supported claim.",
-                "keys": ["E9"],
-                "fabricated": True,
-                "supported": False,
-                "reason": "Fabricated citation key.",
-            }
-        ]
-
-    async def test_abstention_and_uncited_answers_emit_empty_rows(self) -> None:
-        """Early returns emit empty rows so consumers need no default."""
-        abstained = await _score("No relevant evidence found.")
-        uncited = await _score("Net income rose by ninety four million dollars.")
-
-        assert abstained.score_breakdown["sentence_rows"] == []
-        assert uncited.score_breakdown["sentence_rows"] == []

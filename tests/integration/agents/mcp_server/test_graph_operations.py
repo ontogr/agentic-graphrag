@@ -329,6 +329,7 @@ class TestMcpGraphOperations:
         ("tool", "arguments"),
         [
             ("agrag_apply_schema_additions", {"schema": _SCHEMA}),
+            ("agrag_delete_document", {"document_key": "notes/harbor.txt"}),
             ("agrag_deactivate_match", {"match_id": _ENTITY_A}),
             (
                 "agrag_lift_keep_apart",
@@ -345,7 +346,7 @@ class TestMcpGraphOperations:
         tool: str,
         arguments: dict[str, Any],
     ) -> None:
-        """A read-only server refuses each new operation without a preview."""
+        """A read-only server refuses each destructive operation without a preview."""
         async with Client(graph_server(seeded_store, read_only=True)) as client:
             result = await client.call_tool(tool, arguments)
 

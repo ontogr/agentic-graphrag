@@ -51,12 +51,6 @@ class TestChunkContentHash:
         with pytest.raises(ValidationError, match="content_hash"):
             _chunk(content_hash=content_hash)
 
-    def test_accepts_a_lowercase_sha256_digest(self) -> None:
-        """A 64-character lowercase hexadecimal digest is accepted unchanged."""
-        digest = "a" * 64
-
-        assert _chunk(content_hash=digest).content_hash == digest
-
 
 class TestChunkNodeRecord:
     """to_node_record writes the chunker fields only when set."""

@@ -556,6 +556,16 @@ class TestMatchedExploration:
 
         assert from_aspirin.status is ExplorationStatus.OK
         assert from_aspirin == from_asa == from_resolved
+        root = from_aspirin.root
+        assert root is not None
+        assert root.entity_id in {matched_env.aspirin_id, matched_env.asa_id}
+        assert root.name in {"Aspirin", "ASA"}
+        assert root.depth == 0
+        assert all(
+            edge.source_id == root.entity_id
+            for edge in from_aspirin.edges
+            if edge.source_id in {matched_env.aspirin_id, matched_env.asa_id}
+        )
 
     async def test_unrelated_node_ids_are_unavailable(
         self, matched_env: MatchedEnv
@@ -766,33 +776,3 @@ class TestMatchedExploration:
         )
 
         assert await _graph_size(matched_env.store) == before
-
-    async def test_root_identifies_the_matched_start_entity(
-        self, matched_env: MatchedEnv
-    ) -> None:
-        """Exploring from either member returns the same canonical root."""
-        from_aspirin = await explore_relationships(
-            matched_env.store,
-            matched_env.aspirin_id,
-            scope=matched_env.scope,
-        )
-        from_asa = await explore_relationships(
-            matched_env.store,
-            matched_env.asa_id,
-            scope=matched_env.scope,
-        )
-
-        assert from_aspirin.status is ExplorationStatus.OK
-        assert from_aspirin == from_asa
-        assert from_aspirin.root is not None
-        assert from_aspirin.root.entity_id in {
-            matched_env.aspirin_id,
-            matched_env.asa_id,
-        }
-        assert from_aspirin.root.name in {"Aspirin", "ASA"}
-        assert from_aspirin.root.depth == 0
-        assert all(
-            edge.source_id == from_aspirin.root.entity_id
-            for edge in from_aspirin.edges
-            if edge.source_id in {matched_env.aspirin_id, matched_env.asa_id}
-        )

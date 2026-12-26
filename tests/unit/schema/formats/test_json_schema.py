@@ -100,22 +100,6 @@ class TestToJsonSchema:
 
         assert list(validator.iter_errors(document))
 
-    def test_pattern_accepts_descendants_of_the_target(
-        self, company_schema: GraphSchema
-    ) -> None:
-        """A pattern that names Organization also accepts Company."""
-        result = to_json_schema(company_schema)
-
-        allowed = result["$defs"]["relation-WORKS_FOR"]["anyOf"]
-        assert allowed == [
-            {
-                "properties": {
-                    "source_label": {"const": "Person"},
-                    "target_label": {"enum": ["Company", "Organization"]},
-                }
-            }
-        ]
-
     def test_schema_without_relations_rejects_every_relation(self) -> None:
         """An empty relation list gives a schema that no relation satisfies."""
         schema = GraphSchema(

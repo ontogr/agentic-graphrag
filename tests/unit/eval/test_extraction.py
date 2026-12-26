@@ -148,17 +148,22 @@ class TestEntityQuality:
 
         assert relaxed == 1.0
 
-    def test_empty_prediction_and_gold_scores_one(self) -> None:
-        """Nothing to find and nothing found is a perfect score."""
-        assert _entity_f1(_result([]), _result([]))[0] == 1.0
-
-    def test_missing_every_gold_entity_scores_zero(self) -> None:
-        """Gold present and nothing predicted scores 0."""
-        assert _entity_f1(_result([]), _result([_entity("kpi", 0, 5)]))[0] == 0.0
-
-    def test_predictions_with_no_gold_score_zero(self) -> None:
-        """Nothing gold but predictions present scores 0."""
-        assert _entity_f1(_result([_entity("kpi", 0, 5)]), _result([]))[0] == 0.0
+    @pytest.mark.parametrize(
+        ("predicted", "gold", "f1"),
+        [
+            pytest.param([], [], 1.0, id="both-empty"),
+            pytest.param([], [_entity("kpi", 0, 5)], 0.0, id="no-prediction"),
+            pytest.param([_entity("kpi", 0, 5)], [], 0.0, id="no-gold"),
+        ],
+    )
+    def test_exact_f1_when_a_side_is_empty(
+        self,
+        predicted: list[ExtractedEntity],
+        gold: list[ExtractedEntity],
+        f1: float,
+    ) -> None:
+        """Only an empty prediction against empty gold is a perfect score."""
+        assert _entity_f1(_result(predicted), _result(gold))[0] == f1
 
 
 class TestRelationQuality:

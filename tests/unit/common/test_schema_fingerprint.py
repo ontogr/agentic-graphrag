@@ -385,19 +385,6 @@ class TestExtractionFingerprint:
 class TestRunRecord:
     """run_record carries the schema identity and both fingerprints."""
 
-    def test_records_schema_name_and_version(self) -> None:
-        """The record names the schema and its version as the run saw them."""
-        record = run_record(
-            _schema(name="people", version="3"),
-            ExtractionSettings(),
-            effective_mode="gliner",
-            llm_model=None,
-            prompt_id=None,
-        )
-
-        assert record.schema_name == "people"
-        assert record.schema_version == "3"
-
     def test_stamp_returns_a_copy_and_leaves_the_document_unchanged(self) -> None:
         """Stamping sets the four fields on a copy and never mutates the input."""
         document = Document(
