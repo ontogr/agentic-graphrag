@@ -290,14 +290,16 @@ async def _reopen(store: GraphStore, extractor: Extractor) -> None:
     The writer that died in this process has released its lease, so one open
     settles its job and resumes the run without waiting for the lease TTL.
     """
-    await Graph.open(
-        schema=DEFAULT_SCHEMA,
-        graph_store=store,
-        embedder=_FixedEmbedder(),
-        extractor=extractor,
-        extraction_settings=ExtractionSettings(mode="gliner"),
-        close_stores_on_error=False,
-    )
+    # Fails a hung recovery, with room for a freshly started database.
+    async with asyncio.timeout(120):
+        await Graph.open(
+            schema=DEFAULT_SCHEMA,
+            graph_store=store,
+            embedder=_FixedEmbedder(),
+            extractor=extractor,
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            close_stores_on_error=False,
+        )
 
 
 async def _job_status(store: GraphStore, key: str) -> str | None:

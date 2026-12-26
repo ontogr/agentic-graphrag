@@ -58,7 +58,7 @@ class TestVerifyFindings:
     """verify_findings runs the verifier agent on fixed inputs."""
 
     async def test_sends_inputs_and_returns_verdict(self) -> None:
-        """The model receives the question, sub-questions and findings."""
+        """The inputs arrive as user text, apart from the system instruction."""
         model = _ScriptedModel(reply=_verdict_call("INSUFFICIENT"))
 
         result = await verify_findings(
@@ -66,9 +66,11 @@ class TestVerifyFindings:
         )
 
         assert result == VerificationResult(reasoning="ok", status="INSUFFICIENT")
-        sent = "\n".join(str(message.content) for message in model.seen)
+        system, user = model.seen
+        assert (system.type, user.type) == ("system", "human")
+        assert "[E1] finding text" not in str(system.content)
         for part in ("Q-main?", "1. sub one", "2. sub two", "[E1] finding text"):
-            assert part in sent
+            assert part in str(user.content)
 
     async def test_model_error_propagates(self) -> None:
         """A failing model call raises; no default verdict is invented."""
