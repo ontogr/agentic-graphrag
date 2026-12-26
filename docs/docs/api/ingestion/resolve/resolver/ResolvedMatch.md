@@ -10,8 +10,8 @@ Bases: <code>BaseModel</code>
 One confirmed non-exact match between two input entity indices.
 
 Exact-name identity matches group mentions but do not create a match-graph
-edge. Every other confirmed comparator decision creates one record.
-Similarity retains candidate evidence separately from the comparator score.
+edge. Every other confirmed match decision creates one record.
+Similarity retains candidate evidence separately from the score.
 A batch id identifies a model request, when one made the decision.
 
 **Attributes:**

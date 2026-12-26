@@ -38,8 +38,6 @@ from agrag.eval.resolution import (
     ClusterAssignment,
     cluster_quality_metric,
     resolution_case,
-    run_resolver,
-    run_resolver_detailed,
 )
 from agrag.eval.settings import EvalJudgeSettings
 from agrag.eval.trajectory import (
@@ -94,8 +92,6 @@ __all__ = [
     "relation_quality_metric",
     "resolution_case",
     "run_extractor",
-    "run_resolver",
-    "run_resolver_detailed",
     "run_verifier",
     "task_completion",
     "to_json_case",

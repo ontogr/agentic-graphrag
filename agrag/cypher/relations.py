@@ -405,54 +405,6 @@ def entities_in_documents_query() -> str:
     )
 
 
-def relationship_types_from_query(
-    *,
-    relation_types: Sequence[str] | None = None,
-    direction: TraversalDirection = "both",
-    job_id: str | None = None,
-) -> str:
-    """Build Cypher listing the relationship types touching seed entities.
-
-    Depth-1 only, by construction: it reads ``type(r)`` off the
-    relationships directly attached to each seed entity and never
-    traverses past them, so it has no depth bound to clamp the way
-    ``bfs_expand_query`` does and cannot be widened into a multi-hop
-    walk by a caller. Use it to discover which types exist before
-    narrowing a real traversal, not as a substitute for one.
-
-    Args:
-        relation_types: Optional relationship types to list. None or
-            empty lists every type directly attached to the seeds.
-        direction: Which relationships to consider, read relative to
-            the seed entity: those leaving it (``"outgoing"``), those
-            entering it (``"incoming"``), or both.
-        job_id: The in-flight Cutover Job's id, or null outside a job.
-            A null ``$job_id`` reduces the pending guard to
-            committed-only, so no in-flight job's edges add types.
-
-    Returns:
-        Parameterized Cypher expecting ``$seed_ids`` (list of string
-        ids) and ``$job_id``, returning one row per distinct attached
-        type under ``rel_type``.
-
-    Raises:
-        ValueError: A relation type is not a safe Cypher identifier.
-    """
-    type_pattern = relationship_type_pattern(relation_types)
-    left_arrow, right_arrow = _DIRECTION_ARROW[direction]
-    return (
-        f"UNWIND $seed_ids AS seed_id "
-        f"MATCH (seed:{NODE_IDENTITY_LABEL} {{id: seed_id}}) "
-        f"MATCH (seed){left_arrow}[r{type_pattern}]{right_arrow}(neighbor) "
-        f"WHERE neighbor:{NODE_IDENTITY_LABEL} "
-        f"AND NOT neighbor:Chunk AND NOT neighbor:Community "
-        f"AND NOT neighbor:{CLAIM_LABEL} "
-        f"AND NOT type(r) IN {_NON_ENTITY_RELATIONS} "
-        f"AND {pending_filter_clause('r', 'job_id')} "
-        f"RETURN DISTINCT type(r) AS rel_type"
-    )
-
-
 def relationship_type_pattern(relation_types: Sequence[str] | None) -> str:
     """Return the validated Cypher type pattern for a set of types.
 
@@ -470,47 +422,6 @@ def relationship_type_pattern(relation_types: Sequence[str] | None) -> str:
     if not relation_types:
         return ""
     return ":" + "|".join(validate_identifier(rel_type) for rel_type in relation_types)
-
-
-def chunks_mentioning_entities_query() -> str:
-    """Build Cypher finding chunks that mention given entities.
-
-    Walks the MENTIONED_IN edge from Chunk to Entity. Returns chunks
-    that reference any of the given entity ids. Pending visibility is
-    job-scoped: a null ``$job_id`` reduces the guard to committed-only.
-
-    Returns:
-        Parameterized Cypher expecting $entity_ids (list of string ids)
-        and $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $entity_ids AS entity_id "
-        f"MATCH (c:{NODE_IDENTITY_LABEL}:Chunk)-[:MENTIONED_IN]-> "
-        f"(e:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
-        f"WHERE {pending_filter_clause('c', 'job_id')} "
-        "RETURN DISTINCT c, c.id AS id"
-    )
-
-
-def entities_mentioned_in_chunks_query() -> str:
-    """Build Cypher finding entities mentioned by given chunks.
-
-    Walks the MENTIONED_IN edge from Chunk to Entity in reverse. Returns
-    entities referenced by any of the given chunk ids. Pending
-    visibility is job-scoped: a null ``$job_id`` reduces the guard to
-    committed-only.
-
-    Returns:
-        Parameterized Cypher expecting $chunk_ids (list of string ids)
-        and $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $chunk_ids AS chunk_id "
-        f"MATCH (c:{NODE_IDENTITY_LABEL}:Chunk {{id: chunk_id}})"
-        f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
-        f"WHERE {pending_filter_clause('e', 'job_id')} "
-        "RETURN DISTINCT e, e.id AS id"
-    )
 
 
 def fetch_all_relations_query_cursor(

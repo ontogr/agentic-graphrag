@@ -48,7 +48,7 @@ def _decision(first: UUID, second: UUID) -> list[MatchDecision]:
         MatchDecision(
             entity_a_id=first,
             entity_b_id=second,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
     ]

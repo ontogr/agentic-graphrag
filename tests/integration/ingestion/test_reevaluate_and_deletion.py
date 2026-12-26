@@ -430,13 +430,13 @@ class TestDeletionPruningIntegration:
                     MatchDecision(
                         entity_a_id=members[0].id,
                         entity_b_id=members[1].id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                     MatchDecision(
                         entity_a_id=members[1].id,
                         entity_b_id=members[2].id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                 ],

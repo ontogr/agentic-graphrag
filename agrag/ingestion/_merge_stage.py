@@ -84,14 +84,14 @@ async def merge_stage(
 ) -> MergeStageResult:
     """Merge resolved mentions into survivors and map relations onto them.
 
-    Each group of mentions becomes one merged entity. Resolver components are
+    Each group of mentions becomes one merged entity. Components from resolution are
     then rebuilt around their members. Mentions and relations that point at
     no survivor are left out of the relation records.
 
     Args:
         entities: The mentions extracted from this batch's chunks.
         relations: The relations extracted from this batch's chunks.
-        batch: The resolver output for the same mentions.
+        batch: The resolution output for the same mentions.
         stage_context: The store the merged entities are written to, the embedder, the
             error policy, the job and the tracer.
         graph_schema: The schema the merge and rebuild work against.

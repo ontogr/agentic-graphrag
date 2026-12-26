@@ -11,7 +11,7 @@ One set of ExtractedEntity indices resolution decided are the same entity.
 
 **Attributes:**
 
-- [**entity_indices**](#agrag-ingestion-resolve-resolver-ResolutionGroup-entity_indices) (<code>list\[int\]</code>) – Indices into the entity list passed to Resolver.resolve.
+- [**entity_indices**](#agrag-ingestion-resolve-resolver-ResolutionGroup-entity_indices) (<code>list\[int\]</code>) – Indices into the entity list the pass resolved.
   A group of one means resolution found no match for that entity.
 
 ## `entity_indices` \{#agrag-ingestion-resolve-resolver-ResolutionGroup-entity_indices}

@@ -17,7 +17,6 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema, Relat
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
-from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStoreTransaction
@@ -106,7 +105,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         score=0.98,
                         decided_at=datetime.now(UTC),
                     )
@@ -174,7 +173,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         similarity=0.91,
                         batch_id=batch_id,
                         decided_at=datetime.now(UTC),
@@ -193,8 +192,11 @@ class TestMatchRebuildIntegration:
             assert rows == [{"similarity": 0.91, "batch_id": str(batch_id)}]
 
             decided = await store.execute_read(
-                fetch_decided_pairs_query(),
-                {"pairs": [[str(first.id), str(second.id)]], "job_id": None},
+                "UNWIND $pairs AS pair "
+                "MATCH (a:_Node {id: pair[0]})-[r:MATCHES]-(b:_Node {id: pair[1]}) "
+                "WHERE r.active = true "
+                "RETURN a.id AS entity_a_id, b.id AS entity_b_id",
+                {"pairs": [[str(first.id), str(second.id)]]},
             )
             assert {(row["entity_a_id"], row["entity_b_id"]) for row in decided} == {
                 (str(first.id), str(second.id)),
@@ -205,7 +207,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=datetime.now(UTC),
                     )
                 ],
@@ -255,7 +257,7 @@ class TestMatchRebuildIntegration:
                         MatchDecision(
                             entity_a_id=entity_a_id,
                             entity_b_id=entity_b_id,
-                            comparator="FuzzyMatch",
+                            comparator="fuzzy_fast_path",
                             decided_at=datetime.now(UTC),
                         )
                     ],
@@ -405,13 +407,13 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                     MatchDecision(
                         entity_a_id=second.id,
                         entity_b_id=third.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                 ],
@@ -470,7 +472,7 @@ class TestMatchRebuildIntegration:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
         try:
@@ -580,7 +582,7 @@ class TestMatchRebuildIntegration:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
         try:
@@ -679,7 +681,7 @@ class TestMatchRebuildIntegration:
                             MatchDecision(
                                 entity_a_id=first_entity.id,
                                 entity_b_id=third_entity.id,
-                                comparator="FuzzyMatch",
+                                comparator="fuzzy_fast_path",
                                 decided_at=now,
                             )
                         ],
@@ -692,7 +694,7 @@ class TestMatchRebuildIntegration:
                             MatchDecision(
                                 entity_a_id=third_entity.id,
                                 entity_b_id=second_entity.id,
-                                comparator="FuzzyMatch",
+                                comparator="fuzzy_fast_path",
                                 decided_at=now,
                             )
                         ],
@@ -755,13 +757,13 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                     MatchDecision(
                         entity_a_id=second.id,
                         entity_b_id=third.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                 ],

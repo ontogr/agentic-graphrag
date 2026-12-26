@@ -2,7 +2,6 @@
 
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
-    KEEP_APART,
     MATCHES,
     RESOLVED_AS,
     RESOLVED_ENTITY_LABEL,
@@ -10,38 +9,6 @@ from agrag.common.data_models.resolved_entity import (
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-
-
-def fetch_decided_pairs_query() -> str:
-    """Return visible pairs with an active match or shared cluster."""
-    return (
-        "UNWIND $pairs AS pair "
-        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}}) "
-        f"MATCH (a)-[r:{MATCHES}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
-        "WHERE r.active = true "
-        f"AND {pending_filter_clause('a', 'job_id')} "
-        f"AND {pending_filter_clause('b', 'job_id')} "
-        f"AND {pending_filter_clause('r', 'job_id')} "
-        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'match' AS kind UNION "
-        "UNWIND $pairs AS pair "
-        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}})"
-        f"-[first:{RESOLVED_AS}]->(group:{RESOLVED_ENTITY_LABEL})"
-        f"<-[second:{RESOLVED_AS}]-(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
-        f"WHERE {pending_filter_clause('a', 'job_id')} "
-        f"AND {pending_filter_clause('b', 'job_id')} "
-        f"AND {pending_filter_clause('group', 'job_id')} "
-        f"AND {pending_filter_clause('first', 'job_id')} "
-        f"AND {pending_filter_clause('second', 'job_id')} "
-        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'match' AS kind UNION "
-        "UNWIND $pairs AS pair "
-        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair[0]}})"
-        f"-[block:{KEEP_APART}]->"
-        f"(b:{NODE_IDENTITY_LABEL} {{id: pair[1]}}) "
-        f"WHERE {pending_filter_clause('a', 'job_id')} "
-        f"AND {pending_filter_clause('b', 'job_id')} "
-        f"AND {pending_filter_clause('block', 'job_id')} "
-        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, 'block' AS kind"
-    )
 
 
 def fetch_match_endpoints_query() -> str:
@@ -120,26 +87,6 @@ def fetch_committed_component_decided_at_query() -> str:
     )
 
 
-def load_resolved_entities_by_id_query() -> str:
-    """Build Cypher that loads resolved entities returned by vector search.
-
-    Pending visibility is job-scoped: a null ``$job_id`` reduces the
-    guard to committed-only, so retrieval never loads a
-    ResolvedEntity an uncommitted job rebuilt.
-
-    Returns:
-        Parameterized Cypher expecting $ids (list of string ids) and
-        $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $ids AS resolved_entity_id "
-        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL} {{id: resolved_entity_id}}) "
-        "WHERE resolved.vector_sync_status = 'synced' "
-        f"AND {pending_filter_clause('resolved', 'job_id')} "
-        "RETURN resolved"
-    )
-
-
 def load_resolved_entities_for_sync_query() -> str:
     """Build Cypher loading committed resolved entities regardless of sync status."""
     return (
@@ -161,28 +108,6 @@ def load_failed_resolved_entities_query() -> str:
         "WHERE resolved.vector_sync_status = 'failed' "
         f"AND {pending_filter_clause('resolved')} "
         "RETURN resolved"
-    )
-
-
-def fetch_active_resolved_member_ids_query() -> str:
-    """Build Cypher finding raw hits hidden by an active resolved entity.
-
-    Pending visibility is job-scoped on both the edge and the resolved
-    node: a null ``$job_id`` reduces both guards to committed-only, so
-    an uncommitted job's resolved entity never hides a raw hit.
-
-    Returns:
-        Parameterized Cypher expecting $ids (list of string ids) and
-        $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $ids AS entity_id "
-        f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
-        f"-[edge:{RESOLVED_AS}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
-        "WHERE resolved.vector_sync_status = 'synced' "
-        f"AND {pending_filter_clause('edge', 'job_id')} "
-        f"AND {pending_filter_clause('resolved', 'job_id')} "
-        "RETURN entity_id"
     )
 
 

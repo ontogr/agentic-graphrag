@@ -170,9 +170,9 @@ class MatchDecision(BaseModel):
     Attributes:
         entity_a_id: Id of the first matched entity.
         entity_b_id: Id of the second matched entity.
-        comparator: Name of the comparator that confirmed the match.
-        score: Comparator score, if available.
-        reasoning: Comparator reasoning, if available.
+        comparator: Name of the rule that confirmed the match.
+        score: Match score, if available.
+        reasoning: Match reasoning, if available.
         decided_at: Time when the match was confirmed.
         similarity: Candidate similarity, if available.
         batch_id: Resolution batch id, if available.

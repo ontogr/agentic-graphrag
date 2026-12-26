@@ -3,11 +3,7 @@
 from uuid import uuid4
 
 from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
-from agrag.cypher.relations import (
-    bfs_expand_query,
-    fetch_all_relations_query_cursor,
-    relationship_types_from_query,
-)
+from agrag.cypher.relations import bfs_expand_query, fetch_all_relations_query_cursor
 from tests.integration._backend import isolated_test_store
 
 
@@ -79,8 +75,6 @@ class TestFetchAllRelationsQueryIntegration:
             )
             assert [row["rel_id"] for row in rows] == [str(edges[0].id)]
             params = {"seed_ids": [str(source)], "job_id": None}
-            types = await store.execute_read(relationship_types_from_query(), params)
-            assert types == [{"rel_type": "KNOWS"}]
 
             for label in ("Section", "Table", "Figure", "Source", "DocumentActivation"):
                 node = NodeRecord(id=uuid4(), labels=[label], properties={})

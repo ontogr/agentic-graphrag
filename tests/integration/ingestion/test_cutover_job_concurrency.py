@@ -515,7 +515,7 @@ class TestCutoverJobLeaseLifetime:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             score=0.98,
             decided_at=datetime.now(UTC),
         )

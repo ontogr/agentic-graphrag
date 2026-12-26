@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from agrag.common.data_models.vector_record import Distance, VectorKind
 from agrag.cypher.vector_placement import (
     VECTOR_PLACEMENT_ID,
-    claim_legacy_placement_query,
     graph_vectors_exist_query,
     read_placement_query,
     write_placement_query,
@@ -62,10 +61,10 @@ async def validate_placement(
     name must all match a recorded placement, and the recorded probe vector
     must agree with the embedder's output for ``PROBE_TEXT``. A graph that
     holds vectors but has no placement is refused. A graph without vectors may
-    claim the identity when ``record_placement_if_missing`` is true, including
-    when its record predates the embedding identity fields. A read-only check defers the
-    identity comparison until a writer can claim that older record. A writer
-    whose claim loses to another checks the identity of the winning record.
+    claim the identity when ``record_placement_if_missing`` is true. A record
+    without an embedding model or probe vector is refused and must be rebuilt.
+    A writer whose claim loses to another checks the identity of the winning
+    record.
 
     Args:
         graph_store: The graph that holds the placement record.
@@ -112,39 +111,16 @@ async def validate_placement(
     if not rows:
         return
     row = rows[0]
-    legacy = row.get("embedding_model") is None and row.get("probe_vector") is None
-    holds_no_vectors = (
-        not await _holds_vectors(graph_store, vector_store) if legacy else False
-    )
-    defer_identity = legacy and holds_no_vectors and not record_placement_if_missing
-    if (
-        legacy
-        and holds_no_vectors
-        and record_placement_if_missing
-        and all(
-            row.get(key) == value
-            for key, value in expected.items()
-            if key != "embedding_model"
+    if row.get("embedding_model") is None or row.get("probe_vector") is None:
+        raise VectorPlacementError(
+            "The vector placement record has no embedding model; "
+            "rebuild the graph before using it with this embedder"
         )
-    ):
-        claimed = await graph_store.execute_write(
-            claim_legacy_placement_query(),
-            {**params, **expected, "probe_vector": probe_vector},
-        )
-        if claimed:
-            row = claimed[0]
-        else:
-            winner = await graph_store.execute_read(read_placement_query(), params)
-            row = winner[0] if winner else row
     for key, value in expected.items():
-        if defer_identity and key == "embedding_model":
-            continue
         if row.get(key) != value:
             raise VectorPlacementError(
                 f"Vector placement {key} is {row.get(key)!r}, requested {value!r}"
             )
-    if defer_identity:
-        return
     if not _probe_matches(row.get("probe_vector"), probe_vector):
         raise VectorPlacementError(
             "Vector placement probe does not match the embedding model in use"

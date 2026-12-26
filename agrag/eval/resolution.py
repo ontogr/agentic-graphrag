@@ -1,8 +1,7 @@
 """Resolution quality: B-cubed and pairwise scores of mention clusters.
 
-``run_resolver`` sends mention strings through a ``Resolver`` and returns the
-clusters it forms. ``cluster_quality_metric`` compares those clusters with gold
-clusters. The score is B-cubed F1. The breakdown also holds B-cubed precision
+``cluster_quality_metric`` compares predicted clusters with gold clusters. The
+score is B-cubed F1. The breakdown also holds B-cubed precision
 and recall and pairwise precision, recall and F1. The counting is
 ``er-evaluation``'s.
 
@@ -11,16 +10,13 @@ of one, so a gold set can list only its multi-mention clusters.
 """
 
 from collections.abc import Sequence
-from uuid import NAMESPACE_URL, uuid5
 
 import er_evaluation as ee
 import pandas as pd
 from deepeval.test_case import LLMTestCase
 from pydantic import BaseModel, model_validator
 
-from agrag.common.data_models.extraction import ExtractedEntity
 from agrag.eval.adapter import ScoreMetric, ScoreResult, parse_json_case, to_json_case
-from agrag.ingestion.resolve.resolver import ResolutionResult, Resolver
 
 
 class ClusterAssignment(BaseModel):
@@ -30,13 +26,10 @@ class ClusterAssignment(BaseModel):
         size: The number of mentions.
         clusters: Groups of mention indices. An index in no group is a cluster
             of one.
-        matches_by_tier: How many confirmed non-exact matches each comparator
-            made. Empty for gold clusters.
     """
 
     size: int
     clusters: list[list[int]]
-    matches_by_tier: dict[str, int] = {}
 
     @model_validator(mode="after")
     def _check_indices(self) -> "ClusterAssignment":
@@ -49,66 +42,6 @@ class ClusterAssignment(BaseModel):
                 raise ValueError(f"index {index} is in more than one cluster")
             seen.add(index)
         return self
-
-
-async def run_resolver_detailed(
-    resolver: Resolver, mentions: Sequence[str], *, label: str = "Organization"
-) -> tuple[ClusterAssignment, ResolutionResult]:
-    """Resolve mention strings and return the clusters plus raw evidence.
-
-    Each mention becomes one entity in its own chunk, with the mention text as
-    the entity text. Chunk ids come from the mention position, so runs are
-    repeatable.
-
-    Args:
-        resolver: The resolver under test.
-        mentions: The mention texts.
-        label: The entity label given to every mention.
-
-    Returns:
-        The predicted clusters with the counts of matches per comparator, and
-        the raw ``ResolutionResult`` whose match records carry the comparator
-        that confirmed each pair.
-    """
-    entities = [
-        ExtractedEntity(
-            chunk_id=uuid5(NAMESPACE_URL, f"mention:{index}"),
-            label=label,
-            text=text,
-            char_start=0,
-            char_end=max(len(text), 1),
-        )
-        for index, text in enumerate(mentions)
-    ]
-    result = await resolver.resolve(entities)
-    matches_by_tier: dict[str, int] = {}
-    for match in result.matches:
-        matches_by_tier[match.comparator] = matches_by_tier.get(match.comparator, 0) + 1
-    assignment = ClusterAssignment(
-        size=len(mentions),
-        clusters=[group.entity_indices for group in result.groups],
-        matches_by_tier=matches_by_tier,
-    )
-    return assignment, result
-
-
-async def run_resolver(
-    resolver: Resolver, mentions: Sequence[str], *, label: str = "Organization"
-) -> ClusterAssignment:
-    """Resolve mention strings and return the clusters the resolver forms.
-
-    See ``run_resolver_detailed`` for the chunk construction. Use that variant
-    when a caller also needs the raw ``ResolutionResult`` evidence.
-
-    Args:
-        resolver: The resolver under test.
-        mentions: The mention texts.
-        label: The entity label given to every mention.
-
-    Returns:
-        The predicted clusters and the count of matches per comparator.
-    """
-    return (await run_resolver_detailed(resolver, mentions, label=label))[0]
 
 
 def resolution_case(

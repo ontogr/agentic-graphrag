@@ -8,11 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from agrag.cypher.relations import (
-    bfs_expand_query,
-    relationship_types_from_query,
-    upsert_relation_query,
-)
+from agrag.cypher.relations import bfs_expand_query, upsert_relation_query
 
 
 class TestBfsExpandQuery:
@@ -53,10 +49,9 @@ class TestRelationTypeValidation:
         "build",
         [
             lambda bad: bfs_expand_query(relation_types=[bad]),
-            lambda bad: relationship_types_from_query(relation_types=[bad]),
             upsert_relation_query,
         ],
-        ids=["bfs_expand", "relationship_types_from", "upsert_relation"],
+        ids=["bfs_expand", "upsert_relation"],
     )
     @pytest.mark.parametrize(
         "bad", ["Bad Type", "TREATS]-() MATCH (x) DETACH DELETE x //"]

@@ -5,12 +5,9 @@ from collections.abc import Sequence
 
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.extraction import ExtractedEntity
-from agrag.common.data_models.stage_failure import StageFailure
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
-from agrag.loaders.types import ErrorPolicy
-from agrag.observability import record_stage_failure
 from agrag.retrieval.filters import SearchFilters
 from agrag.retrieval.methods.vector import vector_search
 from agrag.vectordb.base import VectorStore
@@ -99,56 +96,3 @@ class GraphCandidateSource(CandidateSource):
             and entity.label == mention.label
         ]
         return [(entity, hit_scores.get(entity.id, 0.0)) for entity in entities]
-
-
-async def read_candidates(
-    source: GraphCandidateSource,
-    mention: ExtractedEntity,
-    *,
-    error_policy: ErrorPolicy,
-) -> tuple[list[tuple[Entity, float]], StageFailure | None]:
-    """Read the persisted candidates for one mention, or report the failure.
-
-    A failed read is not an empty result: a mention with no candidates would
-    become a new entity, so the caller must skip a mention whose read failed.
-
-    Args:
-        source: The candidate source to read.
-        mention: The mention to find persisted candidates for.
-        error_policy: RAISE propagates the failure; any other policy
-            returns it as a StageFailure.
-
-    Returns:
-        The ``(Entity, score)`` pairs and None when the read succeeded, or
-        an empty list and the StageFailure when it failed.
-
-    Raises:
-        Exception: The read failed and ``error_policy`` is RAISE.
-    """
-    try:
-        return await source.global_candidates_for(mention), None
-    except Exception as exc:  # noqa: BLE001
-        if error_policy is ErrorPolicy.RAISE:
-            raise
-        trace_id, span_id = record_stage_failure(exc)
-        return [], StageFailure(
-            item_id=str(mention.text),
-            error_type=type(exc).__name__,
-            error_message=str(exc),
-            trace_id=trace_id,
-            span_id=span_id,
-        )
-
-
-class PersistedCandidateSource(CandidateSource):
-    """Supplies only candidate pairs between new mentions and raw graph entities."""
-
-    def __init__(self, candidates_by_index: dict[int, list[int]]) -> None:
-        """Create a source from mention-indexed persisted candidate indices."""
-        self.candidates_by_index = candidates_by_index
-
-    async def candidates_for(
-        self, index: int, entities: list[ExtractedEntity]
-    ) -> list[int]:
-        """Return persisted candidates for a newly extracted mention."""
-        return self.candidates_by_index.get(index, [])
