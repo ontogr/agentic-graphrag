@@ -2,8 +2,6 @@
 
 from typing import TypeVar
 
-import pytest
-
 from agrag.common.data_models.expansion import (
     Connection,
     ConnectionKind,
@@ -24,10 +22,10 @@ from agrag.evidence import (
 )
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
-from tests.integration._backend import selected_backend
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     make_document,
+    span_evidence_id,
 )
 from tests.integration.retrieval.evidence._scripted import (
     FULL_SCOPE,
@@ -35,32 +33,12 @@ from tests.integration.retrieval.evidence._scripted import (
     LEDGER,
     LOG,
     OPEN_SCOPE,
+    QUOTES,
 )
 
 
 _T = TypeVar("_T")
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
-
-
-class QuoteStartRefusedError(Exception):
-    """FalkorDB refused the query that reads relations without passage text."""
-
-
-# Only the reads of relations without passage text.
-refused_on_falkordb = pytest.mark.xfail(
-    selected_backend() == "falkordb",
-    reason="FalkorDB refuses the quote_start expression",
-    raises=QuoteStartRefusedError,
-    strict=True,
-)
-
-
-def raise_if_refused(caplog: pytest.LogCaptureFixture) -> None:
-    """Raise when that refusal, and no other error, is why reads failed."""
-    errors = [str(r.exc_info[1]) for r in caplog.records if r.exc_info]
-    message = "Type mismatch: expected Boolean but was String"
-    if errors and all(message in error for error in errors):
-        raise QuoteStartRefusedError
 
 
 def read(value: _T | None) -> _T:
@@ -202,9 +180,8 @@ class TestExpand:
                 back = read(by_id[link.target.id].previous).records
                 assert [item.target for item in back] == [piece.record]
 
-    @refused_on_falkordb
     async def test_relations_keep_their_stored_direction(
-        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """A direction filters what is asserted, and a symmetric relation stays."""
         store, _ = mill
@@ -215,7 +192,6 @@ class TestExpand:
             await expand(store, ada, scope=OPEN_SCOPE, direction=way, connections=asked)
             for way in (Direction.OUTGOING, Direction.INCOMING)
         ]
-        raise_if_refused(caplog)
         [trusts] = [
             link for link in read(out.assertion).records if link.stored_edge == "TRUSTS"
         ]
@@ -225,7 +201,6 @@ class TestExpand:
             scope=OPEN_SCOPE,
             connections=[ConnectionKind.ENDPOINT],
         )
-        raise_if_refused(caplog)
 
         assert sorted(a.orientation for a in read(out.assertion).records) == [
             "outgoing",
@@ -242,9 +217,8 @@ class TestExpand:
         ] == [("source", "Ada Brook"), ("target", "Ren Hale")]
         assert ends.support is None
 
-    @refused_on_falkordb
     async def test_a_hidden_relation_is_missing_and_a_passage_gives_its_own(
-        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """A hidden relation reads as missing and no hidden entity is named."""
         store, _ = mill
@@ -269,7 +243,6 @@ class TestExpand:
                 RecordKind.PASSAGE: [ConnectionKind.SUPPORT],
             },
         )
-        raise_if_refused(caplog)
 
         assert gone == missing
         assert gone.status == "unavailable"
@@ -277,3 +250,27 @@ class TestExpand:
             end.name for end in targets(read(opened.assertion).records, EntityRef)
         } == {"Ada Brook"}
         assert len(targets(read(stated.support).records, RelationshipRef)) == 3
+
+    async def test_a_quote_gives_its_exact_span_unless_it_repeats(
+        self, mill: tuple[GraphStore, Graph]
+    ) -> None:
+        """A quote that occurs once gives its exact span, a repeated one gives none."""
+        store, graph = mill
+        await graph.add(documents=[make_document(QUOTES, LATER[QUOTES].text)])
+        text = LATER[QUOTES].text
+        once = "Jo Reed trusts Ivo Park."
+        start = text.index(once)
+        scope = frozenset({QUOTES})
+        ivo = await person(store, "Ivo Park", scope)
+
+        out = await expand(
+            store, ivo, scope=scope, connections=[ConnectionKind.ASSERTION]
+        )
+
+        links = read(out.assertion).records
+        [repeated] = [link for link in links if link.orientation == "outgoing"]
+        [exact] = [link for link in links if link.orientation == "incoming"]
+        assert [(s.evidence_id, s.exact) for s in exact.sources] == [
+            (span_evidence_id(QUOTES, text, start, start + len(once)), True)
+        ]
+        assert [s.exact for s in repeated.sources] == [False]

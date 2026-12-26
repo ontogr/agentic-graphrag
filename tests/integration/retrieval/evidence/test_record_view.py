@@ -34,10 +34,6 @@ from tests.integration.retrieval.evidence._scripted import (
     NOTES,
     OPEN_SCOPE,
 )
-from tests.integration.retrieval.evidence.test_expansion import (
-    raise_if_refused,
-    refused_on_falkordb,
-)
 
 
 async def stored(store: GraphStore, view: EvidenceView) -> dict[str, str]:
@@ -217,9 +213,8 @@ class TestOpenRecords:
         assert "The next passage is P" in following.text
         assert "There is no next passage" in following.text
 
-    @refused_on_falkordb
     async def test_an_entity_opens_with_its_links_and_namesakes(
-        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """What is stored about an entity is counted, and a namesake stays apart."""
         store, graph = mill
@@ -237,7 +232,6 @@ class TestOpenRecords:
         assert "Ren Hale. Graph entity." in reply.text
         assert "Type: Person" in reply.text
         assert "Separate entities with one of its names: E" in reply.text
-        raise_if_refused(caplog)
         assert [item.status for item in reply.items] == ["ok"]
         assert "3 relationships" in reply.text
 
@@ -245,9 +239,8 @@ class TestOpenRecords:
 class TestListConnections:
     """The records linked to a record come as rows, for what the caller may see."""
 
-    @refused_on_falkordb
     async def test_rows_keep_direction_and_how_a_claim_is_presented(
-        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """Opposite facts stay apart, and a mirrored one is shown once."""
         store, _ = mill
@@ -261,7 +254,6 @@ class TestListConnections:
         rows = re.sub(r" \[[A-Z]\d+\]", "", reply.text)
         assert "reported: The mill wheel is cracked." in rows
         assert "Held by Ada Brook." in rows
-        raise_if_refused(caplog)
         assert (
             rows.count("Ada Brook \u2500\u2500TRUSTS\u2500\u2500\u2192 Ren Hale") == 1
         )
@@ -291,9 +283,8 @@ class TestListConnections:
         assert len(whole.items) == whole.total > 3
         assert read == whole.items
 
-    @refused_on_falkordb
     async def test_a_relation_shows_every_open_source_and_no_hidden_one(
-        self, mill: tuple[GraphStore, Graph], caplog: pytest.LogCaptureFixture
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """One relation is stated by two open documents and a hidden one."""
         store, graph = mill
@@ -331,7 +322,6 @@ class TestListConnections:
         )
 
         assert "bought" not in reply.text
-        raise_if_refused(caplog)
         assert len(re.findall(r"^S\d+", reply.text, re.MULTILINE)) == 2
         assert "Ada Brook trusts Ren Hale." in reply.text
         assert IRA_TRUSTS in reply.text

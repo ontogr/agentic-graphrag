@@ -39,6 +39,7 @@ HARBOUR = "mill://harbour"
 LOG = "mill://log"
 PUPILS = "mill://pupils"
 SECRET = "mill://secret"
+QUOTES = "mill://quotes"
 OPEN_SCOPE = frozenset({NOTES})
 FULL_SCOPE = frozenset({NOTES, LEDGER})
 
@@ -183,6 +184,18 @@ LATER = {
         text="Ana trusts Fay.",
         entities={"Ana": "Person", "Fay": "Person"},
         relations=(("TRUSTS", "Ana", "Fay", "Ana trusts Fay."),),
+    ),
+    # One quote repeats, and the other follows a literal U+FDD0 in the text.
+    QUOTES: Facts(
+        text=(
+            "Ivo Park trusts Jo Reed. \ufdd0 Jo Reed trusts Ivo Park. "
+            "Ivo Park trusts Jo Reed."
+        ),
+        entities={"Ivo Park": "Person", "Jo Reed": "Person"},
+        relations=(
+            ("TRUSTS", "Ivo Park", "Jo Reed", "Ivo Park trusts Jo Reed."),
+            ("TRUSTS", "Jo Reed", "Ivo Park", "Jo Reed trusts Ivo Park."),
+        ),
     ),
 }
 
