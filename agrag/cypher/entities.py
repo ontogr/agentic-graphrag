@@ -13,7 +13,7 @@ from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 
 
-_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_IDENTIFIER = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 # Every node this store writes carries this label, used only to MERGE onto a
 # node by id independently of its other, mutable labels. MERGE-ing on the
@@ -583,9 +583,14 @@ def filter_clause(
         The ``WHERE`` clause text (beginning with ``WHERE`` when ``filters`` is
         non-empty, otherwise an empty string) and the parameter dict to pass
         with it.
+
+    Raises:
+        ValueError: ``node_var`` or any filter key is not a valid Cypher
+            identifier when ``filters`` is non-empty.
     """
     if not filters:
         return "", {}
+    validate_identifier(node_var)
     clauses: list[str] = []
     params: dict[str, Any] = {}
     for key, value in filters.items():

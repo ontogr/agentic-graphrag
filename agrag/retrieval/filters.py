@@ -55,20 +55,26 @@ class SearchFilters(BaseModel):
 
         Returns:
             The WHERE clause text and parameters dict.
+
+        Raises:
+            ValueError: ``node_var``, any label, or any property key is not a
+                valid Cypher identifier when the filter has at least one clause.
         """
+        combined = self.to_property_filter()
+        if not self.labels and not combined:
+            return "", {}
+
+        if combined:
+            where, params = filter_clause(combined, node_var=node_var)
+        else:
+            validate_identifier(node_var)
+            where, params = "", {}
+
         # Labels become native node-label checks.
         label_clauses: list[str] = []
         for label in self.labels:
             validate_identifier(label)
             label_clauses.append(f"{node_var}:{label}")
-
-        # Remaining filters go through filter_clause.
-        combined: dict[str, Any] = {}
-        if self.document_ids:
-            combined["document_node_id"] = self.document_ids
-        for key, value in self.properties.items():
-            combined[key] = value
-        where, params = filter_clause(combined, node_var=node_var)
 
         # Merge label clauses into the WHERE fragment.
         all_clauses: list[str] = []
@@ -76,6 +82,4 @@ class SearchFilters(BaseModel):
             all_clauses.extend(label_clauses)
         if where:
             all_clauses.append(where[6:])  # strip "WHERE " prefix
-        if not all_clauses:
-            return "", {}
         return "WHERE " + " AND ".join(all_clauses), params
