@@ -56,9 +56,10 @@ class TestEscalationReport:
         """The lowest score left is the minimum over batches that have one."""
         merged = EscalationReport.merge(
             [
-                _report(total=10, eligible=5, escalated=1, lowest=0.7),
                 _report(total=10, eligible=5, escalated=5),
+                _report(total=10, eligible=5, escalated=1, lowest=0.7),
                 _report(total=10, eligible=5, escalated=1, lowest=0.55),
+                _report(total=10, eligible=5, escalated=1, lowest=0.8),
             ]
         )
 
@@ -70,6 +71,7 @@ class TestEscalationReport:
             [
                 _report(total=100, eligible=10, escalated=10),
                 _report(total=100, eligible=90, escalated=20),
+                _report(total=100, eligible=30, escalated=20),
             ]
         )
 

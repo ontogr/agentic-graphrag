@@ -109,3 +109,10 @@ class TestDoclingSections:
         ]
         assert document.sections[2].parent == 1
         assert all(s.units for s in document.sections)
+
+    def test_text_is_not_stored_when_the_option_is_off(self) -> None:
+        """The sections go with the text, as for every other loader."""
+        document = _load("structured.md", store_text=False)
+
+        assert document.text == ""
+        assert document.sections == []

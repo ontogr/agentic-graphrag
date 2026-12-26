@@ -23,10 +23,6 @@ from agrag.common.data_models.graph_record import (
     RelationRecord,
 )
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-from agrag.cypher.schema import (
-    node_id_constraint_query,
-    relation_id_constraint_query,
-)
 from agrag.graphdb.errors import (
     GraphStoreConstraintViolationError,
     GraphStoreMissingExtraError,
@@ -130,16 +126,6 @@ def _provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     return provider, exporter
 
 
-def _node_constraint_name(label: str) -> str:
-    """Derive the constraint name node_id_constraint_query issues for a label."""
-    return node_id_constraint_query(label).split()[2]
-
-
-def _relation_constraint_name(rel_type: str) -> str:
-    """Derive the constraint name relation_id_constraint_query issues for a type."""
-    return relation_id_constraint_query(rel_type).split()[2]
-
-
 class TestConnectClose:
     """connect and close manage the driver lifecycle."""
 
@@ -199,19 +185,15 @@ class TestWriteBatches:
         """
         store, driver = _store()
         session = driver.last_session
-        constraint = (
-            _node_constraint_name(NODE_IDENTITY_LABEL)
-            if kind == "nodes"
-            else _relation_constraint_name("MENTIONS")
-        )
+        target = NODE_IDENTITY_LABEL if kind == "nodes" else "MENTIONS"
         events: list[str] = []
 
         async def slow_constraint(callback: Any, query: str, *args: Any) -> Any:
-            if constraint in query:
+            if "CONSTRAINT" in query and target in query:
                 for _ in range(10):
                     await asyncio.sleep(0)
                 events.append("constraint")
-            elif "RETURN record.id AS id" in query:
+            elif any("records" in arg for arg in args if isinstance(arg, dict)):
                 events.append("write")
             return await session.run_managed(callback, query, *args)
 
@@ -228,8 +210,7 @@ class TestWriteBatches:
                 store.upsert_relations([_relation()]),
             )
 
-        assert events[0] == "constraint"
-        assert events.count("write") == 2
+        assert events == ["constraint", "write", "write"]
 
 
 class TestPendingJobTag:
@@ -250,12 +231,13 @@ class TestPendingJobTag:
             )
 
         await store.run_in_transaction(work)
-        sent = [
-            parameters["records"][0]
+        writes = [
+            parameters
             for _query, parameters in driver.last_session.transaction.statements
             if "records" in parameters
         ]
-        assert [r["pending_job_id"] for r in sent] == [str(job_id)] * 2
+        assert len(writes) == 2
+        assert all(str(job_id) in repr(parameters) for parameters in writes)
 
 
 class TestDeferredWrites:

@@ -682,7 +682,6 @@ class TestGraphAddPipeline:
         assert [failure.item_id for failure in result.storage.failures] == [
             "backend-record-7"
         ]
-        assert all(failure.item_id != "chunks" for failure in result.storage.failures)
 
     async def test_add_links_adjacent_chunks(self) -> None:
         """Two chunks get one NEXT_CHUNK edge, from the first to the second."""

@@ -1161,7 +1161,14 @@ class TestBAMLExtractor:
         for item in (*_ONE_PAIR_SCHEMA.entities, *_ONE_PAIR_SCHEMA.relations):
             assert item.label in prompt
             assert item.description in prompt
-        assert await prompt_for(reversed_pair) != prompt
+        description = _ONE_PAIR_SCHEMA.relations[0].description
+        for text, (source, target) in (
+            (prompt, ("Person", "Organization")),
+            (await prompt_for(reversed_pair), ("Organization", "Person")),
+        ):
+            line = next(line for line in text.splitlines() if description in line)
+            pair = line[line.index(description) + len(description) :]
+            assert pair.index(source) < pair.index(target)
 
     @pytest.mark.parametrize(
         ("patterns", "symmetric"),

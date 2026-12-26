@@ -231,11 +231,12 @@ class TestEmbed:
             cache=_RecordingCache(),
             tracer=provider.get_tracer("test"),
         )
-        await embedder.embed(["a", "b"])
+        first = await embedder.embed(["a", "b"])
         exporter.clear()
 
-        await embedder.embed(["a", "b"])
+        assert await embedder.embed(["a", "b"]) == first
 
+        assert len(first) == 2
         assert model.encoded_texts == ["a", "b"]
         (span,) = exporter.get_finished_spans()
         assert span.name == "agrag.embedding.embed"

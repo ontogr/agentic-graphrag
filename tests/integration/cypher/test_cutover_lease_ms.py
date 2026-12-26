@@ -33,6 +33,11 @@ def _expiry_millis(offset_seconds: int) -> int:
     return int(moment.timestamp() * 1000)
 
 
+def _written(rows: list[dict], job_id: UUID) -> list[str]:
+    """Return the ids a lease write reported, naming the expected job ``own``."""
+    return ["own" if row["id"] == str(job_id) else row["id"] for row in rows]
+
+
 async def _decide_leases(
     store: GraphStore, *, run: str, offset_seconds: int
 ) -> dict[str, object]:
@@ -115,12 +120,12 @@ async def _decide_leases(
     holder = (await state(claim_job))["lease_token"]
     return {
         "first_acquire": first_acquire,
-        "renew": renewed == [{"id": str(renew_job)}],
-        "commit": committed == [{"id": str(commit_job)}],
+        "renew": _written(renewed, renew_job),
+        "commit": _written(committed, commit_job),
         "commit_state": (await state(commit_job))["state"],
         "contender_sees_holder": contender[0]["lease_token"] == str(claim_token),
         "contender_lease_expired": contender[0]["lease_expired"],
-        "claim": claimed == [{"id": str(claim_job)}],
+        "claim": _written(claimed, claim_job),
         "holder_is_claimant": holder == str(recovery_token),
         "find_lease_expired": [row["lease_expired"] for row in find_rows],
     }
@@ -139,12 +144,12 @@ class TestLeaseDecisions:
                 300,
                 {
                     "first_acquire": True,
-                    "renew": True,
-                    "commit": True,
+                    "renew": ["own"],
+                    "commit": ["own"],
                     "commit_state": "committed",
                     "contender_sees_holder": True,
                     "contender_lease_expired": False,
-                    "claim": False,
+                    "claim": [],
                     "holder_is_claimant": False,
                     "find_lease_expired": [False],
                 },
@@ -153,12 +158,12 @@ class TestLeaseDecisions:
                 -60,
                 {
                     "first_acquire": True,
-                    "renew": False,
-                    "commit": False,
+                    "renew": [],
+                    "commit": [],
                     "commit_state": "pending",
                     "contender_sees_holder": True,
                     "contender_lease_expired": True,
-                    "claim": True,
+                    "claim": ["own"],
                     "holder_is_claimant": True,
                     "find_lease_expired": [True],
                 },
