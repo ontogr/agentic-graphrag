@@ -248,10 +248,8 @@ class TestClientEnrichmentWork:
             )
             assert rows[0]["matches"] == 0
 
-    async def test_listing_writes_nothing_and_next_commit_lists_the_questions(
-        self,
-    ) -> None:
-        """Listing leaves unasked questions unasked until a commit asks them."""
+    async def test_listing_through_library_and_mcp_writes_nothing(self) -> None:
+        """Listing leaves unasked questions unasked until a later commit asks them."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
             vector_store = FakeVectorStore()
@@ -281,8 +279,21 @@ class TestClientEnrichmentWork:
             batch = await graph.list_pending_work(
                 PendingWorkKind.MATCH_VERIFICATION, limit=10
             )
-
             assert batch.items == []
+
+            server = build_server(
+                store,
+                _NameEmbedder(),
+                McpServerSettings(),
+                vector_store=vector_store,
+            )
+            async with Client(server) as client:
+                result = await client.call_tool(
+                    "agrag_list_pending_work", {"kind": "match_verification"}
+                )
+            assert result.is_error is False
+            assert result.structured_content["items"] == []
+
             assert await _question_surface(store, label, vector_store) == before
 
             await graph.add(documents=[_document("later", "k4")])
@@ -292,48 +303,6 @@ class TestClientEnrichmentWork:
             assert [card_names(item) for item in batch.items] == [
                 {"agrag_create_task", "agrag_get_task"}
             ]
-
-    async def test_mcp_listing_writes_nothing(self) -> None:
-        """A pending-work call over MCP leaves unasked questions unasked."""
-        async with isolated_test_store() as (store, _):
-            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-            vector_store = FakeVectorStore()
-            graph = await Graph.open(
-                schema=_schema(label),
-                graph_store=store,
-                embedder=_NameEmbedder(),
-                vector_store=vector_store,
-                extractor=_KeywordExtractor(
-                    {
-                        "k0": (label, "Falcon 9"),
-                        "k1": (label, "Falcon 11"),
-                        "k2": (label, "agrag_get_task"),
-                        "k3": (label, "agrag_create_task"),
-                    }
-                ),
-                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
-            )
-            with patch(
-                "agrag.ingestion._job_cleanup.advance_matching",
-                new=AsyncMock(return_value=[]),
-            ):
-                await graph.add(documents=[_document("names", "k0 k1 k2 k3")])
-            before = await _question_surface(store, label, vector_store)
-            server = build_server(
-                store,
-                _NameEmbedder(),
-                McpServerSettings(),
-                vector_store=vector_store,
-            )
-
-            async with Client(server) as client:
-                result = await client.call_tool(
-                    "agrag_list_pending_work", {"kind": "match_verification"}
-                )
-
-            assert result.is_error is False
-            assert result.structured_content["items"] == []
-            assert await _question_surface(store, label, vector_store) == before
 
     async def test_only_heavy_communities_are_pending_templates(self) -> None:
         """Only communities at the importance floor are left pending."""

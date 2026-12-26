@@ -8,14 +8,13 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkItem, PendingWorkKind
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.extraction_reply import ExtractionReply
-from agrag.common.data_models.graph_record import NodeRecord
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
     PropertySpec,
     RelationType,
 )
-from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
+from agrag.cypher.entities import validate_identifier
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
@@ -25,9 +24,12 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration.ingestion._name_answers import (
+    REBUILD_MESSAGE,
     FamilyEmbedder,
     cards,
+    graph_counts,
     raw_ids,
+    seed_raw_mention,
     submit_groups,
 )
 from tests.integration.ingestion.test_schema_change_update import _document
@@ -40,10 +42,6 @@ _PASSAGE = (
     f"Lee taught both of them. {_FILLER}"
 )
 _MOTHER = "Mother of Jonah, signed the deed."
-REBUILD_MESSAGE = (
-    "this graph was built by an older version and cannot be opened; build a new "
-    "graph from its documents and keep this one unchanged"
-)
 _DAUGHTER = "Daughter of Ruth, signed the deed."
 
 
@@ -179,50 +177,6 @@ async def _descriptions_of_ends(store: GraphStore, label: str) -> tuple[str, str
         str(ends[source_id].properties["description"]),
         str(ends[target_id].properties["description"]),
     )
-
-
-async def seed_raw_mention(store: GraphStore, label: str) -> None:
-    """Store an entity with a merge key and no extraction id, mentioned by a chunk.
-
-    Graphs written before extraction ids existed hold entities in this shape.
-    """
-    entity_id, chunk_id = uuid4(), uuid4()
-    await store.upsert_nodes(
-        label,
-        [
-            NodeRecord(
-                id=entity_id,
-                labels=[NODE_IDENTITY_LABEL, label],
-                properties={
-                    "name": "Mara Voss",
-                    "label": label,
-                    "merge_key": f"{label}:mara voss@{chunk_id}",
-                },
-            )
-        ],
-    )
-    await store.upsert_nodes(
-        "Chunk",
-        [
-            NodeRecord(
-                id=chunk_id,
-                labels=[NODE_IDENTITY_LABEL, "Chunk"],
-                properties={},
-            )
-        ],
-    )
-    await store.execute_write(
-        "MATCH (chunk:Chunk {id: $chunk_id}), (entity {id: $entity_id}) "
-        "CREATE (chunk)-[:MENTIONED_IN]->(entity)",
-        {"chunk_id": str(chunk_id), "entity_id": str(entity_id)},
-    )
-
-
-async def graph_counts(store: GraphStore) -> tuple[int, int]:
-    """Return the number of nodes and relationships in the store."""
-    nodes = await store.execute_read("MATCH (n) RETURN count(n) AS count", {})
-    edges = await store.execute_read("MATCH ()-[r]->() RETURN count(r) AS count", {})
-    return int(str(nodes[0]["count"])), int(str(edges[0]["count"]))
 
 
 async def test_two_people_with_one_name_in_one_passage() -> None:
