@@ -6,6 +6,7 @@ Every expected byte comes from the skill files on disk, not from the installer.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -87,7 +88,7 @@ class TestInstallSkills:
     def test_update_replaces_unedited_files_and_removes_old_ones(
         self, tmp_path: Path
     ) -> None:
-        """A new source version updates untouched files and drops missing ones."""
+        """A new source version updates untouched files and drops what is gone."""
         source = tmp_path / "source"
         skill = source / "agrag-mcp"
         references = skill / "references"
@@ -97,10 +98,24 @@ class TestInstallSkills:
             encoding="utf-8",
         )
         (references / "old.md").write_text("Old note.\n", encoding="utf-8")
+        retired = source / "agrag-retrieval"
+        (retired / "references").mkdir(parents=True)
+        (retired / "SKILL.md").write_text(
+            "---\nname: agrag-retrieval\ndescription: Retired skill.\n---\n\nBody.\n",
+            encoding="utf-8",
+        )
+        (retired / "references" / "x.md").write_text(
+            "Retired note.\n", encoding="utf-8"
+        )
         project = tmp_path / "project"
         install_skills(project, source_dir=source)
         edited = project / ".claude" / "skills" / "agrag-mcp" / "SKILL.md"
         edited.write_text("my own instructions\n", encoding="utf-8")
+        retired_edited = project / ".claude" / "skills" / "agrag-retrieval" / "SKILL.md"
+        retired_edited.write_text("my retired notes\n", encoding="utf-8")
+        user_notes = project / ".claude" / "skills" / "my-notes" / "NOTES.md"
+        user_notes.parent.mkdir(parents=True)
+        user_notes.write_text("Not from agrag.\n", encoding="utf-8")
 
         (skill / "SKILL.md").write_text(
             "---\nname: agrag-mcp\ndescription: Second version.\n---\n\nSecond.\n",
@@ -108,6 +123,7 @@ class TestInstallSkills:
         )
         (references / "old.md").unlink()
         (references / "new.md").write_text("New note.\n", encoding="utf-8")
+        shutil.rmtree(retired)
         changes = install_skills(project, source_dir=source)
 
         by_path = {change.path: change.action for change in changes}
@@ -125,6 +141,14 @@ class TestInstallSkills:
             project / ".agents" / "skills" / "agrag-mcp" / "references" / "new.md"
         ).read_text(encoding="utf-8") == "New note.\n"
         assert edited.read_text(encoding="utf-8") == "my own instructions\n"
+        assert not (project / ".agents" / "skills" / "agrag-retrieval").exists()
+        assert by_path[retired_edited] == "kept"
+        assert retired_edited.read_text(encoding="utf-8") == "my retired notes\n"
+        assert not (
+            project / ".claude" / "skills" / "agrag-retrieval" / "references" / "x.md"
+        ).exists()
+        assert user_notes not in by_path
+        assert user_notes.read_text(encoding="utf-8") == "Not from agrag.\n"
 
     def test_a_record_cannot_name_a_file_outside_the_skill_folder(
         self, tmp_path: Path

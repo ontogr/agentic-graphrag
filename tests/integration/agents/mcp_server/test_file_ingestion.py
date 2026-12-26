@@ -17,17 +17,15 @@ import pytest
 from docx import Document as DocxDocument
 from mcp import Client
 
-from agrag.common.data_models.evidence import EvidenceSearchMode, EvidenceSearchResult
-from agrag.evidence import search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server import conversion
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
     graph_server,
+    lexical_hits,
     run_job,
     text_of,
 )
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
 @pytest.fixture
@@ -35,19 +33,6 @@ async def empty_store() -> AsyncIterator[GraphStore]:
     """Yield an unconnected store whose graph has no schema yet."""
     async with isolated_test_store() as (store, _environment):
         yield store
-
-
-async def _lexical_hits(
-    store: GraphStore, query: str, path: Path
-) -> EvidenceSearchResult:
-    """Run a lexical search over one added file, reading the store directly."""
-    return await search_evidence(
-        store,
-        BagOfWordsEmbedder(),
-        query,
-        mode=EvidenceSearchMode.LEXICAL,
-        scope=frozenset({os.path.realpath(path)}),
-    )
 
 
 class TestMcpFileIngestion:
@@ -92,8 +77,10 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(notes)})
-            found = await _lexical_hits(empty_store, "lighthouse", notes)
-            hit = found.hits[0]
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(notes)
+            )
+            hit = hits[0]
             fetched = await client.call_tool(
                 "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
             )
@@ -120,10 +107,12 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(report)})
-            found = await _lexical_hits(empty_store, "lighthouse", report)
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(report)
+            )
 
         assert job["state"] == "done", job
-        assert found.hits[0].heading_path == ["Harbor", "Ferries"]
+        assert hits[0].heading_path == ["Harbor", "Ferries"]
 
     async def test_headings_only_file_can_be_searched(
         self, empty_store: GraphStore, tmp_path: Path
@@ -135,8 +124,9 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(outline)})
-            found = await _lexical_hits(empty_store, "lighthouse", outline)
-            hits = found.hits
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(outline)
+            )
             fetched = await client.call_tool(
                 "agrag_fetch_evidence",
                 {"evidence_ids": [hit.evidence_id for hit in hits]},
