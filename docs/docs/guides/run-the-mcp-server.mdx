@@ -175,7 +175,7 @@ Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`)
 agrag-mcp install-skills --project-dir /path/to/your/project
 ```
 
-The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files.
+The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files. It also removes unedited files of guides from an earlier release that no longer ship, and keeps the edited ones.
 
 `MCP_MAX_RESPONSE_CHARS` also caps a guide. When a guide is too large, the tool returns an error that names smaller reference files. When the guide has no smaller reference, the error points to its resource if the server serves that resource.
 
