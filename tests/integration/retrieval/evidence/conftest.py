@@ -23,6 +23,7 @@ from tests.integration.retrieval.evidence._corpus import (
     NoEntityExtractor,
     make_document,
 )
+from tests.integration.retrieval.evidence._scripted import open_mill
 
 
 # Small chunks keep the authored documents to several chunks each.
@@ -95,3 +96,10 @@ async def evidence_env() -> AsyncGenerator[EvidenceEnv, None]:
             ]
         )
         yield env
+
+
+@pytest.fixture
+async def mill() -> AsyncGenerator[tuple[GraphStore, Graph], None]:
+    """Give a store that holds the mill documents, and the graph that wrote them."""
+    async with isolated_test_store() as (real, _):
+        yield real, await open_mill(real)

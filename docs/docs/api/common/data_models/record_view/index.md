@@ -15,6 +15,7 @@ view keeps the stored ids, so no text for a model has to hold them.
 - [**HandleKind**](HandleKind.md) – The kinds of record that a handle can stand for, by its first letter.
 - [**ItemStatus**](ItemStatus.md) – What happened to one requested handle.
 - [**RecordAddress**](RecordAddress.md) – The stored record behind a handle.
+- [**RecordGroup**](RecordGroup.md) – The rows of one kind of record that a search found.
 - [**RecordReply**](RecordReply.md) – Records as text for a model, or a part of them that can be continued.
 - [**ReplyItem**](ReplyItem.md) – One item that a reply delivers, whole or in part.
 - [**SourceScope**](SourceScope.md) – How much original text to return for a span or a passage.

@@ -1,7 +1,6 @@
 """Integration tests for opening records by the handles of one view of the graph."""
 
 import re
-from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
@@ -20,7 +19,6 @@ from agrag.evidence import (
 )
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
-from tests.integration._backend import isolated_test_store
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     make_document,
@@ -35,19 +33,11 @@ from tests.integration.retrieval.evidence._scripted import (
     NEIGHBOURS,
     NOTES,
     OPEN_SCOPE,
-    open_mill,
 )
 from tests.integration.retrieval.evidence.test_expansion import (
     raise_if_refused,
     refused_on_falkordb,
 )
-
-
-@pytest.fixture
-async def mill() -> AsyncGenerator[tuple[GraphStore, Graph], None]:
-    """Give a store that holds the mill documents, and the graph that wrote them."""
-    async with isolated_test_store() as (real, _):
-        yield real, await open_mill(real)
 
 
 async def stored(store: GraphStore, view: EvidenceView) -> dict[str, str]:
