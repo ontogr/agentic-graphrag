@@ -14,7 +14,6 @@ from agrag.cypher.entities import clear_property_query, set_embedding_query
 from agrag.cypher.resolution_write import set_resolved_entity_sync_status_query
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion._deferred import write_or_defer
 from agrag.ingestion.resolved_entities import _JOB_LEVEL_ERRORS
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.loaders.types import ErrorPolicy
@@ -45,9 +44,8 @@ def _embedding_guard_fields(entity: ResolvedEntity) -> dict[str, str]:
 def _applied_ids(rows: list[dict[str, object]]) -> set[UUID]:
     """Return the node ids a guarded write in agrag.cypher.entities applied now.
 
-    A row with ``written`` false belongs to a node that another in-flight job
-    holds. It is neither applied nor a failure here. A record missing from the
-    rows was skipped by the write's optimistic-concurrency guard.
+    A record missing from the rows was skipped by the write's
+    optimistic-concurrency guard, so its node is left out.
     """
     return {
         UUID(str(row["id"]))
@@ -129,14 +127,11 @@ async def embed_resolved_entities(
         for entity, vector in zip(entities, vectors, strict=True):
             entity.embedding = vector
             records.append(_embedding_record(entity, vector))
-        rows = await write_or_defer(
-            graph_store,
+        rows = await graph_store.execute_write(
             set_embedding_query(
                 "embedding", vector_value=graph_store.vector_value("record.vector")
             ),
-            records,
-            deferred=None,
-            pending_job_id=None,
+            {"records": records},
         )
         applied_ids = _applied_ids(rows)
         synced_entities = [entity for entity in entities if entity.id in applied_ids]

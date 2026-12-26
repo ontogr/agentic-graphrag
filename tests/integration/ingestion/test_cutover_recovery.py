@@ -495,9 +495,10 @@ class TestCutoverRecovery:
         deferred = DeferredWrites(
             entries=[
                 (
-                    "MATCH (n:_Probe {probe: $probe}) "
+                    "UNWIND $records AS record "
+                    "MATCH (n:_Probe {probe: record.probe}) "
                     "SET n.hits = coalesce(n.hits, 0) + 1 RETURN n.probe AS probe",
-                    {"probe": probe},
+                    {"records": [{"probe": probe}]},
                 )
             ]
         )
@@ -568,9 +569,10 @@ class TestCutoverRecovery:
         deferred = DeferredWrites(
             entries=[
                 (
-                    "MATCH (n:_Probe {probe: $probe}) "
+                    "UNWIND $records AS record "
+                    "MATCH (n:_Probe {probe: record.probe}) "
                     "SET n.replayed = true RETURN n.probe AS probe",
-                    {"probe": probe},
+                    {"records": [{"probe": probe}]},
                 )
             ]
         )
