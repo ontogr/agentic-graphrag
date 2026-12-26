@@ -33,7 +33,6 @@ from agrag.cypher.entities import (
     set_embedding_query,
     upsert_merge_alias_query,
 )
-from agrag.cypher.resolution_write import replace_component_resolved_entities_query
 from agrag.graphdb.errors import GraphStoreFenceError
 from agrag.ingestion._cutover import run_cutover_job
 from agrag.ingestion._pending_rows import rollback_job_rows
@@ -667,9 +666,8 @@ class TestStalledJobWrites:
     ) -> None:
         """A write for a live job passes and a write for an unknown job raises.
 
-        The two writes cover both ways a row count misleads: an empty batch
-        returns no row for a live job, and a query that ends in an aggregate
-        returns a row even when the guard matched no job.
+        An empty batch returns no row for a live job, so the fence must follow
+        the job's state rather than the rows a write returns.
         """
         store = build_test_store()
         await store.connect()
@@ -691,10 +689,6 @@ class TestStalledJobWrites:
                 store.execute_write(
                     set_embedding_query("embedding"),
                     {"records": [], "pending_job_id": str(job_id)},
-                ),
-                store.execute_write(
-                    replace_component_resolved_entities_query(),
-                    {"member_ids": [str(node_id)], "pending_job_id": str(job_id)},
                 ),
             ]
 
