@@ -28,6 +28,12 @@ def main() -> None:
     parser.add_argument("--matrix", choices=("integration", "e2e"))
     parser.add_argument("--backend", help="Run only the suites of this backend")
     parser.add_argument(
+        "--services",
+        choices=("any", "none", "required"),
+        default="any",
+        help="Run only suites that need, or do not need, external services",
+    )
+    parser.add_argument(
         "--keep-going",
         action="store_true",
         help="Run the remaining suites after one fails",
@@ -66,6 +72,11 @@ def main() -> None:
         selected = [suite for suite in selected if suite["backend"] == args.backend]
         if not selected:
             parser.error(f"No {args.backend} suites in {group}")
+    if args.services != "any":
+        needed = args.services == "required"
+        selected = [suite for suite in selected if bool(suite["services"]) == needed]
+        if not selected:
+            parser.error(f"No suites in {group} with --services {args.services}")
     if args.verify_shards:
         verify_shards(selected, pytest_args)
         return
