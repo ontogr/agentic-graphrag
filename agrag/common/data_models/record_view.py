@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from agrag.common.data_models.discovery import DiscoveryRoute
 from agrag.common.data_models.evidence import EvidenceCoverage
 
 
@@ -125,3 +126,19 @@ class RecordReply(BaseModel):
     total: int
     next_cursor: str | None = None
     coverage: EvidenceCoverage
+
+
+class RecordGroup(RecordReply):
+    """The rows of one kind of record that a search found.
+
+    Attributes:
+        route: The kind of record.
+        searched: Whether the search for this kind ran. When it is False, an empty
+            group says nothing about the graph, and the text gives the reason.
+        total: For entities, relationships and claims, all that were ranked. For
+            passages, the rows that this page of the passage search returned, because
+            the search does not count all matches.
+    """
+
+    route: DiscoveryRoute
+    searched: bool

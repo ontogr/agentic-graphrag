@@ -10,6 +10,7 @@ from agrag.evidence.discovery import discover, find_relations
 from agrag.evidence.entities import entity_search, explore_relationships
 from agrag.evidence.expand import expand, expand_many
 from agrag.evidence.fetch import fetch_evidence
+from agrag.evidence.grouped import search_records
 from agrag.evidence.inspection import (
     inspect_claim,
     inspect_entity,
@@ -59,6 +60,7 @@ __all__ = [
     "record_rows",
     "render_citations",
     "search_evidence",
+    "search_records",
     "search_themes",
     "source_status",
 ]

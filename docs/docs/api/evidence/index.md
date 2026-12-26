@@ -22,6 +22,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
 - [**expand**](expand/index.md) – Read the immediate connections of entities, relations, claims and passages.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
+- [**grouped**](grouped/index.md) – Search the four kinds of record at once and return one list of rows for each kind.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
 - [**links**](links/index.md) – List the links of known records by handle, one row for each linked record.
@@ -65,6 +66,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**record_rows**](record_text/record_rows.md) – Return one row for each record, and give each of them a handle.
 - [**render_citations**](render/render_citations.md) – Replace validated inline IDs with numbered citations and a source list.
 - [**search_evidence**](search/search_evidence.md) – Find up to `limit` visible passages that match a query.
+- [**search_records**](grouped/search_records.md) – Return rows of entities, relationships, claims and passages for one question.
 - [**search_themes**](themes/search_themes.md) – Find up to `limit` themes whose member passages match a query.
 
 **Attributes:**

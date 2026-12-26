@@ -1,10 +1,7 @@
 """Integration tests for inspecting one record under a document scope."""
 
-from collections.abc import AsyncGenerator
 from typing import TypeVar
 from uuid import uuid4
-
-import pytest
 
 from agrag.evidence import (
     fetch_evidence,
@@ -15,7 +12,6 @@ from agrag.evidence import (
 )
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
-from tests.integration._backend import isolated_test_store
 from tests.integration.retrieval.evidence._corpus import make_document
 from tests.integration.retrieval.evidence._scripted import (
     CRACKED,
@@ -25,7 +21,6 @@ from tests.integration.retrieval.evidence._scripted import (
     LEDGER,
     NOTES,
     OPEN_SCOPE,
-    open_mill,
 )
 
 
@@ -37,13 +32,6 @@ def read(value: _T | None) -> _T:
     if value is None:
         raise AssertionError("the part was not read")
     return value
-
-
-@pytest.fixture
-async def mill() -> AsyncGenerator[tuple[GraphStore, Graph], None]:
-    """Give a store that holds the mill documents, and the graph that wrote them."""
-    async with isolated_test_store() as (real, _):
-        yield real, await open_mill(real)
 
 
 async def entity_ids(store: GraphStore, scope: frozenset[str]) -> dict[str, str]:
