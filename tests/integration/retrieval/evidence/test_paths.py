@@ -22,10 +22,6 @@ from tests.integration.retrieval.evidence._scripted import (
     SECRET,
     open_mill,
 )
-from tests.integration.retrieval.evidence.test_expansion import (
-    raise_if_refused,
-    refused_on_falkordb,
-)
 
 
 @pytest.fixture
@@ -61,11 +57,9 @@ def _plain(text: str) -> str:
 class TestPaths:
     """Every shortest chain is found, and nothing that is no stated relation."""
 
-    @refused_on_falkordb
     async def test_every_shortest_chain_keeps_the_stored_arrows(
         self,
         people: tuple[EvidenceView, dict[str, str]],
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Two chains are equally short, and one of them has two links in a step."""
         view, handle = people
@@ -73,7 +67,6 @@ class TestPaths:
 
         found = await find_paths(view, handle["Ana"], handle["Dov"], **access)
 
-        raise_if_refused(caplog)
         text = _plain(found.text)
         assert found.total == len(found.items) == 2
         assert found.next_cursor is None
@@ -84,11 +77,9 @@ class TestPaths:
         assert text.count("NEIGHBOUR_OF") == 1
         assert text.count("Stated in") == 5
 
-    @refused_on_falkordb
     async def test_a_hidden_note_and_a_shared_passage_join_nobody(
         self,
         people: tuple[EvidenceView, dict[str, str]],
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """The hidden short way does not show, and a meeting is not a relation."""
         view, handle = people
@@ -97,7 +88,6 @@ class TestPaths:
         same = await find_paths(view, handle["Ana"], handle["Ana"], **access)
         assert "the same entity" in same.text
         longer = await find_paths(view, handle["Ana"], handle["Fay"], **access)
-        raise_if_refused(caplog)
         nobody = await find_paths(view, handle["Ana"], handle["Eli"], **access)
 
         assert longer.total == 2
@@ -106,18 +96,15 @@ class TestPaths:
         assert nobody.total == 0
         assert nobody.coverage is EvidenceCoverage.EXHAUSTED
 
-    @refused_on_falkordb
     async def test_a_stopped_search_goes_on_and_gives_each_chain_once(
         self,
         people: tuple[EvidenceView, dict[str, str]],
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """An unfinished search never reads as an answer, and small pages add up."""
         view, handle = people
         access = {"view_id": view.view_id, "scope": view.scope}
         ends = (handle["Ana"], handle["Fay"])
         whole = await find_paths(view, *ends, **access)
-        raise_if_refused(caplog)
 
         page = await find_paths(view, *ends, seconds=0, **access)
         stops = 0

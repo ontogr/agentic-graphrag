@@ -61,14 +61,11 @@ def scoped_entities_query(*, by_id: bool = False, vectors: bool = True) -> str:
 
 # The one place of the stored quote in the passage, or null when it is there more often
 # or not at all. A relation stores a quote as the chunk id, a space and the words.
-# The quote gives way to a mark that no text holds, because a store may refuse to
-# split a long text by a long quote.
-_MARK = "\ufdd0"
+# Splitting the text by the quote leaves two parts only when the quote occurs once.
 _QUOTE_START = (
     f"[item IN coalesce(relation.{QUOTES_PROPERTY}, []) "
-    "WHERE item STARTS WITH chunk.id + ' ' AND size(item) > size(chunk.id) + 1 "
-    "| [part IN [split(replace(chunk.text, "
-    f"substring(item, size(chunk.id) + 1), '{_MARK}'), '{_MARK}')] "
+    "WHERE item STARTS WITH (chunk.id + ' ') AND size(item) > size(chunk.id) + 1 "
+    "| [part IN [split(chunk.text, substring(item, size(chunk.id) + 1))] "
     "| CASE WHEN size(part) = 2 THEN size(part[0]) END][0]][0]"
 )
 
