@@ -72,18 +72,15 @@ Downloader = Callable[[ModelArtifact, Path], None]
 
 
 class ModelReadiness(BaseModel):
-    """The state of the embedding model artifact.
+    """The result of preparing the embedding model artifact.
 
     Attributes:
-        state: ``preparing`` while a download holds the lock or before the
-            first download, ``ready`` when a verified snapshot is cached, or
-            ``failed`` after a preparation whose attempts all failed.
-        cause: Why the artifact is not ready. Set when ``state`` is ``failed``,
-            and ``not downloaded yet`` when ``state`` is ``preparing`` before
-            the first download.
+        state: ``ready`` when a verified snapshot is cached, or ``failed`` after
+            a preparation whose attempts all failed.
+        cause: Why the artifact is not ready. Set when ``state`` is ``failed``.
     """
 
-    state: Literal["preparing", "ready", "failed"]
+    state: Literal["ready", "failed"]
     cause: str | None = None
 
 
@@ -132,34 +129,6 @@ def prepare_embedding_model(
     except (OSError, ModelPreparationError) as error:
         return ModelReadiness(state="failed", cause=str(error))
     return ModelReadiness(state="ready")
-
-
-def embedding_model_state(
-    settings: EmbeddingSettings, *, artifact: ModelArtifact = GRANITE_ARTIFACT
-) -> ModelReadiness:
-    """Report whether the embedding model is ready, without downloading.
-
-    Args:
-        settings: Embedder settings. See ``prepare_embedding_model``.
-        artifact: The pinned files the cache must hold.
-
-    Returns:
-        ``ready`` when the cached snapshot verifies. ``preparing`` while a worker
-        holds the download lock, or with the cause ``not downloaded yet`` when
-        nothing is downloaded and no failure is recorded. ``failed`` with the
-        cause of the last failed preparation when a failure is recorded.
-        Models without a managed artifact are always ``ready``.
-    """
-    if settings.model_name != GRANITE_MODEL:
-        return ModelReadiness(state="ready")
-    if _is_valid_snapshot(_snapshot_dir(settings, artifact), artifact):
-        return ModelReadiness(state="ready")
-    if _lock_is_held(_lock_path(settings, artifact)):
-        return ModelReadiness(state="preparing")
-    marker = _failure_marker(settings, artifact)
-    if marker.is_file():
-        return ModelReadiness(state="failed", cause=marker.read_text(encoding="utf-8"))
-    return ModelReadiness(state="preparing", cause="not downloaded yet")
 
 
 def embedding_model_snapshot(settings: EmbeddingSettings) -> Path:
@@ -211,11 +180,6 @@ def _lock_path(settings: EmbeddingSettings, artifact: ModelArtifact) -> Path:
     return _artifact_dir(settings, artifact) / f"{artifact.revision}.lock"
 
 
-def _failure_marker(settings: EmbeddingSettings, artifact: ModelArtifact) -> Path:
-    """Return the file that records the last failed preparation of one revision."""
-    return _artifact_dir(settings, artifact) / f"{artifact.revision}.failed"
-
-
 def _ensure_snapshot(
     settings: EmbeddingSettings,
     *,
@@ -235,7 +199,6 @@ def _ensure_snapshot(
     if _is_valid_snapshot(snapshot, artifact):
         return snapshot
     artifact_dir = _artifact_dir(settings, artifact)
-    marker = _failure_marker(settings, artifact)
     with _exclusive_lock(_lock_path(settings, artifact)):
         if _is_valid_snapshot(snapshot, artifact):
             return snapshot
@@ -260,13 +223,11 @@ def _ensure_snapshot(
                     time.sleep(retry_delay_seconds)
                 continue
             staging.replace(snapshot)
-            marker.unlink(missing_ok=True)
             return snapshot
         message = (
             f"{artifact.repo_id} at {artifact.revision} failed after {_ATTEMPTS} "
             f"attempts: {cause}"
         )
-        marker.write_text(message, encoding="utf-8")
     raise ModelPreparationError(message)
 
 
@@ -336,26 +297,15 @@ def _exclusive_lock(lock_path: Path) -> Generator[None]:
     """Hold an exclusive OS lock on ``lock_path`` until the block exits."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
-        _acquire(handle, blocking=True)
+        _acquire(handle)
         try:
             yield
         finally:
             _release(handle)
 
 
-def _lock_is_held(lock_path: Path) -> bool:
-    """Return whether another holder has the lock, without waiting for it."""
-    if not lock_path.is_file():
-        return False
-    with lock_path.open("a+b") as handle:
-        if not _acquire(handle, blocking=False):
-            return True
-        _release(handle)
-    return False
-
-
-def _acquire(handle: IO[bytes], *, blocking: bool) -> bool:
-    """Take the lock on an open file. Return False only when non-blocking and busy."""
+def _acquire(handle: IO[bytes]) -> None:
+    """Block until the exclusive lock on an open file is taken."""
     if sys.platform == "win32":
         import msvcrt  # noqa: PLC0415
 
@@ -364,20 +314,13 @@ def _acquire(handle: IO[bytes], *, blocking: bool) -> bool:
             try:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError:
-                if not blocking:
-                    return False
                 time.sleep(0.1)
                 continue
-            return True
+            return
 
     import fcntl  # noqa: PLC0415
 
-    flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
-    try:
-        fcntl.flock(handle.fileno(), flags)
-    except BlockingIOError:
-        return False
-    return True
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
 
 
 def _release(handle: IO[bytes]) -> None:

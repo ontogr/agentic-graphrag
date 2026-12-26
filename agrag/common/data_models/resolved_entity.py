@@ -52,8 +52,8 @@ class MatchRecord(BaseModel):
         entity_a_id: The endpoint with the lower id.
         entity_b_id: The endpoint with the higher id.
         active: Whether the match is currently in force.
-        comparator: Name of the comparator that confirmed the match.
-        score: Comparator score, when one was reported.
+        comparator: Name of the rule that confirmed the match.
+        score: Match score, when one was reported.
         decided_at: When the match was decided.
     """
 

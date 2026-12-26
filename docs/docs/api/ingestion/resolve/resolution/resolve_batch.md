@@ -24,4 +24,4 @@ grouping by raw key run.
 
 **Returns:**
 
-- <code>[BatchResolution](BatchResolution.md)</code> – The exact matches and exact groups. `result` is None.
+- <code>[BatchResolution](BatchResolution.md)</code> – The exact matches and exact groups.

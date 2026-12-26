@@ -13,9 +13,11 @@ import sys
 import threading
 
 import anyio
+from mcp.server import MCPServer
 
 from agrag.graphdb import build_graph_store
-from agrag.mcp_server.server import build_server, serve_stdio
+from agrag.graphdb.base import GraphStore
+from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
@@ -39,6 +41,18 @@ def _feed_stdin(child: subprocess.Popen[bytes]) -> None:
         pass
     finally:
         stdin.close()
+
+
+async def _serve(server: MCPServer, store: GraphStore) -> None:
+    """Serve over stdio, then close the store in the same event loop.
+
+    The store opens its driver inside the server's event loop, so it has to
+    close in that loop too.
+    """
+    try:
+        await server.run_stdio_async()
+    finally:
+        await store.close()
 
 
 def main() -> None:
@@ -67,6 +81,6 @@ if __name__ == "__main__":
         settings = McpServerSettings()
         store = build_graph_store(settings.graph_store)
         server = build_server(store, BagOfWordsEmbedder(), settings)
-        anyio.run(serve_stdio, server, store)
+        anyio.run(_serve, server, store)
     else:
         main()

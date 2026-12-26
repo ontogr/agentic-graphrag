@@ -102,7 +102,7 @@ class TestWriteMatchesAndRebuild:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
 
@@ -164,7 +164,7 @@ class TestDecisionsByComponent:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=outside.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
 

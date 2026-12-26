@@ -1,7 +1,7 @@
 """Entity resolution stage of one ingestion batch.
 
-The stage matches the batch's mentions against each other and against the
-entities already in the graph. Its output feeds the merge stage.
+The stage finds the persisted entity of each mention and groups the mentions
+that share one raw entity. Its output feeds the merge stage.
 """
 
 from dataclasses import dataclass
@@ -15,10 +15,10 @@ from agrag.ingestion.stats import ResolutionStats
 
 @dataclass(frozen=True)
 class ResolveStageResult:
-    """The resolver output for one batch and the stats derived from it.
+    """The resolution output for one batch and the stats derived from it.
 
     Attributes:
-        batch: The matches, groups and failures the merge stage consumes.
+        batch: The exact matches and groups the merge stage consumes.
         stats: The resolution counts reported in the AddResult.
     """
 
@@ -30,7 +30,7 @@ async def resolve_stage(
     entities: list[ExtractedEntity],
     stage_context: StageContext,
 ) -> ResolveStageResult:
-    """Resolve the batch's mentions and count what the resolver decided.
+    """Find the batch's exact matches and count them.
 
     Args:
         entities: The mentions extracted from this batch's chunks.
@@ -38,7 +38,7 @@ async def resolve_stage(
             and the tracer.
 
     Returns:
-        The resolver output and its counts.
+        The resolution output and its counts.
     """
     batch = await resolve_batch(
         entities,
@@ -46,18 +46,5 @@ async def resolve_stage(
         tracer=stage_context.tracer,
         job_id=stage_context.job_id,
     )
-    resolver_result = batch.result
-    in_batch_groups = (
-        sum(
-            1
-            for group in resolver_result.groups
-            if sum(index < len(entities) for index in group.entity_indices) >= 2
-        )
-        if resolver_result is not None
-        else 0
-    )
-    stats = ResolutionStats(
-        exact_match_hits=len(batch.exact_matches),
-        in_batch_groups=in_batch_groups,
-    )
+    stats = ResolutionStats(exact_match_hits=len(batch.exact_matches))
     return ResolveStageResult(batch=batch, stats=stats)

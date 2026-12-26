@@ -31,7 +31,6 @@ from agrag.ingestion._escalation import (
     kept_entities,
     labels_with_properties,
     plan_escalation,
-    select_for_escalation,
 )
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.settings import ExtractionSettings
@@ -94,9 +93,9 @@ def _select(
     chunks = [_chunk(text) for _ in scores_per_chunk]
     results = [_result(c, *s) for c, s in zip(chunks, scores_per_chunk, strict=True)]
     settings = ExtractionSettings(escalation_budget=budget)
-    return select_for_escalation(
+    return plan_escalation(
         results, settings, chunks=chunks, property_labels=frozenset()
-    )
+    ).selected
 
 
 class TestRanking:
@@ -115,12 +114,12 @@ class TestRanking:
         chunks = [_chunk(), _chunk()]
         results = [_result(chunks[0], 0.99, label="Contract"), _result(chunks[1], 0.7)]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset({"Contract"}),
-        )
+        ).selected
 
         assert selected == [1, 0]
 
@@ -133,12 +132,12 @@ class TestRanking:
             _with_relation(_result(chunks[1], 0.5, 0.9)),
         ]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget=0.5),
             chunks=chunks,
             property_labels=frozenset({"Contract"}),
-        )
+        ).selected
 
         assert selected == [0]
 
@@ -151,12 +150,12 @@ class TestRanking:
             _result(chunks[1], 0.95, 0.7, label="Contract"),
         ]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset({"Contract"}),
-        )
+        ).selected
 
         assert selected == [1, 0]
 
@@ -169,12 +168,12 @@ class TestRanking:
             _with_relation(_result(chunks[1], 0.6, 0.9)),
         ]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset({"Contract"}),
-        )
+        ).selected
 
         assert selected == [1, 0]
 
@@ -189,12 +188,12 @@ class TestRanking:
             _result(chunks[3]),
         ]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset(),
-        )
+        ).selected
 
         assert selected == [1, 2, 0, 3]
 
@@ -251,12 +250,12 @@ class TestEligibility:
         chunks = [_chunk(), _chunk()]
         results = [_result(chunks[0], 0.4), _result(chunks[1], 0.6)]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset(),
-        )
+        ).selected
 
         assert selected == [1, 0]
 
@@ -265,12 +264,12 @@ class TestEligibility:
         chunks = [_chunk(), _chunk()]
         results: list[ExtractionResult | None] = [None, _result(chunks[1], 0.5)]
 
-        selected = select_for_escalation(
+        selected = plan_escalation(
             results,
             ExtractionSettings(escalation_budget="all"),
             chunks=chunks,
             property_labels=frozenset(),
-        )
+        ).selected
 
         assert selected == [1]
 

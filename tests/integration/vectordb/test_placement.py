@@ -228,10 +228,10 @@ class TestVectorPlacement:
             await graph_store.close()
             await _clear_placement(graph_store)
 
-    async def test_open_claims_identity_on_a_legacy_empty_placement(
-        self, tmp_path: Path
+    async def test_open_refuses_a_placement_record_without_embedding_identity(
+        self,
     ) -> None:
-        """An older empty graph's placement can claim its embedding identity."""
+        """A graph whose placement predates the embedding model must be rebuilt."""
         graph_store = build_test_store()
         await _clear_placement(graph_store)
         await graph_store.connect()
@@ -247,39 +247,19 @@ class TestVectorPlacement:
         )
         await graph_store.close()
         try:
-            await _open_graph(graph_store, _FixedEmbedder(), None)
-            with pytest.raises(VectorPlacementError, match="embedding_model"):
-                await _open_graph(graph_store, _DifferentModelEmbedder(), None)
-            await graph_store.connect()
-            rows = await graph_store.execute_read(
-                "MATCH (node:VectorPlacement) "
-                "RETURN node.embedding_model AS embedding_model"
-            )
-            assert rows == [{"embedding_model": "placement-test"}]
-            (tmp_path / "legacy-placement.json").write_text(
-                json.dumps({"embedding_model": rows[0]["embedding_model"]})
-            )
+            with pytest.raises(VectorPlacementError, match="rebuild the graph"):
+                await _open_graph(graph_store, _FixedEmbedder(), None)
         finally:
             await _clear_placement(graph_store)
 
-    async def test_concurrent_claims_cannot_adopt_two_models(
+    async def test_concurrent_creators_cannot_adopt_two_models(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A claim that loses to another model rechecks the winner's identity."""
+        """A creator that loses to another model rechecks the winner's identity."""
         losing_store = build_test_store()
         winning_store = build_test_store()
         await _clear_placement(losing_store)
         await losing_store.connect()
-        await losing_store.execute_write(
-            "MERGE (node:VectorPlacement {id: $id}) "
-            "SET node.store = 'graph', node.collection_prefix = '', "
-            "node.dimensions = $dimensions, node.distance = $distance",
-            {
-                "id": str(VECTOR_PLACEMENT_ID),
-                "dimensions": FAKE_EMBEDDING_DIMENSIONS,
-                "distance": Distance.COSINE.value,
-            },
-        )
         await winning_store.connect()
         placement_query = read_placement_query()
         read_done = asyncio.Event()

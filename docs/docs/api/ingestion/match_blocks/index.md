@@ -15,4 +15,3 @@ Keep apart blocks, admission checks, and their graph writes.
 - [**keep_apart_id**](keep_apart_id.md) – Return the order-independent id of a pair's keep apart block.
 - [**lift_keep_apart**](lift_keep_apart.md) – Delete the block on a pair so a later call may match it again.
 - [**write_keep_apart_blocks**](write_keep_apart_blocks.md) – Upsert keep apart blocks for each pair in an open transaction.
-- [**write_model_blocks**](write_model_blocks.md) – Write standalone model rejections under the match-write lock.

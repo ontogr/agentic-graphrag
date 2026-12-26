@@ -21,7 +21,6 @@ Constraints applied across every retrieval method in one call.
 
 **Functions:**
 
-- [**to_cypher_where**](#agrag-retrieval-filters-SearchFilters-to_cypher_where) – Return a parameterized WHERE clause fragment.
 - [**to_property_filter**](#agrag-retrieval-filters-SearchFilters-to_property_filter) – Return a flat-dict filter over node properties only.
 
 ## `document_ids` \{#agrag-retrieval-filters-SearchFilters-document_ids}
@@ -47,27 +46,6 @@ properties: dict[str, Any] = Field(default_factory=dict)
 ```python
 relation_types: list[str] = Field(default_factory=list)
 ```
-
-## `to_cypher_where` \{#agrag-retrieval-filters-SearchFilters-to_cypher_where}
-
-```python
-to_cypher_where(node_var:str = 'node') -> tuple[str, dict[str, Any]]
-```
-
-Return a parameterized WHERE clause fragment.
-
-Labels are emitted as native Cypher node labels (`node:Label`)
-rather than property filters, since Neo4j represents entity types
-as labels on nodes. Document-id and property filters go through
-`filter_clause` as before.
-
-**Parameters:**
-
-- **node_var** (<code>str</code>) – The Cypher variable bound to the node.
-
-**Returns:**
-
-- <code>tuple\[str, dict\[str, Any\]\]</code> – The WHERE clause text and parameters dict.
 
 ## `to_property_filter` \{#agrag-retrieval-filters-SearchFilters-to_property_filter}
 

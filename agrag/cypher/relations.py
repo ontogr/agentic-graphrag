@@ -5,7 +5,6 @@ identifier-validation contract shared by every Cypher builder.
 """
 
 from collections.abc import Sequence
-from typing import Any, Literal
 
 from agrag.common.data_models.claim import CLAIM_ABOUT, CLAIM_LABEL, HAS_CLAIM
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
@@ -13,15 +12,10 @@ from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
 from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.common.data_models.structure import (
-    DOCUMENT_ACTIVATION_LABEL,
-    FIGURE_LABEL,
     HAS_ACTIVATION,
     HAS_CHILD,
     HAS_DOCUMENT,
     HAS_PART,
-    SECTION_LABEL,
-    SOURCE_LABEL,
-    TABLE_LABEL,
 )
 from agrag.common.data_models.task import HAS_EVENT, HAS_STEP
 from agrag.cypher._pending_filter import (
@@ -35,19 +29,8 @@ from agrag.cypher.entities import (
 )
 
 
-TraversalDirection = Literal["outgoing", "incoming", "both"]
-
-
 _STRUCTURE_RELATIONS = (HAS_PART, HAS_CHILD, HAS_DOCUMENT, HAS_ACTIVATION)
 _HISTORY_RELATIONS = (HAS_EVENT, HAS_STEP)
-_STRUCTURE_LABELS = (
-    CLAIM_LABEL,
-    SECTION_LABEL,
-    TABLE_LABEL,
-    FIGURE_LABEL,
-    SOURCE_LABEL,
-    DOCUMENT_ACTIVATION_LABEL,
-)
 
 
 def _cypher_string_list(values: Sequence[str]) -> str:
@@ -66,24 +49,6 @@ _NON_ENTITY_RELATIONS = _cypher_string_list(
         *_HISTORY_RELATIONS,
     )
 )
-
-_DEFAULT_TRAVERSAL_EXCLUSIONS = _cypher_string_list(
-    (
-        *_STRUCTURE_RELATIONS,
-        *_HISTORY_RELATIONS,
-        HAS_CLAIM,
-        CLAIM_ABOUT,
-    )
-)
-_STRUCTURE_LABEL_EXCLUSIONS = " AND ".join(
-    f"NOT neighbor:{validate_identifier(label)}" for label in _STRUCTURE_LABELS
-)
-
-_DIRECTION_ARROW: dict[TraversalDirection, tuple[str, str]] = {
-    "outgoing": ("-", "->"),
-    "incoming": ("<-", "-"),
-    "both": ("-", "-"),
-}
 
 
 def _identity_path_clause(path_alias: str) -> str:
@@ -241,140 +206,6 @@ def retract_document_relation_evidence_query() -> str:
     )
 
 
-def bfs_expand_query(
-    *,
-    depth: int = 2,
-    limit: int = 50,
-    filters: dict[str, Any] | None = None,
-    relation_types: Sequence[str] | None = None,
-    direction: TraversalDirection = "both",
-    document_ids: Sequence[str] | None = None,
-    labels: Sequence[str] | None = None,
-    job_id: str | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """Build Cypher for BFS expansion from seed entity ids.
-
-    Traverses relationships from a set of seed entities, bounded by
-    ``depth`` hops and ``limit`` total result nodes. The depth is
-    formatted into the query text (not a parameter) because Neo4j does
-    not accept a parameter for a variable-length relationship bound. It
-    must come from ``RetrievalSettings``, never from user input.
-
-    ``relation_types`` restricts which relationships a traversal may
-    cross. Neo4j does not accept a parameter for relationship types
-    either, so each type is validated and formatted into the pattern.
-    None or empty crosses every type except the structure types
-    (``HAS_PART``, ``HAS_CHILD``, ``HAS_DOCUMENT``, ``HAS_ACTIVATION``); pass
-    those explicitly to opt in to crossing them.
-
-    ``direction`` picks which way each hop walks: relationships leaving
-    the seed (``"outgoing"``), entering it (``"incoming"``), or either
-    way (``"both"``, the default). Direction is a property of the
-    pattern's arrow, so it is formatted into the query text like the
-    depth and the type pattern are -- it must never be interpolated from
-    user input without validation against ``TraversalDirection``.
-
-    ``depth`` is clamped to [1, 10] and ``limit`` to [1, 1000] so
-    misconfigured or malicious settings cannot produce unbounded
-    traversals. The clamp is applied here, closest to the Cypher
-    interpolation, so every caller benefits.
-
-    Result nodes are restricted to entities that carry the identity label
-    (``NODE_IDENTITY_LABEL``) and are **not** ``Chunk`` nodes: chunks are
-    intermediate path nodes only, never returned as BFS results. Section,
-    Table, Figure, Source, DocumentActivation and Claim nodes are never
-    returned either. Every path node must carry the identity label and must
-    not be a Claim.
-
-    Args:
-        depth: The maximum BFS hops. Clamped to [1, 10].
-        limit: The maximum number of result nodes. Clamped to [1, 1000].
-        filters: Optional flat-dict filter applied to neighbor nodes.
-            A scalar value means exact match, a list means any of.
-        relation_types: Optional relationship types the traversal may
-            cross. None or empty crosses every type except the structure
-            types, which must be named explicitly to cross.
-        direction: Which way a hop walks each relationship. Defaults
-            to ``"both"``.
-        document_ids: Optional document ids that must mention each result
-            entity through a ``MENTIONED_IN`` edge. A chunk and a mention
-            count only when committed, or written by the job in ``$job_id``.
-        labels: Optional labels that returned neighbors must have at
-            least one of.
-        job_id: The in-flight Cutover Job's id, or null outside a job.
-            A null ``$job_id`` reduces the pending guards to
-            committed-only, so no retrieval path ever returns a node or
-            crosses an edge written by an uncommitted job.
-
-    Returns:
-        A ``(query, params)`` tuple. The query expects ``$seed_ids``
-        (list of string ids), ``$job_id``, plus any filter parameters.
-
-    Raises:
-        ValueError: A relation type is not a safe Cypher identifier.
-            An unsupported direction also raises ValueError.
-    """
-    from agrag.cypher.entities import filter_clause  # noqa: PLC0415
-
-    safe_depth = max(1, min(depth, 10))
-    safe_limit = max(1, min(limit, 1000))
-    if direction not in _DIRECTION_ARROW:
-        raise ValueError(
-            f"unsupported direction {direction!r}; expected one of "
-            f"{tuple(_DIRECTION_ARROW)}"
-        )
-
-    where_clause, filter_params = filter_clause(filters or {}, node_var="neighbor")
-    filter_suffix = f" AND {where_clause[6:]}" if where_clause else ""
-    path_guard = pending_filter_clause("r", "job_id")
-    if not relation_types:
-        path_guard += f" AND NOT type(r) IN {_DEFAULT_TRAVERSAL_EXCLUSIONS}"
-    base_where = (
-        f"neighbor:{NODE_IDENTITY_LABEL} AND NOT neighbor:Chunk "
-        "AND NOT neighbor.id IN $seed_ids "
-        f"AND {_STRUCTURE_LABEL_EXCLUSIONS} "
-        f"AND {pending_filter_clause('neighbor', 'job_id')} "
-        f"AND {_identity_path_clause('path')} "
-        f"AND ALL(r IN relationships(path) WHERE {path_guard})"
-    )
-    # The document check runs after the other predicates, so the subquery only
-    # sees paths that already passed them. Its single row per path keeps the
-    # rows an EXISTS check would keep.
-    document_scope = (
-        "CALL { WITH neighbor "
-        "MATCH (neighbor)<-[scoped_mention:MENTIONED_IN]-"
-        f"(scoped_chunk:{NODE_IDENTITY_LABEL}:Chunk) "
-        "WHERE scoped_chunk.document_node_id IN $document_ids "
-        f"AND {pending_filter_clause('scoped_chunk', 'job_id')} "
-        f"AND {pending_filter_clause('scoped_mention', 'job_id')} "
-        "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
-        "WITH path, neighbor, n WHERE n > 0 "
-        if document_ids
-        else ""
-    )
-    safe_labels = [validate_identifier(label) for label in labels or []]
-    label_predicate = " OR ".join(f"neighbor:{label}" for label in safe_labels)
-    label_suffix = (
-        f" AND ({label_predicate})"
-        if len(safe_labels) > 1
-        else (f" AND {label_predicate}" if label_predicate else "")
-    )
-    where = f"{base_where}{filter_suffix}{label_suffix}"
-    type_pattern = relationship_type_pattern(relation_types)
-    left_arrow, right_arrow = _DIRECTION_ARROW[direction]
-    query = (
-        f"UNWIND $seed_ids AS seed_id "
-        f"MATCH (start:{NODE_IDENTITY_LABEL} {{id: seed_id}}) "
-        f"MATCH path = (start){left_arrow}[{type_pattern}*1..{safe_depth}]"
-        f"{right_arrow}(neighbor) "
-        f"WHERE {where} "
-        f"{document_scope}"
-        f"RETURN DISTINCT neighbor, neighbor.id AS id "
-        f"LIMIT {safe_limit}"
-    )
-    return query, filter_params
-
-
 def entities_in_documents_query() -> str:
     """Build a query for live entities mentioned in selected documents.
 
@@ -402,114 +233,6 @@ def entities_in_documents_query() -> str:
         "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
         "WITH entity, n WHERE n > 0 "
         "RETURN DISTINCT entity.id AS id"
-    )
-
-
-def relationship_types_from_query(
-    *,
-    relation_types: Sequence[str] | None = None,
-    direction: TraversalDirection = "both",
-    job_id: str | None = None,
-) -> str:
-    """Build Cypher listing the relationship types touching seed entities.
-
-    Depth-1 only, by construction: it reads ``type(r)`` off the
-    relationships directly attached to each seed entity and never
-    traverses past them, so it has no depth bound to clamp the way
-    ``bfs_expand_query`` does and cannot be widened into a multi-hop
-    walk by a caller. Use it to discover which types exist before
-    narrowing a real traversal, not as a substitute for one.
-
-    Args:
-        relation_types: Optional relationship types to list. None or
-            empty lists every type directly attached to the seeds.
-        direction: Which relationships to consider, read relative to
-            the seed entity: those leaving it (``"outgoing"``), those
-            entering it (``"incoming"``), or both.
-        job_id: The in-flight Cutover Job's id, or null outside a job.
-            A null ``$job_id`` reduces the pending guard to
-            committed-only, so no in-flight job's edges add types.
-
-    Returns:
-        Parameterized Cypher expecting ``$seed_ids`` (list of string
-        ids) and ``$job_id``, returning one row per distinct attached
-        type under ``rel_type``.
-
-    Raises:
-        ValueError: A relation type is not a safe Cypher identifier.
-    """
-    type_pattern = relationship_type_pattern(relation_types)
-    left_arrow, right_arrow = _DIRECTION_ARROW[direction]
-    return (
-        f"UNWIND $seed_ids AS seed_id "
-        f"MATCH (seed:{NODE_IDENTITY_LABEL} {{id: seed_id}}) "
-        f"MATCH (seed){left_arrow}[r{type_pattern}]{right_arrow}(neighbor) "
-        f"WHERE neighbor:{NODE_IDENTITY_LABEL} "
-        f"AND NOT neighbor:Chunk AND NOT neighbor:Community "
-        f"AND NOT neighbor:{CLAIM_LABEL} "
-        f"AND NOT type(r) IN {_NON_ENTITY_RELATIONS} "
-        f"AND {pending_filter_clause('r', 'job_id')} "
-        f"RETURN DISTINCT type(r) AS rel_type"
-    )
-
-
-def relationship_type_pattern(relation_types: Sequence[str] | None) -> str:
-    """Return the validated Cypher type pattern for a set of types.
-
-    Args:
-        relation_types: The types to restrict a relationship pattern
-            to. None or empty returns an untyped pattern.
-
-    Returns:
-        A ``:TYPE|TYPE`` pattern, or an empty string when no types were
-        given.
-
-    Raises:
-        ValueError: A relation type is not a safe Cypher identifier.
-    """
-    if not relation_types:
-        return ""
-    return ":" + "|".join(validate_identifier(rel_type) for rel_type in relation_types)
-
-
-def chunks_mentioning_entities_query() -> str:
-    """Build Cypher finding chunks that mention given entities.
-
-    Walks the MENTIONED_IN edge from Chunk to Entity. Returns chunks
-    that reference any of the given entity ids. Pending visibility is
-    job-scoped: a null ``$job_id`` reduces the guard to committed-only.
-
-    Returns:
-        Parameterized Cypher expecting $entity_ids (list of string ids)
-        and $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $entity_ids AS entity_id "
-        f"MATCH (c:{NODE_IDENTITY_LABEL}:Chunk)-[:MENTIONED_IN]-> "
-        f"(e:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
-        f"WHERE {pending_filter_clause('c', 'job_id')} "
-        "RETURN DISTINCT c, c.id AS id"
-    )
-
-
-def entities_mentioned_in_chunks_query() -> str:
-    """Build Cypher finding entities mentioned by given chunks.
-
-    Walks the MENTIONED_IN edge from Chunk to Entity in reverse. Returns
-    entities referenced by any of the given chunk ids. Pending
-    visibility is job-scoped: a null ``$job_id`` reduces the guard to
-    committed-only.
-
-    Returns:
-        Parameterized Cypher expecting $chunk_ids (list of string ids)
-        and $job_id (the in-flight job's id, or null outside a job).
-    """
-    return (
-        "UNWIND $chunk_ids AS chunk_id "
-        f"MATCH (c:{NODE_IDENTITY_LABEL}:Chunk {{id: chunk_id}})"
-        f"-[:MENTIONED_IN]->(e:{NODE_IDENTITY_LABEL}) "
-        f"WHERE {pending_filter_clause('e', 'job_id')} "
-        "RETURN DISTINCT e, e.id AS id"
     )
 
 

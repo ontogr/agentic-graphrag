@@ -186,7 +186,7 @@ Only some retrieval operations read names from the graph schema. Passage search 
 
 The schema rejects a relation type with a reserved name, such as `HAS_PART`, `HAS_CHILD`, or `MENTIONED_IN`, because the graph writes those edges itself. `RESERVED_RELATION_TYPES` in `agrag/common/data_models/graph_schema.py` holds the full list. The exclusion applies only when `relation_types` is omitted. A list that a caller passes is used as given, and the walk does not check it against the schema.
 
-The evidence tools take `labels` for entity search and `relation_types` for the walk, and every tool takes a scope. They do not take property filters. `SearchFilters` in `agrag/retrieval/filters.py` holds labels, relation types, document ids, and exact property filters, and the vector retrieval method and the ingestion candidate source import it. Its `to_cypher_where` method turns each label into a native node label check, such as `node:Person`, after validating it, and passes the other filters through `filter_clause`.
+The evidence tools take `labels` for entity search and `relation_types` for the walk, and every tool takes a scope. They do not take property filters. `SearchFilters` in `agrag/retrieval/filters.py` holds labels, relation types, document ids, and exact property filters, and the vector retrieval method and the ingestion candidate source import it.
 
 Each entity hit has a `label`, the label it was found under, and a `properties` map with its schema properties. The map leaves out internal fields and null values. A declared child type can name parent types in `parents`, and a node of the child type is stored with its ancestor labels. A search for a parent label therefore reaches nodes of its child types, and each entity id appears once in the result.
 

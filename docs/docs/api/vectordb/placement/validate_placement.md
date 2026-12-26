@@ -15,10 +15,10 @@ The store, collection prefix, dimensions, distance, and embedding model
 name must all match a recorded placement, and the recorded probe vector
 must agree with the embedder's output for `PROBE_TEXT`. A graph that
 holds vectors but has no placement is refused. A graph without vectors may
-claim the identity when `record_placement_if_missing` is true, including
-when its record predates the embedding identity fields. A read-only check defers the
-identity comparison until a writer can claim that older record. A writer
-whose claim loses to another checks the identity of the winning record.
+claim the identity when `record_placement_if_missing` is true. A record
+without an embedding model or probe vector is refused and must be rebuilt.
+A writer whose claim loses to another checks the identity of the winning
+record.
 
 **Parameters:**
 

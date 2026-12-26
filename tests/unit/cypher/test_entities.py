@@ -3,7 +3,8 @@
 Covers identifier validation, parametrized over injection-shaped inputs
 (spaces, backticks, semicolons, leading digits, dots, hyphens). Verifies that
 upsert_node_query and upsert_survivor_query reject unsafe or empty labels, and
-that filter_clause rejects an unsafe field name.
+that filter_clause rejects an unsafe field name and upsert_relation_query an
+unsafe relationship type.
 """
 
 import pytest
@@ -15,6 +16,7 @@ from agrag.cypher.entities import (
     upsert_survivor_query,
     validate_identifier,
 )
+from agrag.cypher.relations import upsert_relation_query
 
 
 class TestValidateIdentifier:
@@ -79,3 +81,10 @@ class TestFilterClause:
         """A non-identifier field name raises."""
         with pytest.raises(ValueError):
             filter_clause({"bad field": 1})
+
+
+@pytest.mark.parametrize("bad", ["Bad Type", "TREATS]-() MATCH (x) DETACH DELETE x //"])
+def test_unsafe_relation_type_raises(bad: str) -> None:
+    """An injection attempt in a relationship type is rejected."""
+    with pytest.raises(ValueError):
+        upsert_relation_query(bad)

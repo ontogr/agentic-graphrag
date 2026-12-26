@@ -2,11 +2,10 @@
 
 The scoring arithmetic belongs to ``er-evaluation`` and is not re-tested. These
 tests cover the direction of each error, the handling of singletons and bad
-input, and one run of the real exact and fuzzy tiers with a mock graph store.
+input.
 """
 
 from typing import TypedDict
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,10 +13,7 @@ from agrag.eval import (
     ClusterAssignment,
     cluster_quality_metric,
     resolution_case,
-    run_resolver,
 )
-from agrag.ingestion.resolve.candidate_source import GraphCandidateSource
-from agrag.ingestion.resolve.resolver import ExactMatch, FuzzyMatch, Resolver
 
 
 MENTIONS = ["a", "b", "c", "d"]
@@ -103,26 +99,3 @@ class TestClusterQualityMetric:
         """An index outside the mentions, or in two clusters, is an error."""
         with pytest.raises(ValueError):
             ClusterAssignment(size=4, clusters=clusters)
-
-
-class TestRunResolver:
-    """``run_resolver`` reports the clusters of a real exact and fuzzy resolver."""
-
-    async def test_groups_exact_and_fuzzy_pairs_without_the_store(self) -> None:
-        """Repeated and near-identical names cluster; the graph store is not used."""
-        graph_store = AsyncMock()
-        resolver = Resolver(
-            comparators=[ExactMatch(), FuzzyMatch()],
-            candidate_source=GraphCandidateSource(
-                graph_store=graph_store, embedder=None
-            ),
-        )
-        mentions = ["Acme Corp", "acme corp", "Corp Acme", "Zenith Ltd"]
-
-        result = await run_resolver(resolver, mentions)
-
-        assert result.size == 4
-        merged = [sorted(cluster) for cluster in result.clusters if len(cluster) > 1]
-        assert merged == [[0, 1, 2]]
-        assert result.matches_by_tier == {"fuzzy_fast_path": 2}
-        assert graph_store.mock_calls == []

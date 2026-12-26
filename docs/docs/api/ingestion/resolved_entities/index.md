@@ -14,13 +14,11 @@ Non-destructive match persistence and resolved-entity computation.
 - [**MatchDecision**](MatchDecision.md) – A confirmed non-exact entity match ready to persist.
 - [**PruningResult**](PruningResult.md) – Ids removed by deletion-triggered pruning, and the groups left to rebuild.
 - [**RebuildResult**](RebuildResult.md) – Derived entities created and match decisions that were refused.
-- [**ResolvedEntityWriteError**](ResolvedEntityWriteError.md) – A job wrote its match edges but not the resolved entity built from them.
 
 **Functions:**
 
 - [**compute_resolved_entity**](compute_resolved_entity.md) – Compute a resolved entity from its current member data only.
 - [**deactivate_match_and_rebuild**](deactivate_match_and_rebuild.md) – Deactivate a match and rebuild the components it separated.
-- [**decisions_by_component**](decisions_by_component.md) – Map resolution evidence to raw ids and group it by connected component.
 - [**fetch_active_component_members**](fetch_active_component_members.md) – Return each active-match component reached from the seeds, once.
 - [**list_match_blocks**](list_match_blocks.md) – Return committed keep apart blocks in creation-time order.
 - [**list_matches**](list_matches.md) – Return committed match records in decided-time order.

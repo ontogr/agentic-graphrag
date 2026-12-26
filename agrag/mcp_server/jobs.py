@@ -161,11 +161,6 @@ class JobManager:
         self._in_job = ContextVar("agrag_running_job", default=False)
 
     @property
-    def running_jobs(self) -> int:
-        """Return the number of jobs whose operation is still running."""
-        return self._running
-
-    @property
     def draining(self) -> bool:
         """Report whether an upgrade has closed write admission."""
         return self._draining

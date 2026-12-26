@@ -15,17 +15,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites, NodeRecord
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
-from agrag.common.data_models.resolved_entity import (
-    RESOLVED_AS,
-    RESOLVED_ENTITY_LABEL,
-    ResolvedEntity,
-)
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
+    add_component_seeds_query,
     begin_rollback_query,
     claim_pending_job_query,
     commit_job_query,
@@ -38,15 +32,11 @@ from agrag.cypher.entities import (
     NODE_IDENTITY_LABEL,
     set_embedding_query,
     upsert_merge_alias_query,
-    validate_identifier,
 )
-from agrag.cypher.resolution_write import replace_component_resolved_entities_query
 from agrag.graphdb.errors import GraphStoreFenceError
-from agrag.ingestion import resolved_entities
 from agrag.ingestion._cutover import run_cutover_job
 from agrag.ingestion._pending_rows import rollback_job_rows
 from agrag.ingestion._resume import resume_incomplete_jobs
-from agrag.ingestion.resolved_entities import MatchDecision
 from agrag.ingestion.settings import CutoverJobSettings
 from tests.integration._backend import build_test_store
 from tests.integration._cutover_job import create_live_job
@@ -221,7 +211,6 @@ class TestCutoverJobLeaseLifetime:
                     "lease_expires_at": _epoch_millis(
                         datetime.now(UTC) + timedelta(seconds=300)
                     ),
-                    "component_seed_ids": [],
                     "created_entity_ids": [],
                 },
             )
@@ -266,7 +255,6 @@ class TestCutoverJobLeaseLifetime:
                 {
                     "job_id": job_id,
                     "lease_token": token,
-                    "component_seed_ids": [],
                     "created_entity_ids": [],
                 },
             )
@@ -384,6 +372,7 @@ class TestCutoverJobLeaseLifetime:
         key = f"cutover-cleaning-lease-{uuid4().hex}"
         job_id = str(uuid4())
         token = str(uuid4())
+        affected_entity_id = str(uuid4())
         try:
             await store.ensure_unique_constraint(
                 label=CUTOVER_JOB_LABEL, properties=["document_key"]
@@ -397,19 +386,22 @@ class TestCutoverJobLeaseLifetime:
                     "verb": "add",
                     "lease_token": token,
                     "lease_expires_at": _epoch_millis(expires),
-                    "affected_entity_ids": [],
+                    "affected_entity_ids": [affected_entity_id],
                     "created_at": datetime.now(UTC).isoformat(),
                 },
             )
-            seed_id = str(uuid4())
             params = {
                 "job_id": job_id,
                 "lease_token": token,
-                "component_seed_ids": [seed_id],
                 "created_entity_ids": [],
             }
             assert await store.execute_write(commit_job_query(), params)
             assert await store.execute_write(start_cleaning_query(), params)
+            seed_id = str(uuid4())
+            assert await store.execute_write(
+                add_component_seeds_query(),
+                {"entity_ids": [affected_entity_id], "seed_ids": [seed_id]},
+            )
 
             cleaned_seeds: list[UUID] = []
 
@@ -482,120 +474,6 @@ class TestCutoverJobLeaseLifetime:
             )
             assert rows == [{"s": "done"}]
         finally:
-            await store.execute_write(
-                "MATCH (job:CutoverJob {document_key: $key}) DETACH DELETE job",
-                {"key": key},
-            )
-            await store.close()
-
-    async def test_slow_resolved_entity_summary_keeps_the_lease(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A summary longer than the TTL does not cost a job its lease.
-
-        The summary of a resolved entity can call an LLM. The job writes its
-        match decisions and its resolved entity under its fence, and a renewal
-        must still get through while the summary runs.
-        """
-        store = build_test_store()
-        await store.connect()
-        tag = uuid4().hex
-        key = f"cutover-slow-summary-{tag}"
-        label = validate_identifier(f"SlowSummary{tag[:12]}")
-        schema = GraphSchema(
-            name="slow-summary-probe",
-            version="1",
-            entities=[EntityType(label=label, description="Probe entity.")],
-            relations=[],
-        )
-        first, second = (
-            Entity(id=uuid4(), label=label, name=name, properties={"probe": tag})
-            for name in ("Ada", "Ada Lovelace")
-        )
-        decision = MatchDecision(
-            entity_a_id=first.id,
-            entity_b_id=second.id,
-            comparator="FuzzyMatch",
-            score=0.98,
-            decided_at=datetime.now(UTC),
-        )
-        ttl_seconds = 10
-        compute = resolved_entities.compute_resolved_entity
-
-        async def slow_compute(*args: Any, **kwargs: Any) -> ResolvedEntity:
-            await asyncio.sleep(ttl_seconds * 1.5)
-            return await compute(*args, **kwargs)
-
-        monkeypatch.setattr(resolved_entities, "compute_resolved_entity", slow_compute)
-        deferred = DeferredWrites()
-
-        async def pending(job_id: UUID) -> None:
-            await store.upsert_nodes(
-                label,
-                [first.to_node_record(), second.to_node_record()],
-                pending_job_id=job_id,
-                deferred=deferred,
-            )
-            await resolved_entities.write_matches_and_rebuild(
-                [decision],
-                graph_store=store,
-                schema=schema,
-                members=[first, second],
-                pending_job_id=str(job_id),
-                deferred=deferred,
-            )
-
-        async def cleanup(
-            _: list[object],
-            __: list[object],
-            ___: list[object],
-            _vector_work: VectorWork,
-        ) -> None:
-            return None
-
-        try:
-            await store.ensure_unique_constraint(
-                label=CUTOVER_JOB_LABEL, properties=["document_key"]
-            )
-            await run_cutover_job(
-                verb="add",
-                created_entity_ids=[],
-                document_key=key,
-                affected_entity_ids=[],
-                graph_store=store,
-                settings=CutoverJobSettings(lease_ttl_seconds=ttl_seconds),
-                pending_write=pending,
-                cleanup=cleanup,
-                deferred=deferred,
-            )
-
-            jobs = await store.execute_read(
-                "MATCH (job:CutoverJob {document_key: $key}) RETURN job.state AS s",
-                {"key": key},
-            )
-            resolved = await store.execute_read(
-                f"MATCH (:{NODE_IDENTITY_LABEL} {{id: $id}})"
-                f"-[:{RESOLVED_AS}]->(r:{RESOLVED_ENTITY_LABEL}) "
-                "RETURN r._pending_job_id AS pending",
-                {"id": str(first.id)},
-            )
-            assert jobs == [{"s": "done"}]
-            assert resolved == [{"pending": None}]
-        finally:
-            await store.execute_write(
-                f"MATCH (:{NODE_IDENTITY_LABEL} {{probe: $tag}})"
-                f"-[:{RESOLVED_AS}]->(r:{RESOLVED_ENTITY_LABEL}) "
-                "DETACH DELETE r",
-                {"tag": tag},
-            )
-            await store.execute_write(
-                "MATCH (n {probe: $tag}) DETACH DELETE n", {"tag": tag}
-            )
-            await store.execute_write(
-                f"MATCH (a:{MERGE_ALIAS_LABEL}) WHERE a.merge_key STARTS WITH $prefix "
-                "DELETE a",
-                {"prefix": f"{label}:"},
-            )
             await store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) DETACH DELETE job",
                 {"key": key},
@@ -788,9 +666,8 @@ class TestStalledJobWrites:
     ) -> None:
         """A write for a live job passes and a write for an unknown job raises.
 
-        The two writes cover both ways a row count misleads: an empty batch
-        returns no row for a live job, and a query that ends in an aggregate
-        returns a row even when the guard matched no job.
+        An empty batch returns no row for a live job, so the fence must follow
+        the job's state rather than the rows a write returns.
         """
         store = build_test_store()
         await store.connect()
@@ -812,10 +689,6 @@ class TestStalledJobWrites:
                 store.execute_write(
                     set_embedding_query("embedding"),
                     {"records": [], "pending_job_id": str(job_id)},
-                ),
-                store.execute_write(
-                    replace_component_resolved_entities_query(),
-                    {"member_ids": [str(node_id)], "pending_job_id": str(job_id)},
                 ),
             ]
 

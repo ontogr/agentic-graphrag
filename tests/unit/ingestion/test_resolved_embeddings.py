@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.resolved_entity import ResolvedEntity
 from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder
@@ -124,27 +123,3 @@ class TestEmbedResolvedEntities:
         assert matched.vector_sync_status == "synced"
         assert matched.embedding == [1.0, 2.0]
         assert unmatched.vector_sync_status == "pending"
-
-    async def test_job_defers_embedding_of_a_committed_entity(self) -> None:
-        """A job's embedding over a committed entity waits for the commit."""
-        entity = _entity()
-        graph_store = SimpleNamespace(
-            vector_value=lambda expression: expression,
-            execute_write=AsyncMock(
-                return_value=[{"id": str(entity.id), "written": False}]
-            ),
-        )
-        deferred = DeferredWrites()
-
-        failures = await embed_resolved_entities(
-            [entity],
-            embedder=_Embedder(),
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.RAISE,
-            pending_job_id=uuid4(),
-            deferred=deferred,
-        )
-
-        assert failures == []
-        assert len(deferred) == 1
-        assert entity.vector_sync_status == "pending"

@@ -96,7 +96,6 @@ from agrag.ingestion.client_work.extraction import (
 )
 from agrag.ingestion.extract import Extractor, LLMExtractor, convert_reply
 from agrag.ingestion.reports import AddResult, EscalationReport, UpdateResult
-from agrag.ingestion.resolved_entities import MatchComponent
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from agrag.ingestion.stats import (
     ChunkingStats,
@@ -115,7 +114,6 @@ from agrag.loaders.types import ErrorPolicy, LoadStats, ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
 from agrag.observability import record_stage_failure
 from agrag.schema.stored import stored_schema_fingerprint
-from agrag.vectordb.base import VectorStore
 
 
 logger = logging.getLogger(__name__)
@@ -534,9 +532,6 @@ def _merge_add_results(
             exact_match_hits=sum(
                 result.resolution.exact_match_hits for result in results
             ),
-            in_batch_groups=sum(
-                result.resolution.in_batch_groups for result in results
-            ),
         ),
         merge=MergeStats(
             nodes_created=sum(result.merge.nodes_created for result in results),
@@ -612,7 +607,6 @@ async def _commit_batch(  # noqa: PLR0913
     cleanup: CleanupStep,
     previous_hashes: Mapping[str, str | None],
     first_unit: bool,
-    vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
     previous_chunk: Chunk | None = None,
     next_chunk: Chunk | None = None,
@@ -640,7 +634,6 @@ async def _commit_batch(  # noqa: PLR0913
         first_unit: Whether this job starts the document's version. Only the
             first job writes the version activation. Later jobs add chunks to
             the same version.
-        vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
         previous_chunk: The chunk before ``flat_batch`` in reading order, when
             an earlier job committed it.
@@ -673,7 +666,6 @@ async def _commit_batch(  # noqa: PLR0913
             slice_failures,
             slice_dropped,
         ) = document_slice
-        components: list[MatchComponent] = []
         deferred = DeferredWrites()
         created_entity_ids: list[UUID] = []
 
@@ -691,14 +683,12 @@ async def _commit_batch(  # noqa: PLR0913
                 ingestion=IngestStats(documents=1),
                 return_chunks=return_chunks,
                 job_id=job_id,
-                rebuilt_components=components,
                 placements=placements_by_id,
                 tracer=tracer,
                 embed_heading_path=embed_heading_path,
                 dropped=slice_dropped,
                 claims=slice_claims,
                 deferred=deferred,
-                vector_store=vector_store,
                 vector_sync=vector_sync,
                 previous_chunk=previous_chunk,
                 next_chunk=next_chunk,
@@ -715,7 +705,6 @@ async def _commit_batch(  # noqa: PLR0913
             settings=cutover_settings,
             pending_write=_pending_write,
             cleanup=cleanup,
-            components=components,
             deferred=deferred,
             created_entity_ids=created_entity_ids,
             change=(
@@ -808,7 +797,6 @@ class SaveContext:
         embed_heading_path: Whether chunk vectors include the heading path.
         cleanup: The post-commit cleanup step of each Cutover Job.
         tracer: The tracer for the write spans.
-        vector_store: External vector index for resolution candidates, or None.
         vector_sync: Synchronizes external vectors through cutover and cleanup.
     """
 
@@ -824,7 +812,6 @@ class SaveContext:
     embed_heading_path: bool
     cleanup: CleanupStep
     tracer: Tracer
-    vector_store: VectorStore | None
     vector_sync: VectorSync | None
 
 
@@ -1111,7 +1098,6 @@ async def _publish_unit(
         cleanup=context.cleanup,
         previous_hashes={document_key: expected_hash},
         first_unit=first_unit,
-        vector_store=context.vector_store,
         vector_sync=context.vector_sync,
         previous_chunk=previous_chunk,
         next_chunk=next_chunk,
@@ -1265,7 +1251,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
     embed_heading_path: bool,
     cleanup: CleanupStep,
     tracer: Tracer,
-    vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
 ) -> AddResult:
     """Add content to the graph. ``Graph.add`` documents the arguments."""
@@ -1319,7 +1304,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
             embed_heading_path=embed_heading_path,
             cleanup=cleanup,
             tracer=tracer,
-            vector_store=vector_store,
             vector_sync=vector_sync,
         )
 
@@ -1397,7 +1381,6 @@ async def add_documents(  # noqa: PLR0912,PLR0915,PLR0913
                     cleanup=cleanup,
                     tracer=tracer,
                     vector_sync=vector_sync,
-                    vector_store=vector_store,
                 )
                 if updated.no_op:
                     unchanged_documents += 1
@@ -1542,7 +1525,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
     embed_heading_path: bool,
     cleanup: CleanupStep,
     tracer: Tracer,
-    vector_store: VectorStore | None = None,
     vector_sync: VectorSync | None = None,
 ) -> UpdateResult:
     """Replace one document version. ``Graph.update`` documents the arguments."""
@@ -1772,7 +1754,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
             embed_heading_path=embed_heading_path,
             cleanup=cleanup,
             tracer=tracer,
-            vector_store=vector_store,
             vector_sync=vector_sync,
         )
         staging: StoredRun | None = None
@@ -1871,7 +1852,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
         )
 
         async def _attempt() -> tuple[AddResult, list[StageFailure], int]:
-            components: list[MatchComponent] = []
             deferred = DeferredWrites()
             # The pending write fills the structure ids, and run_cutover_job reads
             # them only after that write, so the list is shared rather than copied.
@@ -1894,7 +1874,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     ingestion=IngestStats(documents=1),
                     return_chunks=False,
                     job_id=job_id,
-                    rebuilt_components=components,
                     placements=placements,
                     tracer=tracer,
                     embed_heading_path=embed_heading_path,
@@ -1902,7 +1881,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                     claims=extracted.claims,
                     deferred=deferred,
                     reuse_chunks=in_place,
-                    vector_store=vector_store,
                     vector_sync=vector_sync,
                 )
                 keep_node_ids.extend(ingested.structure_node_ids)
@@ -1917,7 +1895,6 @@ async def update_document(  # noqa: PLR0912,PLR0913,PLR0915
                 settings=cutover_settings,
                 pending_write=_pending_write,
                 cleanup=cleanup,
-                components=components,
                 deferred=deferred,
                 # The node id depends on the key only, so the close also reaches a
                 # version that a racing writer committed after the lookup above.

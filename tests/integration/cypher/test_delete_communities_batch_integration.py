@@ -30,9 +30,8 @@ class TestDeleteCommunitiesBatchIntegration:
     ``delete_all_communities`` deletes every ``Community`` node in the
     database by design (see agrag.ingestion.graph.Graph.detect_communities's
     full-recompute callers), so this class shares an ``xdist_group`` with
-    ``TestCommunitiesForEntitiesOverlapIntegration`` to keep both off
-    separate parallel workers -- otherwise this test's delete can wipe the
-    other test's Community nodes mid-run.
+    the community e2e tests to keep them off separate parallel workers --
+    otherwise this test's delete can wipe their Community nodes mid-run.
     """
 
     @pytest.fixture(autouse=True)

@@ -134,8 +134,7 @@ def steal_terminal_job_query(*, track_holder: bool = False) -> str:
         "job.affected_entity_ids = $affected_entity_ids, "
         "job.created_at = $created_at, job.commit_started = false, "
         "job.commit_docs_applied = false, job.commit_plan = null, "
-        "job.commit_replayed = 0, job.parts_closed = null, "
-        "job.refused_matches = 0 "
+        "job.commit_replayed = 0, job.parts_closed = null "
         "RETURN job.lease_token AS lease_token"
     )
 
@@ -239,7 +238,7 @@ def job_owner_live_query() -> str:
 
 
 def job_state_query() -> str:
-    """Read a job's state, lease token, refused matches and commit progress.
+    """Read a job's state, lease token and commit progress.
 
     The commit fields tell a retry whether the commit mark persisted and how
     far the commit got. A missing mark reads as false and zero.
@@ -248,7 +247,6 @@ def job_state_query() -> str:
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         "RETURN job.state AS state, job.lease_token AS lease_token, "
         "job.parts_closed AS parts_closed, "
-        "coalesce(job.refused_matches, 0) AS refused_matches, "
         "coalesce(job.commit_started, false) AS commit_started, "
         "coalesce(job.commit_replayed, 0) AS commit_replayed, "
         "coalesce(job.commit_docs_applied, false) AS commit_docs_applied"
@@ -286,14 +284,6 @@ def record_docs_applied_query() -> str:
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
         "SET job.commit_docs_applied = true"
-    )
-
-
-def record_refused_matches_query() -> str:
-    """Record how many pending matches the commit admission check refused."""
-    return (
-        f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
-        "SET job.refused_matches = $refused_matches"
     )
 
 
@@ -341,15 +331,16 @@ def begin_commit_query() -> str:
     (roll it back) from one that died part way through the commit (finish it).
     It applies only under the same fence as ``commit_job_query``. It also
     stores ``$commit_plan``, the serialized document writes of the commit, so
-    recovery can repeat the ones that had not finished. The component seeds
-    and created entities are stored here too, so recovery can run the same
-    cleanup when the worker dies before the flip.
+    recovery can repeat the ones that had not finished. The created entities
+    are stored here too, so recovery can run the same cleanup when the worker
+    dies before the flip. A job row is reused for the next job on its
+    document, so the mark also clears the seeds the previous job's pruning
+    recorded on it.
 
     Returns:
         Parameterized Cypher expecting $job_id, $lease_token, $commit_plan
-        (a JSON string), $component_seed_ids and $created_entity_ids (lists
-        of string ids). Returns the job id when the mark was set, no row on
-        fencing failure.
+        (a JSON string) and $created_entity_ids (a list of string ids).
+        Returns the job id when the mark was set, no row on fencing failure.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -358,8 +349,7 @@ def begin_commit_query() -> str:
         "AND job.lease_expires_at_ms >= timestamp() "
         "AND job.state = 'pending' "
         "SET job.commit_started = true, job.commit_plan = $commit_plan, "
-        "job.commit_replayed = 0, "
-        "job.component_seed_ids = $component_seed_ids, "
+        "job.commit_replayed = 0, job.component_seed_ids = [], "
         "job.created_entity_ids = $created_entity_ids "
         "RETURN job.id AS id"
     )
@@ -400,17 +390,15 @@ def commit_job_query() -> str:
     that lost its lease cannot complete a stale commit even if it is still
     alive and slow.
 
-    The flip also records ``$component_seed_ids`` and
-    ``$created_entity_ids``, so the post-commit cleanup can rebuild the
-    job's components and reconcile the entities it created against
-    committed state after a crash.
+    The flip also records ``$created_entity_ids``, so the post-commit cleanup
+    can reconcile the entities it created against committed state after a
+    crash.
 
     Returns:
-        Parameterized Cypher expecting $job_id, $lease_token,
-        $component_seed_ids (list of string ids, one per rebuilt
-        component), and $created_entity_ids (list of string ids, the
-        entities the job created). Returns the job id when the flip
-        applied, no row on fencing failure.
+        Parameterized Cypher expecting $job_id, $lease_token and
+        $created_entity_ids (list of string ids, the entities the job
+        created). Returns the job id when the flip applied, no row on
+        fencing failure.
     """
     return (
         f"MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
@@ -421,7 +409,6 @@ def commit_job_query() -> str:
         "SET job.state = 'committed', job.commit_started = false, "
         "job.commit_docs_applied = false, "
         "job.commit_replayed = 0, "
-        "job.component_seed_ids = $component_seed_ids, "
         "job.created_entity_ids = $created_entity_ids "
         "RETURN job.id AS id"
     )

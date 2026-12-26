@@ -50,7 +50,7 @@ and one warning per batch names the communities left out.
 - **communities** (<code>list\[[Community](../../common/data_models/community/Community-ref.md)\]</code>) – The communities to summarize, mutated in place.
 - **entities_by_id** (<code>dict\[UUID, [Entity](../../common/data_models/entity/Entity-ref.md)\]</code>) – Every entity the reports will read, keyed by id,
   for building each community's member-summary context.
-- **edges** (<code>list\[[WeightedEdge](WeightedEdge.md)\] | None</code>) – The weighted edge list from fetch_relation_edges, used to
+- **edges** (<code>list\[[WeightedEdge](WeightedEdge.md)\] | None</code>) – The weighted edge list from fetch_group_edges, used to
   build each community's attested-relation context. None omits
   relation context from the prompts.
 - **min_importance_for_llm_report** (<code>float</code>) – The internal_weight floor a

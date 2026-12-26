@@ -33,7 +33,7 @@ based on).
 
 **Parameters:**
 
-- **edges** (<code>list\[[WeightedEdge](WeightedEdge.md)\]</code>) – The weighted edge list from fetch_relation_edges, as
+- **edges** (<code>list\[[WeightedEdge](WeightedEdge.md)\]</code>) – The weighted edge list from fetch_group_edges, as
   (source_id, target_id, weight, relation_type) tuples.
 - **max_cluster_size** (<code>int</code>) – The size ceiling a cluster is split past, at every
   level.

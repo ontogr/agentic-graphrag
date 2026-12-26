@@ -176,7 +176,6 @@ from agrag.ingestion.reports import (
 from agrag.ingestion.reports.add_result import report_for
 from agrag.ingestion.resolve import BUILTIN_RELATION_TYPES
 from agrag.ingestion.resolved_entities import (
-    MatchComponent,
     list_match_blocks,
     list_matches,
 )
@@ -1044,13 +1043,12 @@ class Graph:
                 mentions. A join comes from an answer to a question about their
                 names, and is persisted as MATCHES edges with derived
                 ResolvedEntity nodes. ``resolution.exact_match_hits``
-                counts mentions that matched a stored entity by equal name, and
-                ``resolution.in_batch_groups`` counts groups of at least two
-                mentions from this batch. After the job commits, each entity it
-                created is checked against similar entities of its type. The
-                server LLM answers those questions when LLM settings exist.
-                Questions without an answer, including those whose LLM call
-                failed, stay pending for client work.
+                counts mentions that matched a stored entity by equal name.
+                After the job commits, each entity it created is checked
+                against similar entities of its type. The server LLM answers
+                those questions when LLM settings exist. Questions without an
+                answer, including those whose LLM call failed, stay pending for
+                client work.
                 ``escalation`` counts the chunks the LLM extractor read in this
                 call. The call logs that report at INFO when an LLM extractor
                 is set.
@@ -1092,7 +1090,6 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
@@ -1227,7 +1224,6 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(error_policy),
             tracer=self._tracer,
@@ -1309,7 +1305,6 @@ class Graph:
             embed_heading_path=self._embed_heading_path,
             cleanup=self._cleanup(),
             tracer=self._tracer,
-            vector_store=self._vector_store,
             vector_sync=self._vector_sync,
         )
 
@@ -1335,7 +1330,6 @@ class Graph:
             chunker=self._chunker,
             registry=self._registry,
             embed_heading_path=self._embed_heading_path,
-            vector_store=self._vector_store,
             vector_sync=self._vector_sync,
             cleanup=self._cleanup(),
             tracer=self._tracer,
@@ -2138,7 +2132,6 @@ class Graph:
         )
         affected = [UUID(str(item["entity_id"])) for item in affected_rows]
         deferred = DeferredWrites()
-        components: list[MatchComponent] = []
         created_entity_ids: list[UUID] = []
 
         async def pending_write(job_id: UUID) -> AddResult:
@@ -2169,9 +2162,7 @@ class Graph:
                 deferred=deferred,
                 dropped=merged.dropped,
                 claims=list(merged.claims),
-                rebuilt_components=components,
                 reuse_chunks=True,
-                vector_store=self._vector_store,
                 vector_sync=self._vector_sync,
             )
             created_entity_ids.extend(batch_result.created_entity_ids)
@@ -2186,7 +2177,6 @@ class Graph:
             pending_write=pending_write,
             cleanup=self._cleanup(ErrorPolicy.RAISE),
             deferred=deferred,
-            components=components,
             close_document_node_id=None,
             in_place=InPlaceRefresh(
                 document_node_id=Document.node_id_for(document_key=document_key),

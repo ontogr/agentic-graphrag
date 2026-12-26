@@ -208,30 +208,6 @@ def plan_escalation(
     )
 
 
-def select_for_escalation(
-    results: Sequence[ExtractionResult | None],
-    settings: ExtractionSettings,
-    *,
-    chunks: Sequence[Chunk],
-    property_labels: frozenset[str],
-) -> list[int]:
-    """Return the positions of the chunks the LLM extractor should read.
-
-    Args:
-        results: The first extractor's result for each chunk, or ``None`` for a
-            chunk that failed.
-        settings: The thresholds, the word floor and the budget.
-        chunks: The chunks of the batch, in the order of ``results``.
-        property_labels: The labels that declare properties.
-
-    Returns:
-        The selected positions, weakest chunk first.
-    """
-    return plan_escalation(
-        results, settings, chunks=chunks, property_labels=property_labels
-    ).selected
-
-
 def accept_escalated(primary: ExtractionResult, escalated: ExtractionResult) -> bool:
     """Return whether the LLM result may replace the first result.
 

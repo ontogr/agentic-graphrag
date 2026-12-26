@@ -28,7 +28,7 @@ from agrag.ingestion.community import (
     CommunityDetectionMissingExtraError,
     compute_communities,
     delete_all_communities,
-    fetch_relation_edges,
+    fetch_group_edges,
     generate_community_reports,
     required_member_ids,
 )
@@ -431,7 +431,7 @@ class TestCommunityDetectionIntegration:
                 },
             )
 
-            edges = await fetch_relation_edges(self.store, schema=self.schema)
+            edges, _ = await fetch_group_edges(self.store, schema=self.schema)
             assert set(edges) == {
                 (str(entities[0].id), str(entities[1].id), 2.0, "RELATED_TO"),
                 (str(entities[1].id), str(entities[2].id), 2.0, "RELATED_TO"),
@@ -580,7 +580,7 @@ class TestCommunityDetectionIntegration:
     ) -> None:
         """Use a template for light groups and limit model input for heavier groups."""
         await _seed_two_weight_cliques(self.store, self.label)
-        edges = await fetch_relation_edges(self.store, schema=self.schema)
+        edges, _ = await fetch_group_edges(self.store, schema=self.schema)
         comms = await asyncio.to_thread(compute_communities, edges)
         assert len(comms) == 2
         heuristic = [c for c in comms if c.internal_weight < 5.0]

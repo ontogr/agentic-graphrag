@@ -16,7 +16,6 @@ changes a description.
 
 - [**name**](#agrag-common-data_models-presets-Preset-name) (<code>str</code>) – A short, unique name, such as `"operations"`.
 - [**entities**](#agrag-common-data_models-presets-Preset-entities) (<code>list\[[EntityType](../graph_schema/EntityType.md)\]</code>) – The entity types the preset adds.
-- [**widenings**](#agrag-common-data_models-presets-Preset-widenings) (<code>tuple[()]</code>) – Always empty in this release.
 
 **Functions:**
 
@@ -60,10 +59,4 @@ model_config = ConfigDict(frozen=True)
 
 ```python
 name: str
-```
-
-## `widenings` \{#agrag-common-data_models-presets-Preset-widenings}
-
-```python
-widenings: tuple[()] = ()
 ```

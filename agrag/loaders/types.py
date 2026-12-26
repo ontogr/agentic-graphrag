@@ -7,14 +7,9 @@ These types support the loader, decode, and walk machinery. They are feature-loc
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
 
 from agrag.common.data_models.normalization import Normalization
 from agrag.common.data_models.stage_failure import StageFailure
-
-
-if TYPE_CHECKING:
-    from agrag.common.data_models.chunk import Chunk
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,24 +175,3 @@ class LoadStats:
     skipped: int = 0
     quarantined: int = 0
     quarantined_items: list[StageFailure] = field(default_factory=list)
-
-
-@dataclass(slots=True)
-class IngestResult:
-    """The result of one ingest call.
-
-    Attributes:
-        documents: The number of documents the call produced.
-        sources: The number of sources the call read.
-        skipped: The number of sources the call skipped.
-        quarantined: The number of sources the call moved to quarantine.
-        quarantined_items: The uri and reason for each quarantined source.
-        chunks: The chunks the call produced, in document then chunk order.
-    """
-
-    documents: int = 0
-    sources: int = 0
-    skipped: int = 0
-    quarantined: int = 0
-    quarantined_items: list[tuple[str, str]] = field(default_factory=list)
-    chunks: list["Chunk"] = field(default_factory=list)

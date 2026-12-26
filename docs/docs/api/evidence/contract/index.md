@@ -54,6 +54,5 @@ bounds and description from here, so the three surfaces stay identical.
 - [**SEARCH_THEMES**](SEARCH_THEMES.md) –
 - [**SearchCursor**](SearchCursor.md) –
 - [**SearchLimit**](SearchLimit.md) –
-- [**SearchMode**](SearchMode.md) –
 - [**SupportLimit**](SupportLimit.md) –
 - [**ThemeLimit**](ThemeLimit.md) –

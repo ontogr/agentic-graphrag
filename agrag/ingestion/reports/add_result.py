@@ -62,15 +62,13 @@ class AddResult(BaseModel):
             budget left to the first extractor, how many escalations failed,
             and the wall time of each phase. Only the chunk count and the
             first-phase time are set when the graph has no LLM extractor.
-        resolution: Resolution's match counts and resolver batch progress.
+        resolution: Resolution's match counts.
         merge: What merge mechanics did with resolution's groups.
         storage: What made it to GraphStore, and what didn't.
         chunks: Every Chunk this call produced. Empty unless
             return_chunks=True — holding full chunk text for a large
             corpus is a real memory cost most callers don't need paid
             for.
-        refused_matches: Confirmed matches the admission check refused
-            because they would join a blocked pair or numbers that differ.
     """
 
     ingestion: IngestStats = Field(default_factory=IngestStats)
@@ -81,7 +79,6 @@ class AddResult(BaseModel):
     merge: MergeStats = Field(default_factory=MergeStats)
     storage: StorageStats = Field(default_factory=StorageStats)
     chunks: list[Chunk] = Field(default_factory=list)
-    refused_matches: int = 0
 
     @computed_field
     @property
