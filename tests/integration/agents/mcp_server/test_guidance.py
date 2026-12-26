@@ -97,19 +97,22 @@ class TestGuideTool:
         async with Client(server) as client:
             result = await client.call_tool(
                 "agrag_guide",
-                {"topic": "agrag-retrieval", "reference": "references/citations.md"},
+                {
+                    "topic": "agrag-destructive",
+                    "reference": "references/confirmation.md",
+                },
             )
             escaped = await client.call_tool(
                 "agrag_guide",
-                {"topic": "agrag-retrieval", "reference": "../../server.py"},
+                {"topic": "agrag-destructive", "reference": "../../server.py"},
             )
             missing = await client.call_tool(
-                "agrag_guide", {"topic": "agrag-retrieval", "reference": "absent.md"}
+                "agrag_guide", {"topic": "agrag-destructive", "reference": "absent.md"}
             )
             unknown = await client.call_tool("agrag_guide", {"topic": "not-a-guide"})
 
         expected = (
-            _SKILLS / "agrag-retrieval" / "references" / "citations.md"
+            _SKILLS / "agrag-destructive" / "references" / "confirmation.md"
         ).read_text(encoding="utf-8")
         assert not result.is_error, result.content
         assert _text(result) == expected
@@ -124,7 +127,9 @@ class TestGuideTool:
         settings = McpServerSettings(_env_file=None, max_response_chars=100)
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
-            result = await client.call_tool("agrag_guide", {"topic": "agrag-retrieval"})
+            result = await client.call_tool(
+                "agrag_guide", {"topic": "agrag-destructive"}
+            )
             assert result.is_error
             message = _text(result)
             assert "reference" in message.lower()
@@ -140,7 +145,7 @@ class TestGuideTool:
             pytest.fail("The skill must be served as text")
         assert (
             resource.text.encode("utf-8")
-            == (_SKILLS / "agrag-retrieval" / "SKILL.md").read_bytes()
+            == (_SKILLS / "agrag-destructive" / "SKILL.md").read_bytes()
         )
 
     async def test_guide_does_not_advertise_an_unregistered_resource(

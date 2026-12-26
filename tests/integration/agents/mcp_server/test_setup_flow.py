@@ -22,7 +22,6 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
     CheckedAnswer,
     CitationVerdict,
-    EvidenceSearchResult,
     FetchResult,
     FetchStatus,
 )
@@ -33,13 +32,13 @@ from tests.integration.agents.mcp_server._setup_fakes import (
     write_fake_clis,
 )
 from tests.integration.e2e._artifact import write_artifact
+from tests.integration.retrieval.evidence._corpus import span_evidence_id
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DOCUMENT_KEY = "notes/harbor-ledger.txt"
 _SENTENCE = "The crew replaced the copper lantern gasket on the third landing."
 _TEXT = f"{_SENTENCE} The keeper logged the repair in the harbor ledger."
-_QUERY = "copper lantern gasket"
 _ENTITY = "copper lantern gasket"
 _STAND_IN = """
 import sys
@@ -129,7 +128,6 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
             "agrag_add_document",
             "agrag_list_pending_work",
             "agrag_submit_work_results",
-            "agrag_search_evidence",
             "agrag_fetch_evidence",
             "agrag_check_citations",
         } <= names
@@ -161,20 +159,16 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         assert submitted["result"]["accepted"] == len(results)
         assert submitted["result"]["errors"] == []
 
-        search = await session.call_tool(
-            "agrag_search_evidence", {"query": _QUERY, "mode": "lexical"}
-        )
-        hits = EvidenceSearchResult.model_validate(search.structured_content).hits
-        assert hits[0].document_key == _DOCUMENT_KEY
+        evidence_id = span_evidence_id(_DOCUMENT_KEY, _TEXT, 0, len(_TEXT))
         fetched = await session.call_tool(
-            "agrag_fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
+            "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
         )
         outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
         checked = await session.call_tool(
             "agrag_check_citations",
             {
                 "question": "What did the document say?",
-                "draft": f"Answer [{hits[0].evidence_id}].",
+                "draft": f"Answer [{evidence_id}].",
             },
         )
 

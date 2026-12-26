@@ -31,7 +31,6 @@ GuideTopic = Literal[
     "agrag-schema",
     "agrag-ingestion-jobs",
     "agrag-client-work",
-    "agrag-retrieval",
     "agrag-decisions-history",
     "agrag-review",
     "agrag-destructive",

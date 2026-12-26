@@ -20,19 +20,22 @@ from mcp.types import TextContent
 from agrag.common.data_models.evidence import (
     CheckedAnswer,
     CitationVerdict,
-    EvidenceSearchResult,
     FetchResult,
     FetchStatus,
 )
 from tests.integration._backend import isolated_test_store, selected_backend
-from tests.integration.retrieval.evidence._corpus import KEEP_TEXT
+from tests.integration.retrieval.evidence._corpus import (
+    GOLD_SENTENCE,
+    KEEP_TEXT,
+    locate,
+    span_evidence_id,
+)
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TEE = Path(__file__).with_name("_stdio_tee.py")
 _OWNER_ENTRIES = Path(__file__).with_name("_owner_entries.py")
-_QUERY = "keep upload activity database"
 _WITHOUT_POSIX_FLAGS = """
 import asyncio
 import os
@@ -113,9 +116,14 @@ class TestStdioSession:
             )
             async with Client(parameters, raise_exceptions=False) as client:
                 listing = await client.list_tools()
-                assert "agrag_search_evidence" in {tool.name for tool in listing.tools}
+                assert "agrag_fetch_evidence" in {tool.name for tool in listing.tools}
                 result = await client.call_tool(
-                    "agrag_search_evidence", {"query": _QUERY}
+                    "agrag_fetch_evidence",
+                    {
+                        "evidence_ids": [
+                            span_evidence_id("notes/keep.txt", KEEP_TEXT, 0, 40)
+                        ]
+                    },
                 )
 
         assert result.is_error
@@ -142,19 +150,18 @@ class TestStdioSession:
 
         async with Client(parameters, raise_exceptions=True) as client:
             listing = await client.list_tools()
-            search = await client.call_tool(
-                "agrag_search_evidence", {"query": _QUERY, "mode": "lexical"}
+            evidence_id = span_evidence_id(
+                env.keep, KEEP_TEXT, *locate(KEEP_TEXT, GOLD_SENTENCE)
             )
-            hits = EvidenceSearchResult.model_validate(search.structured_content).hits
             fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hits[0].evidence_id]}
+                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
             )
             outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
             checked = await client.call_tool(
                 "agrag_check_citations",
                 {
                     "question": "What did the document say?",
-                    "draft": f"Answer [{hits[0].evidence_id}].",
+                    "draft": f"Answer [{evidence_id}].",
                 },
             )
 
@@ -171,8 +178,6 @@ class TestStdioSession:
             "agrag_deactivate_match",
             "agrag_delete_document",
             "agrag_delete_task",
-            "agrag_entity_search",
-            "agrag_explore_relationships",
             "agrag_fetch_event",
             "agrag_fetch_evidence",
             "agrag_get_decision",
@@ -190,7 +195,6 @@ class TestStdioSession:
             "agrag_list_pending_work",
             "agrag_list_steps",
             "agrag_list_support_history",
-            "agrag_navigate_document_tree",
             "agrag_preview_communities",
             "agrag_preview_schema_source",
             "agrag_prune_vectors",
@@ -203,14 +207,12 @@ class TestStdioSession:
             "agrag_repair_vectors",
             "agrag_replace_schema",
             "agrag_search_decisions",
-            "agrag_search_evidence",
             "agrag_search_themes",
             "agrag_set_step",
             "agrag_submit_work_results",
             "agrag_supersede_decision",
             "agrag_update_document",
         ]
-        assert hits[0].document_key == env.keep
         assert outcome.status is FetchStatus.OK
         assert outcome.text is not None
         assert outcome.text in KEEP_TEXT

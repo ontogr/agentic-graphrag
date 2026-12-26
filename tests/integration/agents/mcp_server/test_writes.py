@@ -20,11 +20,11 @@ from mcp.types import ElicitResult, TextContent
 import agrag.mcp_server.confirm as confirm_module
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.decision import DocumentSupportInput
-from agrag.common.data_models.evidence import EvidenceSearchMode, VersionStatus
+from agrag.common.data_models.evidence import VersionStatus
 from agrag.common.data_models.task import EventKind
 from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
 from agrag.decisions import DecisionTraces
-from agrag.evidence import fetch_evidence, search_evidence
+from agrag.evidence import fetch_evidence
 from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.history.tasks import ConversationHistory
 from agrag.mcp_server.server import build_server
@@ -34,6 +34,7 @@ from tests.integration.retrieval.evidence._corpus import (
     HARBOR_SENTENCE,
     HARBOR_TEXT,
     HARBOR_TEXT_V2,
+    KEEP_TEXT,
     BagOfWordsEmbedder,
     make_document,
     span_evidence_id,
@@ -161,15 +162,9 @@ class TestMcpHistoryTools:
         """A full page of passage-changed decisions is sent without its texts."""
         project_id, agent_id = history_identity
         scope = frozenset({evidence_env.harbor})
-        found = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            "gasket",
-            mode=EvidenceSearchMode.LEXICAL,
-            scope=scope,
-            limit=1,
+        evidence_id = span_evidence_id(
+            evidence_env.harbor, HARBOR_TEXT, 0, len(HARBOR_TEXT)
         )
-        evidence_id = found.hits[0].evidence_id
         fetched = await fetch_evidence(evidence_env.store, [evidence_id], scope=scope)
         tasks = ConversationHistory(
             evidence_env.store, project_id=project_id, agent_id=agent_id
@@ -369,15 +364,9 @@ class TestMcpHistoryTools:
             )
             assert exact_event.structured_content["event"]["sequence"] == 2
             assert exact_event.structured_content["event"]["kind"] == "tool_result"
-            evidence_search = await client.call_tool(
-                "agrag_search_evidence",
-                {
-                    "query": "keep upload activity database",
-                    "mode": "lexical",
-                    "limit": 1,
-                },
+            evidence_id = span_evidence_id(
+                evidence_env.keep, KEEP_TEXT, 0, len(KEEP_TEXT)
             )
-            evidence_id = evidence_search.structured_content["hits"][0]["evidence_id"]
             missing_fetch = await client.call_tool(
                 "agrag_record_decision",
                 {
@@ -641,11 +630,9 @@ class TestMcpHistoryTools:
                     "request_id": "create-harbor",
                 },
             )
-            found = await client.call_tool(
-                "agrag_search_evidence",
-                {"query": "lighthouse", "mode": "lexical", "limit": 1},
+            evidence_id = span_evidence_id(
+                evidence_env.harbor, HARBOR_TEXT, 0, len(HARBOR_TEXT)
             )
-            evidence_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
                 "agrag_fetch_evidence",
                 {"evidence_ids": [evidence_id]},
@@ -680,11 +667,9 @@ class TestMcpHistoryTools:
             assert refused.structured_content["recorded"] is False
             assert refused.structured_content["error"] == "support_not_current"
 
-            found = await client.call_tool(
-                "agrag_search_evidence",
-                {"query": "lighthouse", "mode": "lexical", "limit": 1},
+            current_id = span_evidence_id(
+                evidence_env.harbor, HARBOR_TEXT_V2, 0, len(HARBOR_TEXT_V2)
             )
-            current_id = found.structured_content["hits"][0]["evidence_id"]
             await client.call_tool(
                 "agrag_fetch_evidence",
                 {"evidence_ids": [current_id]},
@@ -803,11 +788,12 @@ class TestMcpScopeAttribution:
             )
             assert created.structured_content["recorded"] is True
             searched = await client.call_tool(
-                "agrag_search_evidence",
+                "agrag_fetch_evidence",
                 {
-                    "query": "lighthouse harbor gasket keeper",
+                    "evidence_ids": [
+                        span_evidence_id(evidence_env.harbor, HARBOR_TEXT, 0, 10)
+                    ],
                     "attribute_to_task": "attributed",
-                    "mode": "lexical",
                 },
             )
             assert searched.is_error is False

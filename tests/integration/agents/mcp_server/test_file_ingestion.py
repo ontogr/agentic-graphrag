@@ -22,6 +22,7 @@ from agrag.mcp_server import conversion
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import (
     graph_server,
+    lexical_hits,
     run_job,
     text_of,
 )
@@ -76,28 +77,20 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(notes)})
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(notes)
             )
-            hit = found.structured_content["hits"][0]
+            hit = hits[0]
             fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
-            )
-            parents = await client.call_tool(
-                "agrag_navigate_document_tree",
-                {"evidence_id": hit["evidence_id"], "relation": "parent"},
+                "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
             )
             tables = await empty_store.execute_read(
                 "MATCH (t:Table) RETURN t.columns AS columns", {}
             )
 
         assert job["state"] == "done", job
-        assert hit["heading_path"] == ["Harbor", "Ferries"]
+        assert hit.heading_path == ["Harbor", "Ferries"]
         assert "The lighthouse logged ferries." in text_of(fetched)
-        assert parents.structured_content["items"][0]["heading_path"] == [
-            "Harbor",
-            "Ferries",
-        ]
         assert [row["columns"] for row in tables] == [["Ferry", "Berth"]]
 
     async def test_docx_file_is_added_with_its_headings(
@@ -114,15 +107,12 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(report)})
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(report)
             )
 
         assert job["state"] == "done", job
-        assert found.structured_content["hits"][0]["heading_path"] == [
-            "Harbor",
-            "Ferries",
-        ]
+        assert hits[0].heading_path == ["Harbor", "Ferries"]
 
     async def test_headings_only_file_can_be_searched(
         self, empty_store: GraphStore, tmp_path: Path
@@ -134,13 +124,12 @@ class TestMcpFileIngestion:
 
         async with Client(graph_server(empty_store, **settings)) as client:
             job = await run_job(client, "agrag_add_file", {"path": str(outline)})
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
+            hits = await lexical_hits(
+                empty_store, "lighthouse", os.path.realpath(outline)
             )
-            hits = found.structured_content["hits"]
             fetched = await client.call_tool(
                 "agrag_fetch_evidence",
-                {"evidence_ids": [hit["evidence_id"] for hit in hits]},
+                {"evidence_ids": [hit.evidence_id for hit in hits]},
             )
 
         assert job["state"] == "done", job

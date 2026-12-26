@@ -11,9 +11,8 @@ Passage search finds the chunks of your documents that match a query and returns
 |---|---|
 | Python function | `search_evidence` |
 | Built-in agent tool | `search_evidence` |
-| MCP tool | `agrag_search_evidence` |
 | Required inputs | `query`. Python also requires `store`, `embedder`, and `scope`. |
-| Optional inputs | `mode` (default `hybrid`), `limit`, and `cursor`. `limit` defaults to 10 in Python and in the built-in agent, and to 5 on MCP. In Python, also `timeout`. |
+| Optional inputs | `mode` (default `hybrid`), `limit`, and `cursor`. `limit` defaults to 10. In Python, also `timeout`. |
 | Returns | An `EvidenceSearchResult` with ranked `hits`. Each hit has an evidence id and the whole passage text. |
 | Needs | The full-text index and the vector index on chunks. An embedder for `semantic` and `hybrid`. |
 | Reads | The current versions of the documents in scope |
@@ -99,16 +98,6 @@ Call `search_evidence` as in the example above. Python needs the connected `stor
 
 The agent calls `search_evidence` on its own when it needs passages. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`.
 
-### On the MCP server
-
-An MCP client calls `agrag_search_evidence` with the query, the mode, the limit, and an optional cursor. The server supplies the scope.
-
-```json
-{"query": "How soon is customer data erased?", "mode": "hybrid", "limit": 3}
-```
-
-The parameter ranges and the MCP caps are in the [passage search parameters](../reference/tools.mdx#passage-search).
-
 ### Read the next page
 
 `has_more` is true when the search found visible passages that rank after the returned hits, and `next_cursor` is then set. Pass it as `cursor` with the same query, mode, and scope to read the passages that follow. `limit` can differ from page to page. While the data is unchanged, each passage the search found appears on one page only.
@@ -126,7 +115,7 @@ while page.has_more:
 
 Each page runs the search again, so a later page costs the same as the first. A cursor is not a durable reference to a passage. Keep the [evidence id](./fetch-evidence.mdx) for that.
 
-Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. The built-in agent tool and the MCP tool return a tool error with the same message. In an agent run, a refused cursor gives the run the status `partial_retrieval`, also when a later search succeeds. Search again without a cursor to start over.
+Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. The built-in agent tool returns a tool error with the same message. In an agent run, a refused cursor gives the run the status `partial_retrieval`, also when a later search succeeds. Search again without a cursor to start over.
 
 | `reason` | Cause |
 |---|---|
@@ -145,7 +134,7 @@ A call returns an `EvidenceSearchResult`.
 | `has_more` | True when more visible passages were found after these hits. False does not prove that no other passage matches. |
 | `next_cursor` | The value to pass as `cursor` to [read the next page](#read-the-next-page). Set when `has_more` is true, and `null` otherwise. |
 | `coverage` | How far the search read the candidates of its indexes. See the coverage table. |
-| `truncated` | True when a search reached its candidate ceiling before it found `limit` hits, or when the MCP server dropped hits or capped the limit. A full page from the Python library is not truncated. |
+| `truncated` | True when a search reached its candidate ceiling before it found `limit` hits. A full page from the Python library is not truncated. |
 | `index_state` | `ready` or `not_ready`. |
 | `failures` | The searches that failed, each with the mode and a message. If reading the ingestion run status fails, the hits are kept, their `run` is `null`, and a failure with leg `run_status` is listed. |
 | `reranked` | True when a cross-encoder reordered the hits. See [How passage search works](../concepts/how-passage-search-works.mdx#hybrid-fusion). |
@@ -177,7 +166,7 @@ Each hit has these fields.
 | Status | Meaning | Next step |
 |---|---|---|
 | `ok` | Every search that ran returned hits. | Fetch the hits you want to use. |
-| `partial` | One search failed and the other returned hits, and `failures` names the failed one. On MCP, a dimension mismatch between the query embedder and the stored vectors gives this status with lexical hits only. | Treat the list as incomplete. |
+| `partial` | One search failed and the other returned hits, and `failures` names the failed one. | Treat the list as incomplete. |
 | `no_match` | Every search ran and no visible passage matched. | Rephrase, switch mode, or try entity search. |
 | `empty_scope` | The scope holds no document keys. | Set the scope. |
 | `index_not_ready` | A needed index is missing or not online. | Wait for ingestion to finish, then retry. |

@@ -277,7 +277,7 @@ Resolution decides which extracted entities name the same real-world thing.
 - **Citation check:** Flags every cited id that was never fetched, is out of scope, or is malformed.
 - **Incomplete results:** A cut-off result or a failed part of a search is reported as such. An empty list means that the search ran and found nothing. A scope entry that matches no document is listed in `unmatched_scope`, so an empty list can also mean a wrong key.
 
-Search, fetch, navigation, and the citation check are the [evidence tools](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) that the built-in agent and the MCP server share.
+The built-in agent uses the [evidence tools](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) for search, fetch, navigation, and the citation check. The MCP server offers fetch, theme search, and the citation check.
 
 ### History and decision traces
 
@@ -336,8 +336,8 @@ The same records are available from Python without the built-in agent. The [deci
 
 | Tools | What they do |
 | --- | --- |
-| `agrag_search_evidence`, `agrag_fetch_evidence`, `agrag_navigate_document_tree` | Find passages, return their stored text, and move to the text around them. |
-| `agrag_entity_search`, `agrag_explore_relationships`, `agrag_search_themes` | Find entities, follow their relations, and match broad questions to community themes. |
+| `agrag_fetch_evidence` | Return the stored text of evidence ids. |
+| `agrag_search_themes` | Match broad questions to community themes and the passages that mention their entities. |
 | `agrag_check_citations` | Checks citations in a draft and renders the answer with numbered sources. |
 | `agrag_add_file`, `agrag_add_document`, `agrag_update_document`, `agrag_get_job` | Add or change documents. Each write runs as a job that `agrag_get_job` follows. |
 | `agrag_list_pending_work`, `agrag_submit_work_results` | Hand extraction and other model work to your agent, then check and save its results. |

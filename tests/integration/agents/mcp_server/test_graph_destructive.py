@@ -28,10 +28,13 @@ from tests.integration.agents.mcp_server._graph_client import (
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     NoEntityExtractor,
+    span_evidence_id,
 )
 
 
 _KEY = "notes/harbor.txt"
+_LIGHTHOUSE_TEXT = "The lighthouse logged ferries."
+_TIDE_TEXT = "The harbor log lists tide tables."
 
 
 @pytest.fixture
@@ -43,7 +46,7 @@ async def seeded_store() -> AsyncIterator[GraphStore]:
             await run_job(
                 client,
                 "agrag_add_document",
-                {"document_key": _KEY, "text": "The lighthouse logged ferries."},
+                {"document_key": _KEY, "text": _LIGHTHOUSE_TEXT},
             )
         yield store
 
@@ -83,13 +86,14 @@ class _InterleavedStore:
         return rows
 
 
-async def _lexical_hits(client: Client, query: str) -> list[Any]:
-    """Return the evidence hits of a lexical search."""
-    found = await client.call_tool(
-        "agrag_search_evidence", {"query": query, "mode": "lexical"}
+async def _fetches_in_full(client: Client, text: str) -> bool:
+    """Report whether the passage with this text is still fetched in full."""
+    evidence_id = span_evidence_id(_KEY, text, 0, len(text))
+    fetched = await client.call_tool(
+        "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
     )
-    assert found.is_error is False, text_of(found)
-    return found.structured_content["hits"]
+    assert fetched.is_error is False, text_of(fetched)
+    return fetched.structured_content["outcomes"][0]["status"] == "ok"
 
 
 class TestMcpDestructiveGraphTools:
@@ -104,18 +108,18 @@ class TestMcpDestructiveGraphTools:
                 "agrag_delete_document", {"document_key": _KEY}
             )
             token = preview.structured_content["confirmation_token"]
-            before_apply = await _lexical_hits(client, "lighthouse")
+            before_apply = await _fetches_in_full(client, _LIGHTHOUSE_TEXT)
 
             applied = await client.call_tool(
                 "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
             job = await finish_job(client, applied.structured_content["job_id"])
-            after_apply = await _lexical_hits(client, "lighthouse")
+            after_apply = await _fetches_in_full(client, _LIGHTHOUSE_TEXT)
 
-        assert before_apply
+        assert before_apply is True
         assert job["state"] == "done"
-        assert after_apply == []
+        assert after_apply is False
 
     async def test_token_is_refused_when_the_document_changed_after_preview(
         self, seeded_store: GraphStore
@@ -129,17 +133,17 @@ class TestMcpDestructiveGraphTools:
             await run_job(
                 client,
                 "agrag_update_document",
-                {"document_key": _KEY, "text": "The harbor log lists tide tables."},
+                {"document_key": _KEY, "text": _TIDE_TEXT},
             )
             refused = await client.call_tool(
                 "agrag_delete_document",
                 {"document_key": _KEY, "confirmation_token": token},
             )
-            still_there = await _lexical_hits(client, "tide")
+            still_there = await _fetches_in_full(client, _TIDE_TEXT)
 
         assert refused.is_error is True
         assert "invalid or has expired" in text_of(refused)
-        assert still_there
+        assert still_there is True
 
     async def test_token_applies_after_the_live_job_renews_its_lease(
         self, seeded_store: GraphStore

@@ -57,7 +57,7 @@ An environment variable or `.env` value counts as a session value. When it diffe
 | --- | --- |
 | `[extraction]` | `Graph.open` uses the file when the caller leaves out `extractor`. |
 | `[embedding]` | `Graph.open` uses the file to build a FastEmbed embedder when the caller leaves out `embedder`. An injected embedder keeps its own configuration. The MCP owner builds its embedder from session settings. |
-| `[retrieval]` | `build_agent` and the MCP server use the file to configure reranking for Relate. An injected reranker keeps its own model. |
+| `[retrieval]` | `build_agent` uses the file to configure reranking for Relate. An injected reranker keeps its own model. |
 
 The `.agrag` folder contains a `.gitignore` that ignores everything in it except `config.toml`. Graph data stays local, and the settings file can be committed so the team shares it.
 
@@ -302,7 +302,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_MAX_HITS` | `10` | The most hits one search returns. |
 | `MCP_MAX_FETCH_IDS` | `20` | The most evidence ids one fetch or citation check takes. Accepts 1 to 20. A value above 20 stops the server at startup. |
-| `MCP_MAX_RESPONSE_CHARS` | `1000000` | The size limit of one result. Search, fetch, and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the cap returns an error. |
+| `MCP_MAX_RESPONSE_CHARS` | `1000000` | The size limit of one result. Fetch and check-citations results count their JSON twice, once for the text copy and once for the structured copy. When a result is over the cap, the server drops trailing items until it fits. An empty result over the cap returns an error. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the cap returns an error. |
 | `MCP_SOURCE_LINK_ROOTS` | `{}` | JSON object mapping local directory prefixes to HTTP(S) URL prefixes for cited sources. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one tool operation may run, across all its store reads. Must be greater than zero. A longer operation returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |
 
