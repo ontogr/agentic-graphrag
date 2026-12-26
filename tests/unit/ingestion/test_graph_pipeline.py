@@ -39,6 +39,7 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     RelationType,
 )
+from agrag.common.data_models.provenance import TextProvenance
 from agrag.common.data_models.vector_record import VectorHit
 from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
 from agrag.cypher.document_runs import (
@@ -58,6 +59,7 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._ingest_pipeline import (
+    _embed_and_upsert_chunks,
     _embed_and_upsert_survivors,
 )
 from agrag.ingestion._merge_stage import _global_relation_lookup
@@ -558,6 +560,46 @@ class TestEmbedAndUpsertSurvivors:
 
         assert store.nodes[str(entity_id)]["embedding"] is None
         assert [failure.item_id for failure in failures] == expected_ids
+
+
+class TestEmbedAndUpsertChunks:
+    """A failed chunk embed must not leave the previous text's vector behind."""
+
+    @pytest.mark.parametrize(
+        ("policy", "expectation"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="embed backend down"),
+                id="raise",
+            ),
+        ],
+    )
+    async def test_embedding_failure_clears_stale_embedding(
+        self, policy: ErrorPolicy, expectation: AbstractContextManager[Any]
+    ) -> None:
+        """A failed embed() removes the chunk's vector under either policy."""
+        chunk = ChunkModel(
+            id=uuid4(),
+            document_node_id=uuid4(),
+            text="Bob",
+            content_hash="a" * 64,
+            provenance=TextProvenance(char_start=0, char_end=3),
+        )
+        store = _GuardedNodeStore(
+            {str(chunk.id): {"text": "Bob", "embedding": [0.9, 0.9]}}
+        )
+
+        with expectation:
+            await _embed_and_upsert_chunks(
+                [chunk],
+                embedder=_FailingEmbedder(),
+                graph_store=store,
+                error_policy=policy,
+            )
+
+        assert store.nodes[str(chunk.id)]["embedding"] is None
 
 
 class TestGraphOpenHierarchyLabels:
