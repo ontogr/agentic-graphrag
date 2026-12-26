@@ -337,7 +337,7 @@ asyncio.run(main())
 
 There is no automatic trigger. A caller that learns something new calls `reevaluate()` explicitly. An edge in `matches_unverified` remains active because its pair still has no answer, or because one of its entities failed to search. See [Entity resolution](../concepts/resolution.mdx) for how questions and answers are handled.
 
-To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and embeds the replacement resolved entities. It also records a keep apart block for the pair. Call `await graph.lift_keep_apart(entity_a_id, entity_b_id)` to lift the block. Call `await graph.list_matches()` and `await graph.list_match_blocks()` to read the stored records.
+To turn off one match, call `await graph.deactivate_match(match_id)`. It deactivates the semantic match and rebuilds the resolved entities it separates. It also records a keep apart block for the pair. Call `await graph.lift_keep_apart(entity_a_id, entity_b_id)` to lift the block. Call `await graph.list_matches()` and `await graph.list_match_blocks()` to read the stored records.
 
 ## Define your own schema
 

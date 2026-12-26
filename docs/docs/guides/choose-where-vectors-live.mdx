@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # Choose where vectors live
 
-Keep vectors in the selected graph store, or store them exclusively in Qdrant, Milvus, or Weaviate. The graph database always keeps documents, entities, relations, provenance, and full-text indexes. One vector placement covers chunks, entities, resolved entities, and communities for the lifetime of a graph.
+Keep vectors in the selected graph store, or store them exclusively in Qdrant, Milvus, or Weaviate. The graph database always keeps documents, entities, relations, provenance, and full-text indexes. One vector placement covers chunks, entities, and communities for the lifetime of a graph.
 
 ## Prepare a Qdrant server
 
@@ -32,7 +32,7 @@ You need a configured [graph backend](./configure-storage-backends.mdx), the sam
    QDRANT_COLLECTION_PREFIX=project_notes
    ```
 
-   For an authenticated remote endpoint, also set `QDRANT_API_KEY` and use an `https://` URL. The prefix must start with a letter and contain at most 41 letters, digits, or underscores. Each graph must use its own prefix. Collections are named `<prefix>_chunks`, `<prefix>_entities`, `<prefix>_resolved_entities`, and `<prefix>_communities`.
+   For an authenticated remote endpoint, also set `QDRANT_API_KEY` and use an `https://` URL. The prefix must start with a letter and contain at most 41 letters, digits, or underscores. Each graph must use its own prefix. Collections are named `<prefix>_chunks`, `<prefix>_entities`, and `<prefix>_communities`.
 
 ## Prepare a Milvus server
 

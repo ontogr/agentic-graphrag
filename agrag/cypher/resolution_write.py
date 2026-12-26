@@ -46,8 +46,7 @@ def replace_component_resolved_entities_query() -> str:
     statement.
 
     Returns:
-        Parameterized Cypher expecting $member_ids, a list of string ids. It
-        returns ``removed_resolved_entity_ids``, one list of the ids removed.
+        Parameterized Cypher expecting $member_ids, a list of string ids.
     """
     return (
         "UNWIND $member_ids AS member_id "
@@ -59,24 +58,11 @@ def replace_component_resolved_entities_query() -> str:
         "FOREACH (membership IN memberships | DELETE membership) "
         "WITH resolved_entities "
         "UNWIND resolved_entities AS resolved "
-        "WITH resolved, resolved.id AS resolved_id "
         f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
         f"-[:{RESOLVED_AS}]->(resolved) "
-        "WITH resolved, resolved_id, count(remaining) AS remaining_members "
+        "WITH resolved, count(remaining) AS remaining_members "
         "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
-        "DETACH DELETE resolved) "
-        "RETURN collect(CASE WHEN remaining_members = 0 THEN resolved_id END) "
-        "AS removed_resolved_entity_ids"
-    )
-
-
-def set_resolved_entity_sync_status_query() -> str:
-    """Build Cypher setting the vector synchronization state of derived nodes."""
-    return (
-        "UNWIND $records AS record "
-        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL} {{id: record.id}}) "
-        "SET resolved.vector_sync_status = record.status, "
-        "resolved.vector_sync_error = record.error"
+        "DETACH DELETE resolved)"
     )
 
 

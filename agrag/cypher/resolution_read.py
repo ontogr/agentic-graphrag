@@ -77,30 +77,6 @@ def fetch_committed_component_decided_at_query() -> str:
     )
 
 
-def load_resolved_entities_for_sync_query() -> str:
-    """Build Cypher loading committed resolved entities regardless of sync status."""
-    return (
-        "UNWIND $ids AS resolved_entity_id "
-        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL} {{id: resolved_entity_id}}) "
-        f"WHERE {pending_filter_clause('resolved')} "
-        "RETURN resolved"
-    )
-
-
-def load_failed_resolved_entities_query() -> str:
-    """Build Cypher loading committed resolved entities whose embedding failed.
-
-    Returns:
-        Parameterized Cypher with no parameters. Each row holds ``resolved``.
-    """
-    return (
-        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL}) "
-        "WHERE resolved.vector_sync_status = 'failed' "
-        f"AND {pending_filter_clause('resolved')} "
-        "RETURN resolved"
-    )
-
-
 def fetch_active_matches_among_ids_query() -> str:
     """Build Cypher returning committed active match edges inside an id set."""
     return (

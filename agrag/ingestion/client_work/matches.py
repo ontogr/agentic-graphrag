@@ -18,12 +18,7 @@ from agrag.cypher.match_questions import (
     match_question_edges_query,
     pending_match_questions_query,
 )
-from agrag.cypher.resolution_read import (
-    fetch_active_matches_among_ids_query,
-    fetch_entity_cluster_memberships_query,
-    load_resolved_entities_for_sync_query,
-)
-from agrag.embedding.base import Embedder
+from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion.match_blocks import acquire_match_write_lock
@@ -33,14 +28,11 @@ from agrag.ingestion.match_questions import (
     save_questions,
     view_questions,
 )
-from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     deactivate_match_and_rebuild,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
-from agrag.loaders.types import ErrorPolicy
 
 
 class _QuestionChangedError(Exception):
@@ -118,8 +110,6 @@ async def apply_match_answer(  # noqa: PLR0911
     content_version_seen: str,
     output: object,
     schema: GraphSchema,
-    embedder: Embedder,
-    vector_sync: VectorSync | None = None,
 ) -> ItemOutcome:
     """Apply one client answer to the question of one entity.
 
@@ -133,8 +123,6 @@ async def apply_match_answer(  # noqa: PLR0911
         content_version_seen: Version the client saw when it listed the item.
         output: The client's result, validated here before any write.
         schema: Active schema, used when rebuilding a resolved entity.
-        embedder: Embeds the rebuilt resolved entities after the graph write.
-        vector_sync: Synchronizes external vectors and removes replaced vectors.
 
     Returns:
         The durable outcome for this item.
@@ -155,13 +143,10 @@ async def apply_match_answer(  # noqa: PLR0911
         return _outcome(item_id, ItemStatus.NOT_FOUND, "the question no longer exists")
     question = _question(entity_id, rows)
     if question is None:
-        return await _replay(
-            graph_store,
+        return _replay(
             item_id,
             answer,
             [r for r in rows if r["content_version"] == content_version_seen],
-            embedder=embedder,
-            vector_sync=vector_sync,
         )
     views = await view_questions(graph_store, [question], schema=schema)
     if not views or content_version(views[0][1]) != content_version_seen:
@@ -222,17 +207,9 @@ async def apply_match_answer(  # noqa: PLR0911
                 graph_store=graph_store,
                 schema=schema,
                 members=list(members.values()),
-                vector_sync=vector_sync,
                 pending_check=close,
             )
             refused = bool(rebuild.refused_decisions)
-            await embed_resolved_entities(
-                rebuild.resolved_entities,
-                embedder=embedder,
-                graph_store=graph_store,
-                error_policy=ErrorPolicy.RAISE,
-                vector_sync=vector_sync,
-            )
         else:
 
             async def close_alone(transaction: GraphStoreTransaction) -> None:
@@ -243,18 +220,10 @@ async def apply_match_answer(  # noqa: PLR0911
     except _QuestionChangedError:
         return _outcome(item_id, ItemStatus.STALE, "the question has changed")
     for match_id in to_deactivate:
-        rebuilt = await deactivate_match_and_rebuild(
+        await deactivate_match_and_rebuild(
             match_id,
             graph_store=graph_store,
             schema=schema,
-            vector_sync=vector_sync,
-        )
-        await embed_resolved_entities(
-            rebuilt.resolved_entities,
-            embedder=embedder,
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.RAISE,
-            vector_sync=vector_sync,
         )
     if refused:
         return _outcome(
@@ -263,14 +232,10 @@ async def apply_match_answer(  # noqa: PLR0911
     return _outcome(item_id, ItemStatus.APPLIED)
 
 
-async def _replay(
-    graph_store: GraphStore,
+def _replay(
     item_id: str,
     answer: MatchAnswer,
     rows: list[dict[str, object]],
-    *,
-    embedder: Embedder,
-    vector_sync: VectorSync | None,
 ) -> ItemOutcome:
     """Judge an answer to a question that is already answered."""
     if not rows:
@@ -284,23 +249,4 @@ async def _replay(
             ItemStatus.FAILED,
             f"this question was already answered as {chosen}",
         )
-    # An earlier submission may have stopped before the vectors were written.
-    memberships = await graph_store.execute_read(
-        fetch_entity_cluster_memberships_query(), {"ids": [item_id]}
-    )
-    resolved_rows = await graph_store.execute_read(
-        load_resolved_entities_for_sync_query(),
-        {"ids": list({str(m["resolved_id"]) for m in memberships})},
-    )
-    await embed_resolved_entities(
-        [
-            entity
-            for row in resolved_rows
-            if (entity := parse_resolved_entity(row.get("resolved"))) is not None
-        ],
-        embedder=embedder,
-        graph_store=graph_store,
-        error_policy=ErrorPolicy.RAISE,
-        vector_sync=vector_sync,
-    )
     return _outcome(item_id, ItemStatus.UNCHANGED)

@@ -41,7 +41,6 @@ from agrag.cypher.match_questions import (
     open_pairs_query,
     waiting_documents_query,
 )
-from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
@@ -51,10 +50,7 @@ from agrag.ingestion.match_blocks import (
     write_keep_apart_blocks,
 )
 from agrag.ingestion.match_questions import build_cards, save_questions
-from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
-from agrag.ingestion.vector_sync import VectorSync
-from agrag.loaders.types import ErrorPolicy
 
 
 NAME_ITEM_PREFIX = "name:"
@@ -569,8 +565,6 @@ async def write_group_answer(
     version: str,
     comparator: str,
     schema: GraphSchema,
-    embedder: Embedder,
-    vector_sync: VectorSync | None = None,
 ) -> bool:
     """Join the groups of an answer, completely or not at all.
 
@@ -585,8 +579,6 @@ async def write_group_answer(
         version: The content version the answer was given for.
         comparator: Stored on each match as what decided it.
         schema: Active schema, used to rebuild the joined entities.
-        embedder: Embeds the rebuilt entities.
-        vector_sync: Synchronizes external vectors when set.
 
     Returns:
         False when one of the joins is not allowed. Nothing is written then.
@@ -655,24 +647,12 @@ async def write_group_answer(
         graph_store=graph_store,
         schema=schema,
         members=list(members.values()),
-        vector_sync=vector_sync,
         model_blocks=blocks,
         pending_check=check,
         all_or_nothing=True,
         on_written=close,
     )
-    if rebuild.refused_decisions:
-        return False
-    # The answer is saved. A failed embedding is marked on the entity, and
-    # consolidate repairs it.
-    await embed_resolved_entities(
-        rebuild.resolved_entities,
-        embedder=embedder,
-        graph_store=graph_store,
-        error_policy=ErrorPolicy.SKIP,
-        vector_sync=vector_sync,
-    )
-    return True
+    return not rebuild.refused_decisions
 
 
 async def apply_group_answer(  # noqa: PLR0911
@@ -682,8 +662,6 @@ async def apply_group_answer(  # noqa: PLR0911
     content_version_seen: str,
     output: object,
     schema: GraphSchema,
-    embedder: Embedder,
-    vector_sync: VectorSync | None = None,
     comparator: str = "client",
 ) -> ItemOutcome:
     """Apply one answer to a question about equal or similar names.
@@ -694,8 +672,6 @@ async def apply_group_answer(  # noqa: PLR0911
         content_version_seen: The version the answer was given for.
         output: The answer, as the client or the server model sends it.
         schema: Active schema, used to rebuild the joined entities.
-        embedder: Embeds the rebuilt entities.
-        vector_sync: Synchronizes external vectors when set.
         comparator: Stored on each match as what decided it.
 
     Returns:
@@ -726,8 +702,6 @@ async def apply_group_answer(  # noqa: PLR0911
             version=version,
             comparator=comparator,
             schema=schema,
-            embedder=embedder,
-            vector_sync=vector_sync,
         )
     except _QuestionChangedError:
         return outcome(ItemStatus.STALE, "the question has changed")

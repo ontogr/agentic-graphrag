@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import AsyncIterator, Mapping, Sequence
-from typing import Any, TypeAlias
+from typing import TypeAlias
 from uuid import UUID
 
 from opentelemetry.trace import Tracer
@@ -12,9 +12,6 @@ from agrag.common.data_models.claim import Claim
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites
-from agrag.common.data_models.resolved_entity import (
-    ResolvedEntity,
-)
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import (
     VectorKind,
@@ -27,8 +24,6 @@ from agrag.common.graph_rows import node_properties
 from agrag.cypher._job_fence import job_live_query
 from agrag.cypher.community_read import hydrate_communities_by_id_query
 from agrag.cypher.entities import load_chunks_by_id_query
-from agrag.cypher.resolution_read import load_resolved_entities_for_sync_query
-from agrag.cypher.resolution_write import set_resolved_entity_sync_status_query
 from agrag.cypher.vector_targets import (
     committed_vector_ids_query,
     existing_ids_query,
@@ -318,19 +313,13 @@ class VectorSync:
                         kind, items, job_id=None, deferred=None
                     )
                     successes[kind].update(written)
-                    if kind is VectorKind.RESOLVED_ENTITY and written:
-                        await self._set_resolved_status(written, "synced")
                 except Exception as exc:  # noqa: BLE001
                     failures.append(_failure(exc, batch_ids))
-                    if kind is VectorKind.RESOLVED_ENTITY:
-                        await self._set_resolved_status(
-                            batch_ids, "failed", error=str(exc)
-                        )
         return successes, failures
 
     async def _load(
         self, kind: VectorKind, ids: Sequence[UUID]
-    ) -> dict[UUID, Chunk | Claim | Entity | ResolvedEntity | Community]:
+    ) -> dict[UUID, Chunk | Claim | Entity | Community]:
         """Load committed models needed to rebuild one collection batch."""
         id_strings = [str(item_id) for item_id in ids]
         if kind is VectorKind.CHUNK:
@@ -355,15 +344,6 @@ class VectorSync:
         if kind is VectorKind.ENTITY:
             entities = await load_entities(self.graph_store, ids, tracer=self.tracer)
             return dict(entities)
-        if kind is VectorKind.RESOLVED_ENTITY:
-            rows = await self.graph_store.execute_read(
-                load_resolved_entities_for_sync_query(), {"ids": id_strings}
-            )
-            return {
-                entity.id: entity
-                for row in rows
-                if (entity := parse_resolved_entity(row.get("resolved"))) is not None
-            }
         rows = await self.graph_store.execute_read(
             hydrate_communities_by_id_query(), {"ids": id_strings}
         )
@@ -388,7 +368,7 @@ class VectorSync:
     def _vector_item(
         self,
         kind: VectorKind,
-        model: Chunk | Claim | Entity | ResolvedEntity | Community,
+        model: Chunk | Claim | Entity | Community,
         labels: list[str],
     ) -> VectorItem:
         """Build a guarded sync item from one loaded graph model."""
@@ -400,17 +380,6 @@ class VectorSync:
         if kind is VectorKind.CLAIM and isinstance(model, Claim):
             return model.id, labels, model.text, {"expected_text": model.text}
         if kind is VectorKind.ENTITY and isinstance(model, Entity):
-            description = model.properties.get("description")
-            return (
-                model.id,
-                labels,
-                model.embedding_text,
-                {
-                    "expected_name": model.name,
-                    "expected_description": str(description) if description else "",
-                },
-            )
-        if kind is VectorKind.RESOLVED_ENTITY and isinstance(model, ResolvedEntity):
             description = model.properties.get("description")
             return (
                 model.id,
@@ -461,54 +430,6 @@ class VectorSync:
             if len(page) < _PAGE_SIZE:
                 return
             after = page[-1]
-
-    async def _set_resolved_status(
-        self,
-        ids: Sequence[UUID],
-        status: str,
-        *,
-        error: str | None = None,
-    ) -> None:
-        """Persist resolved-entity vector status for ids that still exist."""
-        if not ids:
-            return
-        await self.graph_store.execute_write(
-            set_resolved_entity_sync_status_query(),
-            {
-                "records": [
-                    {"id": str(item_id), "status": status, "error": error}
-                    for item_id in ids
-                ]
-            },
-        )
-
-
-def parse_resolved_entity(row: object) -> ResolvedEntity | None:
-    """Parse a resolved entity row without filtering by its sync status."""
-    properties = node_properties(row)
-    item_id = properties.get("id")
-    if item_id is None:
-        return None
-    system_keys = {
-        "id",
-        "name",
-        "label",
-        "member_ids",
-        "created_at",
-        "vector_sync_status",
-        "vector_sync_error",
-        "embedding",
-    }
-    values: dict[str, Any] = {
-        key: value for key, value in properties.items() if key in system_keys
-    }
-    values["properties"] = {
-        key: value for key, value in properties.items() if key not in system_keys
-    }
-    try:
-        return ResolvedEntity.model_validate(values)
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_claim(row: object) -> Claim | None:

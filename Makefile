@@ -68,7 +68,6 @@ test-resolution: AGRAG_TEST_BACKENDS = relate
 test-resolution:
 	AGRAG_TEST_REUSE_NEO4J=1 uv run --no-sync pytest -n 0 \
 		tests/unit/ingestion/resolve tests/unit/ingestion/test_resolved_entities.py \
-		tests/unit/ingestion/test_resolved_embeddings.py \
 		tests/integration/ingestion/test_resolution_questions.py
 
 # The fast local set: resolution, merge, storage, retrieval, evidence and schema

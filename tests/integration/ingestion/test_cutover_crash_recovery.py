@@ -694,7 +694,7 @@ class TestCrashAfterCommit:
         Ann, Mara and Ruth are one group only through Jonah, and Ann and Mara
         also match each other. Jonah's document stops naming Jonah, and the job
         dies once Jonah is gone, before the group is rebuilt. Recovery leaves
-        Ann and Mara together, with an embedding, and Ruth alone.
+        Ann and Mara together and Ruth alone.
         """
         stem = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
         names = [f"{first} {stem}" for first in ("Ann", "Mara", "Ruth", "Jonah")]
@@ -745,14 +745,12 @@ class TestCrashAfterCommit:
             for _ in range(2):
                 await _reopen_until_settled(store, keys[3], _NoopExtractor())
                 groups = await store.execute_read(
-                    "MATCH (r:ResolvedEntity) RETURN r.member_ids AS members, "
-                    "r.embedding IS NOT NULL AS embedded",
+                    "MATCH (r:ResolvedEntity) RETURN r.member_ids AS members",
                     {},
                 )
-                assert [
-                    (sorted(map(str, row["members"])), row["embedded"])
-                    for row in groups
-                ] == [(sorted([str(ann), str(mara)]), True)]
+                assert [sorted(map(str, row["members"])) for row in groups] == [
+                    sorted([str(ann), str(mara)])
+                ]
                 assert await _resolved_member_counts(store, names) == [2]
         finally:
             for key, name in zip(keys, names, strict=True):

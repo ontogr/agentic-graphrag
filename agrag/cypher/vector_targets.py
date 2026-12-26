@@ -44,7 +44,6 @@ def vector_target_check_query(kind: VectorKind) -> str:
         VectorKind.CHUNK: CHUNK_LABEL,
         VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
-        VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,
     }[kind]
     match_label = f":{label}" if label else ""
@@ -52,10 +51,6 @@ def vector_target_check_query(kind: VectorKind) -> str:
         VectorKind.CHUNK: "target.text = row.expected_text",
         VectorKind.CLAIM: "target.text = row.expected_text",
         VectorKind.ENTITY: (
-            "target.name = row.expected_name AND "
-            "coalesce(target.description, '') = row.expected_description"
-        ),
-        VectorKind.RESOLVED_ENTITY: (
             "target.name = row.expected_name AND "
             "coalesce(target.description, '') = row.expected_description"
         ),
@@ -119,7 +114,6 @@ def existing_ids_query(kind: VectorKind) -> str:
         VectorKind.CHUNK: CHUNK_LABEL,
         VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
-        VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,
     }[kind]
     match_label = f":{label}" if label else ""
@@ -138,7 +132,6 @@ def committed_vector_ids_query(kind: VectorKind) -> str:
         VectorKind.CHUNK: CHUNK_LABEL,
         VectorKind.CLAIM: CLAIM_LABEL,
         VectorKind.ENTITY: "",
-        VectorKind.RESOLVED_ENTITY: RESOLVED_ENTITY_LABEL,
         VectorKind.COMMUNITY: COMMUNITY_LABEL,
     }[kind]
     match_label = f":{label}" if label else ""

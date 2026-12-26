@@ -10,7 +10,6 @@ from uuid import UUID
 from opentelemetry.trace import Tracer
 
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.resolved_entity import ResolvedEntity
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import (
     VectorKind,
@@ -21,7 +20,6 @@ from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._resolution_maintenance import advance_matching
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
-from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     prune_orphaned_entities,
     rebuild_resolved_entities,
@@ -52,10 +50,9 @@ async def finish_job(
 
     A pending job never deletes the resolved entity it supersedes, so
     after the commit this prunes the entities that lost their last evidence,
-    then rebuilds and embeds the resolved entity of each group the pruned
-    entities left behind, together with any seeds an earlier attempt
-    recorded. It
-    removes the vectors of what it deleted and then asks the match questions
+    then rebuilds the resolved entity of each group the pruned entities left
+    behind, together with any seeds an earlier attempt recorded. It removes
+    the vectors of what it deleted and then asks the match questions
     that the created and affected entities make possible (see
     ``advance_matching``). Pruned entities are gone before the candidate
     search, so they cannot take candidate slots from live ones. The live
@@ -73,7 +70,7 @@ async def finish_job(
         vector_work: Vector writes and deletes recorded by the commit plan.
         graph_store: The store the job wrote to.
         schema: The graph schema.
-        embedder: Embeds rebuilt resolved entities.
+        embedder: Embeds entity names for the match candidate search.
         tracer: A tracer to record spans.
         llm_concurrency: Maximum concurrent server LLM calls.
         error_policy: RAISE propagates the first failure; any other
@@ -88,26 +85,19 @@ async def finish_job(
         The failures recorded while rebuilding and reconciling.
     """
     pruned = await prune_orphaned_entities(affected_entity_ids, graph_store=graph_store)
-    failures, removed_resolved_entity_ids = await rebuild_seeded_components(
+    failures = await rebuild_seeded_components(
         list(dict.fromkeys([*component_seed_ids, *pruned.seed_ids])),
         graph_store=graph_store,
         schema=schema,
-        embedder=embedder,
         tracer=tracer,
         error_policy=error_policy,
-        vector_sync=vector_sync,
     )
-    removed_resolved_entity_ids.extend(pruned.removed_resolved_entity_ids)
     if vector_sync is not None:
         deletes: dict[VectorKind, list[UUID]] = {}
         for target in vector_work.deletes:
             deletes.setdefault(target.kind, []).append(target.id)
         if affected_entity_ids:
             deletes.setdefault(VectorKind.ENTITY, []).extend(affected_entity_ids)
-        if removed_resolved_entity_ids:
-            deletes.setdefault(VectorKind.RESOLVED_ENTITY, []).extend(
-                removed_resolved_entity_ids
-            )
         for kind, ids in deletes.items():
             try:
                 await vector_sync.delete_absent(kind, list(dict.fromkeys(ids)))
@@ -127,7 +117,6 @@ async def finish_job(
             tracer=tracer,
             llm_concurrency=llm_concurrency,
             vector_store=vector_store,
-            vector_sync=vector_sync,
             llm_enabled=llm_enabled,
         )
     )
@@ -156,33 +145,27 @@ async def rebuild_seeded_components(
     *,
     graph_store: GraphStore,
     schema: GraphSchema,
-    embedder: Embedder,
     tracer: Tracer,
     error_policy: ErrorPolicy,
-    vector_sync: VectorSync | None,
-) -> tuple[list[StageFailure], list[UUID]]:
-    """Rebuild committed components' resolved entities and embed them.
+) -> list[StageFailure]:
+    """Rebuild the resolved entity of each committed component.
 
     Args:
         component_seed_ids: One member id per component to rebuild.
         graph_store: The store the job wrote to.
         schema: The graph schema.
-        embedder: Embeds rebuilt resolved entities.
         tracer: A tracer to record spans.
         error_policy: RAISE propagates the first failure; any other
             policy records it and continues.
-        vector_sync: Synchronizes rebuilt resolved entities.
 
     Returns:
-        The recorded failures and replaced resolved-entity ids.
+        The recorded failures.
     """
     with tracer.start_as_current_span(
         "agrag.merge.rebuild_components",
         attributes={"agrag.component_count": len(component_seed_ids)},
     ):
         failures: list[StageFailure] = []
-        rebuilt: list[ResolvedEntity] = []
-        removed_entity_ids: list[UUID] = []
         for seed_id in component_seed_ids:
             with tracer.start_as_current_span("agrag.merge.rebuild_component") as span:
                 try:
@@ -210,15 +193,4 @@ async def rebuild_seeded_components(
                         span.set_attribute(
                             "agrag.member_count", len(resolved.member_ids)
                         )
-                        rebuilt.append(resolved)
-                    removed_entity_ids.extend(result.removed_entity_ids)
-        failures.extend(
-            await embed_resolved_entities(
-                rebuilt,
-                embedder=embedder,
-                graph_store=graph_store,
-                error_policy=error_policy,
-                vector_sync=vector_sync,
-            )
-        )
-        return failures, list(dict.fromkeys(removed_entity_ids))
+        return failures

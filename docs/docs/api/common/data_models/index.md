@@ -91,7 +91,7 @@ Shared data models used by agrag components.
 - [**TextProvenance**](provenance/TextProvenance.md) – The location of a chunk inside flattened document text.
 - [**Unit**](document/Unit.md) – One piece of content in a section, such as a paragraph or a table.
 - [**UnitKind**](document/UnitKind.md) – The kind of content in a unit.
-- [**VectorKind**](vector_record/VectorKind.md) – Collections for chunks, claims, raw entities, resolved entities and communities.
+- [**VectorKind**](vector_record/VectorKind.md) – Collections for chunks, claims, raw entities and communities.
 - [**VectorRecord**](vector_record/VectorRecord.md) – An embedding with searchable labels and its exact embedding input.
 - [**VectorRepairCounts**](vector_record/VectorRepairCounts.md) – Repair counts and failures for one collection.
 - [**VectorRepairResult**](vector_record/VectorRepairResult.md) – Repair outcomes keyed by collection kind.
